@@ -119,7 +119,7 @@ export async function POST(req: NextRequest) {
     const { data: listingRow, error: listingErr } = await supabaseAdmin
       .from('listings')
       .select(
-        'id, title, owner_id, hub_id, status, lifecycle_status, is_verified, logo_url, thumbnail_url, cover_image, gallery_images, real_estate_details, vertical_summary'
+        'id, title, owner_id, hub_id, status, lifecycle_status, is_verified, logo_url, cover_image, gallery_images, real_estate_details, vertical_summary'
       )
       .eq('id', listingId)
       .maybeSingle();
@@ -211,7 +211,6 @@ export async function POST(req: NextRequest) {
       const urlCandidates = [
         listingRow.logo_url,
         listingRow.cover_image,
-        listingRow.thumbnail_url,
         ...(Array.isArray(listingRow.gallery_images)
           ? listingRow.gallery_images
           : []),
@@ -361,7 +360,6 @@ export async function POST(req: NextRequest) {
       const directUrls = [
         listingRow.logo_url,
         listingRow.cover_image,
-        listingRow.thumbnail_url,
         ...(Array.isArray(listingRow.gallery_images)
           ? listingRow.gallery_images
           : []),
@@ -488,9 +486,6 @@ export async function POST(req: NextRequest) {
         cover_image: shouldScrubUrl(listingRow.cover_image)
           ? ''
           : listingRow.cover_image,
-        thumbnail_url: shouldScrubUrl(listingRow.thumbnail_url)
-          ? null
-          : listingRow.thumbnail_url,
         gallery_images: nextGallery,
         real_estate_details: nextReDetails,
         vertical_summary: nextSummary,

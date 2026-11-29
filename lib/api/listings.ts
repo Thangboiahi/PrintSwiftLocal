@@ -24,8 +24,7 @@ export {
 
 /**
  * Phase 50-B: Partial Fetching & Pagination Engine
- * Explicitly selects ONLY brief data for the Map and Listings List:
- * `.select('id, title, category, price, lat, lng, thumbnail_url, status, created_at')`
+ * Explicitly selects ONLY brief data for the Map and Listings List
  * with `.range(offset, offset + limit - 1)` pagination.
  */
 export async function fetchBriefListingsPage(
@@ -34,21 +33,34 @@ export async function fetchBriefListingsPage(
   bounds?: MapViewportBounds
 ): Promise<Listing[]> {
   if (!isSupabaseConfigured()) {
-    return fetchPublishedListings(bounds, offset, limit);
+    return [];
   }
 
   const { data, error } = await supabase
     .from('listings')
-    .select('id, title, category, price, lat, lng, thumbnail_url, status, created_at')
+    .select('id, title, category, price, lat, lng, cover_image, logo_url, status, created_at')
     .eq('status', 'published')
+    .eq('lifecycle_status', 'active')
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
 
-  if (error || !Array.isArray(data) || data.length === 0) {
+  if (error || !Array.isArray(data)) {
     return fetchPublishedListings(bounds, offset, limit);
   }
 
-  return (data as unknown as SupabaseListingRow[]).map(mapRowToListing);
+  const mapped = (data as unknown as SupabaseListingRow[]).map(mapRowToListing);
+  if (!bounds) return mapped;
+  return mapped.filter((item) => {
+    const lat = item.coordinates?.lat;
+    const lng = item.coordinates?.lng;
+    if (typeof lat !== 'number' || typeof lng !== 'number') return false;
+    return (
+      lat <= bounds.north &&
+      lat >= bounds.south &&
+      lng <= bounds.east &&
+      lng >= bounds.west
+    );
+  });
 }
 
 /**

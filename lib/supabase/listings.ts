@@ -20,7 +20,6 @@ import {
   type VerticalSummary,
 } from '@/lib/verticals/types';
 import { resolveListingRootKey } from '@/lib/taxonomy/categories';
-import { getDeterministicMegaSeedDataset } from '@/scripts/seed';
 
 export interface SupabaseListingRow {
   id: string;
@@ -81,7 +80,7 @@ export interface SupabaseListingRow {
 }
 
 export const BRIEF_LISTING_SELECT_FIELDS =
-  'id, title, category, price, lat, lng, thumbnail_url, status, created_at';
+  'id, title, category, price, lat, lng, cover_image, logo_url, status, created_at';
 
 export interface ListingPaginationParams {
   offset?: number;
@@ -344,59 +343,6 @@ function mapListingToRow(
   };
 }
 
-function buildHydratedMegaSeedListings(): Listing[] {
-  return getDeterministicMegaSeedDataset().map((item) =>
-    mapRowToListing({
-      id: item.id,
-      owner_id: item.owner_id,
-      owner_name: item.owner_name,
-      title: item.title,
-      category: normalizeListingCategory(item.category),
-      subcategory: item.subcategory,
-      price: item.price,
-      thumbnail_url: item.cover_image,
-      status: 'published',
-      short_description: item.short_description,
-      description: item.description,
-      locality: item.locality,
-      address: item.address,
-      contact_phone: item.contact_phone,
-      contact_email: item.contact_email,
-      coordinates: item.coordinates,
-      lat: item.lat,
-      lng: item.lng,
-      cover_image: item.cover_image,
-      gallery_images: item.gallery_images,
-      rating: item.rating,
-      review_count: item.review_count,
-      business_details: (item.business_details as Listing['businessDetails']) ?? null,
-      service_details: (item.service_details as Listing['serviceDetails']) ?? null,
-      public_place_details:
-        (item.public_place_details as Listing['publicPlaceDetails']) ?? null,
-      real_estate_details:
-        (item.real_estate_details as Listing['realEstateDetails']) ?? null,
-    })
-  );
-}
-
-function mergeWithMegaSeedListings(
-  dbItems: Listing[],
-  ownerId?: string
-): Listing[] {
-  const existingTitles = new Set(
-    dbItems.map((item) => item.title.trim().toLowerCase())
-  );
-  const existingIds = new Set(dbItems.map((item) => item.id));
-  const seedListings = buildHydratedMegaSeedListings().filter((seedItem) => {
-    if (ownerId && seedItem.ownerId !== ownerId) return false;
-    return (
-      !existingIds.has(seedItem.id) &&
-      !existingTitles.has(seedItem.title.trim().toLowerCase())
-    );
-  });
-  return [...dbItems, ...seedListings];
-}
-
 /**
  * Phase 50-B: Fetches brief listings from the Supabase `listings` table using partial field selection
  * and `.range(offset, offset + limit - 1)` pagination.
@@ -406,20 +352,19 @@ export async function fetchListings(
   offset = 0,
   limit = 20
 ): Promise<Listing[]> {
+  if (!isSupabaseConfigured()) {
+    return [];
+  }
+
   const [appSettings, hideSampleFlag] = await Promise.all([
     fetchAppSettings(),
     fetchHideSampleDataFlag(),
   ]);
   const hideSamples = hideSampleFlag || appSettings.show_sample_data === false;
 
-  if (!isSupabaseConfigured()) {
-    const allSeed = hideSamples ? [] : buildHydratedMegaSeedListings();
-    return allSeed.slice(offset, offset + limit);
-  }
-
   let query = supabase
     .from('listings')
-    .select('id, title, category, price, lat, lng, thumbnail_url, status, created_at')
+    .select('id, title, category, price, lat, lng, cover_image, logo_url, status, created_at')
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
 
@@ -462,9 +407,7 @@ export async function fetchListings(
 
   const combinedItems = hideSamples
     ? baseItems.filter((item) => !isSampleListing(item))
-    : offset === 0
-      ? mergeWithMegaSeedListings(baseItems, ownerId)
-      : baseItems;
+    : baseItems;
 
   return enrichListingsWithLiveProfiles(combinedItems);
 }
@@ -487,7 +430,6 @@ function isListingWithinBounds(
 
 /**
  * Phase 50-B: Fetches published listings (`status === 'published'`) using partial field selection
- * `.select('id, title, category, price, lat, lng, thumbnail_url, status, created_at')`
  * and `.range(offset, offset + limit - 1)` pagination.
  */
 export async function fetchPublishedListings(
@@ -498,15 +440,16 @@ export async function fetchPublishedListings(
   limit = 20,
   options?: { hubId?: string | null; hubSlug?: string | null }
 ): Promise<Listing[]> {
+  if (!isSupabaseConfigured()) {
+    return [];
+  }
+
   const offset = typeof offsetOrOptions === 'number' ? offsetOrOptions : 0;
   const resolvedOptions =
     typeof offsetOrOptions === 'object' && offsetOrOptions !== null
       ? offsetOrOptions
       : options;
   const requestedHubId = resolvedOptions?.hubId?.trim() || null;
-  const requestedHubSlug =
-    resolvedOptions?.hubSlug?.trim().toLowerCase() || null;
-  const isDefaultHub = !requestedHubSlug || requestedHubSlug === 'churachandpur';
 
   const [appSettings, hideSampleFlag] = await Promise.all([
     fetchAppSettings(),
@@ -514,18 +457,10 @@ export async function fetchPublishedListings(
   ]);
   const hideSamples = hideSampleFlag || appSettings.show_sample_data === false;
 
-  if (!isSupabaseConfigured()) {
-    const seedItems = hideSamples || !isDefaultHub ? [] : buildHydratedMegaSeedListings();
-    const filtered = bounds
-      ? seedItems.filter((item) => isListingWithinBounds(item, bounds))
-      : seedItems;
-    return filtered.slice(offset, offset + limit);
-  }
-
   let primaryQuery = supabase
     .from('listings')
     .select(
-      'id, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, title, category, subcategory, locality, address, short_description, contact_phone, price, lat, lng, thumbnail_url, cover_image, status, created_at'
+      'id, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, title, category, subcategory, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, status, created_at'
     )
     .eq('status', 'published')
     .eq('lifecycle_status', 'active')
@@ -548,7 +483,7 @@ export async function fetchPublishedListings(
     let preV16bQuery = supabase
       .from('listings')
       .select(
-        'id, hub_id, category_id, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, title, category, subcategory, locality, address, short_description, contact_phone, price, lat, lng, thumbnail_url, cover_image, status, created_at'
+        'id, hub_id, category_id, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, title, category, subcategory, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, status, created_at'
       )
       .eq('status', 'published')
       .eq('lifecycle_status', 'active')
@@ -606,9 +541,7 @@ export async function fetchPublishedListings(
 
   const visibleItems = hideSamples
     ? baseItems.filter((item) => !isSampleListing(item))
-    : offset === 0 && isDefaultHub
-      ? mergeWithMegaSeedListings(baseItems)
-      : baseItems;
+    : baseItems;
 
   const boundedItems = bounds
     ? visibleItems.filter((item) => isListingWithinBounds(item, bounds))
@@ -641,10 +574,7 @@ export async function fetchFullListingById(
     }
   }
 
-  const seedMatch = buildHydratedMegaSeedListings().find(
-    (item) => item.id === trimmedId
-  );
-  return seedMatch || null;
+  return null;
 }
 
 /**
@@ -1115,61 +1045,7 @@ export async function fetchListingById(
       .maybeSingle();
 
     if (baseError || !baseRow) {
-      const seedMatch = getDeterministicMegaSeedDataset().find(
-        (s) => s.id === trimmedId
-      );
-      if (!seedMatch) {
-        return null;
-      }
-      const mapped = mapRowToListing({
-        id: seedMatch.id,
-        owner_id: seedMatch.owner_id,
-        owner_name: seedMatch.owner_name,
-        title: seedMatch.title,
-        category: normalizeListingCategory(seedMatch.category),
-        subcategory: seedMatch.subcategory,
-        status: 'published',
-        short_description: seedMatch.short_description,
-        description: seedMatch.description,
-        locality: seedMatch.locality,
-        address: seedMatch.address,
-        contact_phone: seedMatch.contact_phone,
-        contact_email: seedMatch.contact_email,
-        coordinates: seedMatch.coordinates,
-        lat: seedMatch.lat,
-        lng: seedMatch.lng,
-        cover_image: seedMatch.cover_image,
-        gallery_images: seedMatch.gallery_images,
-        rating: seedMatch.rating,
-        review_count: seedMatch.review_count,
-        business_details:
-          (seedMatch.business_details as Listing['businessDetails']) ?? null,
-        service_details:
-          (seedMatch.service_details as Listing['serviceDetails']) ?? null,
-        public_place_details:
-          (seedMatch.public_place_details as Listing['publicPlaceDetails']) ??
-          null,
-        real_estate_details:
-          (seedMatch.real_estate_details as Listing['realEstateDetails']) ??
-          null,
-      });
-      return {
-        ...mapped,
-        category_id: null,
-        listing_type:
-          mapped.category === 'public_place'
-            ? 'public_interest'
-            : mapped.category,
-        price: seedMatch.price,
-        location: seedMatch.coordinates,
-        categoryDetails: null,
-        realEstateRow: null,
-        businessRow: null,
-        serviceRow: null,
-        publicInterestRow: null,
-        boundaryPolygonPoints: [],
-        listingMedia: [],
-      };
+      return null;
     }
 
     rawRow = baseRow as unknown as JoinedListingRow;

@@ -3,6 +3,16 @@
 import React, { useEffect } from 'react';
 import { AlertTriangle, Compass, Home, RotateCcw } from 'lucide-react';
 
+const CHUNK_RELOAD_KEY = 'dd_chunk_reload_at';
+
+function isChunkLoadError(error: Error | null | undefined): boolean {
+  if (!error) return false;
+  const text = `${error.name || ''} ${error.message || ''}`;
+  return /ChunkLoadError|Loading chunk .* failed|Failed to fetch dynamically imported module/i.test(
+    text
+  );
+}
+
 export default function GlobalError({
   error,
   reset,
@@ -10,9 +20,25 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const isChunkErr = isChunkLoadError(error);
+
   useEffect(() => {
+    if (isChunkErr && typeof window !== 'undefined') {
+      try {
+        const lastAttempt = Number(
+          window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0'
+        );
+        if (!Number.isFinite(lastAttempt) || Date.now() - lastAttempt > 15_000) {
+          window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // Ignore sessionStorage restrictions and fall back to UI
+      }
+    }
     console.error('[app/global-error.tsx] Root error caught:', error);
-  }, [error]);
+  }, [error, isChunkErr]);
 
   return (
     <html lang="en">
@@ -28,16 +54,22 @@ export default function GlobalError({
               <AlertTriangle className="h-6 w-6" aria-hidden="true" />
             </div>
             <h1 className="text-lg font-bold tracking-tight">
-              Something went wrong
+              {isChunkErr ? 'Refreshing app update' : 'Something went wrong'}
             </h1>
             <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              {error?.message ||
-                'An unexpected error occurred while rendering DD oodle. Reload or jump directly back to Home or Explore.'}
+              {isChunkErr
+                ? 'A newer bundle version is ready. Reload to fetch the latest layout chunks.'
+                : error?.message ||
+                  'An unexpected error occurred while rendering DD oodle. Reload or jump directly back to Home or Explore.'}
             </p>
             <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:justify-center">
               <button
                 type="button"
                 onClick={() => {
+                  if (isChunkErr && typeof window !== 'undefined') {
+                    window.location.reload();
+                    return;
+                  }
                   try {
                     reset();
                   } catch {
@@ -50,7 +82,7 @@ export default function GlobalError({
                 className="inline-flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl bg-[#1D7578] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:opacity-95 cursor-pointer"
               >
                 <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Try Again</span>
+                <span>{isChunkErr ? 'Reload Page' : 'Try Again'}</span>
               </button>
               <button
                 type="button"

@@ -38,14 +38,10 @@ import {
 import { BottomNav } from '@/components/navigation/BottomNav';
 import { GlobalAnnouncementBar } from '@/components/ui/GlobalAnnouncementBar';
 import { ShareProvider } from '@/components/ui/ShareSheetModal';
-import { InteractiveTutorialOverlay } from '@/components/tutorials/InteractiveTutorialOverlay';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { ToastProvider } from '@/components/ui/ToastProvider';
 import { GlobalOverlayScrollGuard } from '@/components/shared/GlobalOverlayScrollGuard';
 import { capturePendingReferralCodeFromSearch } from '@/lib/referrals/pending-ref';
-import { HubWelcomeModal } from '@/components/hub/HubWelcomeModal';
-import { AuthModal } from '@/components/auth/AuthModal';
-import { ThemeSettingsModal } from '@/components/shared/ThemeSettingsModal';
 import { GlobalErrorBoundary } from '@/components/shared/GlobalErrorBoundary';
 import {
   EMPTY_LIVE_NAV_BADGES,
@@ -73,6 +69,46 @@ const DiscoveryWorkspace = dynamic(
       </div>
     ),
   }
+);
+
+const AuthModal = dynamic(
+  () =>
+    import('@/components/auth/AuthModal').then((m) => ({
+      default: m.AuthModal,
+    })),
+  { ssr: false }
+);
+
+const ThemeSettingsModal = dynamic(
+  () =>
+    import('@/components/shared/ThemeSettingsModal').then((m) => ({
+      default: m.ThemeSettingsModal,
+    })),
+  { ssr: false }
+);
+
+const HubWelcomeModal = dynamic(
+  () =>
+    import('@/components/hub/HubWelcomeModal').then((m) => ({
+      default: m.HubWelcomeModal,
+    })),
+  { ssr: false }
+);
+
+const InteractiveTutorialOverlay = dynamic(
+  () =>
+    import('@/components/tutorials/InteractiveTutorialOverlay').then((m) => ({
+      default: m.InteractiveTutorialOverlay,
+    })),
+  { ssr: false }
+);
+
+const AssistantWidget = dynamic(
+  () =>
+    import('@/components/shared/AssistantWidget').then((m) => ({
+      default: m.AssistantWidget,
+    })),
+  { ssr: false }
 );
 
 
@@ -810,6 +846,7 @@ export default function AppShell({
               )}
               <InteractiveTutorialOverlay />
             </MapsAvailabilityProvider>
+            <AssistantWidget />
           </ShareProvider>
         </AppProvider>
       </GlobalErrorBoundary>

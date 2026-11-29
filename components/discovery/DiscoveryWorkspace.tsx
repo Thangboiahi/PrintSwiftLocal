@@ -288,7 +288,13 @@ function readHubListingsCache(hubSlug: string): Listing[] | null {
       Array.isArray(parsed.items) &&
       Date.now() - (parsed.cachedAt || 0) < 15 * 60 * 1000
     ) {
-      return parsed.items as Listing[];
+      const items = (parsed.items as Listing[]).filter(
+        (item) =>
+          item &&
+          !/^f0000000-0000-4000-8000-/i.test(String(item.id || '')) &&
+          !/^\s*\[sample\]/i.test(String(item.title || ''))
+      );
+      return items;
     }
     return null;
   } catch {
@@ -391,7 +397,7 @@ const SORT_OPTIONS: Array<{
     id: 'relevance',
     label: 'Relevance',
     shortLabel: 'Relevance',
-    description: 'Featured sample listings & highest community relevance',
+    description: 'Featured listings & highest community relevance',
   },
   {
     id: 'distance',
@@ -415,13 +421,13 @@ const SORT_OPTIONS: Array<{
     id: 'price_asc',
     label: 'Price: Low to High',
     shortLabel: 'Price ↑',
-    description: 'Lowest sample price or starting rate first',
+    description: 'Lowest price or starting rate first',
   },
   {
     id: 'price_desc',
     label: 'Price: High to Low',
     shortLabel: 'Price ↓',
-    description: 'Highest sample property or item price first',
+    description: 'Highest property or item price first',
   },
 ];
 
@@ -2291,7 +2297,7 @@ export function DiscoveryWorkspace({
         let vehicleQuery = supabase
           .from('vehicle_listings')
           .select(
-            'id, vehicle_id, owner_id, driver_id, vehicle_type_id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, features, thumbnail_url, image_urls, panorama_url, is_active, is_verified, origin_hub_id, destination_hub_ids, category_id, locality_id, custom_tags, created_at, updated_at'
+            'id, vehicle_id, owner_id, driver_id, vehicle_type_id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, features, thumbnail_url, image_urls, panorama_url, is_active, is_verified, origin_hub_id, destination_hub_ids, category_id, locality_id, created_at, updated_at'
           )
           .eq('is_active', true);
 
@@ -6112,7 +6118,7 @@ export function DiscoveryWorkspace({
         defaultLocality:
           selectedLocality !== 'all'
             ? selectedLocality
-            : 'New Lamka Demo Sector (Sample)',
+            : activeHubName || 'Churachandpur',
       });
 
       if (!res.ok || !res.draft) return;
@@ -6143,6 +6149,7 @@ export function DiscoveryWorkspace({
       currentUser,
       staffDelegations,
       selectedLocality,
+      activeHubName,
     ]
   );
 
@@ -8867,7 +8874,7 @@ export function DiscoveryWorkspace({
                       {summary.priceRangeLabel && (
                         <div className="pt-1.5 border-t border-[var(--ps-border)] flex items-center justify-between text-[11px]">
                           <span className="text-[var(--ps-text-muted)]">
-                            Sample Price Range:
+                            Price Range:
                           </span>
                           <span className="font-bold text-[var(--ps-text)] tabular-nums">
                             {summary.priceRangeLabel}

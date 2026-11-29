@@ -85,8 +85,9 @@ interface RawListingPreviewRow {
   address: string | null;
   rating: number | null;
   review_count: number | null;
-  thumbnail_url: string | null;
+  thumbnail_url?: string | null;
   cover_image: string | null;
+  logo_url?: string | null;
   is_featured?: boolean | null;
   featured_order?: number | null;
 }
@@ -321,7 +322,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
     let featuredListingsQuery = serverSupabase
       .from('listings')
       .select(
-        'id, title, category, subcategory, locality, address, rating, review_count, thumbnail_url, cover_image, is_featured, featured_order'
+        'id, title, category, subcategory, locality, address, rating, review_count, cover_image, logo_url, is_featured, featured_order'
       )
       .eq('status', 'published')
       .eq('lifecycle_status', 'active')
@@ -465,7 +466,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       let legacyFeaturedQuery = serverSupabase
         .from('listings')
         .select(
-          'id, title, category, subcategory, locality, address, rating, review_count, thumbnail_url, cover_image'
+          'id, title, category, subcategory, locality, address, rating, review_count, cover_image, logo_url'
         )
         .eq('status', 'published')
         .eq('lifecycle_status', 'active')
@@ -512,7 +513,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               Number.isFinite(row.review_count)
                 ? row.review_count
                 : 0,
-            imageUrl: toMediaUrl(row.thumbnail_url || row.cover_image),
+            imageUrl: toMediaUrl(row.cover_image || row.logo_url || null),
           }))
         : [];
 
@@ -819,7 +820,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       const { data: rawPrintRows, error: printErr } = await serverSupabase
         .from('listing_print_profiles')
         .select(
-          'listing_id, hub_id, is_first_party_printswift, is_accepting_orders, busy_until, turnaround_badge, capabilities, verified_capabilities, rate_card, payment_policy, listings!inner(id, title, locality, address, hub_id, status, thumbnail_url, cover_image)'
+          'listing_id, hub_id, is_first_party_printswift, is_accepting_orders, busy_until, turnaround_badge, capabilities, verified_capabilities, rate_card, payment_policy, listings!inner(id, title, locality, address, hub_id, status, cover_image, logo_url)'
         )
         .limit(20);
 
@@ -855,8 +856,8 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               locality: String(joined.locality || 'Churachandpur'),
               address: joined.address ? String(joined.address) : null,
               coverImage: toMediaUrl(
-                (joined.thumbnail_url as string | null) ||
-                  (joined.cover_image as string | null)
+                (joined.cover_image as string | null) ||
+                  (joined.logo_url as string | null)
               ),
               hubId: listingHubId,
               isFirstParty: normalized.is_first_party_printswift,
@@ -920,7 +921,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       let verticalListingsQuery = serverSupabase
         .from('listings')
         .select(
-          'id, hub_id, title, locality, listing_vertical, vertical_summary, thumbnail_url, cover_image, lifecycle_status'
+          'id, hub_id, title, locality, listing_vertical, vertical_summary, cover_image, logo_url, lifecycle_status'
         )
         .eq('status', 'published')
         .eq('lifecycle_status', 'active')
@@ -983,8 +984,8 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               : {}
           ) as Record<string, unknown>;
           const img = toMediaUrl(
-            (row.thumbnail_url as string | null) ||
-              (row.cover_image as string | null)
+            (row.cover_image as string | null) ||
+              (row.logo_url as string | null)
           );
 
           if (vertical === 'restaurant_food' || vertical === 'shop_catalogue') {

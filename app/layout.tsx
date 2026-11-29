@@ -3,7 +3,6 @@ import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import AppShell from '@/components/AppShell';
 import { ThemeScaleProvider } from '@/components/providers/ThemeScaleProvider';
 import { AppConfigProvider } from '@/components/providers/AppConfigProvider';
-import { AssistantWidget } from '@/components/shared/AssistantWidget';
 import { SplashScreen } from '@/components/ui/SplashScreen';
 import { getServerSessionContext } from '@/lib/auth-server';
 import { getPublicSupabaseConfig } from '@/lib/env';
@@ -85,6 +84,9 @@ export default async function RootLayout({
     /</g,
     '\\u003c'
   );
+  const serializedPublicEnv = JSON.stringify({
+    googleMapsApiKey: apiKey,
+  }).replace(/</g, '\\u003c');
   const serverContext = await getServerSessionContext();
 
   return (
@@ -98,7 +100,7 @@ export default async function RootLayout({
         <script
           id="dd-supabase-runtime-config"
           dangerouslySetInnerHTML={{
-            __html: `window.__DD_SUPABASE_CONFIG__ = ${serializedSupabaseConfig};`,
+            __html: `window.__DD_SUPABASE_CONFIG__ = ${serializedSupabaseConfig}; window.__DD_PUBLIC_ENV__ = ${serializedPublicEnv};`,
           }}
         />
       </head>
@@ -114,7 +116,6 @@ export default async function RootLayout({
             >
               {children}
             </AppShell>
-            <AssistantWidget />
           </AppConfigProvider>
         </ThemeScaleProvider>
       </body>

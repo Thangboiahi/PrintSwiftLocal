@@ -3,6 +3,16 @@
 import React, { useEffect } from 'react';
 import { AlertTriangle, Compass, Home, RotateCcw } from 'lucide-react';
 
+const ROUTE_CHUNK_RELOAD_KEY = 'dd_route_chunk_reload_at';
+
+function isChunkLoadError(error: Error | null | undefined): boolean {
+  if (!error) return false;
+  const text = `${error.name || ''} ${error.message || ''}`;
+  return /ChunkLoadError|Loading chunk .* failed|Failed to fetch dynamically imported module/i.test(
+    text
+  );
+}
+
 export default function AppRouteError({
   error,
   reset,
@@ -10,9 +20,28 @@ export default function AppRouteError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const isChunkErr = isChunkLoadError(error);
+
   useEffect(() => {
+    if (isChunkErr && typeof window !== 'undefined') {
+      try {
+        const lastAttempt = Number(
+          window.sessionStorage.getItem(ROUTE_CHUNK_RELOAD_KEY) || '0'
+        );
+        if (!Number.isFinite(lastAttempt) || Date.now() - lastAttempt > 15_000) {
+          window.sessionStorage.setItem(
+            ROUTE_CHUNK_RELOAD_KEY,
+            String(Date.now())
+          );
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // Ignore sessionStorage restrictions and fall back to UI
+      }
+    }
     console.error('[app/error.tsx] Route error caught:', error);
-  }, [error]);
+  }, [error, isChunkErr]);
 
   return (
     <div
@@ -26,21 +55,29 @@ export default function AppRouteError({
           <AlertTriangle className="h-6 w-6" aria-hidden="true" />
         </div>
         <h1 className="text-lg font-bold tracking-tight text-[var(--ps-text)]">
-          We couldn&apos;t load this page
+          {isChunkErr ? 'Refreshing app update' : "We couldn't load this page"}
         </h1>
         <p className="mt-2 text-xs leading-relaxed text-[var(--ps-text-muted)]">
-          {error?.message ||
-            'An unexpected error interrupted this view. Try again or return to Home or Explore.'}
+          {isChunkErr
+            ? 'A newer bundle version is ready. Reload to fetch the latest page chunks.'
+            : error?.message ||
+              'An unexpected error interrupted this view. Try again or return to Home or Explore.'}
         </p>
         <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:justify-center">
           <button
             type="button"
-            onClick={() => reset()}
+            onClick={() => {
+              if (isChunkErr && typeof window !== 'undefined') {
+                window.location.reload();
+                return;
+              }
+              reset();
+            }}
             data-testid="route-error-retry-btn"
             className="inline-flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 py-2.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 cursor-pointer"
           >
             <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Try Again</span>
+            <span>{isChunkErr ? 'Reload Page' : 'Try Again'}</span>
           </button>
           <button
             type="button"

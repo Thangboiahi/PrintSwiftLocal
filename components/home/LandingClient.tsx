@@ -568,7 +568,7 @@ export default function LandingClient({
         let featuredListingsQ = supabase
           .from('listings')
           .select(
-            'id, title, category, subcategory, locality, address, rating, review_count, thumbnail_url, cover_image'
+            'id, title, category, subcategory, locality, address, rating, review_count, cover_image, logo_url'
           )
           .eq('status', 'published')
           .eq('hub_id', activeHubId)
@@ -665,10 +665,10 @@ export default function LandingClient({
                 typeof row.review_count === 'number' ? row.review_count : 0,
               imageUrl:
                 resolveRemoteMediaUrl(
-                  typeof row.thumbnail_url === 'string'
-                    ? row.thumbnail_url
-                    : typeof row.cover_image === 'string'
-                      ? row.cover_image
+                  typeof row.cover_image === 'string'
+                    ? row.cover_image
+                    : typeof row.logo_url === 'string'
+                      ? row.logo_url
                       : ''
                 ) || null,
             }))
@@ -816,7 +816,7 @@ export default function LandingClient({
           const { data: rawPrintRows, error: printErr } = await supabase
             .from('listing_print_profiles')
             .select(
-              'listing_id, hub_id, is_first_party_printswift, is_accepting_orders, busy_until, turnaround_badge, capabilities, verified_capabilities, rate_card, payment_policy, listings!inner(id, title, locality, address, hub_id, status, thumbnail_url, cover_image)'
+              'listing_id, hub_id, is_first_party_printswift, is_accepting_orders, busy_until, turnaround_badge, capabilities, verified_capabilities, rate_card, payment_policy, listings!inner(id, title, locality, address, hub_id, status, cover_image, logo_url)'
             )
             .limit(20);
 
@@ -859,7 +859,7 @@ export default function LandingClient({
                   address: joined.address ? String(joined.address) : null,
                   coverImage:
                     resolveRemoteMediaUrl(
-                      String(joined.thumbnail_url || joined.cover_image || '')
+                      String(joined.cover_image || joined.logo_url || '')
                     ) || null,
                   hubId: listingHubId,
                   isFirstParty: normalized.is_first_party_printswift,

@@ -409,7 +409,7 @@ export function UnifiedBookingsHub({
       let bookableListingsQ = supabase
         .from('listings')
         .select(
-          'id, hub_id, category_id, root_key, locality_id, listing_vertical, vertical_summary, lifecycle_status, paid_until, title, category, subcategory, custom_tags, locality, address, short_description, contact_phone, price, lat, lng, thumbnail_url, cover_image, rating, review_count, owner_id, status, created_at'
+          'id, hub_id, category_id, root_key, locality_id, listing_vertical, vertical_summary, lifecycle_status, paid_until, title, category, subcategory, custom_tags, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, rating, review_count, owner_id, status, created_at'
         )
         .eq('status', 'published')
         .eq('lifecycle_status', 'active')

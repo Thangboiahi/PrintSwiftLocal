@@ -406,10 +406,7 @@ export default function OwnerStaffWorkspace({
             allowedIds.has(l.id) || l.assignedStaffIds?.includes(currentUser.id)
         );
       }
-      // Visitor previewing owner workspace sees owner-1 sample portfolio
-      return listings.filter(
-        (l) => l.ownerId === 'owner-1' || l.ownerId === effectiveOwnerId
-      );
+      return [];
     })();
 
     if (supabaseOwnerListings.length === 0) return baseListings;

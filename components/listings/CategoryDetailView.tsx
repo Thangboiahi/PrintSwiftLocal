@@ -32,6 +32,7 @@ import {
   shouldShowPlotAndBoundary,
 } from '@/lib/rules';
 import { useAppStore } from '@/lib/store';
+import { getPublicGoogleMapsApiKey } from '@/lib/env';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import { AreaUnit, Listing, PanoramaScene } from '@/lib/types';
 
@@ -58,12 +59,10 @@ export function CategoryDetailView({
   onOpenFullPage,
   onSelectRelatedListing,
 }: CategoryDetailViewProps) {
+  const runtimeMapsKey = getPublicGoogleMapsApiKey();
   const apiKeyAvailable =
     propApiKeyAvailable ??
-    Boolean(
-      process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY &&
-        process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY !== 'MY_GOOGLE_MAPS_API_KEY'
-    );
+    Boolean(runtimeMapsKey && runtimeMapsKey !== 'MY_GOOGLE_MAPS_API_KEY');
   const handleCloseOrBack = () => {
     if (onBackToMap) {
       onBackToMap();

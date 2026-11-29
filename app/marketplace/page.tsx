@@ -772,53 +772,6 @@ export default function MarketplacePage() {
     [activeHubId, activeCategorySubtreeSet, debouncedSearch]
   );
 
-  // Fallback builder from existing shop catalogue items if Supabase table is not yet migrated in preview
-  const deriveFallbackStoreProducts = useCallback((): MarketplaceProduct[] => {
-    const derived: MarketplaceProduct[] = [];
-    for (const listing of storeListings) {
-      if (listing.category !== 'business' || listing.status !== 'published') continue;
-      if (
-        activeHubId &&
-        !activeHubId.startsWith('fallback-') &&
-        listing.hub_id &&
-        listing.hub_id !== activeHubId
-      ) {
-        continue;
-      }
-      const catalogue = listing.businessDetails?.catalogue;
-      if (Array.isArray(catalogue) && catalogue.length > 0) {
-        for (const item of catalogue) {
-          derived.push({
-            id: `${listing.id}-${item.id}`,
-            title: item.name,
-            description: item.description || '',
-            price: Number(item.price || 0),
-            unit: 'piece',
-            category: item.category || listing.subcategory || 'Local Goods',
-            categoryId: listing.category_id || null,
-            customTags: Array.isArray(listing.custom_tags) ? listing.custom_tags : [],
-            hubId: listing.hub_id || null,
-            inStock: item.availability !== 'out_of_stock',
-            thumbnailUrl: item.imageUrl || listing.coverImage || '',
-            listingId: listing.id,
-            shopName: listing.title.replace(/^\[SAMPLE\]\s*/i, ''),
-            shopLocality: listing.locality || activeHubName,
-            shopPhone: listing.contactPhone || '',
-            shopLat:
-              typeof listing.coordinates?.lat === 'number'
-                ? listing.coordinates.lat
-                : null,
-            shopLng:
-              typeof listing.coordinates?.lng === 'number'
-                ? listing.coordinates.lng
-                : null,
-          });
-        }
-      }
-    }
-    return derived;
-  }, [storeListings, activeHubId, activeHubName]);
-
   const fetchMarketplacePage = useCallback(
     async (nextOffset: number, append: boolean) => {
       if (append) {
@@ -834,16 +787,9 @@ export default function MarketplacePage() {
         const hideSampleData = await fetchHideSampleDataFlag();
 
         if (!isSupabaseConfigured()) {
-          const localItems = deriveFallbackStoreProducts().filter((item) => {
-            if (hideSampleData && (isSampleTitle(item.title) || isSampleTitle(item.shopName))) {
-              return false;
-            }
-            return matchesProductFilters(item);
-          });
-          const pageSlice = localItems.slice(nextOffset, nextOffset + PAGE_SIZE);
-          setProducts((prev) => (append ? [...prev, ...pageSlice] : pageSlice));
+          if (!append) setProducts([]);
           setOffset(nextOffset);
-          setHasMore(localItems.length > nextOffset + PAGE_SIZE);
+          setHasMore(false);
           return;
         }
 
@@ -907,22 +853,14 @@ export default function MarketplacePage() {
         }
 
         if (error) {
-          // If migration hasn't been applied to the remote Supabase DB yet, fall back to live store catalogues gracefully
           if (
             /marketplace_products/i.test(error.message || '') ||
             error.code === '42P01' ||
             error.code === 'PGRST205'
           ) {
-            const fallbackItems = deriveFallbackStoreProducts().filter((item) => {
-              if (hideSampleData && (isSampleTitle(item.title) || isSampleTitle(item.shopName))) {
-                return false;
-              }
-              return matchesProductFilters(item);
-            });
-            const pageSlice = fallbackItems.slice(nextOffset, nextOffset + PAGE_SIZE);
-            setProducts((prev) => (append ? [...prev, ...pageSlice] : pageSlice));
+            if (!append) setProducts([]);
             setOffset(nextOffset);
-            setHasMore(fallbackItems.length > nextOffset + PAGE_SIZE);
+            setHasMore(false);
             return;
           }
           throw new Error(error.message || 'Unable to load marketplace products.');
@@ -999,7 +937,6 @@ export default function MarketplacePage() {
     [
       activeHubId,
       activeHubName,
-      deriveFallbackStoreProducts,
       matchesProductFilters,
       setStatus,
       clearStatus,

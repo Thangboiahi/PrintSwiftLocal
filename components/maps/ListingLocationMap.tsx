@@ -32,6 +32,7 @@ import {
   useMap,
 } from '@vis.gl/react-google-maps';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
+import { getPublicGoogleMapsApiKey } from '@/lib/env';
 import { formatSangamArea } from '@/lib/real-estate/helpers';
 import { useAppStore } from '@/lib/store';
 
@@ -575,9 +576,7 @@ export function ListingLocationMap({
     return parts.join(' · ');
   }, [formattedAreaPill, pattaVerified, pattaShort, pattaStatus]);
 
-  const mapsApiKey = (
-    process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
-  ).trim();
+  const mapsApiKey = getPublicGoogleMapsApiKey();
   const hasMapsKey = mapsApiKey.length > 5;
 
   const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(

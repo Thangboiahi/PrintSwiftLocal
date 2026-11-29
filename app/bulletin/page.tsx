@@ -217,363 +217,6 @@ const REPORT_REASONS = [
   'Inappropriate or abusive content',
 ];
 
-const FALLBACK_BULLETINS: BulletinSummary[] = [
-  {
-    id: 'b0000000-0000-4000-8000-000000000001',
-    author_id: 'admin-super',
-    linked_listing_id: null,
-    category: 'announcement',
-    title: 'Lamka Main Road Drainage Maintenance & Morning Traffic Advisory',
-    excerpt:
-      'Scheduled morning storm-drain clearing along Tedim Road (New Bazaar to Tuibong Junction) between 6:00 AM and 10:30 AM. Please plan alternate routes.',
-    image_urls: [],
-    youtube_video_id: null,
-    is_pinned: true,
-    expires_at: '2027-01-15T18:30:00.000Z',
-    created_at: '2026-11-26T06:00:00.000Z',
-    authorName: 'DD oodle Civic Desk',
-    authorRole: 'super_admin',
-    authorAvatarUrl: null,
-    content_json: {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              text: 'Public Works and local ward committees will carry out scheduled storm-drain clearing along ',
-            },
-            {
-              type: 'text',
-              text: 'Tedim Road (New Bazaar to Tuibong Junction)',
-              marks: [{ type: 'bold' }],
-            },
-            {
-              type: 'text',
-              text: ' from 6:00 AM to 10:30 AM this week.',
-            },
-          ],
-        },
-        {
-          type: 'heading',
-          attrs: { level: 3 },
-          content: [{ type: 'text', text: 'Commuter Guidelines' }],
-        },
-        {
-          type: 'bulletList',
-          content: [
-            {
-              type: 'listItem',
-              content: [
-                {
-                  type: 'paragraph',
-                  content: [
-                    {
-                      type: 'text',
-                      text: 'Heavy commercial vehicles are advised to use the Pearsonmun bypass during morning clearing hours.',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'listItem',
-              content: [
-                {
-                  type: 'paragraph',
-                  content: [
-                    {
-                      type: 'text',
-                      text: 'Shopkeepers along Main Road are requested to keep curbside parking clear before 6:00 AM.',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'listItem',
-              content: [
-                {
-                  type: 'paragraph',
-                  content: [
-                    {
-                      type: 'text',
-                      text: 'Emergency ambulances and school buses retain priority passage throughout.',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-        {
-          type: 'blockquote',
-          content: [
-            {
-              type: 'paragraph',
-              content: [
-                {
-                  type: 'text',
-                  text: 'For urgent civic queries or blocked culvert reporting, reach the district coordination desk directly using the contact options below.',
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-    contact_channels: {
-      phone: '+919862011223',
-      email: 'desk@ddoodle.in',
-      website: 'https://churachandpur.nic.in',
-    },
-  },
-  {
-    id: 'b0000000-0000-4000-8000-000000000002',
-    author_id: 'owner-1',
-    linked_listing_id: null,
-    category: 'job',
-    title: 'Hiring: Full-Time Graphic Designer & Large-Format Print Operator',
-    excerpt:
-      'Immediate full-time opening in New Lamka for a CorelDRAW/Photoshop designer & flex print operator. Competitive local salary ₹14,000–₹20,000/mo.',
-    image_urls: [],
-    youtube_video_id: null,
-    is_pinned: false,
-    expires_at: '2027-01-01T18:30:00.000Z',
-    created_at: '2026-11-26T00:00:00.000Z',
-    authorName: 'Lamka Print & Media Hub',
-    authorRole: 'owner',
-    authorAvatarUrl: null,
-    content_json: {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              text: 'We are expanding our production desk in ',
-            },
-            {
-              type: 'text',
-              text: 'New Lamka, Churachandpur',
-              marks: [{ type: 'bold' }],
-            },
-            {
-              type: 'text',
-              text: ' and looking for a reliable, detail-oriented designer and print operator to join immediately.',
-            },
-          ],
-        },
-        {
-          type: 'heading',
-          attrs: { level: 3 },
-          content: [{ type: 'text', text: 'Key Responsibilities & Requirements' }],
-        },
-        {
-          type: 'orderedList',
-          content: [
-            {
-              type: 'listItem',
-              content: [
-                {
-                  type: 'paragraph',
-                  content: [
-                    {
-                      type: 'text',
-                      text: 'Proficiency in CorelDRAW, Adobe Photoshop, or Illustrator for flex banners, invitations, and signage.',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'listItem',
-              content: [
-                {
-                  type: 'paragraph',
-                  content: [
-                    {
-                      type: 'text',
-                      text: 'Ability to prepare CMYK print-ready files and manage walk-in revisions calmly.',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'listItem',
-              content: [
-                {
-                  type: 'paragraph',
-                  content: [
-                    {
-                      type: 'text',
-                      text: 'Fluent in English and Paite/Thadou-Kuki/Hmar or Meitei.',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-        {
-          type: 'paragraph',
-          content: [
-            { type: 'text', text: 'Compensation: ', marks: [{ type: 'bold' }] },
-            {
-              type: 'text',
-              text: '₹14,000 – ₹20,000/month based on portfolio and machine experience. Send your CV via WhatsApp or Email.',
-            },
-          ],
-        },
-      ],
-    },
-    contact_channels: {
-      phone: '+919862044556',
-      whatsapp: '+919862044556',
-      email: 'careers@ddoodle.in',
-    },
-  },
-  {
-    id: 'b0000000-0000-4000-8000-000000000003',
-    author_id: 'owner-2',
-    linked_listing_id: null,
-    category: 'advertisement',
-    title: 'Highland Solar & Inverter Clearance — Up to 20% Off Home Backup Kits',
-    excerpt:
-      'Seasonal clearance on lithium solar home backup systems with free rooftop inspection and 5-year local warranty across Churachandpur.',
-    image_urls: [],
-    youtube_video_id: 'M7lc1UVf-VE',
-    is_pinned: false,
-    expires_at: '2026-12-25T18:30:00.000Z',
-    created_at: '2026-11-25T06:00:00.000Z',
-    authorName: 'Highland Solar Systems',
-    authorRole: 'owner',
-    authorAvatarUrl: null,
-    content_json: {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              text: 'Prepare for monsoon power outages with certified ',
-            },
-            {
-              type: 'text',
-              text: 'LiFePO4 solar inverter batteries and mono-PERC panels',
-              marks: [{ type: 'bold' }],
-            },
-            {
-              type: 'text',
-              text: ' with same-week installation across Lamka, Rengkai, Tuibong, and Zenhang Lamka.',
-            },
-          ],
-        },
-        {
-          type: 'bulletList',
-          content: [
-            {
-              type: 'listItem',
-              content: [
-                {
-                  type: 'paragraph',
-                  content: [
-                    {
-                      type: 'text',
-                      text: 'Free rooftop site survey within 10 km of Churachandpur town centre.',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'listItem',
-              content: [
-                {
-                  type: 'paragraph',
-                  content: [
-                    {
-                      type: 'text',
-                      text: '5-year on-site warranty with direct local technician support.',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-    contact_channels: {
-      phone: '+919862077889',
-      whatsapp: '+919862077889',
-      website: 'https://ddoodle.in',
-    },
-  },
-  {
-    id: 'b0000000-0000-4000-8000-000000000004',
-    author_id: 'admin-super',
-    linked_listing_id: null,
-    category: 'notice',
-    title: 'Voluntary Blood Donation Camp & Free General Health Checkup — Rengkai',
-    excerpt:
-      'Join the Saturday morning voluntary blood donation drive and free BP/blood-sugar screening at Rengkai Community Hall (9:00 AM – 2:30 PM).',
-    image_urls: [],
-    youtube_video_id: null,
-    is_pinned: false,
-    expires_at: '2026-12-20T18:30:00.000Z',
-    created_at: '2026-11-24T04:00:00.000Z',
-    authorName: 'Rengkai Youth Health Collective',
-    authorRole: 'admin',
-    authorAvatarUrl: null,
-    content_json: {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              text: 'Local youth volunteers in partnership with District Hospital Blood Bank are organizing a ',
-            },
-            {
-              type: 'text',
-              text: 'Voluntary Blood Donation Camp & Free BP/Sugar Screening',
-              marks: [{ type: 'bold' }],
-            },
-            {
-              type: 'text',
-              text: ' at Rengkai Community Hall this Saturday from 9:00 AM to 2:30 PM.',
-            },
-          ],
-        },
-        {
-          type: 'blockquote',
-          content: [
-            {
-              type: 'paragraph',
-              content: [
-                {
-                  type: 'text',
-                  text: 'Every single unit donated directly strengthens emergency reserves for Churachandpur District Hospital. Refreshments and donor certificates will be provided.',
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-    contact_channels: {
-      phone: '+919862099100',
-      whatsapp: '+919862099100',
-    },
-  },
-];
-
 function formatRelativeTime(isoDate: string, nowMs = 0): string {
   const ts = new Date(isoDate).getTime();
   if (Number.isNaN(ts)) return 'Recently';
@@ -813,7 +456,6 @@ export default function BulletinPage() {
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [usingFallbackData, setUsingFallbackData] = useState(false);
 
   // Composer / Plans Modal state
   const [isComposerOpen, setIsComposerOpen] = useState(false);
@@ -940,17 +582,6 @@ export default function BulletinPage() {
     [activeHubId, activeBulletinSubtreeSet, selectedSubcategoryId, debouncedSearch]
   );
 
-  const filterFallbackBulletins = useCallback(
-    (nextOffset: number) => {
-      const filtered = FALLBACK_BULLETINS.filter(matchesBulletinClientFilters);
-      return {
-        slice: filtered.slice(nextOffset, nextOffset + PAGE_SIZE),
-        hasMoreItems: filtered.length > nextOffset + PAGE_SIZE,
-      };
-    },
-    [matchesBulletinClientFilters]
-  );
-
   const fetchBulletinsPage = useCallback(
     async (nextOffset: number, append: boolean) => {
       if (append) {
@@ -966,14 +597,9 @@ export default function BulletinPage() {
         const hideSampleData = await fetchHideSampleDataFlag();
 
         if (!isSupabaseConfigured()) {
-          const { slice, hasMoreItems } = filterFallbackBulletins(nextOffset);
-          const cleanSlice = hideSampleData
-            ? slice.filter((b) => !isSampleTitle(b.title))
-            : slice;
-          setUsingFallbackData(true);
-          setBulletins((prev) => (append ? [...prev, ...cleanSlice] : cleanSlice));
+          if (!append) setBulletins([]);
           setOffset(nextOffset);
-          setHasMore(hasMoreItems);
+          setHasMore(false);
           return;
         }
 
@@ -1042,26 +668,19 @@ export default function BulletinPage() {
         }
 
         if (error) {
-          // Graceful fallback if the Phase 59 migration hasn't been applied to the remote project yet
           if (
             /bulletins/i.test(error.message || '') ||
             error.code === '42P01' ||
             error.code === 'PGRST205'
           ) {
-            const { slice, hasMoreItems } = filterFallbackBulletins(nextOffset);
-            const cleanSlice = hideSampleData
-              ? slice.filter((b) => !isSampleTitle(b.title))
-              : slice;
-            setUsingFallbackData(true);
-            setBulletins((prev) => (append ? [...prev, ...cleanSlice] : cleanSlice));
+            if (!append) setBulletins([]);
             setOffset(nextOffset);
-            setHasMore(hasMoreItems);
+            setHasMore(false);
             return;
           }
           throw new Error(error.message || 'Unable to load community bulletins.');
         }
 
-        setUsingFallbackData(false);
         const nowMs = Date.now();
         const rawRows = (data || []) as unknown as RawBulletinRow[];
         const mappedAll = rawRows.map(normalizeBulletinRow);
@@ -1096,7 +715,6 @@ export default function BulletinPage() {
     [
       activeHubId,
       selectedCategory,
-      filterFallbackBulletins,
       matchesBulletinClientFilters,
       setStatus,
       clearStatus,
@@ -1135,8 +753,8 @@ export default function BulletinPage() {
     setSelectedReason(REPORT_REASONS[0]);
     setPreviewImageUrl(null);
 
-    // If full rich-text content is already present (e.g., cached or fallback), skip extra fetch
-    if (item.content_json || usingFallbackData || !isSupabaseConfigured()) {
+    // If full rich-text content is already present, skip extra fetch
+    if (item.content_json || !isSupabaseConfigured()) {
       setIsDetailLoading(false);
       return;
     }
@@ -1188,7 +806,7 @@ export default function BulletinPage() {
     } finally {
       setIsDetailLoading(false);
     }
-  }, [usingFallbackData, setReportFeedback]);
+  }, [setReportFeedback]);
 
   // Auto-open bulletin detail modal when deep-linked via ?post=<id>
   useEffect(() => {
@@ -1227,13 +845,12 @@ export default function BulletinPage() {
     setStatus('saving', 'Sending report');
 
     try {
-      if (!isSupabaseConfigured() || usingFallbackData) {
+      if (!isSupabaseConfigured()) {
         setReportFeedback({
-          type: 'success',
-          message: 'Report queued for moderation review.',
+          type: 'error',
+          message: 'Live database connection is unavailable right now.',
         });
-        setStatus('success', 'Report sent');
-        setCustomReason('');
+        setStatus('error', 'Report failed');
         return;
       }
 

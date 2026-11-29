@@ -34,64 +34,95 @@ export interface PublicSupabaseRuntimeConfig {
   anonKey: string;
 }
 
+export interface PublicRuntimeEnvInjected {
+  googleMapsApiKey?: string;
+}
+
+declare global {
+  interface Window {
+    __DD_PUBLIC_ENV__?: PublicRuntimeEnvInjected;
+  }
+}
+
 const SUPABASE_PLACEHOLDER_RE =
   /project[-_]?id|supabase[-_]?anon[-_]?key|placeholder/i;
 
 function readPublicString(value: string | undefined): string {
   const trimmed = typeof value === 'string' ? value.trim() : '';
-  if (SUPABASE_PLACEHOLDER_RE.test(trimmed)) {
+  if (!trimmed || SUPABASE_PLACEHOLDER_RE.test(trimmed)) {
     return '';
   }
   return trimmed;
 }
 
+function readPublicHttpUrl(value: string | undefined): string {
+  const cleaned = readPublicString(value);
+  if (!cleaned || !/^https?:\/\//i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
 /**
- * Server-safe runtime resolver for public Supabase browser credentials.
- * Reads dynamic `process.env[key]` so Next.js/webpack never bakes stale build-time
- * placeholders into server-rendered HTML injection.
+ * Runtime-safe resolver for public Supabase browser credentials.
+ * Checks browser-injected `window.__DD_SUPABASE_CONFIG__` first, then static
+ * `process.env.NEXT_PUBLIC_*` (inlined into client bundles), then dynamic server env vars.
  * STRICTLY NEVER reads or exposes `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_SECRET_KEY`.
  */
 export function getPublicSupabaseConfig(): PublicSupabaseRuntimeConfig {
+  const browserConfig =
+    typeof window !== 'undefined' ? window.__DD_SUPABASE_CONFIG__ : undefined;
+
   const envRecord =
     typeof process !== 'undefined' && process.env
       ? (process.env as Record<string, string | undefined>)
       : {};
 
-  const urlCandidates = [
-    envRecord['NEXT_PUBLIC_SUPABASE_URL'],
-    envRecord['SUPABASE_URL'],
-  ];
-  let url = '';
-  for (const candidate of urlCandidates) {
-    const cleaned = readPublicString(candidate);
-    if (cleaned && /^https:\/\//i.test(cleaned)) {
-      url = cleaned;
-      break;
-    }
-  }
+  const url =
+    readPublicHttpUrl(browserConfig?.url) ||
+    readPublicHttpUrl(process.env.NEXT_PUBLIC_SUPABASE_URL) ||
+    readPublicHttpUrl(envRecord['NEXT_PUBLIC_SUPABASE_URL']) ||
+    readPublicHttpUrl(envRecord['SUPABASE_URL']);
 
-  const keyCandidates = [
-    envRecord['NEXT_PUBLIC_SUPABASE_ANON_KEY'],
-    envRecord['SUPABASE_ANON_KEY'],
-  ];
-  let anonKey = '';
-  for (const candidate of keyCandidates) {
-    const cleaned = readPublicString(candidate);
-    if (cleaned) {
-      anonKey = cleaned;
-      break;
-    }
-  }
+  const anonKey =
+    readPublicString(browserConfig?.anonKey) ||
+    readPublicString(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
+    readPublicString(envRecord['NEXT_PUBLIC_SUPABASE_ANON_KEY']) ||
+    readPublicString(envRecord['SUPABASE_ANON_KEY']);
 
   return { url, anonKey };
+}
+
+export function getPublicGoogleMapsApiKey(): string {
+  const browserEnv =
+    typeof window !== 'undefined' ? window.__DD_PUBLIC_ENV__ : undefined;
+  const envRecord =
+    typeof process !== 'undefined' && process.env
+      ? (process.env as Record<string, string | undefined>)
+      : {};
+
+  const candidates = [
+    browserEnv?.googleMapsApiKey,
+    process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY,
+    envRecord['NEXT_PUBLIC_GOOGLE_MAPS_API_KEY'],
+    envRecord['VITE_GOOGLE_MAPS_API_KEY'],
+    envRecord['GOOGLE_MAPS_PLATFORM_KEY'],
+    envRecord['GOOGLE_MAPS_API_KEY'],
+  ];
+
+  for (const candidate of candidates) {
+    const cleaned = readPublicString(candidate);
+    if (cleaned && cleaned !== 'YOUR_GOOGLE_MAPS_API_KEY') {
+      return cleaned;
+    }
+  }
+  return '';
 }
 
 export function getPublicEnv(): PublicEnvConfig {
   const { url: supabaseUrl, anonKey: supabaseAnonKey } =
     getPublicSupabaseConfig();
-  const googleMapsApiKey = readPublicString(
-    process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
-  );
+  const googleMapsApiKey = getPublicGoogleMapsApiKey();
   // Phase 44 Demo Auth Lock: strict opt-in only ('true')
   const enableDemoAuth =
     readPublicString(process.env.NEXT_PUBLIC_ENABLE_DEMO_AUTH) === 'true';
