@@ -195,6 +195,39 @@ AS $$
   SELECT lower(trim(COALESCE(p_email, ''))) = 'thangboiahi@gmail.com';
 $$;
 
+-- 2B. Temporarily disable every non-internal, currently-enabled trigger on
+--     public.profiles that calls enforce_profile_role_governance(), so the
+--     trusted migration demotion below cannot be rewritten by the governance
+--     trigger. The function itself is NOT modified. The exact trigger names are
+--     recorded in a transaction-scoped temp table and re-enabled in 2D.
+DO $$
+DECLARE
+  v_trg record;
+BEGIN
+  CREATE TEMP TABLE IF NOT EXISTS _v26a_disabled_governance_triggers (
+    tgname name PRIMARY KEY
+  ) ON COMMIT DROP;
+
+  FOR v_trg IN
+    SELECT t.tgname
+    FROM pg_trigger t
+    JOIN pg_proc p ON p.oid = t.tgfoid
+    JOIN pg_namespace pn ON pn.oid = p.pronamespace
+    WHERE t.tgrelid = 'public.profiles'::regclass
+      AND NOT t.tgisinternal
+      AND t.tgenabled <> 'D'
+      AND pn.nspname = 'public'
+      AND p.proname = 'enforce_profile_role_governance'
+  LOOP
+    EXECUTE format('ALTER TABLE public.profiles DISABLE TRIGGER %I', v_trg.tgname);
+    INSERT INTO _v26a_disabled_governance_triggers (tgname)
+    VALUES (v_trg.tgname)
+    ON CONFLICT (tgname) DO NOTHING;
+  END LOOP;
+END;
+$$;
+
+-- 2C. Demote homeautomation.dd@gmail.com -> visitor
 DO $$
 DECLARE
   v_is_super_admin_writable boolean := false;
@@ -258,6 +291,20 @@ BEGIN
       );
     END IF;
   END LOOP;
+END;
+$$;
+
+-- 2D. Re-enable exactly the governance triggers disabled in 2B
+DO $$
+DECLARE
+  v_trg record;
+BEGIN
+  FOR v_trg IN
+    SELECT d.tgname FROM _v26a_disabled_governance_triggers d
+  LOOP
+    EXECUTE format('ALTER TABLE public.profiles ENABLE TRIGGER %I', v_trg.tgname);
+  END LOOP;
+  DELETE FROM _v26a_disabled_governance_triggers;
 END;
 $$;
 
