@@ -31,6 +31,7 @@ import { InlineQrCode } from '@/components/ui/InlineQrCode';
 import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
 import { trackAppEvent } from '@/lib/analytics/track';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import {
   canUseNativeShare,
   normalizeSharePayload,
@@ -216,7 +217,15 @@ export function ShareSheetModal({
                 <div className="flex items-stretch gap-3.5 p-3.5">
                   {/* Cover Thumbnail or Stylized Monogram */}
                   <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]">
-                    {hasValidImage && normalizedImg ? (
+                    {payload.useBrandLogo ? (
+                      // v27b: referral / invite cards always show the official DD oodle logo
+                      <div
+                        data-testid="share-card-brand-logo"
+                        className="flex h-full w-full items-center justify-center bg-white dark:bg-slate-950"
+                      >
+                        <DDoodleLogo variant="icon" size={52} />
+                      </div>
+                    ) : hasValidImage && normalizedImg ? (
                       <Image
                         loader={supabaseMediaImageLoader}
                         src={normalizedImg}

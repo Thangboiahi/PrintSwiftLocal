@@ -50,6 +50,7 @@ import { useShare } from '@/components/ui/ShareSheetModal';
 import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { useAuth } from '@/lib/store';
+import { useAuth as useSessionAuth } from '@/lib/auth';
 import { useModalLock } from '@/hooks/useModalLock';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import {
@@ -684,6 +685,15 @@ export default function BulletinPage() {
   const { setStatus, clearStatus } = useAppStatus();
   const { openShareSheet } = useShare();
   const { user: authUser } = useAuth();
+  // v27b: the Advertiser Console shortcut is shown ONLY to advertiser / owner / admin accounts
+  const { realRole: sessionRealRole, role: sessionRole } = useSessionAuth();
+  const canOpenAdvertiserConsole =
+    Boolean(authUser) &&
+    [sessionRealRole, sessionRole].some((r) =>
+      ['advertiser', 'owner', 'business_owner', 'admin', 'super_admin', 'hub_manager'].includes(
+        String(r || '').toLowerCase()
+      )
+    );
   const { isSaved, toggleSave, isFollowing, toggleFollow } = useSavedInterests();
   const {
     activeHub,
@@ -1306,8 +1316,10 @@ export default function BulletinPage() {
             </p>
           </div>
 
-          {/* Dense h-9 Search Bar + Refresh */}
-          <div className="flex items-center gap-1.5 w-full sm:w-auto">
+          {/* v27b: mobile = 2 clean rows (Row 1 search + refresh · Row 2 Plans · Console · Post);
+              sm+ = one inline toolbar */}
+          <div className="flex w-full flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center">
+          <div className="flex w-full items-center gap-1.5 sm:w-auto">
             <div className="relative flex-1 sm:w-72">
               <Search
                 className="w-4 h-4 text-[var(--ps-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1346,6 +1358,11 @@ export default function BulletinPage() {
                 aria-hidden="true"
               />
             </button>
+          </div>
+          <div
+            data-testid="bulletin-toolbar-actions-row"
+            className="grid w-full grid-flow-col auto-cols-fr items-center gap-1.5 sm:flex sm:w-auto"
+          >
             <Link
               href="/bulletin?plans=1"
               onClick={(e) => {
@@ -1354,23 +1371,21 @@ export default function BulletinPage() {
                 setIsComposerOpen(true);
               }}
               data-testid="bulletin-plans-link"
-              className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)]/50 transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[44px] min-w-0 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)]/50 transition-colors whitespace-nowrap"
             >
               <span>Plans &amp; Trials</span>
             </Link>
-            <Link
-              href={authUser ? '/workspace?hat=advertiser' : '/onboarding?track=advertiser'}
-              data-testid="bulletin-advertiser-console-link"
-              className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-[var(--ps-accent)]/15 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Megaphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">
-                {authUser ? 'Advertiser Console' : 'Become Advertiser'}
-              </span>
-              <span className="sm:hidden">
-                {authUser ? 'Console' : 'Advertise'}
-              </span>
-            </Link>
+            {canOpenAdvertiserConsole && (
+              <Link
+                href="/workspace?hat=advertiser"
+                data-testid="bulletin-advertiser-console-link"
+                className="min-h-[44px] min-w-0 px-3 rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-[var(--ps-accent)]/15 transition-colors whitespace-nowrap"
+              >
+                <Megaphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Advertiser Console</span>
+                <span className="sm:hidden">Console</span>
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1378,11 +1393,13 @@ export default function BulletinPage() {
                 setIsComposerOpen(true);
               }}
               data-testid="bulletin-post-btn"
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 shadow-2xs cursor-pointer"
+              className="min-h-[44px] min-w-0 px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shadow-2xs cursor-pointer"
             >
               <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Post Bulletin</span>
+              <span className="sm:hidden">Post</span>
+              <span className="hidden sm:inline">Post Bulletin</span>
             </button>
+          </div>
           </div>
         </div>
 

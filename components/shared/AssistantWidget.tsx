@@ -11,7 +11,14 @@ import { useHydrated } from '@/hooks/useHydrated';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { AnimatePresence, motion, useDragControls } from 'framer-motion';
+import {
+  AnimatePresence,
+  animate,
+  motion,
+  useDragControls,
+  useMotionValue,
+  type PanInfo,
+} from 'framer-motion';
 import {
   ArrowUpRight,
   BotMessageSquare,
@@ -32,13 +39,6 @@ import {
 } from '@/hooks/useModalLock';
 import type { HelpbotFaqRecord } from '@/lib/config/types';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
-import {
-  FLOATING_DOCK_SPRING_TRANSITION,
-  FLOATING_DOCK_SYNC_EVENT,
-  computeMiddleDockBand,
-  resolveCollisionFreeDockPosition,
-  unregisterFloatingDockSlot,
-} from '@/lib/map/floating-dock';
 import {
   getAllowedGuideRoles,
   getAssistantTopicsForAllowedRoles,
@@ -69,16 +69,14 @@ interface AssistantMessage {
 
 type DockSide = 'left' | 'right';
 
-interface PersistedDockState {
-  side: DockSide;
-  yRatio: number;
-}
+/** v27b: the launcher snaps into one of 4 safe viewport corners. */
+type LauncherCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
-const DOCK_STORAGE_KEY = 'ddoodle_assistant_dock_v8';
-const PREV_DOCK_STORAGE_KEY = 'ddoodle_assistant_dock_v2';
-const DEFAULT_DOCK_STATE: PersistedDockState = { side: 'right', yRatio: 0.9 };
+const CORNER_STORAGE_KEY = 'ddoodle_assistant_corner_v27b';
+const DEFAULT_CORNER: LauncherCorner = 'bottom-right';
 const LAUNCHER_SIZE = 44;
-const EDGE_MARGIN = 12;
+const EDGE_MARGIN = 16;
+const CORNER_SPRING = { type: 'spring', stiffness: 420, damping: 32 } as const;
 const DRAG_THRESHOLD_PX = 6;
 
 
@@ -391,6 +389,15 @@ function detectPndDrawerOpen(): boolean {
   );
 }
 
+function readHeaderHeightPx(): number {
+  if (typeof document === 'undefined') return 56;
+  const raw = getComputedStyle(document.documentElement)
+    .getPropertyValue('--app-header-height')
+    .trim();
+  const n = Number.parseFloat(raw);
+  return Number.isFinite(n) && n > 0 ? n : 56;
+}
+
 function computeLauncherBounds() {
   if (typeof window === 'undefined') {
     return {
@@ -398,92 +405,76 @@ function computeLauncherBounds() {
       viewportH: 720,
       leftX: EDGE_MARGIN,
       rightX: 1280 - LAUNCHER_SIZE - EDGE_MARGIN,
-      minY: 173,
-      maxY: 720 - 164 - LAUNCHER_SIZE,
-      bottomClearance: 76,
+      topY: 120,
+      bottomY: 720 - 24 - LAUNCHER_SIZE,
+      bottomClearance: 24,
       headerHeight: 56,
     };
   }
 
   const viewportW = window.innerWidth;
   const viewportH = window.innerHeight;
-  const isPortraitOrMobile =
-    viewportW < 768 ||
-    (typeof window.matchMedia === 'function' &&
-      window.matchMedia('(orientation: portrait)').matches);
-  const bottomClearance = isPortraitOrMobile ? 76 : 16;
-
-  const leftX = EDGE_MARGIN;
-  const rightX = Math.max(EDGE_MARGIN, viewportW - LAUNCHER_SIZE - EDGE_MARGIN);
-  const band = computeMiddleDockBand(viewportH, LAUNCHER_SIZE);
+  // Mobile BottomNav clearance (84px) below md; slim desktop inset otherwise
+  const bottomClearance = viewportW < 768 ? 84 : 24;
+  const headerHeight = readHeaderHeightPx();
+  // Inset cleanly below Header + Announcement bar (never less than 120px)
+  const topY = Math.max(120, Math.round(headerHeight + 16));
+  const bottomY = Math.max(topY, viewportH - bottomClearance - LAUNCHER_SIZE);
 
   return {
     viewportW,
     viewportH,
-    leftX,
-    rightX,
-    minY: band.minY,
-    maxY: band.maxY,
+    leftX: EDGE_MARGIN,
+    rightX: Math.max(EDGE_MARGIN, viewportW - LAUNCHER_SIZE - EDGE_MARGIN),
+    topY,
+    bottomY,
     bottomClearance,
-    headerHeight: 56,
+    headerHeight,
   };
 }
 
-function readPersistedDock(): PersistedDockState {
-  if (typeof window === 'undefined') return DEFAULT_DOCK_STATE;
-  try {
-    const raw =
-      window.localStorage.getItem(DOCK_STORAGE_KEY) ||
-      window.localStorage.getItem(PREV_DOCK_STORAGE_KEY);
-    if (!raw) return DEFAULT_DOCK_STATE;
-    const parsed = JSON.parse(raw) as Partial<PersistedDockState>;
-    const side: DockSide = parsed.side === 'left' ? 'left' : 'right';
-    const yRatio =
-      typeof parsed.yRatio === 'number' && Number.isFinite(parsed.yRatio)
-        ? Math.min(1, Math.max(0, parsed.yRatio))
-        : DEFAULT_DOCK_STATE.yRatio;
-    return { side, yRatio };
-  } catch {
-    return DEFAULT_DOCK_STATE;
-  }
+function cornerToCoords(corner: LauncherCorner): { x: number; y: number } {
+  const b = computeLauncherBounds();
+  return {
+    x: corner.endsWith('left') ? b.leftX : b.rightX,
+    y: corner.startsWith('top') ? b.topY : b.bottomY,
+  };
 }
 
-function savePersistedDock(dock: PersistedDockState) {
+function nearestCorner(x: number, y: number): LauncherCorner {
+  const b = computeLauncherBounds();
+  const cx = x + LAUNCHER_SIZE / 2;
+  const cy = y + LAUNCHER_SIZE / 2;
+  const vertical = cy < b.viewportH / 2 ? 'top' : 'bottom';
+  const horizontal = cx < b.viewportW / 2 ? 'left' : 'right';
+  return `${vertical}-${horizontal}` as LauncherCorner;
+}
+
+function readPersistedCorner(): LauncherCorner {
+  if (typeof window === 'undefined') return DEFAULT_CORNER;
+  try {
+    const raw = window.localStorage.getItem(CORNER_STORAGE_KEY);
+    if (
+      raw === 'top-left' ||
+      raw === 'top-right' ||
+      raw === 'bottom-left' ||
+      raw === 'bottom-right'
+    ) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_CORNER;
+}
+
+function savePersistedCorner(corner: LauncherCorner) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(dock));
+    window.localStorage.setItem(CORNER_STORAGE_KEY, corner);
   } catch {
     // Ignore storage quota / private mode restrictions
   }
-}
-
-function projectDockToCoords(
-  dock: PersistedDockState,
-  explicitY?: number,
-  commitSlot = true
-): { x: number; y: number; yRatio: number } {
-  const bounds = computeLauncherBounds();
-  const resolved = resolveCollisionFreeDockPosition(
-    {
-      id: 'assistant-widget',
-      side: dock.side,
-      desiredLocalY: explicitY,
-      bandRatio: dock.yRatio,
-      controlWidth: LAUNCHER_SIZE,
-      controlHeight: LAUNCHER_SIZE,
-      containerWidth: bounds.viewportW,
-      containerHeight: bounds.viewportH,
-      viewportHeight: bounds.viewportH,
-      containerViewportTop: 0,
-      edgeMargin: EDGE_MARGIN,
-    },
-    commitSlot
-  );
-  return {
-    x: resolved.x,
-    y: resolved.y,
-    yRatio: resolved.yRatio,
-  };
 }
 
 export function AssistantWidget() {
@@ -606,34 +597,16 @@ export function AssistantWidget() {
   const counterRef = useRef(1);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const [dockState, setDockState] = useState<PersistedDockState>(
-    DEFAULT_DOCK_STATE
-  );
-  const dockStateRef = useRef<PersistedDockState>(DEFAULT_DOCK_STATE);
-  const [launcherPos, setLauncherPos] = useState<{ x: number; y: number } | null>(
-    null
-  );
+  // v27b: corner-snapping draggable launcher (framer-motion drag + spring snap)
+  const [corner, setCorner] = useState<LauncherCorner>(DEFAULT_CORNER);
+  const cornerRef = useRef<LauncherCorner>(DEFAULT_CORNER);
+  const launcherX = useMotionValue(0);
+  const launcherY = useMotionValue(0);
   const launcherPosRef = useRef<{ x: number; y: number }>({ x: 12, y: 500 });
+  const [isLauncherReady, setIsLauncherReady] = useState(false);
   const [isDraggingLauncher, setIsDraggingLauncher] = useState(false);
-  const suppressNextClickRef = useRef(false);
-
-  const dragSessionRef = useRef<{
-    active: boolean;
-    pointerId: number | null;
-    startClientX: number;
-    startClientY: number;
-    originX: number;
-    originY: number;
-    moved: boolean;
-  }>({
-    active: false,
-    pointerId: null,
-    startClientX: 0,
-    startClientY: 0,
-    originX: 0,
-    originY: 0,
-    moved: false,
-  });
+  const dragMovedRef = useRef(false);
+  const dockSide: DockSide = corner.endsWith('left') ? 'left' : 'right';
 
   const [panelPos, setPanelPos] = useState<{ x: number; y: number }>({
     x: 12,
@@ -713,51 +686,50 @@ export function AssistantWidget() {
     };
   }, [mounted, isOpen, scrollMessagesToBottom]);
 
-  // Pass V8: Hydrate persisted dock side/yRatio in the fixed middle band (decoupled from header scroll)
+  // v27b: hydrate the persisted corner and re-clamp on resize / orientation change
+  const snapLauncherTo = useCallback(
+    (target: LauncherCorner, withSpring: boolean) => {
+      const pos = cornerToCoords(target);
+      launcherPosRef.current = pos;
+      if (withSpring) {
+        void animate(launcherX, pos.x, CORNER_SPRING);
+        void animate(launcherY, pos.y, CORNER_SPRING);
+      } else {
+        launcherX.set(pos.x);
+        launcherY.set(pos.y);
+      }
+    },
+    [launcherX, launcherY]
+  );
+
   useEffect(() => {
     if (!mounted || typeof window === 'undefined') return;
 
-    const syncAll = (usePersisted: boolean, commitSlot = true) => {
-      const nextDock = usePersisted
-        ? readPersistedDock()
-        : dockStateRef.current;
-      dockStateRef.current = nextDock;
-      setDockState(nextDock);
-      const projected = projectDockToCoords(nextDock, undefined, commitSlot);
-      launcherPosRef.current = { x: projected.x, y: projected.y };
-      setLauncherPos({ x: projected.x, y: projected.y });
+    const initial = readPersistedCorner();
+    cornerRef.current = initial;
+    setCorner(initial);
+    snapLauncherTo(initial, false);
+    setIsLauncherReady(true);
+    setPanelPos((prev) => {
+      const clamped = clampPanelPosition(prev.x, prev.y);
+      return { x: clamped.x, y: clamped.y };
+    });
+
+    const handleViewportChange = () => {
+      snapLauncherTo(cornerRef.current, true);
       setPanelPos((prev) => {
         const clamped = clampPanelPosition(prev.x, prev.y);
         return { x: clamped.x, y: clamped.y };
       });
     };
 
-    const rafId = window.requestAnimationFrame(() => syncAll(true, true));
-
-    const handleViewportChange = () => {
-      if (dragSessionRef.current.active) return;
-      syncAll(false, true);
-    };
-
-    const handlePeerDockSync = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ sourceId?: string }>).detail;
-      if (detail?.sourceId === 'assistant-widget') return;
-      if (dragSessionRef.current.active) return;
-      syncAll(false, false);
-    };
-
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('orientationchange', handleViewportChange);
-    window.addEventListener(FLOATING_DOCK_SYNC_EVENT, handlePeerDockSync);
-
     return () => {
-      window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleViewportChange);
       window.removeEventListener('orientationchange', handleViewportChange);
-      window.removeEventListener(FLOATING_DOCK_SYNC_EVENT, handlePeerDockSync);
-      unregisterFloatingDockSlot('assistant-widget');
     };
-  }, [mounted, clampPanelPosition, pathname]);
+  }, [mounted, clampPanelPosition, pathname, snapLauncherTo]);
 
   // Pass V2: Automatically detect any open Drawer or Modal and hide/dim AssistantWidget
   useEffect(() => {
@@ -812,7 +784,7 @@ export function AssistantWidget() {
       500
     );
 
-    const side = dockStateRef.current.side;
+    const side: DockSide = cornerRef.current.endsWith('left') ? 'left' : 'right';
     const openX =
       side === 'left' ? margin : Math.max(margin, bounds.viewportW - panelW - margin);
     const preferredBottomY = launcherPosRef.current.y + LAUNCHER_SIZE - panelH;
@@ -821,128 +793,37 @@ export function AssistantWidget() {
     setIsOpen(true);
   }, [clampPanelPosition]);
 
-  // Pointer-based smooth dragging with 6px tap/drag threshold & magnetic horizontal edge docking
-  const handleLauncherPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (isOverlayOpen) return;
-
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic pointer events without capture support
-    }
-
-    const current = launcherPosRef.current;
-    dragSessionRef.current = {
-      active: true,
-      pointerId: e.pointerId,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      originX: current.x,
-      originY: current.y,
-      moved: false,
-    };
+  // v27b: free drag → snap to the nearest of 4 safe corners; < 6px movement = tap (opens)
+  const handleLauncherDragStart = () => {
+    dragMovedRef.current = true;
+    setIsDraggingLauncher(true);
   };
 
-  const handleLauncherPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const session = dragSessionRef.current;
-    if (!session.active || session.pointerId !== e.pointerId) return;
-
-    const dx = e.clientX - session.startClientX;
-    const dy = e.clientY - session.startClientY;
-
-    if (!session.moved) {
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
-        return;
-      }
-      session.moved = true;
-      setIsDraggingLauncher(true);
-    }
-
-    const bounds = computeLauncherBounds();
-    const nextX = Math.min(
-      bounds.rightX,
-      Math.max(bounds.leftX, session.originX + dx)
-    );
-    const nextY = Math.min(
-      bounds.maxY,
-      Math.max(bounds.minY, session.originY + dy)
-    );
-
-    const nextPos = { x: Math.round(nextX), y: Math.round(nextY) };
-    launcherPosRef.current = nextPos;
-    setLauncherPos(nextPos);
-  };
-
-  const finishLauncherPointer = (
-    e: React.PointerEvent<HTMLButtonElement>,
-    cancelled: boolean
+  const handleLauncherDragEnd = (
+    _event: MouseEvent | TouchEvent | PointerEvent,
+    info: PanInfo
   ) => {
-    const session = dragSessionRef.current;
-    if (!session.active || session.pointerId !== e.pointerId) return;
-
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // Ignore release errors
-    }
-
-    const wasMoved = session.moved;
-    session.active = false;
-    session.pointerId = null;
-    session.moved = false;
     setIsDraggingLauncher(false);
-
-    if (!wasMoved) {
-      if (!cancelled) {
-        suppressNextClickRef.current = true;
-        window.setTimeout(() => {
-          suppressNextClickRef.current = false;
-        }, 120);
-        handleOpenPanel();
-      }
+    const distance = Math.hypot(info.offset.x, info.offset.y);
+    if (distance < DRAG_THRESHOLD_PX) {
+      // Treated as a tap: let the trailing click open the assistant
+      dragMovedRef.current = false;
+      snapLauncherTo(cornerRef.current, true);
       return;
     }
-
-    // Prevent trailing synthetic click after drag release
-    suppressNextClickRef.current = true;
+    // Swallow the synthetic click that follows a real drag
     window.setTimeout(() => {
-      suppressNextClickRef.current = false;
-    }, 150);
-
-    // Magnetic horizontal edge docking based on horizontal midpoint + peer collision avoidance
-    const bounds = computeLauncherBounds();
-    const current = launcherPosRef.current;
-    const buttonCenterX = current.x + LAUNCHER_SIZE / 2;
-    const nextSide: DockSide =
-      buttonCenterX < bounds.viewportW / 2 ? 'left' : 'right';
-
-    const projected = projectDockToCoords(
-      { side: nextSide, yRatio: dockStateRef.current.yRatio },
-      current.y,
-      true
-    );
-
-    const nextDock: PersistedDockState = {
-      side: nextSide,
-      yRatio: projected.yRatio,
-    };
-    dockStateRef.current = nextDock;
-    setDockState(nextDock);
-    savePersistedDock(nextDock);
-
-    const snappedPos = { x: Math.round(projected.x), y: Math.round(projected.y) };
-    launcherPosRef.current = snappedPos;
-    setLauncherPos(snappedPos);
+      dragMovedRef.current = false;
+    }, 200);
+    const next = nearestCorner(launcherX.get(), launcherY.get());
+    cornerRef.current = next;
+    setCorner(next);
+    savePersistedCorner(next);
+    snapLauncherTo(next, true);
   };
 
   const handleLauncherClick = () => {
-    if (suppressNextClickRef.current) {
-      suppressNextClickRef.current = false;
-      return;
-    }
+    if (dragMovedRef.current) return;
     handleOpenPanel();
   };
 
@@ -1084,30 +965,35 @@ export function AssistantWidget() {
           // Smooth pointer/touch dragging with 6px tap threshold, strict
           // viewport clamping & horizontal edge snapping on release.
           // ===================================================================
-          launcherPos && (
+          isLauncherReady && (
             <motion.div
               key="assistant-dock"
+              drag={!isLauncherHidden}
+              dragMomentum={false}
+              dragElastic={0.08}
+              onDragStart={handleLauncherDragStart}
+              onDragEnd={handleLauncherDragEnd}
               initial={{ opacity: 0, scale: 0.85 }}
               animate={{
                 opacity: isLauncherHidden ? 0 : 1,
-                scale: isLauncherHidden ? 0.85 : 1,
+                scale: isLauncherHidden ? 0.85 : isDraggingLauncher ? 1.08 : 1,
               }}
               exit={{ opacity: 0, scale: 0.85 }}
               transition={{ duration: 0.16 }}
-              // v26b: fixed anchor on every page (never overlaps search bar, map
-              // controls, filter pills, PnD vehicle cards, or form inputs) — bottom-20 right-4 / md:bottom-6 md:right-6
-              data-dock-side="right"
-              className={`fixed bottom-20 right-4 md:bottom-6 md:right-6 select-none ${
+              style={{ x: launcherX, y: launcherY, touchAction: 'none' }}
+              data-dock-corner={corner}
+              data-dock-side={dockSide}
+              className={`fixed left-0 top-0 select-none ${
                 isLauncherHidden ? 'pointer-events-none' : 'pointer-events-auto'
-              }`}
+              } ${isDraggingLauncher ? 'cursor-grabbing' : 'cursor-grab'}`}
             >
               <button
                 type="button"
                 onClick={handleLauncherClick}
-                aria-label={`Open ${shortName} Assistant`}
-                title={`Open ${shortName} Assistant`}
+                aria-label={`Open ${shortName} Assistant (drag to move)`}
+                title={`Open ${shortName} Assistant · drag to any corner`}
                 data-testid="assistant-docked-tab"
-                className="relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md select-none transition-transform cursor-pointer hover:scale-105 active:scale-95"
+                className="relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md select-none transition-transform hover:scale-105 active:scale-95"
               >
                 <BotMessageSquare className="h-5 w-5 text-theme-primary-foreground drop-shadow-sm pointer-events-none" />
                 <span className="pointer-events-none absolute top-1.5 right-1.5 flex h-2 w-2">
@@ -1148,7 +1034,7 @@ export function AssistantWidget() {
                     height: 'min(520px, calc(100dvh - 5.5rem))',
                     maxHeight: 'calc(100dvh - 5.5rem)',
                     transformOrigin:
-                      dockState.side === 'left' ? 'bottom left' : 'bottom right',
+                      dockSide === 'left' ? 'bottom left' : 'bottom right',
                   }
             }
             role="dialog"

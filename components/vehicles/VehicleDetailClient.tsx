@@ -939,10 +939,11 @@ export function VehicleDetailClient({
   const displayTitle = vehicle.title.replace(/^\[SAMPLE\]\s*/i, '');
 
   return (
-    <div className="min-h-dvh bg-[var(--ps-bg)] text-[var(--ps-text)] pb-24 md:pb-12">
+    <div className="min-h-dvh bg-[var(--ps-bg)] text-[var(--ps-text)] pb-28 md:pb-12">
       <div className="mx-auto max-w-6xl px-3 sm:px-5 pt-2 space-y-4">
-        {/* Compact Sticky Sub-Navigation Pill */}
-        <div className="sticky top-[var(--header-visible-height,56px)] z-[40] pointer-events-none pt-1 pb-1 flex flex-wrap items-center justify-between gap-2 transition-[top] duration-300 ease-out">
+        {/* Compact Sub-Navigation Pill — v27b: sticky only from sm+, so the wrapped
+            two-pill bar never floats over "Driver Reviews" / content on phones */}
+        <div className="relative sm:sticky sm:top-[var(--header-visible-height,56px)] z-[40] pointer-events-none pt-1 pb-1 flex flex-wrap items-center justify-between gap-2 transition-[top] duration-300 ease-out">
           <div className="pointer-events-auto inline-flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-[var(--ps-border)]/85 bg-[var(--ps-surface)]/92 px-2.5 py-1.5 shadow-sm backdrop-blur-md">
             <Link
               href="/vehicles"
@@ -1528,7 +1529,7 @@ export function VehicleDetailClient({
           </div>
 
           {/* RIGHT COLUMN: Interactive Schedule & Book Card */}
-          <div className="lg:col-span-5 lg:sticky lg:top-4 space-y-4">
+          <div className="lg:col-span-5 lg:sticky lg:top-[calc(var(--header-visible-height,56px)+16px)] space-y-4">
             <ModulePausedGuard module="vehicle_bookings" compact>
             <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-sm space-y-3.5">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-2.5">

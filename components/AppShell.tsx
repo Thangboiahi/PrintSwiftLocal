@@ -75,21 +75,6 @@ const DiscoveryWorkspace = dynamic(
   }
 );
 
-const CategoryDetailView = dynamic(
-  () =>
-    import('@/components/listings/CategoryDetailView').then((m) => ({
-      default: m.CategoryDetailView,
-    })),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="max-w-5xl mx-auto w-full p-4 space-y-4">
-        <div className="dd-shimmer h-48 w-full rounded-2xl border border-[var(--ps-border)]" />
-        <div className="dd-shimmer h-64 w-full rounded-2xl border border-[var(--ps-border)]" />
-      </div>
-    ),
-  }
-);
 
 const AppShellMountedContext = createContext<boolean>(false);
 
@@ -127,8 +112,6 @@ function AppShellInner({
   const [fullPageListingId, setFullPageListingId] = useState<string | null>(
     null
   );
-  const [fullPageOriginNav, setFullPageOriginNav] =
-    useState<GlobalNavDestination>('explore');
   const [pendingMapFocusRequest, setPendingMapFocusRequest] = useState<{
     listingId: string;
     seq: number;
@@ -451,30 +434,12 @@ function AppShellInner({
     [notifications]
   );
 
+  // v27b: one canonical listing detail page — always route to /listing/[id]
+  // (the legacy in-shell CategoryDetailView overlay was removed).
   const handleOpenFullDetailPage = (listingId: string) => {
-    if (!fullPageListingId) {
-      setFullPageOriginNav(activeNav);
-    }
-    setFullPageListingId(listingId);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!listingId) return;
+    router.push(`/listing/${encodeURIComponent(listingId)}`);
   };
-
-  const handleBackFromFullDetailPage = () => {
-    const returnNav = fullPageOriginNav;
-    setFullPageListingId(null);
-    setActiveNav(returnNav);
-  };
-
-  const fullPageBackLabel =
-    fullPageOriginNav === 'saved'
-      ? 'Back to Saved Listings'
-      : fullPageOriginNav === 'workspace'
-        ? 'Back to Workspace'
-        : fullPageOriginNav === 'activity'
-          ? 'Back to Activity'
-          : fullPageOriginNav === 'profile'
-            ? 'Back to Profile'
-            : 'Back to Map Discovery';
 
   const handleLocateListingOnMap = (listingId?: string) => {
     setFullPageListingId(null);
@@ -734,24 +699,6 @@ function AppShellInner({
             </div>
           )}
 
-          {/* Full Detail View overlay when triggered inside /explore */}
-          {!isRouteOverlayActive && !isExploreLocked && fullPageListing && (
-            <div
-              data-testid="appshell-internal-overlay"
-              className="flex-1 w-full min-w-0 bg-[var(--ps-bg)] flex flex-col"
-            >
-              <CategoryDetailView
-                listing={fullPageListing}
-                mode="full_page"
-                apiKeyAvailable={apiKeyAvailable}
-                backLabel={fullPageBackLabel}
-                onBackToMap={handleBackFromFullDetailPage}
-                onLocateOnMap={(l) => handleLocateListingOnMap(l.id)}
-                onOpenFullPage={(id) => setFullPageListingId(id)}
-                onSelectRelatedListing={(id) => setFullPageListingId(id)}
-              />
-            </div>
-          )}
         </main>
       </div>
 

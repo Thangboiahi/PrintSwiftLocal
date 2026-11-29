@@ -5,7 +5,9 @@ import Link from 'next/link';
 import {
   BadgeCheck,
   Bookmark,
+  Mail,
   MapPin,
+  MessageCircle,
   Navigation,
   Phone,
   Share2,
@@ -16,6 +18,8 @@ import { ListingMediaGallery } from '@/components/discovery/ListingMediaGallery'
 import type { PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
+import { stripRawCoordinates } from '@/lib/utils/location-text';
+import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
 
 export interface ListingHeroGalleryItem {
   id: string;
@@ -29,11 +33,15 @@ export interface ListingDetailHeroClientProps {
   listingId: string;
   title: string;
   categoryLabel?: string;
+  /** v27b: category pill link target (e.g. /explore?vertical=…&category=…) */
+  categoryHref?: string;
   verticalRootKey?: string;
   locality?: string | null;
   address?: string | null;
   coordinates?: { lat: number; lng: number } | null;
   contactPhone?: string | null;
+  whatsappPhone?: string | null;
+  contactEmail?: string | null;
   priceLabel?: string | null;
   rating?: number;
   reviewCount?: number;
@@ -57,6 +65,9 @@ const VERTICAL_BADGE_LABELS: Record<string, string> = {
   general: 'Local Listing',
 };
 
+const ACTION_BTN =
+  'inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer';
+
 function getInitials(name: string | null | undefined): string {
   const cleaned = String(name || '').trim();
   if (!cleaned) return 'DD';
@@ -67,15 +78,23 @@ function getInitials(name: string | null | undefined): string {
   return cleaned.slice(0, 2).toUpperCase();
 }
 
+/**
+ * v27b — Canonical `/listing/[id]` hero: gallery FIRST, then ONE identity header
+ * (category · verified · rating · title · locality · price) and ONE action strip
+ * (Call · WhatsApp · Pick N Drop · Directions · Save · Share).
+ */
 export function ListingDetailHeroClient({
   listingId,
   title,
   categoryLabel,
+  categoryHref,
   verticalRootKey = 'general',
   locality,
   address,
   coordinates,
   contactPhone,
+  whatsappPhone,
+  contactEmail,
   priceLabel,
   rating = 0,
   reviewCount = 0,
@@ -113,21 +132,31 @@ export function ListingDetailHeroClient({
     [canShow360, panoramaScenes]
   );
 
+  const cleanLocality = stripRawCoordinates(locality);
+  const cleanAddress = stripRawCoordinates(address);
+  const locationLine =
+    cleanAddress && cleanAddress.toLowerCase() !== cleanLocality.toLowerCase()
+      ? [cleanAddress, cleanLocality].filter(Boolean).join(' • ')
+      : cleanLocality;
+  const showPrice = typeof priceLabel === 'string' && /[1-9]/.test(priceLabel);
+
   const handleRichShare = useCallback(() => {
     openShareSheet({
       title,
       subtitle:
-        [categoryLabel, locality].filter(Boolean).join(' · ') || undefined,
-      text: locality ? `Check out ${title} in ${locality} on DD oodle` : title,
+        [categoryLabel, cleanLocality].filter(Boolean).join(' · ') || undefined,
+      text: cleanLocality
+        ? `Check out ${title} in ${cleanLocality} on DD oodle`
+        : title,
       url: `/listing/${encodeURIComponent(listingId)}`,
       imageUrl: validGallery[0]?.url || null,
       verticalBadge:
         VERTICAL_BADGE_LABELS[verticalRootKey] || 'Local Listing',
       category: categoryLabel || undefined,
       categoryLabel: categoryLabel || null,
-      locality: locality || null,
-      priceLabel: priceLabel || null,
-      priceText: priceLabel || null,
+      locality: cleanLocality || null,
+      priceLabel: showPrice ? priceLabel : null,
+      priceText: showPrice ? priceLabel : null,
       rating: rating > 0 ? rating : null,
       isVerified,
       verified: isVerified,
@@ -136,18 +165,24 @@ export function ListingDetailHeroClient({
     openShareSheet,
     title,
     categoryLabel,
-    locality,
+    cleanLocality,
     listingId,
     validGallery,
     verticalRootKey,
     priceLabel,
+    showPrice,
     rating,
     isVerified,
   ]);
 
-  const sanitizedTel = contactPhone
-    ? contactPhone.replace(/[^+\d]/g, '')
-    : '';
+  const sanitizedTel = contactPhone ? contactPhone.replace(/[^+\d]/g, '') : '';
+  const waSource = (whatsappPhone || contactPhone || '').trim();
+  const whatsappUrl = waSource
+    ? buildWhatsAppUrl(
+        waSource,
+        `Hi! I found ${title} on DD oodle and would like to know more.`
+      )
+    : null;
   const hasCoords =
     coordinates &&
     Number.isFinite(coordinates.lat) &&
@@ -160,8 +195,7 @@ export function ListingDetailHeroClient({
       )}`
     : null;
 
-  // v26a: launching Pick N Drop from a listing pre-fills Point A (pickup) = this listing,
-  // then focuses Point B (dropoff) for the user.
+  // v26a/v27a: Pick N Drop from a listing pre-fills Point A = this listing and focuses an empty B
   const pndHref = hasCoords
     ? `/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(
         listingId
@@ -170,7 +204,7 @@ export function ListingDetailHeroClient({
       )}&pickupLng=${encodeURIComponent(
         String(coordinates.lng)
       )}&pickupLabel=${encodeURIComponent(
-        locality ? `${title} (${locality})` : title
+        cleanLocality ? `${title} (${cleanLocality})` : title
       )}`
     : `/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listingId)}`;
 
@@ -184,13 +218,13 @@ export function ListingDetailHeroClient({
       data-testid="listing-detail-hero"
       className="overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-xs"
     >
-      {/* Unified Auto-Scrolling Photo Gallery + Lightbox + Seamless 360° Slot */}
+      {/* 1. Photo first: auto-scroll gallery + lightbox + 360° slot (no overlay badge stack) */}
       <ListingMediaGallery
         images={validGallery}
         panoramas={validPanoramas}
         title={title}
         subtitle={
-          [categoryLabel || 'Local Listing', locality || address]
+          [categoryLabel || 'Local Listing', cleanLocality || cleanAddress]
             .filter(Boolean)
             .join(' · ') || 'Churachandpur'
         }
@@ -201,151 +235,176 @@ export function ListingDetailHeroClient({
         autoPlayMs={4500}
         showThumbnails
         honorHashDeepLink
-        topLeftSlot={
-          <>
-            {categoryLabel && (
-              <span className="rounded-lg border border-white/20 bg-slate-950/70 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
-                {categoryLabel}
-              </span>
-            )}
-            {isVerified && (
-              <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/95 px-2 py-1 text-[10px] font-extrabold text-white shadow-xs backdrop-blur-sm">
-                <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Verified</span>
-              </span>
-            )}
-          </>
-        }
-        topRightSlot={
-          <>
-            {priceLabel && (
-              <span className="hidden sm:inline-flex items-center rounded-lg border border-white/20 bg-slate-950/75 px-2.5 py-1 font-mono text-xs font-extrabold text-white tabular-nums backdrop-blur-sm">
-                {priceLabel}
-              </span>
-            )}
-            {rating > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-slate-950/75 px-2 py-1 text-[11px] font-bold text-amber-300 tabular-nums backdrop-blur-sm">
-                <Star
-                  className="h-3 w-3 fill-amber-400 text-amber-400"
-                  aria-hidden="true"
-                />
-                <span>{rating.toFixed(1)}</span>
-                {reviewCount > 0 && (
-                  <span className="text-white/75">({reviewCount})</span>
-                )}
-              </span>
-            )}
-          </>
-        }
       />
 
-      {/* Action Bar + Owner Strip (44px+ touch targets) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ps-border)] p-3.5 sm:p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {sanitizedTel && (
-            <a
-              href={`tel:${sanitizedTel}`}
-              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-4 text-xs font-bold text-[var(--btn-primary-fg)] hover:opacity-95 transition-opacity"
-            >
-              <Phone className="h-4 w-4" aria-hidden="true" />
-              <span>Call</span>
-            </a>
+      {/* 2. Identity header (title shown ONCE) */}
+      <div
+        data-testid="listing-detail-identity"
+        className="space-y-2 border-t border-[var(--ps-border)] px-4 pt-3.5 sm:px-5"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          {categoryLabel &&
+            (categoryHref ? (
+              <Link
+                href={categoryHref}
+                className="inline-flex items-center rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)] transition hover:opacity-90"
+              >
+                {categoryLabel}
+              </Link>
+            ) : (
+              <span className="inline-flex items-center rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)]">
+                {categoryLabel}
+              </span>
+            ))}
+          {isVerified && (
+            <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+              <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Verified</span>
+            </span>
           )}
-
-          {directionsUrl && (
-            <a
-              href={directionsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-            >
-              <Navigation
-                className="h-4 w-4 text-[var(--ps-accent)]"
-                aria-hidden="true"
-              />
-              <span>Directions</span>
-            </a>
+          {rating > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+              <Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" />
+              <span>{rating.toFixed(1)}</span>
+              {reviewCount > 0 && <span className="opacity-75">({reviewCount})</span>}
+            </span>
           )}
-
-          {canDispatchPnd && (
-            <Link
-              href={pndHref}
-              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-            >
-              <Truck
-                className="h-4 w-4 text-[var(--ps-accent)]"
-                aria-hidden="true"
-              />
-              <span>Pick N Drop</span>
-            </Link>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void toggleSave('listing', listingId)}
-            aria-pressed={saved}
-            className={`inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
-              saved
-                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
-            }`}
-          >
-            <Bookmark
-              className={`h-4 w-4 ${saved ? 'fill-current' : ''}`}
-              aria-hidden="true"
-            />
-            <span>{saved ? 'Saved' : 'Save'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleRichShare}
-            data-testid="listing-hero-share-btn"
-            className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-          >
-            <Share2
-              className="h-4 w-4 text-[var(--ps-accent)]"
-              aria-hidden="true"
-            />
-            <span>Share</span>
-          </button>
         </div>
 
-        {(ownerName || locality) && (
-          <div className="flex items-center gap-2 min-w-0">
-            {showOwnerAvatarImg && normalizedOwnerAvatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={normalizedOwnerAvatar}
-                alt={ownerName || 'Listing owner'}
-                referrerPolicy="no-referrer"
-                onError={() => setFailedAvatarUrl(normalizedOwnerAvatar)}
-                className="h-9 w-9 rounded-full border border-[var(--ps-border)] object-cover shrink-0"
-              />
-            ) : ownerName ? (
-              <div
-                aria-hidden="true"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[11px] font-extrabold text-[var(--ps-text)]"
+        <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+          <h1 className="min-w-0 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[var(--ps-text)] leading-tight">
+            {title}
+          </h1>
+          {showPrice && (
+            <span
+              data-testid="listing-detail-price"
+              className="shrink-0 font-mono text-sm sm:text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums"
+            >
+              {priceLabel}
+            </span>
+          )}
+        </div>
+
+        {(locationLine || contactEmail) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ps-text-muted)]">
+            {locationLine && (
+              <span className="inline-flex items-start gap-1.5 min-w-0">
+                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+                <span>{locationLine}</span>
+              </span>
+            )}
+            {contactEmail && (
+              <a
+                href={`mailto:${contactEmail}`}
+                className="inline-flex items-center gap-1 hover:text-[var(--ps-accent)] transition-colors min-w-0"
               >
-                {getInitials(ownerName)}
-              </div>
-            ) : null}
-            <div className="min-w-0 text-right sm:text-left">
-              {ownerName && (
-                <p className="text-xs font-bold text-[var(--ps-text)] truncate">
-                  {ownerName}
-                </p>
-              )}
-              {locality && (
-                <p className="inline-flex items-center gap-1 text-[11px] text-[var(--ps-text-muted)] truncate">
-                  <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  <span>{locality}</span>
-                </p>
-              )}
-            </div>
+                <Mail className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+                <span className="truncate">{contactEmail}</span>
+              </a>
+            )}
           </div>
         )}
       </div>
+
+      {/* 3. Single action strip (44px+) */}
+      <div
+        data-testid="listing-detail-action-strip"
+        className="flex flex-wrap items-center gap-2 px-4 py-3.5 sm:px-5"
+      >
+        {sanitizedTel && (
+          <a
+            href={`tel:${sanitizedTel}`}
+            className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-4 text-xs font-bold text-[var(--btn-primary-fg)] hover:opacity-95 transition-opacity"
+          >
+            <Phone className="h-4 w-4" aria-hidden="true" />
+            <span>Call</span>
+          </a>
+        )}
+
+        {whatsappUrl && (
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={ACTION_BTN}
+          >
+            <MessageCircle className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+            <span>WhatsApp</span>
+          </a>
+        )}
+
+        {canDispatchPnd && (
+          <Link
+            href={pndHref}
+            data-testid="listing-detail-pick-n-drop-btn"
+            className={ACTION_BTN}
+          >
+            <Truck className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+            <span>Pick N Drop</span>
+          </Link>
+        )}
+
+        {directionsUrl && (
+          <a
+            href={directionsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={ACTION_BTN}
+          >
+            <Navigation className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+            <span>Directions</span>
+          </a>
+        )}
+
+        <button
+          type="button"
+          onClick={() => void toggleSave('listing', listingId)}
+          aria-pressed={saved}
+          className={`inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
+            saved
+              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+          }`}
+        >
+          <Bookmark className={`h-4 w-4 ${saved ? 'fill-current' : ''}`} aria-hidden="true" />
+          <span>{saved ? 'Saved' : 'Save'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleRichShare}
+          data-testid="listing-hero-share-btn"
+          className={ACTION_BTN}
+        >
+          <Share2 className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+          <span>Share</span>
+        </button>
+      </div>
+
+      {ownerName && (
+        <div className="flex items-center gap-2 border-t border-[var(--ps-border)] px-4 py-2.5 sm:px-5">
+          {showOwnerAvatarImg && normalizedOwnerAvatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={normalizedOwnerAvatar}
+              alt={ownerName}
+              referrerPolicy="no-referrer"
+              onError={() => setFailedAvatarUrl(normalizedOwnerAvatar)}
+              className="h-8 w-8 rounded-full border border-[var(--ps-border)] object-cover shrink-0"
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[10px] font-extrabold text-[var(--ps-text)]"
+            >
+              {getInitials(ownerName)}
+            </div>
+          )}
+          <p className="min-w-0 text-[11px] text-[var(--ps-text-muted)] truncate">
+            Listed by <span className="font-bold text-[var(--ps-text)]">{ownerName}</span>
+          </p>
+        </div>
+      )}
     </section>
   );
 }

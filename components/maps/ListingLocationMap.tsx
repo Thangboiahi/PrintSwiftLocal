@@ -1,5 +1,6 @@
 'use client';
 
+import { stripRawCoordinates } from '@/lib/utils/location-text';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -483,6 +484,10 @@ export function ListingLocationMap({
   const { customDefaultCenter: storeUserLocation } = useAppStore();
 
   const hasValidCoord = isFiniteCoord(coordinates?.lat, coordinates?.lng);
+  // v27b: never print naked GPS pairs as location text
+  const cleanLocality = stripRawCoordinates(locality);
+  const cleanAddress = stripRawCoordinates(address);
+  const cleanLocationText = cleanLocality || cleanAddress;
   const polygonRings = useMemo(
     () =>
       extractPolygonRings(
@@ -631,9 +636,9 @@ export function ListingLocationMap({
               )}
             </div>
             <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-              {address && locality && address !== locality
-                ? `${address} · ${locality}`
-                : address || locality || 'Churachandpur, Manipur'}
+              {cleanAddress && cleanLocality && cleanAddress !== cleanLocality
+                ? `${cleanAddress} · ${cleanLocality}`
+                : cleanAddress || cleanLocality || 'Churachandpur, Manipur'}
             </p>
           </div>
         </div>
@@ -715,7 +720,7 @@ export function ListingLocationMap({
                 {title}
               </p>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                {locality || address || 'Churachandpur'}
+                {cleanLocality || cleanAddress || 'Churachandpur'}
               </p>
             </div>
             <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--ps-text-muted)] tabular-nums">
@@ -724,7 +729,7 @@ export function ListingLocationMap({
                 aria-hidden="true"
               />
               <span>
-                {center.lat.toFixed(4)}° N, {center.lng.toFixed(4)}° E
+                {cleanLocationText || 'Churachandpur'}
               </span>
             </div>
           </div>
@@ -784,7 +789,7 @@ export function ListingLocationMap({
             aria-hidden="true"
           />
           <span>
-            {center.lat.toFixed(4)}° N, {center.lng.toFixed(4)}° E
+            {cleanLocationText || 'Churachandpur'}
           </span>
         </span>
 

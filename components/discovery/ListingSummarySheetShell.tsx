@@ -82,7 +82,15 @@ export function deriveListingFeaturePills(listing: Listing): SummaryFeaturePill[
   };
   const hours = listing.opening_hours?.trim();
   if (hours) push({ key: 'hours', label: hours.length > 28 ? `${hours.slice(0, 27)}…` : hours, icon: Clock });
-  if (listing.payment_mode === 'upi' || listing.payment_mode === 'both') {
+  // v27b: public civic records never advertise UPI unless a paid civic service opts in
+  const isCivic = listing.listing_vertical === 'public_civic';
+  const civicPaidService = Boolean(
+    (listing.customFields as Record<string, unknown> | undefined)?.civic_paid_service
+  );
+  if (
+    (listing.payment_mode === 'upi' || listing.payment_mode === 'both') &&
+    (!isCivic || civicPaidService)
+  ) {
     push({ key: 'upi', label: 'UPI Accepted', icon: IndianRupee });
   }
   const haystack = [
@@ -528,11 +536,12 @@ export function ListingSummarySheetShell({
             {/* v26b: single row of interactive vertical shortcuts (zero duplicates) */}
             <div
               data-testid="summary-sheet-shortcuts"
-              className="-mx-4 flex gap-2 overflow-x-auto overscroll-contain px-4 pb-0.5 sm:-mx-5 sm:px-5 [scrollbar-width:none]"
+              className="flex flex-wrap gap-2"
             >
               {resolvedShortcuts.map((sc) => {
                 const Icon = sc.icon;
-                const cls = `inline-flex min-h-[44px] h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer ${
+                // v27b: wrap instead of horizontal scroll so "Full Details" never clips on narrow phones
+                const cls = `inline-flex min-h-[44px] h-11 min-w-0 grow sm:grow-0 basis-[calc(50%-0.25rem)] sm:basis-auto items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                   sc.tone === 'primary'
                     ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs hover:opacity-95'
                     : sc.tone === 'success'

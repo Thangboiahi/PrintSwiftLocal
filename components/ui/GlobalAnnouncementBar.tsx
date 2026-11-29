@@ -267,8 +267,32 @@ export function GlobalAnnouncementBar() {
     }
   };
 
-  const hasMobileExtras = Boolean(promoCode) || Boolean(hasCta);
+  const ctaNode = hasCta ? (
+    isInternalCta ? (
+      <Link
+        href={ctaUrl}
+        className={`inline-flex shrink-0 items-center gap-0.5 font-bold whitespace-nowrap ${style.ctaLink}`}
+      >
+        <span>{current.cta_label?.trim()}</span>
+        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+      </Link>
+    ) : (
+      <a
+        href={ctaUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`inline-flex shrink-0 items-center gap-0.5 font-bold whitespace-nowrap ${style.ctaLink}`}
+      >
+        <span>{current.cta_label?.trim()}</span>
+        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+      </a>
+    )
+  ) : null;
 
+  // v27b: FIXED height on every slide (no layout jump):
+  //  • mobile (< sm): 2 rows — Row 1 full-width marquee; Row 2 badge · promo · CTA … ×
+  //  • desktop (sm+): 1 row — badge · marquee · promo · CTA · n/N · ×
+  //  Row-2 groups use `sm:contents` + `sm:order-*` so the same nodes join the single desktop row.
   return (
     <div
       role="status"
@@ -278,135 +302,116 @@ export function GlobalAnnouncementBar() {
       onMouseLeave={() => setIsPaused(false)}
       onTouchStart={() => setIsPaused(true)}
       onTouchEnd={() => setIsPaused(false)}
-      className={`relative w-full shrink-0 h-[56px] sm:h-[42px] min-h-[56px] sm:min-h-[42px] overflow-hidden flex items-center px-2.5 sm:px-3.5 text-xs font-medium transition-colors duration-200 ${style.wrapper}`}
+      className={`relative w-full shrink-0 h-[64px] sm:h-[42px] overflow-hidden px-2.5 sm:px-3.5 text-xs font-medium transition-colors duration-200 ${style.wrapper}`}
     >
-      <div className="mx-auto flex h-full w-full max-w-[1600px] items-center justify-between gap-2 overflow-hidden">
-        <div className="min-w-0 flex-1 h-full flex items-center overflow-hidden">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={current.id}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18, ease: 'easeInOut' }}
-              className="flex w-full flex-wrap sm:flex-nowrap items-center justify-center gap-x-2 gap-y-0.5 overflow-hidden"
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={current.id}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: 'easeInOut' }}
+          className="mx-auto grid h-full w-full max-w-[1600px] grid-rows-[30px_30px] items-center gap-0 overflow-hidden py-0.5 sm:flex sm:items-center sm:gap-2 sm:py-0"
+        >
+          {/* Row 1 (mobile) / centre (desktop): marquee */}
+          <div
+            ref={viewportRef}
+            data-testid="announcement-marquee-viewport"
+            className={`relative min-w-0 w-full overflow-hidden flex items-center h-full sm:order-2 sm:flex-1 ${
+              isOverflowing ? 'justify-start' : 'justify-center'
+            }`}
+          >
+            {/* Hidden single-line measurement span */}
+            <span
+              ref={measureRef}
+              aria-hidden="true"
+              className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap leading-tight"
             >
-              <span className="inline-flex items-center gap-1 shrink-0">
-                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {current.badge_label?.trim() && (
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase leading-none ${style.badge}`}
-                  >
-                    {current.badge_label.trim()}
-                  </span>
-                )}
-              </span>
+              {currentMessage}
+            </span>
 
+            {isOverflowing ? (
               <div
-                ref={viewportRef}
-                data-testid="announcement-marquee-viewport"
-                className={`relative min-w-0 basis-0 flex-1 sm:basis-auto sm:flex-initial sm:max-w-full overflow-hidden flex items-center min-h-[20px] ${
-                  isOverflowing ? 'justify-start' : 'justify-center'
-                }`}
+                data-testid="announcement-signboard-marquee"
+                style={
+                  {
+                    '--dd-marquee-duration': `${marqueeDurationSec}s`,
+                  } as React.CSSProperties
+                }
+                className="dd-signboard-marquee-track leading-tight"
               >
-                {/* Hidden single-line measurement span */}
-                <span
-                  ref={measureRef}
-                  aria-hidden="true"
-                  className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap leading-tight"
-                >
+                <span className="inline-block pr-10">{currentMessage}</span>
+                <span aria-hidden="true" className="inline-block pr-10">
                   {currentMessage}
                 </span>
-
-                {isOverflowing ? (
-                  <div
-                    data-testid="announcement-signboard-marquee"
-                    style={
-                      {
-                        '--dd-marquee-duration': `${marqueeDurationSec}s`,
-                      } as React.CSSProperties
-                    }
-                    className="dd-signboard-marquee-track leading-tight"
-                  >
-                    <span className="inline-block pr-10">{currentMessage}</span>
-                    <span aria-hidden="true" className="inline-block pr-10">
-                      {currentMessage}
-                    </span>
-                  </div>
-                ) : (
-                  <p className="whitespace-nowrap leading-tight">
-                    {currentMessage}
-                  </p>
-                )}
               </div>
+            ) : (
+              <p className="whitespace-nowrap leading-tight">{currentMessage}</p>
+            )}
+          </div>
 
-              {hasMobileExtras && (
-              <div className="flex basis-full sm:basis-auto shrink-0 items-center justify-center gap-2">
-              {promoCode && (
+          {/* Row 2 (mobile) — utility row; dissolves into the desktop row via sm:contents */}
+          <div
+            data-testid="announcement-utility-row"
+            className="flex h-full min-w-0 items-center gap-2 sm:contents"
+          >
+            <span className="inline-flex shrink-0 items-center gap-1 sm:order-1">
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {current.badge_label?.trim() && (
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase leading-none ${style.badge}`}
+                >
+                  {current.badge_label.trim()}
+                </span>
+              )}
+            </span>
+
+            {(promoCode || ctaNode) && (
+              <span className="inline-flex min-w-0 items-center gap-2 sm:order-3 sm:shrink-0">
+                {promoCode && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPromo()}
+                    aria-label={`Copy promo code ${promoCode}`}
+                    className={`inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${style.promoBtn}`}
+                  >
+                    {copiedId === current.id ? (
+                      <>
+                        <Check className="h-2.5 w-2.5" aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{promoCode}</span>
+                        <Copy className="h-2.5 w-2.5 opacity-75" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                )}
+                {ctaNode}
+              </span>
+            )}
+
+            <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 sm:order-4 sm:ml-0">
+              {visibleCount > 1 && (
+                <span className="text-[10px] font-semibold opacity-65 tabular-nums">
+                  {(activeIndex % visibleCount) + 1}/{visibleCount}
+                </span>
+              )}
+              {current.is_dismissible && (
                 <button
                   type="button"
-                  onClick={() => void handleCopyPromo()}
-                  aria-label={`Copy promo code ${promoCode}`}
-                  className={`inline-flex h-5.5 sm:h-6 shrink-0 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${style.promoBtn}`}
+                  onClick={handleDismiss}
+                  aria-label="Dismiss announcement"
+                  className="inline-flex h-11 w-9 -my-2 items-center justify-center rounded-md opacity-70 transition hover:opacity-100"
                 >
-                  {copiedId === current.id ? (
-                    <>
-                      <Check className="h-2.5 w-2.5" aria-hidden="true" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>{promoCode}</span>
-                      <Copy className="h-2.5 w-2.5 opacity-75" aria-hidden="true" />
-                    </>
-                  )}
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
-
-              {hasCta &&
-                (isInternalCta ? (
-                  <Link
-                    href={ctaUrl}
-                    className={`inline-flex shrink-0 items-center gap-0.5 font-bold whitespace-nowrap ${style.ctaLink}`}
-                  >
-                    <span>{current.cta_label?.trim()}</span>
-                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                ) : (
-                  <a
-                    href={ctaUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`inline-flex shrink-0 items-center gap-0.5 font-bold whitespace-nowrap ${style.ctaLink}`}
-                  >
-                    <span>{current.cta_label?.trim()}</span>
-                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                  </a>
-                ))}
-              </div>
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {visibleCount > 1 && (
-            <span className="hidden text-[10px] font-semibold opacity-65 tabular-nums sm:inline">
-              {(activeIndex % visibleCount) + 1}/{visibleCount}
             </span>
-          )}
-          {current.is_dismissible && (
-            <button
-              type="button"
-              onClick={handleDismiss}
-              aria-label="Dismiss announcement"
-              className="inline-flex h-11 w-9 -my-2 items-center justify-center rounded-md opacity-70 transition hover:opacity-100"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </div>
+          </div>
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

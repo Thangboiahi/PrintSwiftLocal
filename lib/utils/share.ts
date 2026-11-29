@@ -10,6 +10,8 @@ export interface SharePayload {
   title: string;
   /** v26b: explicit monogram for the share card thumbnail (e.g. the sharer's initials) */
   monogram?: string | null;
+  /** v27b: render the official DD oodle logo badge on the card (referral / invite links) */
+  useBrandLogo?: boolean;
   text?: string;
   url?: string;
   whatsappMessage?: string;
@@ -40,6 +42,7 @@ export interface ResolvedSharePayload {
   isVerified: boolean;
   subtitle: string | null;
   monogram: string | null;
+  useBrandLogo: boolean;
 }
 
 export type ShareOutcome = 'native' | 'cancelled' | 'fallback' | 'unsupported';
@@ -146,6 +149,7 @@ export function normalizeSharePayload(payload: SharePayload): ResolvedSharePaylo
     isVerified,
     subtitle,
     monogram: payload.monogram?.trim() || null,
+    useBrandLogo: Boolean(payload.useBrandLogo),
   };
 }
 
@@ -193,8 +197,13 @@ function formatCompactInr(amount: number, suffix = ''): string {
   return `₹${Math.round(amount).toLocaleString('en-IN')}${suffix}`;
 }
 
+/** v27b: a price label is shown ONLY when it carries a real non-zero amount (never a bare "From ₹"). */
+function hasRealPriceAmount(label: string | null | undefined): label is string {
+  return typeof label === 'string' && /[1-9]/.test(label);
+}
+
 export function deriveListingPriceLabel(listing: ShareableListingInput): string | null {
-  if (listing.startingPriceLabel) return listing.startingPriceLabel;
+  if (hasRealPriceAmount(listing.startingPriceLabel)) return listing.startingPriceLabel;
   const vs = (listing.vertical_summary || {}) as Record<string, unknown>;
 
   if (listing.realEstateMeta) {
@@ -212,7 +221,7 @@ export function deriveListingPriceLabel(listing: ShareableListingInput): string 
     const suffix = period === 'monthly' ? '/mo' : period === 'yearly' ? '/yr' : '';
     return formatCompactInr(Number(vs.price_inr), suffix);
   }
-  if (listing.realEstateDetails?.priceLabel) {
+  if (hasRealPriceAmount(listing.realEstateDetails?.priceLabel)) {
     return listing.realEstateDetails.priceLabel;
   }
   if (typeof listing.realEstateDetails?.askingPrice === 'number' && listing.realEstateDetails.askingPrice > 0) {

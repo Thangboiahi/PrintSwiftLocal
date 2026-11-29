@@ -116,13 +116,6 @@ const AdminSubTabSkeleton = () => (
   </div>
 );
 
-const CategoryDetailView = dynamic(
-  () =>
-    import('@/components/listings/CategoryDetailView').then(
-      (m) => m.CategoryDetailView
-    ),
-  { ssr: false, loading: AdminSubTabSkeleton }
-);
 const AdminBulletinManager = dynamic(
   () =>
     import('@/components/workspaces/AdminBulletinManager').then(
@@ -1440,7 +1433,11 @@ export default function AdminWorkspace({
     });
   }, []);
 
-  const [previewListing, setPreviewListing] = useState<Listing | null>(null);
+  // v27b: previews open the single canonical public page (/listing/[id]) in a new tab
+  const setPreviewListing = (target: Listing | null) => {
+    if (!target?.id || typeof window === 'undefined') return;
+    window.open(`/listing/${encodeURIComponent(target.id)}`, '_blank', 'noopener,noreferrer');
+  };
   const { confirm: confirmModeration, dialog: moderationConfirmDialog } =
     useConfirmDialogState();
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>(
@@ -3714,22 +3711,6 @@ export default function AdminWorkspace({
         )}
       </SuperadminNavShell>
 
-      {/* PREVIEW MODAL */}
-      {previewListing && (
-        <div data-scroll-lock="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl">
-            <CategoryDetailView
-              listing={previewListing}
-              mode="modal"
-              onClose={() => setPreviewListing(null)}
-              onLocateOnMap={(l) => {
-                setPreviewListing(null);
-                onOpenListingOnMap(l.id);
-              }}
-            />
-          </div>
-        </div>
-      )}
 
       {moderationConfirmDialog}
     </div>

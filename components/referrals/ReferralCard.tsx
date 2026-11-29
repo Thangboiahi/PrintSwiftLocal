@@ -225,11 +225,8 @@ export function ReferralCard() {
     });
     void share({
       title: 'Join DD oodle with my Referral Code',
-      // v26b: real sharer initials on the share card (falls back to the DD oodle monogram)
-      monogram:
-        fullName?.trim() ||
-        String(user?.user_metadata?.full_name || '').trim() ||
-        'DD oodle',
+      // v27b: referral invites always carry the official DD oodle logo (never initials / photos)
+      useBrandLogo: true,
       text: `Use my DD oodle invite code ${myCode} to discover ${hubName}, Pick N Drop, food & print.`,
       url: inviteUrl,
       whatsappMessage: message,

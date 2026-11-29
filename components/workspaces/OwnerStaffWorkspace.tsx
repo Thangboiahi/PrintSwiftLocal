@@ -112,13 +112,6 @@ const ListingEditorModal = dynamic(
     ),
   { ssr: false }
 );
-const CategoryDetailView = dynamic(
-  () =>
-    import('@/components/listings/CategoryDetailView').then(
-      (m) => m.CategoryDetailView
-    ),
-  { ssr: false, loading: OwnerSubTabSkeleton }
-);
 const MarketplaceCatalogueManager = dynamic(
   () =>
     import('@/components/workspaces/MarketplaceCatalogueManager').then(
@@ -457,7 +450,11 @@ export default function OwnerStaffWorkspace({
     'basics' | 'category' | 'media' | 'versions'
   >('basics');
   const [editorError, setEditorError] = useState<string | null>(null);
-  const [previewListing, setPreviewListing] = useState<Listing | null>(null);
+  // v27b: previews open the single canonical public page (/listing/[id]) in a new tab
+  const setPreviewListing = (target: Listing | null) => {
+    if (!target?.id || typeof window === 'undefined') return;
+    window.open(`/listing/${encodeURIComponent(target.id)}`, '_blank', 'noopener,noreferrer');
+  };
 
   // Consume initialDraftListing when launched from Explore Map "Create Listing Here"
   useEffect(() => {
@@ -3282,22 +3279,6 @@ export default function OwnerStaffWorkspace({
         }}
       />
 
-      {/* PUBLIC PAGE PREVIEW MODAL */}
-      {previewListing && (
-        <div data-scroll-lock="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl">
-            <CategoryDetailView
-              listing={previewListing}
-              mode="modal"
-              onClose={() => setPreviewListing(null)}
-              onLocateOnMap={(l) => {
-                setPreviewListing(null);
-                onOpenListingOnMap(l.id);
-              }}
-            />
-          </div>
-        </div>
-      )}
       {confirmDialogNode}
     </div>
   );

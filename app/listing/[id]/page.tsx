@@ -1,4 +1,5 @@
 import React from 'react';
+import { stripRawCoordinates } from '@/lib/utils/location-text';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
@@ -1032,18 +1033,6 @@ export default async function ListingDetailPage({
                 </Link>
               )}
 
-              {(!hasPublicCapabilitiesRpc || publicCapabilities.can_dispatch_pnd) && (
-                <Link
-                  href={`/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(
-                    listing.id
-                  )}`}
-                  data-testid="listing-detail-pick-n-drop-btn"
-                  className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95"
-                >
-                  <Truck className="h-3.5 w-3.5" />
-                  <span>Pick N Drop</span>
-                </Link>
-              )}
             </>
           }
         >
@@ -1118,128 +1107,22 @@ export default async function ListingDetailPage({
           </div>
         )}
 
-        {/* Hero Overview Header */}
-        <header className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs space-y-4">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_270px] lg:items-start">
-            <div className="min-w-0 space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Link
-                  href={`/explore?vertical=${encodeURIComponent(
-                    effectiveRootKey
-                  )}&category=${encodeURIComponent(listing.category)}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)] transition hover:opacity-90"
-                >
-                  {listingType === 'business' && (
-                    <Briefcase className="h-3.5 w-3.5" />
-                  )}
-                  {listingType === 'service' && (
-                    <Wrench className="h-3.5 w-3.5" />
-                  )}
-                  {listingType === 'real_estate' && (
-                    <Home className="h-3.5 w-3.5" />
-                  )}
-                  {(listingType === 'public_interest' ||
-                    listingType === 'public_place') && (
-                    <Landmark className="h-3.5 w-3.5" />
-                  )}
-                  {listingType === 'sports' && (
-                    <Trophy className="h-3.5 w-3.5" />
-                  )}
-                  <span>{categoryLabel}</span>
-                </Link>
-
-                {heroIsVerified && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>Verified</span>
-                  </span>
-                )}
-
-                {heroPriceLabel && (
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                    {heroPriceLabel}
-                  </span>
-                )}
-
-                {listing.rating > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
-                    <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                    <span>{Number(listing.rating).toFixed(1)}</span>
-                    {listing.reviewCount > 0 && (
-                      <span className="opacity-75">({listing.reviewCount})</span>
-                    )}
-                  </span>
-                )}
-              </div>
-
-              <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[var(--ps-text)] leading-tight">
-                {listing.title}
-              </h1>
-
-              <p className="flex items-start gap-1.5 text-xs text-[var(--ps-text-muted)]">
-                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
-                <span>
-                  {listing.address && listing.address !== listing.locality
-                    ? `${listing.address} • ${listing.locality}`
-                    : listing.locality}
-                </span>
-              </p>
-            </div>
-
-            {/* Compact Contact & Coordinates Card */}
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 text-xs space-y-1.5">
-              <div className="font-bold text-[var(--ps-text)]">
-                Contact &amp; Location
-              </div>
-              {listing.contactPhone && (
-                <a
-                  href={`tel:${listing.contactPhone.replace(/[^+\d]/g, '')}`}
-                  className="flex items-center gap-1.5 font-semibold text-[var(--ps-text)] hover:text-[var(--ps-accent)] transition-colors"
-                >
-                  <Phone className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
-                  <span className="truncate">{listing.contactPhone}</span>
-                </a>
-              )}
-              {listing.contactEmail && (
-                <a
-                  href={`mailto:${listing.contactEmail}`}
-                  className="flex items-center gap-1.5 text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] transition-colors"
-                >
-                  <Mail className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
-                  <span className="truncate">{listing.contactEmail}</span>
-                </a>
-              )}
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)] pt-1 border-t border-[var(--ps-border)] tabular-nums">
-                <Compass className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
-                <span>
-                  {listing.coordinates.lat.toFixed(4)}° N,{' '}
-                  {listing.coordinates.lng.toFixed(4)}° E
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {listing.description && (
-            <div className="pt-3 border-t border-[var(--ps-border)]">
-              <RichTextDisplay
-                html={listing.description}
-                className="text-sm leading-relaxed text-[var(--ps-text)]"
-              />
-            </div>
-          )}
-        </header>
-
-        {/* Swipeable Media Hero (Photo Gallery + 360° Panorama Tab) & 44px+ Action Bar */}
+        {/* v27b: canonical hero — gallery FIRST, single identity header & single action strip */}
         <div data-testid="detail-section-media">
           <ListingDetailHeroClient
             listingId={listing.id}
             title={listing.title}
             categoryLabel={categoryLabel}
+            categoryHref={`/explore?vertical=${encodeURIComponent(
+              effectiveRootKey
+            )}&category=${encodeURIComponent(listing.category)}`}
             verticalRootKey={effectiveRootKey}
             locality={listing.locality}
             address={listing.address}
             coordinates={listing.coordinates}
             contactPhone={listing.contactPhone || null}
+            whatsappPhone={listing.contactPhone || null}
+            contactEmail={listing.contactEmail || null}
             priceLabel={heroPriceLabel}
             rating={listing.rating}
             reviewCount={listing.reviewCount}
@@ -1256,6 +1139,19 @@ export default async function ListingDetailPage({
             }
           />
         </div>
+
+        {listing.description && (
+          <section
+            data-testid="detail-section-about"
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs"
+          >
+            <h2 className="mb-2 text-sm font-bold text-[var(--ps-text)]">About</h2>
+            <RichTextDisplay
+              html={listing.description}
+              className="text-sm leading-relaxed text-[var(--ps-text)]"
+            />
+          </section>
+        )}
 
         {/* Phase 71-D + V17b: 3-Tier Print & Digital Service Card */}
         <PrintServiceCard
@@ -1867,7 +1763,8 @@ export default async function ListingDetailPage({
                   Address &amp; Landmark
                 </span>
                 <p className="font-semibold text-[var(--ps-text)]">
-                  {listing.address || `${listing.locality}, Churachandpur`}
+                  {stripRawCoordinates(listing.address) ||
+                    `${stripRawCoordinates(listing.locality) || 'Churachandpur'}, Churachandpur`}
                 </p>
               </div>
             </div>

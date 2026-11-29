@@ -472,7 +472,9 @@ export function UnifiedBookingsHub({
           const { title, isSample } = splitSamplePrefix(
             String(raw.title || 'Scheduled Ride')
           );
-          const standLoc = String(raw.stand_locality || activeHubName);
+          const standLoc = String(raw.stand_locality || activeHubName).trim();
+          // v27b: never render "Lamka Stand Stand" when the stand name already ends in "Stand"
+          const standBase = standLoc.replace(/\s*stand$/i, '').trim() || standLoc;
           const destIds = Array.isArray(raw.destination_hub_ids)
             ? (raw.destination_hub_ids as string[])
             : [];
@@ -486,7 +488,7 @@ export function UnifiedBookingsHub({
           const routeLine =
             destNames.length > 0
               ? `${originName} ↔ ${destNames.join(' / ')}`
-              : `${standLoc} Stand`;
+              : `${standBase} Stand`;
           const price = computeVehiclePrice(raw);
           const seats = Number(raw.total_seats ?? 4);
           const bookingMode = String(raw.booking_mode || 'full_vehicle');
@@ -1013,9 +1015,16 @@ export function UnifiedBookingsHub({
     return tabs;
   }, [moduleSwitches]);
 
+  // v27b: only count groups whose tab is actually shown, so "All (N)" always equals
+  // the sum of the visible tab counts (paused modules never inflate the total)
+  const visibleTabGroups = useMemo(
+    () => new Set<BookingsHubTab>(availableTabs.map((t) => t.id)),
+    [availableTabs]
+  );
+
   const tabCounts = useMemo(() => {
     const counts: Record<BookingsHubTab, number> = {
-      all: items.length,
+      all: 0,
       vehicles: 0,
       turfs: 0,
       venues: 0,
@@ -1024,10 +1033,12 @@ export function UnifiedBookingsHub({
       tables: 0,
     };
     for (const item of items) {
+      if (!visibleTabGroups.has(item.tabGroup)) continue;
       counts[item.tabGroup] += 1;
+      counts.all += 1;
     }
     return counts;
-  }, [items]);
+  }, [items, visibleTabGroups]);
 
   const localityOptions = useMemo(() => {
     const set = new Set<string>();
@@ -1054,6 +1065,7 @@ export function UnifiedBookingsHub({
   const filteredItems = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
     const matched = items.filter((item) => {
+      if (!visibleTabGroups.has(item.tabGroup)) return false;
       if (activeTab !== 'all' && item.tabGroup !== activeTab) return false;
       if (
         activeTab === 'vehicles' &&
@@ -1087,6 +1099,7 @@ export function UnifiedBookingsHub({
     });
   }, [
     items,
+    visibleTabGroups,
     activeTab,
     vehicleSubFilter,
     localityFilter,
@@ -1126,11 +1139,12 @@ export function UnifiedBookingsHub({
                 <Link
                   href="/activity?tab=bookings"
                   data-testid="bookings-active-count-pill"
+                  title="Your own upcoming reservations (not the listings below)"
                   className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 transition-colors"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   <span className="tabular-nums">
-                    {liveBadges.bookingsActive} Upcoming
+                    My Bookings · {liveBadges.bookingsActive}
                   </span>
                 </Link>
               )}

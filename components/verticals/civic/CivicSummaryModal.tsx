@@ -408,7 +408,10 @@ export function CivicSummaryModal({
             : undefined
         }
         shortcuts={[
-          ...(primaryHelpline
+          // v27b: Quick-Dial Helplines already lists the primary number with its own
+          // Dial button, so the top "Call +91 …" shortcut only appears when there is
+          // no helpline directory to show.
+          ...(primaryHelpline && helplines.length === 0
             ? [
                 {
                   key: 'call_helpline',
