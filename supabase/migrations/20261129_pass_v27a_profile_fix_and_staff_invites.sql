@@ -20,6 +20,9 @@
 --    (`is_active_listing_staff`, `get_my_workspace_hats`, server helpers,
 --    notification fan-out) already requires status = 'active', so pending /
 --    declined rows grant nothing. Existing active rows are preserved.
+--    Legacy self-delegation rows (staff_id = listing owner) are deleted first, with
+--    the v18a audit/quota trigger temporarily disabled for the backfill (it raises
+--    22023 on such rows) and re-enabled before COMMIT.
 -- Idempotent; safe to re-run.
 -- =============================================================================
 
@@ -115,14 +118,88 @@ ALTER TABLE public.staff_delegations
   ADD COLUMN IF NOT EXISTS responded_at timestamptz,
   ADD COLUMN IF NOT EXISTS accepted_at timestamptz;
 
--- 2B. Backfill: every pre-v27a row was owner-granted and already live, so treat
---     it as accepted (keeps existing active staff intact).
+-- 2B-i. Temporarily disable every non-internal, currently-enabled trigger on
+--       public.staff_delegations that calls enforce_and_audit_staff_delegation_v18a().
+--       That trigger re-validates every UPDATE and raises 22023 for legacy
+--       self-delegation rows (staff_id = listing owner), aborting the backfill.
+--       The exact trigger names are recorded so §2B-iv re-enables only those.
+CREATE TEMP TABLE IF NOT EXISTS _v27a_disabled_staff_triggers (
+  tgname name PRIMARY KEY
+) ON COMMIT DROP;
+
+DO $$
+DECLARE
+  v_trg record;
+BEGIN
+  FOR v_trg IN
+    SELECT t.tgname
+      FROM pg_trigger t
+      JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+     WHERE t.tgrelid = 'public.staff_delegations'::regclass
+       AND NOT t.tgisinternal
+       AND t.tgenabled <> 'D'
+       AND pn.nspname = 'public'
+       AND p.proname = 'enforce_and_audit_staff_delegation_v18a'
+  LOOP
+    EXECUTE format('ALTER TABLE public.staff_delegations DISABLE TRIGGER %I', v_trg.tgname);
+    INSERT INTO _v27a_disabled_staff_triggers (tgname)
+    VALUES (v_trg.tgname)
+    ON CONFLICT (tgname) DO NOTHING;
+  END LOOP;
+END;
+$$;
+
+-- 2B-ii. Remove corrupt legacy self-delegations: the delegated staff user is the
+--        listing's own owner (owners already have full access; v18a forbids these).
+DO $$
+DECLARE
+  v_deleted integer := 0;
+BEGIN
+  DELETE FROM public.staff_delegations sd
+   USING public.listings l
+   WHERE l.id = sd.listing_id
+     AND sd.staff_id IS NOT NULL
+     AND sd.staff_id = l.owner_id;
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+
+  IF v_deleted > 0 THEN
+    PERFORM public.write_audit_log(
+      NULL,
+      'system',
+      'v27a_cleanup_self_staff_delegations',
+      'staff_delegations',
+      'v27a_bulk_cleanup',
+      jsonb_build_object(
+        'workspace', 'super_admin',
+        'details', format('Sprint v27a: removed %s legacy self-delegation row(s) (staff_id = listing owner)', v_deleted),
+        'deleted_count', v_deleted
+      )
+    );
+  END IF;
+END;
+$$;
+
+-- 2B-iii. Backfill: every pre-v27a row was owner-granted and already live, so treat
+--         it as accepted (keeps existing active staff intact).
 UPDATE public.staff_delegations
    SET invited_at   = COALESCE(invited_at, granted_at, now()),
        accepted_at  = COALESCE(accepted_at, granted_at, now()),
        responded_at = COALESCE(responded_at, granted_at, now())
  WHERE accepted_at IS NULL
    AND COALESCE(status, 'active') NOT IN ('pending', 'declined');
+
+-- 2B-iv. Re-enable exactly the v18a triggers disabled in 2B-i
+DO $$
+DECLARE
+  v_trg record;
+BEGIN
+  FOR v_trg IN SELECT tgname FROM _v27a_disabled_staff_triggers LOOP
+    EXECUTE format('ALTER TABLE public.staff_delegations ENABLE TRIGGER %I', v_trg.tgname);
+  END LOOP;
+  DELETE FROM _v27a_disabled_staff_triggers;
+END;
+$$;
 
 -- 2C. Status constraint (+ 'pending', 'declined')
 DO $$
@@ -276,7 +353,15 @@ BEGIN
 
   v_new_status := CASE WHEN v_action = 'accept' THEN 'active' ELSE 'declined' END;
 
-  -- v18a trigger re-checks the owner's staff seat quota on activation
+  -- Compatibility with enforce_and_audit_staff_delegation_v18a() (verified v27a):
+  -- it has no owner/auth.uid() gate on UPDATE; it only raises for a missing listing,
+  -- self-delegation (staff_id = owner) and, when a row becomes 'active' for a
+  -- non-super-admin caller, plan staffing / max_staff seat limits. This UPDATE only
+  -- changes status + response timestamps (never staff_id / listing_id / permissions),
+  -- so 'decline' always passes and 'accept' passes unless the owner's seats are full
+  -- (the intended P0001 "Staff seat quota reached" error is surfaced to the invitee).
+  -- RLS is bypassed because this function is SECURITY DEFINER, and the v27a invite
+  -- gate is a no-op here because current_user is the function owner.
   UPDATE public.staff_delegations
      SET status       = v_new_status,
          responded_at = now(),
