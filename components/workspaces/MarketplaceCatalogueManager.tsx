@@ -402,6 +402,22 @@ export function MarketplaceCatalogueManager({
     [formFieldErrors]
   );
 
+  const quotaMaxLimit = quotaEval?.maxLimit ?? 10;
+  const usageByListing = useMemo<Record<string, ListingInventoryUsage>>(
+    () =>
+      Object.fromEntries(
+        listings.map((l) => [
+          l.id,
+          computeListingInventoryUsage(
+            products.filter((p) => p.listing_id === l.id),
+            publishLimits[l.id] ?? quotaMaxLimit,
+            nowMs
+          ),
+        ])
+      ),
+    [listings, products, publishLimits, quotaMaxLimit, nowMs]
+  );
+
   const openCreateForm = () => {
     const defaultListing = listings[0]?.id || '';
     setEditingProductId(null);
@@ -1048,18 +1064,6 @@ export function MarketplaceCatalogueManager({
       setTogglingId(null);
     }
   };
-
-  const usageByListing = useMemo<Record<string, ListingInventoryUsage>>(() => {
-    const out: Record<string, ListingInventoryUsage> = {};
-    for (const l of listings) {
-      out[l.id] = computeListingInventoryUsage(
-        products.filter((p) => p.listing_id === l.id),
-        publishLimits[l.id] ?? quotaEval?.maxLimit ?? 10,
-        nowMs
-      );
-    }
-    return out;
-  }, [listings, products, publishLimits, quotaEval?.maxLimit, nowMs]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

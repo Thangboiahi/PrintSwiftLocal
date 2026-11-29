@@ -223,6 +223,7 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+  v_jwt_role text;
   v_limit integer;
   v_count integer;
   v_now_counts_vault boolean;
@@ -259,7 +260,12 @@ BEGIN
   END IF;
 
   -- Trusted non-client contexts (migrations, seeds, service role) and super admins skip limits
-  IF current_user NOT IN ('authenticated', 'anon') OR public.is_super_admin() THEN
+  v_jwt_role := COALESCE(
+    NULLIF(auth.jwt() ->> 'role', ''),
+    NULLIF(current_setting('request.jwt.claim.role', true), ''),
+    ''
+  );
+  IF v_jwt_role NOT IN ('authenticated', 'anon') OR public.is_super_admin() THEN
     RETURN NEW;
   END IF;
 
