@@ -62,7 +62,7 @@ export function ShopSummaryModal({
         .maybeSingle(),
       supabase
         .from('marketplace_products')
-        .select('id, title, price, unit, unit_label')
+        .select('*')
         .eq('listing_id', listing.id)
         .eq('is_active', true)
         .eq('in_stock', true)
@@ -83,7 +83,9 @@ export function ShopSummaryModal({
         }
         if (Array.isArray(prodRes.data)) {
           setProducts(
-            (prodRes.data as Array<Record<string, unknown>>).map((row) => ({
+            (prodRes.data as Array<Record<string, unknown>>)
+              .filter((row) => row.is_published !== false) // v28b: published only
+              .map((row) => ({
               id: String(row.id),
               title: String(row.title || 'Item'),
               price: Number(row.price || 0),

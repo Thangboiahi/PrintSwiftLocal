@@ -1320,7 +1320,7 @@ export function UniversalAppSearch({
         let productsQ = supabase
           .from('marketplace_products')
           .select(
-            'id, listing_id, title, price, category, listings!inner(id, hub_id, title, locality, lifecycle_status, paid_until)'
+            '*, listings!inner(id, hub_id, title, locality, lifecycle_status, paid_until)'
           )
           .eq('is_active', true)
           .eq('listings.lifecycle_status', 'active')
@@ -1445,6 +1445,7 @@ export function UniversalAppSearch({
           Array.isArray(productsRes.value.data)
         ) {
           for (const row of productsRes.value.data as Array<Record<string, unknown>>) {
+            if (row.is_published === false) continue; // v28b: published only
             const joined = Array.isArray(row.listings)
               ? (row.listings[0] as Record<string, unknown> | undefined)
               : (row.listings as Record<string, unknown> | undefined);

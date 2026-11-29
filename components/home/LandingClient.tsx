@@ -489,7 +489,16 @@ export default function LandingClient({
           two_way_multiplier: Number(r.two_way_multiplier) || 1.7,
           max_weight_kg: Number(r.max_weight_kg) || 25,
           max_dimensions: r.max_dimensions,
-          supported_modes: rawModes.length > 0 ? rawModes : ['parcel'],
+          // v28a/v28b: modes this class serves in the active hub
+          supported_modes: (() => {
+            const hubModes = Array.isArray(r.enabled_modes)
+              ? r.enabled_modes.filter((m: string): m is DeliveryServiceMode =>
+                  validModes.includes(m as DeliveryServiceMode)
+                )
+              : null;
+            const base = rawModes.length > 0 ? rawModes : (['parcel'] as DeliveryServiceMode[]);
+            return hubModes ? base.filter((m) => hubModes.includes(m)) : base;
+          })(),
           is_active: true,
         };
       });
@@ -497,7 +506,12 @@ export default function LandingClient({
       resolved = liveSnapshot.vehicleTypes;
     }
 
-    if (activeHubSlug === 'churachandpur' && resolved.length < FALLBACK_VEHICLE_TYPES.length) {
+    // v28b: seed classes only when the hub has no configured fleet at all
+    if (
+      activeHubSlug === 'churachandpur' &&
+      enabledRates.length === 0 &&
+      resolved.length < FALLBACK_VEHICLE_TYPES.length
+    ) {
       const existingSlugs = new Set(resolved.map((v) => v.slug || v.id));
       const missing = FALLBACK_VEHICLE_TYPES.filter(
         (fb) => !existingSlugs.has(fb.slug) && !existingSlugs.has(fb.id)
@@ -565,14 +579,12 @@ export default function LandingClient({
 
         let latestProductsQ = supabase
           .from('marketplace_products')
-          .select(
-            'id, title, price, unit, category, in_stock, thumbnail_url, listings(id, title, locality)'
-          )
+          .select('*, listings(id, title, locality)')
           .eq('is_active', true)
           .eq('hub_id', activeHubId)
           .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
           .order('created_at', { ascending: false })
-          .limit(4);
+          .limit(8);
 
         let latestBulletinsQ = supabase
           .from('bulletins')
@@ -648,7 +660,7 @@ export default function LandingClient({
               rating:
                 typeof row.rating === 'number' && Number.isFinite(row.rating)
                   ? row.rating
-                  : 4.5,
+                  : 0,
               reviewCount:
                 typeof row.review_count === 'number' ? row.review_count : 0,
               imageUrl:
@@ -665,7 +677,10 @@ export default function LandingClient({
         const mappedProducts: LandingMarketPreview[] = Array.isArray(
           lProducts.data
         )
-          ? (lProducts.data as Array<Record<string, unknown>>).map((row) => {
+          ? (lProducts.data as Array<Record<string, unknown>>)
+              .filter((row) => row.is_published !== false) // v28b: published only
+              .slice(0, 4)
+              .map((row) => {
               const shopRaw = Array.isArray(row.listings)
                 ? (row.listings[0] as Record<string, unknown> | undefined)
                 : (row.listings as Record<string, unknown> | undefined);
@@ -2030,13 +2045,28 @@ export default function LandingClient({
               <div className="space-y-1">
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
                   <Sparkles className="w-3 h-3" />
-                  <span>Get Featured in {activeHubName}</span>
+                  <span>
+                    {liveSnapshot.counts.listings === 0
+                      ? `Freshly launched in ${activeHubName} — List your business`
+                      : `Get Featured in ${activeHubName}`}
+                  </span>
                 </span>
                 <p className="text-xs text-slate-700 dark:text-slate-300">
-                  Spotlight your verified business right at the top of the{' '}
-                  {activeHubName} homepage.
+                  {liveSnapshot.counts.listings === 0
+                    ? `Be one of the first places locals discover in ${activeHubName}. Listing is free to start.`
+                    : `Spotlight your verified business right at the top of the ${activeHubName} homepage.`}
                 </p>
               </div>
+              {liveSnapshot.counts.listings === 0 ? (
+                <Link
+                  href="/onboarding"
+                  data-testid="landing-list-your-business-cta"
+                  className="h-11 px-4 rounded-xl bg-theme-primary text-[hsl(var(--color-primary-foreground))] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 hover:opacity-95"
+                >
+                  <span>List your business</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              ) : (
               <button
                 type="button"
                 onClick={() => {
@@ -2048,6 +2078,7 @@ export default function LandingClient({
                 <span>Get Featured</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
+              )}
             </div>
           )}
         </motion.div>

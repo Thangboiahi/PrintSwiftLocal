@@ -663,6 +663,7 @@ export default function SavedHubPage() {
         for (const row of productsRes.data as Array<Record<string, unknown>>) {
           const id = String(row.id || '');
           if (!id || seenProductIds.has(id)) continue;
+          if (row.is_published === false) continue; // v28b: unpublished items disappear from Saved
           seenProductIds.add(id);
           const shopRaw = Array.isArray(row.listings)
             ? (row.listings[0] as Record<string, unknown> | undefined)

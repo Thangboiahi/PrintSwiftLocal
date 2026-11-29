@@ -1529,12 +1529,26 @@ export default function BulletinPage() {
           </div>
           <div className="space-y-1">
             <h2 className="text-sm font-bold text-[var(--ps-text)]">
-              No bulletins match your filters in {activeHubName}
+              {selectedCategory !== 'all' || selectedSubcategoryId !== 'all' || searchInput
+                ? `No bulletins match your filters in ${activeHubName}`
+                : `No bulletins in ${activeHubName} yet`}
             </h2>
             <p className="text-xs text-[var(--ps-text-muted)]">
-              Try clearing your search or switching back to All categories.
+              {selectedCategory !== 'all' || selectedSubcategoryId !== 'all' || searchInput
+                ? 'Try clearing your search or switching back to All categories.'
+                : 'Share a job, event, or announcement — it will appear here for the whole hub.'}
             </p>
           </div>
+          {!(selectedCategory !== 'all' || selectedSubcategoryId !== 'all' || searchInput) && (
+            <button
+              type="button"
+              onClick={() => setIsComposerOpen(true)}
+              data-testid="bulletin-zero-data-cta"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity cursor-pointer"
+            >
+              Post the first bulletin
+            </button>
+          )}
           {(selectedCategory !== 'all' || selectedSubcategoryId !== 'all' || searchInput) && (
             <button
               type="button"

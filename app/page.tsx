@@ -229,213 +229,20 @@ function toMediaUrl(raw: string | null | undefined): string | null {
   return resolved || null;
 }
 
-const CHURACHANDPUR_FALLBACK_FEATURED_LISTINGS: LandingListingPreview[] = [
-  {
-    id: '00000000-0000-4000-a000-000000000101',
-    title: 'DD oodle Print & Digital Hub (Tedim Road)',
-    category: 'print_digital',
-    subcategory: 'Print & Document Center',
-    locality: 'Tedim Road, Lamka',
-    address: 'Near Police Station, Tedim Road, Churachandpur',
-    rating: 4.9,
-    reviewCount: 48,
-    imageUrl: null,
-  },
-  {
-    id: '00000000-0000-4000-a000-000000000201',
-    title: 'Lamka Hills Café & Smoke Kitchen',
-    category: 'restaurant_food',
-    subcategory: 'Café & Grill',
-    locality: 'New Lamka',
-    address: 'Hebron Veng, New Lamka, Churachandpur',
-    rating: 4.8,
-    reviewCount: 64,
-    imageUrl: null,
-  },
-  {
-    id: '00000000-0000-4000-a000-000000000301',
-    title: 'Zogam SuperMart & Daily Needs',
-    category: 'shop_catalogue',
-    subcategory: 'Supermarket & Grocery',
-    locality: 'Zenhang Lamka',
-    address: 'Main Bazaar, Zenhang Lamka, Churachandpur',
-    rating: 4.7,
-    reviewCount: 39,
-    imageUrl: null,
-  },
-  {
-    id: '00000000-0000-4000-a000-000000000401',
-    title: 'Lamka Arena 5v5 Astro Turf',
-    category: 'booking_venue',
-    subcategory: 'Sports Turf',
-    locality: 'Rengkai Road',
-    address: 'Rengkai Bridge Junction, Churachandpur',
-    rating: 4.9,
-    reviewCount: 52,
-    imageUrl: null,
-  },
-];
-
-const CHURACHANDPUR_FALLBACK_PRODUCTS: LandingMarketPreview[] = [
-  {
-    id: '00000000-0000-4000-b200-000000000001',
-    listingId: '00000000-0000-4000-a000-000000000301',
-    title: 'Chak-Hao Manipur Black Rice (Premium 1 kg)',
-    price: 180,
-    unit: '1 kg pack',
-    category: 'Groceries',
-    inStock: true,
-    thumbnailUrl: null,
-    shopName: 'Zogam SuperMart & Daily Needs',
-    shopLocality: 'Zenhang Lamka',
-  },
-  {
-    id: '00000000-0000-4000-b200-000000000002',
-    listingId: '00000000-0000-4000-a000-000000000301',
-    title: 'Lamka Wild Forest Honey (Raw Unfiltered)',
-    price: 450,
-    unit: '500 ml bottle',
-    category: 'Organic',
-    inStock: true,
-    thumbnailUrl: null,
-    shopName: 'Zogam SuperMart & Daily Needs',
-    shopLocality: 'Zenhang Lamka',
-  },
-  {
-    id: '00000000-0000-4000-b200-000000000011',
-    listingId: '00000000-0000-4000-a000-000000000102',
-    title: 'JK Cedar 100 GSM Color Laser Paper Ream (500 Sheets)',
-    price: 420,
-    unit: 'ream',
-    category: 'Stationery & Print',
-    inStock: true,
-    thumbnailUrl: null,
-    shopName: 'Zogam Cyber & Laser Copy Center',
-    shopLocality: 'New Lamka',
-  },
-  {
-    id: '00000000-0000-4000-b200-000000000012',
-    listingId: '00000000-0000-4000-a000-000000000303',
-    title: 'Singngat Hill King Chilli (U-Morok) Pickle Jar',
-    price: 220,
-    unit: '250g jar',
-    category: 'Local Spices',
-    inStock: true,
-    thumbnailUrl: null,
-    shopName: 'Tuibong Corner Kirana & Provision',
-    shopLocality: 'Tuibong',
-  },
-];
-
-const CHURACHANDPUR_FALLBACK_BULLETINS: LandingBulletinPreview[] = [
-  {
-    id: '00000000-0000-4000-f100-000000000001',
-    title: 'Lamka Night Football 5v5 Cup — Registration Open',
-    excerpt: '16-team floodlit knockout tournament at Lamka Arena Astro Turf, Rengkai Road.',
-    category: 'event',
-    isPinned: true,
-    hasVideo: true,
-    authorName: 'Lamka Arena Sports Committee',
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: '00000000-0000-4000-f100-000000000005',
-    title: 'Hiring Counter DTP Operator & Pick N Drop Dispatch Riders (Lamka)',
-    excerpt: 'Immediate openings in New Lamka & Tuibong for full-time DTP operators and 2-wheeler riders.',
-    category: 'job',
-    isPinned: true,
-    hasVideo: false,
-    authorName: 'DD oodle Lamka Hub',
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: '00000000-0000-4000-f100-000000000006',
-    title: 'Same-Day Academic Thesis Printing & Hardcover Gold Embossing',
-    excerpt: '2-hour express binding and doorstep Pick N Drop delivery across Churachandpur.',
-    category: 'advertisement',
-    isPinned: false,
-    hasVideo: true,
-    authorName: 'Zogam Cyber & Laser Copy Center',
-    createdAt: new Date().toISOString(),
-  },
-];
-
-const CHURACHANDPUR_FALLBACK_VEHICLES: LandingVehiclePreview[] = [
-  {
-    id: '00000000-0000-4000-c000-000000000001',
-    originHubId: '00000000-0000-4000-8000-000000000001',
-    destinationHubIds: ['00000000-0000-4000-8000-000000000002'],
-    title: 'Lamka ↔ Aizawl Express Sumo Cruiser',
-    standLocality: 'New Lamka Sumo Counter',
-    bookingMode: 'both',
-    totalSeats: 9,
-    startingPriceInr: 1200,
-    startingPriceUnit: '/seat',
-    advancePercent: 20,
-    withDriver: true,
-    isVerified: true,
-    thumbnailUrl: null,
-  },
-  {
-    id: '00000000-0000-4000-c000-000000000002',
-    originHubId: '00000000-0000-4000-8000-000000000001',
-    destinationHubIds: [],
-    title: 'Tuibong Town Shifting Mini-Van (Eeco Cargo)',
-    standLocality: 'Tuibong Bazaar Stand',
-    bookingMode: 'full_vehicle',
-    totalSeats: 2,
-    startingPriceInr: 450,
-    startingPriceUnit: '/hr',
-    advancePercent: 20,
-    withDriver: true,
-    isVerified: true,
-    thumbnailUrl: null,
-  },
-  {
-    id: '00000000-0000-4000-c000-000000000005',
-    originHubId: '00000000-0000-4000-8000-000000000001',
-    destinationHubIds: ['00000000-0000-4000-8000-000000000003'],
-    title: 'Lamka ↔ Imphal Airport Express Innova Crysta',
-    standLocality: 'Tedim Road Police Point',
-    bookingMode: 'both',
-    totalSeats: 6,
-    startingPriceInr: 350,
-    startingPriceUnit: '/seat',
-    advancePercent: 20,
-    withDriver: true,
-    isVerified: true,
-    thumbnailUrl: null,
-  },
-  {
-    id: '00000000-0000-4000-c000-000000000006',
-    originHubId: '00000000-0000-4000-8000-000000000001',
-    destinationHubIds: [],
-    title: 'Khuga Dam & Singngat Day Charter Bolero Camper',
-    standLocality: 'Zenhang Lamka Stand',
-    bookingMode: 'full_vehicle',
-    totalSeats: 5,
-    startingPriceInr: 2200,
-    startingPriceUnit: '/day',
-    advancePercent: 25,
-    withDriver: true,
-    isVerified: true,
-    thumbnailUrl: null,
-  },
-];
-
 async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
   const fallback: LandingSnapshot = {
     counts: {
-      listings: 14,
-      marketplaceProducts: 8,
-      bulletins: 4,
+      // v28b: zero-data truth — never advertise fake counts or sample cards
+      listings: 0,
+      marketplaceProducts: 0,
+      bulletins: 0,
       vehicleTypes: FALLBACK_VEHICLE_TYPES.length,
-      vehicleListings: 4,
+      vehicleListings: 0,
     },
-    featuredListings: CHURACHANDPUR_FALLBACK_FEATURED_LISTINGS,
-    latestProducts: CHURACHANDPUR_FALLBACK_PRODUCTS,
-    latestBulletins: CHURACHANDPUR_FALLBACK_BULLETINS,
-    featuredVehicles: CHURACHANDPUR_FALLBACK_VEHICLES,
+    featuredListings: [],
+    latestProducts: [],
+    latestBulletins: [],
+    featuredVehicles: [],
     vehicleTypes: FALLBACK_VEHICLE_TYPES,
     printSpotlight: {
       officialPrintSwift: null,
@@ -526,13 +333,11 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       .limit(8);
     let latestProductsQuery = serverSupabase
       .from('marketplace_products')
-      .select(
-        'id, title, price, unit, category, in_stock, thumbnail_url, listings(id, title, locality)'
-      )
+      .select('*, listings(id, title, locality)')
       .eq('is_active', true)
       .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
       .order('created_at', { ascending: false })
-      .limit(4);
+      .limit(8);
     let latestBulletinsQuery = serverSupabase
       .from('bulletins')
       .select(
@@ -701,7 +506,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
             rating:
               typeof row.rating === 'number' && Number.isFinite(row.rating)
                 ? row.rating
-                : 4.5,
+                : 0,
             reviewCount:
               typeof row.review_count === 'number' &&
               Number.isFinite(row.review_count)
@@ -709,7 +514,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
                 : 0,
             imageUrl: toMediaUrl(row.thumbnail_url || row.cover_image),
           }))
-        : CHURACHANDPUR_FALLBACK_FEATURED_LISTINGS;
+        : [];
 
     const parsedHomepageItems: HomepageItemRecord[] =
       homepageItemsRes.status === 'fulfilled' &&
@@ -813,7 +618,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       !latestProductsRes.value.error &&
       Array.isArray(latestProductsRes.value.data) &&
       latestProductsRes.value.data.length > 0
-        ? (latestProductsRes.value.data as RawMarketProductRow[]).map((row) => {
+        ? (latestProductsRes.value.data as Array<RawMarketProductRow & { is_published?: boolean }>)
+            .filter((row) => row.is_published !== false) // v28b: published only
+            .slice(0, 4)
+            .map((row) => {
             const joinedShop = Array.isArray(row.listings)
               ? row.listings[0]
               : row.listings;
@@ -830,7 +638,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               shopLocality: joinedShop?.locality || 'Churachandpur',
             };
           })
-        : CHURACHANDPUR_FALLBACK_PRODUCTS;
+        : [];
 
     const bulletinRowsWithAuthors: RawBulletinRow[] =
       latestBulletinsRes.status === 'fulfilled' &&
@@ -861,7 +669,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               createdAt: row.created_at || new Date().toISOString(),
             };
           })
-        : CHURACHANDPUR_FALLBACK_BULLETINS;
+        : [];
 
     const rawMappedVehicleTypes: VehicleTypeItem[] =
       vehicleTypesRes.status === 'fulfilled' &&
@@ -920,8 +728,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
     const existingVtSlugs = new Set(
       baseVehicleTypes.map((v) => (v.slug || v.id).toLowerCase())
     );
+    // v28b: seed classes only fill an EMPTY fleet — never pad configured classes
     const liveVehicleTypes: VehicleTypeItem[] =
       ssrHubSlug === 'churachandpur' &&
+      !hasLiveVehicleRows &&
       baseVehicleTypes.length < FALLBACK_VEHICLE_TYPES.length
         ? [
             ...baseVehicleTypes,
@@ -936,26 +746,23 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
     const listingsCount =
       listingsCountRes.status === 'fulfilled' &&
       !listingsCountRes.value.error &&
-      typeof listingsCountRes.value.count === 'number' &&
-      listingsCountRes.value.count > 0
-        ? listingsCountRes.value.count
-        : Math.max(14, featuredListings.length);
+      typeof listingsCountRes.value.count === 'number'
+        ? Math.max(0, listingsCountRes.value.count)
+        : 0;
 
     const marketCount =
       marketCountRes.status === 'fulfilled' &&
       !marketCountRes.value.error &&
-      typeof marketCountRes.value.count === 'number' &&
-      marketCountRes.value.count > 0
-        ? marketCountRes.value.count
-        : Math.max(8, latestProducts.length);
+      typeof marketCountRes.value.count === 'number'
+        ? Math.max(0, marketCountRes.value.count)
+        : 0;
 
     const bulletinsCount =
       bulletinsCountRes.status === 'fulfilled' &&
       !bulletinsCountRes.value.error &&
-      typeof bulletinsCountRes.value.count === 'number' &&
-      bulletinsCountRes.value.count > 0
-        ? bulletinsCountRes.value.count
-        : Math.max(4, latestBulletins.length);
+      typeof bulletinsCountRes.value.count === 'number'
+        ? Math.max(0, bulletinsCountRes.value.count)
+        : 0;
 
     const vehiclesCount = liveVehicleTypes.length;
 
@@ -996,15 +803,14 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               };
             }
           )
-        : CHURACHANDPUR_FALLBACK_VEHICLES;
+        : [];
 
     const vehicleListingsCount =
       vehicleListingsCountRes.status === 'fulfilled' &&
       !vehicleListingsCountRes.value.error &&
-      typeof vehicleListingsCountRes.value.count === 'number' &&
-      vehicleListingsCountRes.value.count > 0
-        ? vehicleListingsCountRes.value.count
-        : featuredVehicles.length;
+      typeof vehicleListingsCountRes.value.count === 'number'
+        ? Math.max(0, vehicleListingsCountRes.value.count)
+        : 0;
 
     // Phase 71-D: Fetch hub-scoped Official PrintSwift + up to 4 active Print Pro shops
     let officialPrintSwift: PrintSpotlightItem | null = null;

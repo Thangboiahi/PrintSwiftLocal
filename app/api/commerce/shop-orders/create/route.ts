@@ -98,7 +98,8 @@ export async function POST(req: NextRequest) {
         .maybeSingle(),
       actor.supabaseAdmin
         .from('marketplace_products')
-        .select('id, listing_id, title, price, unit, unit_label, in_stock, is_active')
+        // v28b: `*` so `is_published` / tracked stock are enforced once migrated
+        .select('*')
         .eq('listing_id', listingId),
     ]);
 
@@ -162,8 +163,12 @@ export async function POST(req: NextRequest) {
         price: Number(p.price || 0),
         unit: p.unit ? String(p.unit) : null,
         unit_label: p.unit_label ? String(p.unit_label) : null,
-        in_stock: p.in_stock !== false,
-        is_active: p.is_active !== false,
+        in_stock:
+          p.track_inventory === true
+            ? Number(p.stock_quantity ?? 0) > 0
+            : p.in_stock !== false,
+        // v28b: unpublished (vault) products are not purchasable
+        is_active: p.is_active !== false && p.is_published !== false,
       })
     );
 

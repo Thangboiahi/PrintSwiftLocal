@@ -55,6 +55,7 @@ import {
   type PlanEntitlements,
 } from '@/lib/subscriptions/entitlements';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import { ShopInventoryDefaultsCard } from '@/components/workspaces/superadmin/ShopInventoryDefaultsCard';
 import { useToastMessage } from '@/lib/hooks/useToastNotice';
 
 interface SubscriptionPlanPriceRow {
@@ -2084,6 +2085,9 @@ export function SubscriptionPlansBuilder({
       className="space-y-4 pb-20"
     >
       {dialog}
+
+      {/* v28b: fallback publish limit (L) for shop inventories — vault is 2 × L */}
+      <ShopInventoryDefaultsCard />
 
       {modalDraft && (
         <PlanEditorModal

@@ -1305,11 +1305,31 @@ export function OwnerCommerceManager({
       const isMissingCol = (msg?: string) =>
         /column|schema cache|42703|PGRST204/i.test(String(msg || ''));
 
+      // v28b: inventory columns — a typed stock count means "track stock"; new
+      // products go live (the DB trigger enforces the 1× publish / 2× vault limits)
+      const typedStock =
+        productDraft.stock_count.trim() !== ''
+          ? Math.max(0, Math.floor(Number(productDraft.stock_count) || 0))
+          : null;
+      const inventoryPayload: Record<string, unknown> = {
+        ...extendedPayload,
+        track_inventory: typedStock !== null,
+        stock_quantity: typedStock ?? 0,
+        ...(productDraft.id ? {} : { is_published: true }),
+      };
+
       if (productDraft.id) {
         let { error } = await guardWrite(supabase
           .from('marketplace_products')
-          .update(extendedPayload)
+          .update(inventoryPayload)
           .eq('id', productDraft.id).select(), 'Marketplace products');
+        if (error && isMissingCol(error.message)) {
+          const legacy = await guardWrite(supabase
+            .from('marketplace_products')
+            .update(extendedPayload)
+            .eq('id', productDraft.id).select(), 'Marketplace products');
+          error = legacy.error;
+        }
         if (error && isMissingCol(error.message)) {
           const fallback = await guardWrite(supabase
             .from('marketplace_products')
@@ -1321,7 +1341,13 @@ export function OwnerCommerceManager({
       } else {
         let { error } = await supabase
           .from('marketplace_products')
-          .insert(extendedPayload);
+          .insert(inventoryPayload);
+        if (error && isMissingCol(error.message)) {
+          const legacy = await supabase
+            .from('marketplace_products')
+            .insert(extendedPayload);
+          error = legacy.error;
+        }
         if (error && isMissingCol(error.message)) {
           const fallback = await supabase
             .from('marketplace_products')

@@ -678,11 +678,24 @@ export function CivicDirectoryPageClient() {
       ) : filteredEntries.length === 0 ? (
         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2">
           <p className="text-sm font-semibold text-[var(--ps-text)]">
-            No matching public services found in {activeHubName}.
+            {searchQuery || departmentFilter !== 'all' || only24x7
+              ? `No matching public services found in ${activeHubName}.`
+              : `Public services for ${activeHubName} are being added.`}
           </p>
           <p className="text-xs text-[var(--ps-text-muted)]">
-            Try clearing your search or switching off the 24×7 filter.
+            {searchQuery || departmentFilter !== 'all' || only24x7
+              ? 'Try clearing your search or switching off the 24×7 filter.'
+              : 'Know a helpline, hospital or office that should be listed? Tell the hub team.'}
           </p>
+          {!(searchQuery || departmentFilter !== 'all' || only24x7) && (
+            <Link
+              href="/contact"
+              data-testid="civic-zero-data-cta"
+              className="mt-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+            >
+              Suggest a public service
+            </Link>
+          )}
           {(searchQuery || departmentFilter !== 'all' || only24x7) && (
             <button
               type="button"

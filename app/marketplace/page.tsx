@@ -859,7 +859,7 @@ export default function MarketplacePage() {
             : `listings(id, title, locality, contact_phone, lat, lng, lifecycle_status${listingPaidCol})`;
           const itemPaidCol = includePaidUntil ? ', paid_until' : '';
           const selectString = includeExtendedColumns
-            ? `id, title, description, price, unit, category, category_id, custom_tags, hub_id, in_stock${itemPaidCol}, thumbnail_url, listing_id, ${listingSelect}`
+            ? `*, ${listingSelect}`
             : `id, title, price, unit, category, in_stock${itemPaidCol}, thumbnail_url, listing_id, ${listingSelect}`;
 
           let query = supabase
@@ -929,7 +929,9 @@ export default function MarketplacePage() {
         }
 
         const nowMs = Date.now();
-        const rawRows = (data || []) as unknown as MarketplaceProductRow[];
+        const rawRows = ((data || []) as unknown as Array<
+          MarketplaceProductRow & { is_published?: boolean }
+        >).filter((row) => row.is_published !== false); // v28b: published only
         const activeParentRows = rawRows.filter((row) => {
           if (row.paid_until) {
             const itemExpiryMs = new Date(row.paid_until).getTime();
@@ -1479,12 +1481,25 @@ export default function MarketplacePage() {
           </div>
           <div className="space-y-1">
             <h2 className="text-base font-bold text-[var(--ps-text)]">
-              No matching products found in {activeHubName}
+              {selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput
+                ? `No matching products found in ${activeHubName}`
+                : `The ${activeHubName} marketplace is just getting started`}
             </h2>
             <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
-              Try adjusting your search keywords or switching to another product category.
+              {selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput
+                ? 'Try adjusting your search keywords or switching to another product category.'
+                : 'No shop has published products yet. Open your shop and be the first to sell locally.'}
             </p>
           </div>
+          {!(selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput) && (
+            <Link
+              href="/onboarding?track=business"
+              data-testid="marketplace-zero-data-cta"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+            >
+              Open your shop
+            </Link>
+          )}
           {(selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput) && (
             <button
               type="button"

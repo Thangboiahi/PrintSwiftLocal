@@ -443,9 +443,8 @@ export default async function ListingDetailPage({
         isShopCatalogueVertical
           ? supabaseRead
               .from('marketplace_products')
-              .select(
-                'id, title, description, price, unit, unit_label, shop_category_tag, in_stock, sort_order'
-              )
+              // v28b: `*` so `is_published` / stock columns are read once migrated
+              .select('*')
               .eq('listing_id', listing.id)
               .eq('is_active', true)
               .order('sort_order', { ascending: true })
@@ -506,10 +505,10 @@ export default async function ListingDetailPage({
           .limit(3),
         supabaseRead
           .from('marketplace_products')
-          .select('id, title, price, unit_label, listing_id')
+          .select('*')
           .eq('is_active', true)
           .order('sort_order', { ascending: true })
-          .limit(4),
+          .limit(8),
         nearbyQuery,
       ]);
 
@@ -531,7 +530,10 @@ export default async function ListingDetailPage({
       if (Array.isArray(relatedMarketplaceRes.data)) {
         relatedMarketplaceItems = (
           relatedMarketplaceRes.data as Array<Record<string, unknown>>
-        ).map((row) => ({
+        )
+          .filter((row) => row.is_published !== false)
+          .slice(0, 4)
+          .map((row) => ({
           id: String(row.id),
           title: String(row.title ?? 'Item'),
           price: Number(row.price ?? 0),
@@ -618,8 +620,10 @@ export default async function ListingDetailPage({
         });
       }
       if (Array.isArray(shopProductsRes.data)) {
-        shopProducts = (shopProductsRes.data as Array<Record<string, unknown>>).map(
-          (row) => ({
+        shopProducts = (shopProductsRes.data as Array<Record<string, unknown>>)
+          // v28b: storefront shows published products only (vault drafts stay private)
+          .filter((row) => row.is_published !== false)
+          .map((row) => ({
             id: String(row.id),
             title: String(row.title ?? 'Item'),
             description:
@@ -632,9 +636,12 @@ export default async function ListingDetailPage({
               typeof row.shop_category_tag === 'string'
                 ? row.shop_category_tag
                 : null,
-            in_stock: row.in_stock !== false,
-          })
-        );
+            // v28b: tracked stock at 0 ⇒ "Out of Stock"
+            in_stock:
+              row.track_inventory === true
+                ? Number(row.stock_quantity ?? 0) > 0
+                : row.in_stock !== false,
+          }));
       }
       hasActiveShopEntitlement = shopEntitlementRes.data === true;
 

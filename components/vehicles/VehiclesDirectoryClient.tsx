@@ -526,11 +526,24 @@ export function VehiclesDirectoryClient() {
         ) : filteredVehicles.length === 0 ? (
           <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2">
             <p className="text-sm font-semibold text-[var(--ps-text)]">
-              No vehicles match your current filters in {activeHubName}.
+              {searchQuery || typeFilter !== 'all' || scopeFilter !== 'all'
+                ? `No vehicles match your current filters in ${activeHubName}.`
+                : `No vehicles listed in ${activeHubName} yet.`}
             </p>
             <p className="text-xs text-[var(--ps-text-muted)]">
-              Try switching to All Vehicles or All Routes.
+              {searchQuery || typeFilter !== 'all' || scopeFilter !== 'all'
+                ? 'Try switching to All Vehicles or All Routes.'
+                : 'Own a taxi, charter or delivery vehicle? List it and start taking bookings.'}
             </p>
+            {!(searchQuery || typeFilter !== 'all' || scopeFilter !== 'all') && (
+              <Link
+                href="/onboarding?track=driver"
+                data-testid="vehicles-zero-data-cta"
+                className="mt-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+              >
+                List your vehicle
+              </Link>
+            )}
             {(searchQuery || typeFilter !== 'all' || scopeFilter !== 'all') && (
               <button
                 type="button"
