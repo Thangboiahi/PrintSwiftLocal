@@ -33,6 +33,7 @@ export interface PickNDropCrosshairPickerProps {
   isRouting?: boolean;
   routeError?: string | null;
   verticalOffsetPx?: number;
+  topOffsetPx?: number;
   routeMetrics?: PickNDropRouteMetrics | null;
   snappedListing?: Listing | null;
   onSelectStep: (step: 'pickup' | 'dropoff') => void;
@@ -79,6 +80,7 @@ export function PickNDropCrosshairPicker({
   isRouting = false,
   routeError = null,
   verticalOffsetPx = 0,
+  topOffsetPx = 12,
   routeMetrics = null,
   snappedListing = null,
   onSelectStep,
@@ -190,7 +192,7 @@ export function PickNDropCrosshairPicker({
         </div>
       )}
 
-      {/* 2. Top-Layer Non-Blocking Guidance Hint (z-[70], pointer-events-none wrapper, pointer-events-auto ONLY on dismiss buttons) */}
+      {/* 2. Top-Layer Non-Blocking Guidance Hint (strictly contained inside map viewport, z-[32]) */}
       <AnimatePresence>
         {tipsVisible && (
           <motion.div
@@ -199,10 +201,11 @@ export function PickNDropCrosshairPicker({
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.16 }}
             data-testid="pnd-picker-instructions-pill"
-            className="pointer-events-none fixed top-[72px] sm:top-[80px] left-1/2 -translate-x-1/2 z-[70] w-[min(92vw,440px)] px-1"
+            style={{ top: `${topOffsetPx}px` }}
+            className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-[32] w-max max-w-[min(260px,calc(100%-96px))] px-1"
           >
-            <div className="pointer-events-none rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md px-3.5 py-2.5 shadow-xl text-xs">
-              <div className="flex items-start gap-2.5">
+            <div className="pointer-events-none rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md px-3 py-2 shadow-xl text-xs">
+              <div className="flex items-start gap-2">
                 <span
                   className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold text-white ${
                     isPickingPickup
@@ -237,7 +240,7 @@ export function PickNDropCrosshairPicker({
                   data-testid="pnd-picker-tips-hide-temp-btn"
                   onClick={() => setTipsVisible(false)}
                   aria-label="Dismiss hint"
-                  className="pointer-events-auto -mr-1 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-bg)] hover:text-[var(--ps-text)] cursor-pointer"
+                  className="pointer-events-auto -mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-bg)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>

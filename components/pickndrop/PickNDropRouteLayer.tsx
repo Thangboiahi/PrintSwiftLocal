@@ -29,6 +29,7 @@ export interface PickNDropRouteLayerProps {
   dropoff: PickNDropPoint | null;
   isTwoWay?: boolean;
   travelMode?: 'DRIVING' | 'WALKING';
+  topOffsetPx?: number;
   bottomPaddingPx?: number;
   activeEditingTarget?: 'pickup' | 'dropoff' | null;
   retrySeq?: number;
@@ -46,6 +47,7 @@ export interface PickNDropRouteLayerProps {
     error: string | null;
   }) => void;
   onRetryRoute?: () => void;
+  onProgrammaticCameraMove?: () => void;
 }
 
 function computePathDistanceKm(path: google.maps.LatLngLiteral[]): number {
@@ -62,6 +64,7 @@ export function PickNDropRouteLayer({
   dropoff,
   isTwoWay = false,
   travelMode = 'DRIVING',
+  topOffsetPx = 12,
   bottomPaddingPx = 120,
   activeEditingTarget = null,
   retrySeq = 0,
@@ -76,10 +79,12 @@ export function PickNDropRouteLayer({
   onRouteSteps,
   onRoutingStateChange,
   onRetryRoute,
+  onProgrammaticCameraMove,
 }: PickNDropRouteLayerProps) {
   const map = useMap();
   const routesLibrary = useMapsLibrary('routes');
   const polylinesRef = useRef<google.maps.Polyline[]>([]);
+  const lastFittedRouteKeyRef = useRef<string | null>(null);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [isRouting, setIsRouting] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
@@ -89,6 +94,10 @@ export function PickNDropRouteLayer({
   const onRouteMetricsRef = useRef(onRouteMetrics);
   const onRouteStepsRef = useRef(onRouteSteps);
   const onRoutingStateChangeRef = useRef(onRoutingStateChange);
+  const onProgrammaticCameraMoveRef = useRef(onProgrammaticCameraMove);
+  const bottomPaddingPxRef = useRef(bottomPaddingPx);
+  const activeEditingTargetRef = useRef(activeEditingTarget);
+  const isTwoWayRef = useRef(isTwoWay);
 
   useEffect(() => {
     onRouteMetricsRef.current = onRouteMetrics;
@@ -99,6 +108,24 @@ export function PickNDropRouteLayer({
   useEffect(() => {
     onRoutingStateChangeRef.current = onRoutingStateChange;
   }, [onRoutingStateChange]);
+  useEffect(() => {
+    onProgrammaticCameraMoveRef.current = onProgrammaticCameraMove;
+  }, [onProgrammaticCameraMove]);
+  useEffect(() => {
+    bottomPaddingPxRef.current = bottomPaddingPx;
+  }, [bottomPaddingPx]);
+  useEffect(() => {
+    activeEditingTargetRef.current = activeEditingTarget;
+  }, [activeEditingTarget]);
+  useEffect(() => {
+    isTwoWayRef.current = isTwoWay;
+    const primaryLine = polylinesRef.current[1];
+    if (primaryLine) {
+      primaryLine.setOptions({
+        strokeColor: isTwoWay ? '#0891b2' : '#059669',
+      });
+    }
+  }, [isTwoWay]);
 
   const pickupLat = pickup?.lat ?? null;
   const pickupLng = pickup?.lng ?? null;
@@ -121,6 +148,7 @@ export function PickNDropRouteLayer({
       dropoffLat === null ||
       dropoffLng === null
     ) {
+      lastFittedRouteKeyRef.current = null;
       let cleared = false;
       queueMicrotask(() => {
         if (cleared) return;
@@ -166,7 +194,7 @@ export function PickNDropRouteLayer({
 
       const primaryLine = new google.maps.Polyline({
         path,
-        strokeColor: isTwoWay ? '#0891b2' : '#059669',
+        strokeColor: isTwoWayRef.current ? '#0891b2' : '#059669',
         strokeOpacity: 0.95,
         strokeWeight: 4,
         zIndex: 90,
@@ -188,15 +216,21 @@ export function PickNDropRouteLayer({
         error: errorMessage,
       });
 
-      // Only auto-fit bounds when not actively repositioning a single crosshair pin
-      if (!activeEditingTarget) {
+      // Only auto-fit bounds once per distinct A->B pair and never while actively crosshair-picking
+      const routeKey = `${pickupLat},${pickupLng}->${dropoffLat},${dropoffLng}`;
+      if (
+        !activeEditingTargetRef.current &&
+        lastFittedRouteKeyRef.current !== routeKey
+      ) {
+        lastFittedRouteKeyRef.current = routeKey;
         try {
           const bounds = new google.maps.LatLngBounds();
           path.forEach((pt) => bounds.extend(pt));
+          onProgrammaticCameraMoveRef.current?.();
           map.fitBounds(bounds, {
             top: 116,
             right: 56,
-            bottom: Math.max(120, Math.round(bottomPaddingPx)),
+            bottom: Math.max(120, Math.round(bottomPaddingPxRef.current)),
             left: 56,
           });
         } catch {
@@ -372,55 +406,59 @@ export function PickNDropRouteLayer({
     pickupLng,
     dropoffLat,
     dropoffLng,
-    isTwoWay,
     travelMode,
-    bottomPaddingPx,
-    activeEditingTarget,
     retrySeq,
   ]);
 
   return (
     <>
-      {/* Non-Blocking Routing Loading Pill (top-safe, below header) */}
-      {isRouting && pickup && dropoff && (
+      {/* Non-Blocking Routing Loading Pill (contained inside map viewport, suppressed while crosshair picker top banner is active) */}
+      {!activeEditingTarget && isRouting && pickup && dropoff && (
         <div
           data-testid="pnd-routing-loading-pill"
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed top-[72px] sm:top-[80px] left-1/2 -translate-x-1/2 z-[68] inline-flex items-center gap-2 rounded-full border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)]/95 px-3.5 py-1.5 text-[11px] font-bold text-[var(--ps-text)] shadow-lg backdrop-blur-md whitespace-nowrap"
+          style={{ top: `${topOffsetPx}px` }}
+          className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-[31] max-w-[calc(100%-96px)] inline-flex items-center gap-2 rounded-full border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)]/95 px-3 py-1.5 text-[11px] font-bold text-[var(--ps-text)] shadow-lg backdrop-blur-md whitespace-nowrap"
         >
           <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ps-accent)]" />
           <span>Calculating route &amp; live fare…</span>
         </div>
       )}
 
-      {/* Route Reference Badge (when routing completes cleanly) */}
-      {!isRouting && liveBadgeMetrics && pickup && dropoff && !draggingKey && (
-        <div
-          data-testid="pnd-map-route-reference-badge"
-          className="pointer-events-none fixed top-[72px] sm:top-[80px] left-1/2 -translate-x-1/2 z-[27] inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-slate-950/90 px-3 py-1 text-[11px] font-extrabold text-emerald-200 shadow-lg backdrop-blur-md tabular-nums whitespace-nowrap"
-        >
-          <span>{liveBadgeMetrics.distanceKm.toFixed(1)} km</span>
-          <span className="text-slate-400">·</span>
-          <span>~{liveBadgeMetrics.durationMin} min road</span>
-          {liveBadgeMetrics.isFallback && (
-            <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-amber-300">
-              <AlertTriangle className="h-3 w-3" />
-              Est.
-            </span>
-          )}
-          {routeError && onRetryRoute && (
-            <button
-              type="button"
-              onClick={onRetryRoute}
-              className="pointer-events-auto ml-1 inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-white/25 cursor-pointer"
-            >
-              <RefreshCw className="h-2.5 w-2.5" />
-              Retry
-            </button>
-          )}
-        </div>
-      )}
+      {/* Route Reference Badge (contained inside map viewport) */}
+      {!activeEditingTarget &&
+        !isRouting &&
+        liveBadgeMetrics &&
+        pickup &&
+        dropoff &&
+        !draggingKey && (
+          <div
+            data-testid="pnd-map-route-reference-badge"
+            style={{ top: `${topOffsetPx}px` }}
+            className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-[27] max-w-[calc(100%-96px)] inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-slate-950/90 px-3 py-1 text-[11px] font-extrabold text-emerald-200 shadow-lg backdrop-blur-md tabular-nums whitespace-nowrap"
+          >
+            <span>{liveBadgeMetrics.distanceKm.toFixed(1)} km</span>
+            <span className="text-slate-400">·</span>
+            <span>~{liveBadgeMetrics.durationMin} min road</span>
+            {liveBadgeMetrics.isFallback && (
+              <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-amber-300">
+                <AlertTriangle className="h-3 w-3" />
+                Est.
+              </span>
+            )}
+            {routeError && onRetryRoute && (
+              <button
+                type="button"
+                onClick={onRetryRoute}
+                className="pointer-events-auto ml-1 inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-white/25 cursor-pointer"
+              >
+                <RefreshCw className="h-2.5 w-2.5" />
+                Retry
+              </button>
+            )}
+          </div>
+        )}
 
       {draggingKey && (
         <div

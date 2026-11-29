@@ -579,6 +579,12 @@ interface MapGeometryAndViewportSyncProps {
   defaultCenter?: LatLngPoint;
   onMapActivityStatusChange?: (status: MapActivityStatus) => void;
   onMapDragPanVisibilityChange?: (visible: boolean) => void;
+  suppressNextIdleRef?: React.MutableRefObject<boolean>;
+  onDebouncedMapIdle?: (cam: {
+    bounds: MapViewportBounds;
+    center: LatLngPoint;
+    zoom: number;
+  }) => void;
 }
 
 function ExploreGoogleMapRefBridge({
@@ -616,6 +622,8 @@ function MapGeometryAndViewportSync({
   defaultCenter,
   onMapActivityStatusChange,
   onMapDragPanVisibilityChange,
+  suppressNextIdleRef,
+  onDebouncedMapIdle,
 }: MapGeometryAndViewportSyncProps) {
   const map = useMap();
   const overlaysRef = useRef<
@@ -637,6 +645,11 @@ function MapGeometryAndViewportSync({
     onMapDragPanVisibilityChangeRef.current = onMapDragPanVisibilityChange;
   }, [onMapDragPanVisibilityChange]);
 
+  const onDebouncedMapIdleRef = useRef(onDebouncedMapIdle);
+  useEffect(() => {
+    onDebouncedMapIdleRef.current = onDebouncedMapIdle;
+  }, [onDebouncedMapIdle]);
+
   // Track last fetched/settled center+zoom so passive container resizes never trigger updating_map loops
   const lastBoundsRef = useRef<{ lat: number; lng: number; zoom: number } | null>(
     null
@@ -647,12 +660,15 @@ function MapGeometryAndViewportSync({
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps?.event) return;
     programmaticMoveUntilRef.current = Date.now() + 650;
+    if (suppressNextIdleRef) {
+      suppressNextIdleRef.current = true;
+    }
     const centerBefore = map.getCenter();
     google.maps.event.trigger(map, 'resize');
     if (centerBefore) {
       map.panTo(centerBefore);
     }
-  }, [map, layoutResizeKey, isDesktopPanelOpen]);
+  }, [map, layoutResizeKey, isDesktopPanelOpen, suppressNextIdleRef]);
 
   // Phase 57: Bind strictly to genuine user interaction (dragend / zoom_changed) with delta threshold (>0.0005 deg or zoom change) and 250ms debounce.
   // NEVER trigger updating_map from passive container resizes or raw bounds_changed.
@@ -661,6 +677,7 @@ function MapGeometryAndViewportSync({
     let isDragging = false;
     let initialDragLat: number | null = null;
     let fetchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let idleSnapDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     let hasSeededInitial = false;
 
     const readCamera = () => {
@@ -733,11 +750,19 @@ function MapGeometryAndViewportSync({
 
     const handleDragStart = () => {
       isDragging = true;
+      programmaticMoveUntilRef.current = 0;
+      if (suppressNextIdleRef) {
+        suppressNextIdleRef.current = false;
+      }
       const center = map.getCenter();
       initialDragLat = center ? center.lat() : null;
       if (fetchDebounceTimer) {
         clearTimeout(fetchDebounceTimer);
         fetchDebounceTimer = null;
+      }
+      if (idleSnapDebounceTimer) {
+        clearTimeout(idleSnapDebounceTimer);
+        idleSnapDebounceTimer = null;
       }
     };
 
@@ -785,8 +810,18 @@ function MapGeometryAndViewportSync({
     const handleIdle = () => {
       isDragging = false;
       initialDragLat = null;
+      if (idleSnapDebounceTimer) {
+        clearTimeout(idleSnapDebounceTimer);
+        idleSnapDebounceTimer = null;
+      }
       const cam = readCamera();
       if (!cam) return;
+      const wasProgrammaticIdle =
+        Boolean(suppressNextIdleRef?.current) ||
+        Date.now() < programmaticMoveUntilRef.current;
+      if (suppressNextIdleRef?.current) {
+        suppressNextIdleRef.current = false;
+      }
       if (!hasSeededInitial) {
         hasSeededInitial = true;
         lastBoundsRef.current = {
@@ -801,6 +836,13 @@ function MapGeometryAndViewportSync({
           lng: cam.center.lng,
           zoom: cam.zoom,
         };
+      }
+      if (!wasProgrammaticIdle) {
+        idleSnapDebounceTimer = setTimeout(() => {
+          idleSnapDebounceTimer = null;
+          const settledCam = readCamera() || cam;
+          onDebouncedMapIdleRef.current?.(settledCam);
+        }, 150);
       }
     };
 
@@ -833,6 +875,9 @@ function MapGeometryAndViewportSync({
       if (fetchDebounceTimer) {
         clearTimeout(fetchDebounceTimer);
       }
+      if (idleSnapDebounceTimer) {
+        clearTimeout(idleSnapDebounceTimer);
+      }
       dragStartListener.remove();
       dragListener.remove();
       dragEndListener.remove();
@@ -840,7 +885,7 @@ function MapGeometryAndViewportSync({
       idleListener.remove();
       clearAppStatus();
     };
-  }, [map]);
+  }, [map, suppressNextIdleRef]);
 
   // Smoothly pan to selected listing without forcing an aggressive zoom-in that shrinks map bounds
   const prevSelectedIdRef = useRef<string | null>(null);
@@ -850,21 +895,27 @@ function MapGeometryAndViewportSync({
     if (nextId && nextId !== prevSelectedIdRef.current && selectedListing) {
       prevSelectedIdRef.current = nextId;
       programmaticMoveUntilRef.current = Date.now() + 650;
+      if (suppressNextIdleRef) {
+        suppressNextIdleRef.current = true;
+      }
       map.panTo(selectedListing.coordinates);
     } else if (!nextId) {
       prevSelectedIdRef.current = null;
     }
-  }, [map, selectedListing, isDesktopPanelOpen]);
+  }, [map, selectedListing, isDesktopPanelOpen, suppressNextIdleRef]);
 
   // Recenter trigger
   useEffect(() => {
     if (!map || recenterTrigger === 0) return;
     programmaticMoveUntilRef.current = Date.now() + 650;
+    if (suppressNextIdleRef) {
+      suppressNextIdleRef.current = true;
+    }
     const target = defaultCenter || CHURACHANDPUR_SAMPLE_CENTER;
     lastBoundsRef.current = { lat: target.lat, lng: target.lng, zoom: 14 };
     map.panTo(target);
     map.setZoom(14);
-  }, [map, recenterTrigger, defaultCenter]);
+  }, [map, recenterTrigger, defaultCenter, suppressNextIdleRef]);
 
   // Cluster expansion and quick zoom to item camera sync (fluid panTo + setZoom)
   const prevClusterSeqRef = useRef<number>(0);
@@ -873,6 +924,9 @@ function MapGeometryAndViewportSync({
     if (clusterExpansionTarget.seq === prevClusterSeqRef.current) return;
     prevClusterSeqRef.current = clusterExpansionTarget.seq;
     programmaticMoveUntilRef.current = Date.now() + 650;
+    if (suppressNextIdleRef) {
+      suppressNextIdleRef.current = true;
+    }
     lastBoundsRef.current = {
       lat: clusterExpansionTarget.center.lat,
       lng: clusterExpansionTarget.center.lng,
@@ -880,7 +934,7 @@ function MapGeometryAndViewportSync({
     };
     map.panTo(clusterExpansionTarget.center);
     map.setZoom(clusterExpansionTarget.zoom);
-  }, [map, clusterExpansionTarget]);
+  }, [map, clusterExpansionTarget, suppressNextIdleRef]);
 
   // Zoom +/- button sync
   const prevZoomSeqRef = useRef<number>(0);
@@ -890,8 +944,11 @@ function MapGeometryAndViewportSync({
     prevZoomSeqRef.current = zoomCommand.seq;
     const clampedZoom = Math.max(10, Math.min(19, zoomCommand.targetZoom));
     programmaticMoveUntilRef.current = Date.now() + 650;
+    if (suppressNextIdleRef) {
+      suppressNextIdleRef.current = true;
+    }
     map.setZoom(clampedZoom);
-  }, [map, zoomCommand]);
+  }, [map, zoomCommand, suppressNextIdleRef]);
 
   // Render property boundary polygon + user drawn shapes on Google Map
   useEffect(() => {
@@ -1475,7 +1532,7 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
         {isCivicPin && civicHasAlert ? (
           <span
             aria-hidden="true"
-            className="absolute -top-1 -right-1 h-3 w-3 rounded-full border border-white bg-amber-400 shadow-xs animate-pulse"
+            className="absolute -top-1 -right-1 h-3 w-3 rounded-full border border-white bg-amber-400 shadow-xs"
           />
         ) : shouldRenderSubCategoryBadge ? (
           <span
@@ -2305,6 +2362,11 @@ export function DiscoveryWorkspace({
     useState<boolean>(true);
   const [isDesktopPanelOpen, setIsDesktopPanelOpen] = useState<boolean>(true);
   const suppressNextCameraMoveRef = useRef<boolean>(false);
+  const suppressNextIdleRef = useRef<boolean>(false);
+  const hasUrlDeepLinkCameraRef = useRef<boolean>(false);
+  const onSettledVectorCenterRef = useRef<((pt: LatLngPoint) => void) | null>(
+    null
+  );
 
   useEffect(() => {
     if (!isLocalityPopoverOpen) return;
@@ -2484,7 +2546,11 @@ export function DiscoveryWorkspace({
 
   // Sync initial center on mount or when effectiveDefaultCenter changes before user interaction
   useEffect(() => {
-    if (!hasCameraMoved && !hasUserPannedOrZoomedRef.current) {
+    if (
+      !hasCameraMoved &&
+      !hasUserPannedOrZoomedRef.current &&
+      !hasUrlDeepLinkCameraRef.current
+    ) {
       const isCustomWithinActiveHub =
         customDefaultCenter &&
         Math.abs(customDefaultCenter.lat - activeHubCenterLat) <= 0.35 &&
@@ -2668,10 +2734,19 @@ export function DiscoveryWorkspace({
         }
         universalStatusTimeoutRef.current = setTimeout(() => {
           setUniversalMapStatus('idle');
+          if (useVectorStylePreview || !apiKeyAvailable) {
+            onSettledVectorCenterRef.current?.(centerPt);
+          }
         }, 220);
       }, 600);
     },
-    [effectiveDefaultCenter, setCurrentMapCenter, activeHubSlug]
+    [
+      effectiveDefaultCenter,
+      setCurrentMapCenter,
+      activeHubSlug,
+      useVectorStylePreview,
+      apiKeyAvailable,
+    ]
   );
 
   const [userLocation, setUserLocation] = useState<LatLngPoint | null>(null);
@@ -3028,6 +3103,7 @@ export function DiscoveryWorkspace({
       const newBounds = computeDefaultViewportBounds(userLoc, targetZoom);
 
       suppressNextCameraMoveRef.current = true;
+      suppressNextIdleRef.current = true;
       hasUserPannedOrZoomedRef.current = true;
       setUserLocation(userLoc);
       setIsSettingManualOrigin(false);
@@ -3243,6 +3319,7 @@ export function DiscoveryWorkspace({
   const sheetDragStartYRef = useRef<number | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const lastAppliedSearchRef = useRef<string | null>(null);
+  const consumedPndParamsKeyRef = useRef<string | null>(null);
   const prevUrlModeRef = useRef<string>('');
   const latestListingsPoolRef = useRef<Listing[]>([]);
 
@@ -3282,7 +3359,9 @@ export function DiscoveryWorkspace({
       const nextBounds = computeDefaultViewportBounds(nextCenter, nextZoom);
 
       suppressNextCameraMoveRef.current = true;
+      suppressNextIdleRef.current = true;
       hasUserPannedOrZoomedRef.current = false;
+      hasUrlDeepLinkCameraRef.current = false;
 
       queueMicrotask(() => {
         // Hydrate cached listings for the new hub or clear immediately to avoid cross-hub leak
@@ -3344,11 +3423,10 @@ export function DiscoveryWorkspace({
     setCurrentMapCenter,
   ]);
 
-  // Phase 61-B, 65-B & Pass V11-A: Reactive URL deep-link hydration (?q=, ?vertical=, ?attr=, ?category=, ?locality=, ?mode=pick_n_drop, ?pickupListingId=, ?itemId=, ?itemTitle=, ?serviceType=)
+  // Phase 61-B, 65-B & Pass V11-A: Reactive URL deep-link hydration (?q=, ?vertical=, ?attr=, ?category=, ?locality=, ?mode=pick_n_drop, ?pnd=, ?pickupListingId=, ?listingId=, ?itemId=, ?itemTitle=, ?parcel=, ?serviceType=)
   useEffect(() => {
     if (typeof window === 'undefined' || urlSearchStr === null) return;
     if (lastAppliedSearchRef.current === urlSearchStr) return;
-    lastAppliedSearchRef.current = urlSearchStr;
 
     const params = new URLSearchParams(urlSearchStr);
     const savedDraft = readPickNDropDraft();
@@ -3379,14 +3457,21 @@ export function DiscoveryWorkspace({
     const categoryParam = params.get('category')?.trim().toLowerCase();
     const localityParam = params.get('locality')?.trim();
     const modeParam = params.get('mode')?.trim().toLowerCase() || '';
+    const pndFlagParam = params.get('pnd')?.trim().toLowerCase() || '';
+    const isPndFlagTrue =
+      pndFlagParam === '1' || pndFlagParam === 'true' || pndFlagParam === 'yes';
     const pinTargetParam = params.get('pinTarget')?.trim().toLowerCase();
     const serviceTypeParam = params.get('serviceType')?.trim().toLowerCase();
     const tripModeParam = params.get('tripMode')?.trim().toLowerCase();
     const vehicleParam = params.get('vehicle')?.trim();
-    const pickupListingIdParam = params.get('pickupListingId')?.trim() || '';
+    const pickupListingIdParam =
+      params.get('pickupListingId')?.trim() ||
+      params.get('listingId')?.trim() ||
+      '';
     const dropoffListingIdParam = params.get('dropoffListingId')?.trim() || '';
     const itemIdParam = params.get('itemId')?.trim() || '';
-    const itemTitleParam = params.get('itemTitle')?.trim() || '';
+    const itemTitleParam =
+      params.get('itemTitle')?.trim() || params.get('parcel')?.trim() || '';
     const itemQtyRaw = params.get('itemQty')?.trim() || '';
     const notesParam = params.get('notes')?.trim() || '';
     const focusLatRaw = params.get('focusLat') || params.get('lat');
@@ -3405,7 +3490,6 @@ export function DiscoveryWorkspace({
     const dropoffLabelParam = params.get('dropoffLabel')?.trim();
 
     const prevMode = prevUrlModeRef.current;
-    prevUrlModeRef.current = modeParam;
 
     const parseCoord = (
       latStr: string | null,
@@ -3432,7 +3516,7 @@ export function DiscoveryWorkspace({
     const dropoffCoord = parseCoord(dropoffLatRaw, dropoffLngRaw);
 
     const hasDraftPnd =
-      modeParam === 'pick_n_drop' &&
+      (modeParam === 'pick_n_drop' || isPndFlagTrue) &&
       Boolean(
         savedDraft.pickup ||
           savedDraft.dropoff ||
@@ -3441,21 +3525,9 @@ export function DiscoveryWorkspace({
           pinTargetParam === 'dropoff'
       );
 
-    // If switching from /explore?mode=pick_n_drop back to /explore, cleanly exit Pick N Drop panel mode
-    if (
-      prevMode === 'pick_n_drop' &&
-      modeParam !== 'pick_n_drop' &&
-      !pickupListingIdParam &&
-      !dropoffListingIdParam &&
-      !itemTitleParam
-    ) {
-      queueMicrotask(() => {
-        handleClosePickNDrop();
-      });
-    }
-
     const hasPickNDropIntent =
       modeParam === 'pick_n_drop' ||
+      isPndFlagTrue ||
       Boolean(
         pickupListingIdParam ||
           dropoffListingIdParam ||
@@ -3464,6 +3536,40 @@ export function DiscoveryWorkspace({
           dropoffCoord ||
           hasDraftPnd
       );
+
+    const pndParamsKey = hasPickNDropIntent
+      ? JSON.stringify([
+          modeParam,
+          pndFlagParam,
+          pinTargetParam || '',
+          serviceTypeParam || '',
+          tripModeParam || '',
+          vehicleParam || '',
+          pickupListingIdParam,
+          dropoffListingIdParam,
+          pickupLatRaw || '',
+          pickupLngRaw || '',
+          pickupLabelParam || '',
+          dropoffLatRaw || '',
+          dropoffLngRaw || '',
+          dropoffLabelParam || '',
+          itemIdParam,
+          itemTitleParam,
+          itemQtyRaw,
+          notesParam,
+        ])
+      : null;
+
+    // If switching from /explore?mode=pick_n_drop back to /explore, cleanly exit Pick N Drop panel mode
+    if (prevMode === 'pick_n_drop' && !hasPickNDropIntent) {
+      prevUrlModeRef.current = modeParam;
+      lastAppliedSearchRef.current = urlSearchStr;
+      consumedPndParamsKeyRef.current = null;
+      queueMicrotask(() => {
+        handleClosePickNDrop();
+      });
+      return;
+    }
 
     if (
       !civicParam &&
@@ -3476,6 +3582,9 @@ export function DiscoveryWorkspace({
       !focusCoord &&
       !hasPickNDropIntent
     ) {
+      prevUrlModeRef.current = modeParam;
+      lastAppliedSearchRef.current = urlSearchStr;
+      consumedPndParamsKeyRef.current = null;
       return;
     }
 
@@ -3540,6 +3649,9 @@ export function DiscoveryWorkspace({
 
     queueMicrotask(() => {
       if (cancelled) return;
+      prevUrlModeRef.current = modeParam;
+      lastAppliedSearchRef.current = urlSearchStr;
+
       if (civicParam) {
         setPendingCivicDeepLinkId(civicParam);
       }
@@ -3614,77 +3726,108 @@ export function DiscoveryWorkspace({
         }
       }
 
-      const resolvedPickup = pickupCoord
-        ? {
-            lat: pickupCoord.lat,
-            lng: pickupCoord.lng,
-            label: pickupLabelParam || 'Selected Pickup Location',
-          }
-        : modeParam === 'pick_n_drop' && !pickupListingIdParam
-          ? savedDraft.pickup
-          : null;
-
-      const resolvedDropoff = dropoffCoord
-        ? {
-            lat: dropoffCoord.lat,
-            lng: dropoffCoord.lng,
-            label: dropoffLabelParam || 'Selected Dropoff Location',
-          }
-        : modeParam === 'pick_n_drop' && !dropoffListingIdParam
-          ? savedDraft.dropoff
-          : null;
-
-      if (resolvedPickup) {
-        updatePndPickup(resolvedPickup);
-        if (!cameraTarget) {
-          cameraTarget = { lat: resolvedPickup.lat, lng: resolvedPickup.lng };
-        }
-      }
-
-      if (resolvedDropoff) {
-        updatePndDropoff(resolvedDropoff);
-        if (!cameraTarget) {
-          cameraTarget = { lat: resolvedDropoff.lat, lng: resolvedDropoff.lng };
-        }
-      }
-
-      const resolvedServiceType: DeliveryServiceMode =
-        serviceTypeParam === 'passenger' || serviceTypeParam === 'ride'
-          ? 'passenger'
-          : serviceTypeParam === 'gas' || serviceTypeParam === 'lpg'
-            ? 'gas'
-            : serviceTypeParam === 'parcel'
-              ? 'parcel'
-              : savedDraft.serviceType;
-      const resolvedTripMode: DeliveryTripType =
-        tripModeParam === 'two_way' ? 'two_way' : savedDraft.tripMode;
-      const resolvedVehicleSlug = vehicleParam || savedDraft.vehicleTypeSlug;
-      setPndServiceType(resolvedServiceType);
-      setPndTripType(resolvedTripMode);
-      setPndVehicleSlug(resolvedVehicleSlug);
-
-      if (itemTitleParam) {
-        const parsedQty = Number.parseInt(itemQtyRaw, 10);
-        setPndAttachedItem({
-          id: itemIdParam || undefined,
-          title: splitSamplePrefix(itemTitleParam).title || itemTitleParam,
-          qty: Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1,
+      const panMapTo = (pt: { lat: number; lng: number }, zoomOverride?: number) => {
+        const targetZoom =
+          typeof zoomOverride === 'number' && Number.isFinite(zoomOverride)
+            ? Math.max(11, Math.min(19, Math.round(zoomOverride)))
+            : 15;
+        const nextBounds = computeDefaultViewportBounds(pt, targetZoom);
+        hasUrlDeepLinkCameraRef.current = true;
+        suppressNextCameraMoveRef.current = true;
+        suppressNextIdleRef.current = true;
+        setMapCenter(pt);
+        setMapZoomLevel(targetZoom);
+        setLiveViewportBounds(nextBounds);
+        setClusterExpansionTarget({
+          center: pt,
+          zoom: targetZoom,
+          bounds: nextBounds,
+          seq: Date.now(),
         });
-      }
-      if (notesParam) {
-        setPndInitialNotes(notesParam);
-      }
+      };
 
-      const resolvedPinTarget: 'pickup' | 'dropoff' | null =
-        pinTargetParam === 'pickup' || pinTargetParam === 'dropoff'
-          ? pinTargetParam
-          : modeParam === 'pick_n_drop' &&
-              !pickupListingIdParam &&
-              !itemTitleParam
-            ? savedDraft.activePinTarget
+      const shouldHydratePndOnce =
+        Boolean(hasPickNDropIntent && pndParamsKey) &&
+        consumedPndParamsKeyRef.current !== pndParamsKey;
+
+      if (shouldHydratePndOnce && pndParamsKey) {
+        consumedPndParamsKeyRef.current = pndParamsKey;
+
+        const resolvedPickup = pickupCoord
+          ? {
+              lat: pickupCoord.lat,
+              lng: pickupCoord.lng,
+              label: pickupLabelParam || 'Selected Pickup Location',
+            }
+          : (modeParam === 'pick_n_drop' || isPndFlagTrue) &&
+              !pickupListingIdParam
+            ? savedDraft.pickup
             : null;
 
-      if (hasPickNDropIntent) {
+        const resolvedDropoff = dropoffCoord
+          ? {
+              lat: dropoffCoord.lat,
+              lng: dropoffCoord.lng,
+              label: dropoffLabelParam || 'Selected Dropoff Location',
+            }
+          : (modeParam === 'pick_n_drop' || isPndFlagTrue) &&
+              !dropoffListingIdParam
+            ? savedDraft.dropoff
+            : null;
+
+        if (resolvedPickup) {
+          updatePndPickup(resolvedPickup);
+          if (!cameraTarget) {
+            cameraTarget = { lat: resolvedPickup.lat, lng: resolvedPickup.lng };
+          }
+        }
+
+        if (resolvedDropoff) {
+          updatePndDropoff(resolvedDropoff);
+          if (!cameraTarget) {
+            cameraTarget = {
+              lat: resolvedDropoff.lat,
+              lng: resolvedDropoff.lng,
+            };
+          }
+        }
+
+        const resolvedServiceType: DeliveryServiceMode =
+          serviceTypeParam === 'passenger' || serviceTypeParam === 'ride'
+            ? 'passenger'
+            : serviceTypeParam === 'gas' || serviceTypeParam === 'lpg'
+              ? 'gas'
+              : serviceTypeParam === 'parcel'
+                ? 'parcel'
+                : savedDraft.serviceType;
+        const resolvedTripMode: DeliveryTripType =
+          tripModeParam === 'two_way' ? 'two_way' : savedDraft.tripMode;
+        const resolvedVehicleSlug = vehicleParam || savedDraft.vehicleTypeSlug;
+        setPndServiceType(resolvedServiceType);
+        setPndTripType(resolvedTripMode);
+        setPndVehicleSlug(resolvedVehicleSlug);
+
+        if (itemTitleParam) {
+          const parsedQty = Number.parseInt(itemQtyRaw, 10);
+          setPndAttachedItem({
+            id: itemIdParam || undefined,
+            title: splitSamplePrefix(itemTitleParam).title || itemTitleParam,
+            qty: Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1,
+          });
+        }
+        if (notesParam) {
+          setPndInitialNotes(notesParam);
+        }
+
+        const resolvedPinTarget: 'pickup' | 'dropoff' | null =
+          pinTargetParam === 'pickup' || pinTargetParam === 'dropoff'
+            ? pinTargetParam
+            : (modeParam === 'pick_n_drop' || isPndFlagTrue) &&
+                !pickupListingIdParam &&
+                !itemTitleParam
+              ? savedDraft.activePinTarget
+              : null;
+
         setPanelMode('pick_n_drop');
         setIsFullscreenMap(false);
         setIsJourneyStudioOpen(false);
@@ -3720,52 +3863,41 @@ export function DiscoveryWorkspace({
         } else {
           setMobileSheetState(
             resolvedPinTarget ||
-              (!pickupListingIdParam && !itemTitleParam && (!resolvedPickup || !resolvedDropoff))
+              ((pickupListingIdParam || pickupCoord) &&
+                !resolvedDropoff &&
+                !dropoffListingIdParam) ||
+              (!pickupListingIdParam &&
+                !itemTitleParam &&
+                (!resolvedPickup || !resolvedDropoff))
               ? 'collapsed'
               : 'expanded'
           );
         }
-      }
 
-      const panMapTo = (pt: { lat: number; lng: number }, zoomOverride?: number) => {
-        const targetZoom =
-          typeof zoomOverride === 'number' && Number.isFinite(zoomOverride)
-            ? Math.max(11, Math.min(19, Math.round(zoomOverride)))
-            : 15;
-        const nextBounds = computeDefaultViewportBounds(pt, targetZoom);
-        suppressNextCameraMoveRef.current = true;
-        setMapCenter(pt);
-        setMapZoomLevel(targetZoom);
-        setLiveViewportBounds(nextBounds);
-        setClusterExpansionTarget({
-          center: pt,
-          zoom: targetZoom,
-          bounds: nextBounds,
-          seq: Date.now(),
-        });
-      };
+        if (pickupListingIdParam && !(pickupCoord && pickupLabelParam)) {
+          void resolveListingPoint(pickupListingIdParam).then((pt) => {
+            if (cancelled || !pt) return;
+            updatePndPickup(pt);
+            if (!cameraTarget) {
+              panMapTo({ lat: pt.lat, lng: pt.lng });
+            }
+          });
+        }
+        if (dropoffListingIdParam && !(dropoffCoord && dropoffLabelParam)) {
+          void resolveListingPoint(dropoffListingIdParam).then((pt) => {
+            if (cancelled || !pt) return;
+            updatePndDropoff(pt);
+            if (!cameraTarget && !pickupListingIdParam) {
+              panMapTo({ lat: pt.lat, lng: pt.lng });
+            }
+          });
+        }
+      } else if (!hasPickNDropIntent) {
+        consumedPndParamsKeyRef.current = null;
+      }
 
       if (cameraTarget) {
         panMapTo(cameraTarget, requestedZoom);
-      }
-
-      if (pickupListingIdParam) {
-        void resolveListingPoint(pickupListingIdParam).then((pt) => {
-          if (cancelled || !pt) return;
-          updatePndPickup(pt);
-          if (!cameraTarget) {
-            panMapTo({ lat: pt.lat, lng: pt.lng });
-          }
-        });
-      }
-      if (dropoffListingIdParam) {
-        void resolveListingPoint(dropoffListingIdParam).then((pt) => {
-          if (cancelled || !pt) return;
-          updatePndDropoff(pt);
-          if (!cameraTarget && !pickupListingIdParam) {
-            panMapTo({ lat: pt.lat, lng: pt.lng });
-          }
-        });
       }
     });
 
@@ -3839,46 +3971,16 @@ export function DiscoveryWorkspace({
 
   const [projectedPndCrosshairCoords, setProjectedPndCrosshairCoords] =
     useState<LatLngPoint | null>(null);
-
+  const pndLocalityTimerRef = useRef<number | null>(null);
+  const mapCenterRef = useRef<LatLngPoint>(mapCenter);
   useEffect(() => {
-    if (!isPndPickerMode || pndPickerStep === 'ready' || pndCrosshairOffsetYpx === 0) {
-      let cleared = false;
-      queueMicrotask(() => {
-        if (!cleared) setProjectedPndCrosshairCoords(null);
-      });
-      return () => {
-        cleared = true;
-      };
-    }
-    let cancelled = false;
-    const nextPoint = resolvePixelOffsetLatLng(
-      exploreGoogleMapRef.current,
-      { lat: mapCenter.lat, lng: mapCenter.lng },
-      0,
-      pndCrosshairOffsetYpx
-    );
-    queueMicrotask(() => {
-      if (!cancelled) {
-        setProjectedPndCrosshairCoords(nextPoint);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    isPndPickerMode,
-    pndPickerStep,
-    mapCenter.lat,
-    mapCenter.lng,
-    mapZoomLevel,
-    pndCrosshairOffsetYpx,
-  ]);
+    mapCenterRef.current = mapCenter;
+  }, [mapCenter]);
 
   const resolvedPndCrosshairCoords = useMemo<LatLngPoint>(() => {
     if (
       isPndPickerMode &&
       pndPickerStep !== 'ready' &&
-      pndCrosshairOffsetYpx !== 0 &&
       projectedPndCrosshairCoords
     ) {
       return projectedPndCrosshairCoords;
@@ -3890,44 +3992,9 @@ export function DiscoveryWorkspace({
   }, [
     isPndPickerMode,
     pndPickerStep,
-    pndCrosshairOffsetYpx,
     projectedPndCrosshairCoords,
     mapCenter.lat,
     mapCenter.lng,
-  ]);
-
-  // Debounced live locality resolution for the Pick N Drop center-crosshair (label ONLY — never alters lat/lng)
-  useEffect(() => {
-    if (!isPndPickerMode || pndPickerStep === 'ready') return;
-    const lat = resolvedPndCrosshairCoords.lat;
-    const lng = resolvedPndCrosshairCoords.lng;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) {
-        setPndPickerCenterLabel(
-          resolveInstantCoordinateLabel(lat, lng, appConfigLocalities)
-        );
-      }
-    });
-    const timer = window.setTimeout(() => {
-      void resolveCoordinateLocalityAsync(lat, lng, appConfigLocalities).then(
-        (resolved) => {
-          if (!cancelled) {
-            setPndPickerCenterLabel(resolved);
-          }
-        }
-      );
-    }, 320);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [
-    isPndPickerMode,
-    pndPickerStep,
-    resolvedPndCrosshairCoords.lat,
-    resolvedPndCrosshairCoords.lng,
-    appConfigLocalities,
   ]);
 
   // Step 4C Part A & C + Step 4D DEF-04: Split-Screen Proportions + LocalStorage Persistence & Demo Reset
@@ -5355,6 +5422,7 @@ export function DiscoveryWorkspace({
         nextZoom
       );
       suppressNextCameraMoveRef.current = true;
+      suppressNextIdleRef.current = true;
       setMapCenter(target.coordinates);
       setMapZoomLevel(nextZoom);
       setLiveViewportBounds(nextBounds);
@@ -5401,6 +5469,7 @@ export function DiscoveryWorkspace({
         west: minLng - 0.0003,
       };
       suppressNextCameraMoveRef.current = true;
+      suppressNextIdleRef.current = true;
       setMapCenter(center);
       setMapZoomLevel(17);
       setLiveViewportBounds(bounds);
@@ -5414,6 +5483,7 @@ export function DiscoveryWorkspace({
     } else {
       const targetZoom = Math.max(mapZoomLevel, 14);
       suppressNextCameraMoveRef.current = true;
+      suppressNextIdleRef.current = true;
       setMapCenter(target.coordinates);
       setClusterExpansionTarget({
         center: target.coordinates,
@@ -5482,6 +5552,116 @@ export function DiscoveryWorkspace({
     },
     [activeDirectoryListings]
   );
+
+  // Sync crosshair coordinates, locality label, and nearby listing snap chip strictly on settled map idle / step activation
+  const syncCrosshairAtCenter = useCallback(
+    (centerPt: LatLngPoint) => {
+      if (!isPickNDropOpen || !isPndPickerMode || pndPickerStep === 'ready') {
+        return;
+      }
+      const exact =
+        pndCrosshairOffsetYpx !== 0
+          ? resolvePixelOffsetLatLng(
+              exploreGoogleMapRef.current,
+              centerPt,
+              0,
+              pndCrosshairOffsetYpx
+            )
+          : {
+              lat: roundCoord(centerPt.lat, 6),
+              lng: roundCoord(centerPt.lng, 6),
+            };
+
+      setProjectedPndCrosshairCoords((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.lat - exact.lat) < 1e-6 &&
+          Math.abs(prev.lng - exact.lng) < 1e-6
+        ) {
+          return prev;
+        }
+        return exact;
+      });
+
+      const instantLabel = resolveInstantCoordinateLabel(
+        exact.lat,
+        exact.lng,
+        appConfigLocalities
+      );
+      setPndPickerCenterLabel((prev) =>
+        prev === instantLabel ? prev : instantLabel
+      );
+
+      if (pndLocalityTimerRef.current !== null) {
+        window.clearTimeout(pndLocalityTimerRef.current);
+        pndLocalityTimerRef.current = null;
+      }
+      pndLocalityTimerRef.current = window.setTimeout(() => {
+        pndLocalityTimerRef.current = null;
+        void resolveCoordinateLocalityAsync(
+          exact.lat,
+          exact.lng,
+          appConfigLocalities
+        ).then((resolved) => {
+          setPndPickerCenterLabel((prev) =>
+            prev === resolved ? prev : resolved
+          );
+        });
+      }, 280);
+
+      const matchedListing = findListingUnderCrosshair(exact.lat, exact.lng);
+      setPndPickerSnappedListing((prev) =>
+        prev?.id === matchedListing?.id ? prev : matchedListing
+      );
+    },
+    [
+      isPickNDropOpen,
+      isPndPickerMode,
+      pndPickerStep,
+      pndCrosshairOffsetYpx,
+      appConfigLocalities,
+      findListingUnderCrosshair,
+    ]
+  );
+
+  const handlePndDebouncedMapIdle = useCallback(
+    (cam: { bounds: MapViewportBounds; center: LatLngPoint; zoom: number }) => {
+      syncCrosshairAtCenter(cam.center);
+    },
+    [syncCrosshairAtCenter]
+  );
+
+  useEffect(() => {
+    onSettledVectorCenterRef.current = syncCrosshairAtCenter;
+    return () => {
+      onSettledVectorCenterRef.current = null;
+    };
+  }, [syncCrosshairAtCenter]);
+
+  useEffect(() => {
+    if (!isPickNDropOpen || !isPndPickerMode || pndPickerStep === 'ready') {
+      if (pndLocalityTimerRef.current !== null) {
+        window.clearTimeout(pndLocalityTimerRef.current);
+        pndLocalityTimerRef.current = null;
+      }
+      queueMicrotask(() => {
+        setProjectedPndCrosshairCoords(null);
+      });
+      return;
+    }
+    const gCenter = exploreGoogleMapRef.current?.getCenter();
+    const initialCenter = gCenter
+      ? { lat: gCenter.lat(), lng: gCenter.lng() }
+      : mapCenterRef.current;
+    queueMicrotask(() => {
+      syncCrosshairAtCenter(initialCenter);
+    });
+  }, [isPickNDropOpen, isPndPickerMode, pndPickerStep, syncCrosshairAtCenter]);
+
+  const handlePndRouteCameraMove = useCallback(() => {
+    suppressNextIdleRef.current = true;
+    suppressNextCameraMoveRef.current = true;
+  }, []);
 
   // Select Listing Handler (synchronizes selection + switches to map mode if needed + centers map + collapses mobile sheet to bar)
   // Phase 72-B: public_civic listings terminate directly at CivicSummaryModal (no /listing/[id] detail route)
@@ -5704,14 +5884,18 @@ export function DiscoveryWorkspace({
         if (pndPinTarget === 'pickup') {
           handleMovePickup(coords);
           if (isSplitScreen) {
-            setPndPinTarget(pndDropoff ? null : 'dropoff');
+            const nextTarget = pndDropoff ? null : 'dropoff';
+            setPndPinTarget(nextTarget);
+            setPndPickerStep(nextTarget ?? 'ready');
           } else {
             setPndPinTarget(null);
+            setPndPickerStep(pndDropoff ? 'ready' : 'dropoff');
             setMobileSheetState('expanded');
           }
         } else {
           handleMoveDropoff(coords);
           setPndPinTarget(null);
+          setPndPickerStep(pndPickup ? 'ready' : 'pickup');
           if (!isSplitScreen) {
             setMobileSheetState('expanded');
           }
@@ -5796,8 +5980,13 @@ export function DiscoveryWorkspace({
       isPickNDropOpen,
       isSplitScreen,
       pndPinTarget,
+      pndPickup,
       pndDropoff,
+      handleMovePickup,
+      handleMoveDropoff,
+      setMobileSheetState,
       activeDrawTool,
+      setActiveDrawTool,
       circleRadiusDraft,
       inProgressPoints,
       drawnShapes,
@@ -7248,6 +7437,182 @@ export function DiscoveryWorkspace({
     </div>
   );
 
+  const isPndDrawerVisibleForFab =
+    isActiveView &&
+    !isFullscreenMap &&
+    panelMode === 'pick_n_drop' &&
+    ((isSplitScreen && isDesktopPanelOpen) ||
+      (!isSplitScreen && !isPndPickerMode && mobileSheetState !== 'collapsed'));
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (isPndDrawerVisibleForFab) {
+      document.documentElement.setAttribute('data-pnd-drawer-open', 'true');
+    } else {
+      document.documentElement.removeAttribute('data-pnd-drawer-open');
+    }
+    return () => {
+      document.documentElement.removeAttribute('data-pnd-drawer-open');
+    };
+  }, [isPndDrawerVisibleForFab]);
+
+  const realEstatePolygonLabelMarkers = useMemo(() => {
+    if (!isRealEstateMode) return null;
+    return filteredListings
+      .filter(hasValidRealEstatePolygon)
+      .map((item) => {
+        const boundary = item.realEstateDetails!.boundaryPolygon!;
+        const centroid = getPolygonCentroid(boundary);
+        const isSelected = item.id === selectedListingId;
+        const isHovered = item.id === hoveredListingId;
+        const labelText = getRealEstatePolygonLabel(item, areaUnit);
+        return (
+          <AdvancedMarker
+            key={`re-poly-label-${item.id}`}
+            position={centroid}
+            zIndex={isSelected ? 1150 : isHovered ? 1050 : 650}
+            onClick={() => handleSelectListing(item.id)}
+          >
+            <button
+              type="button"
+              onClick={() => handleSelectListing(item.id)}
+              onMouseEnter={() => setHoveredListingId(item.id)}
+              onMouseLeave={() => setHoveredListingId(null)}
+              data-testid={`real-estate-polygon-label-${item.id}`}
+              data-zillow-price-bubble="true"
+              data-listing-id={item.id}
+              data-selected={isSelected ? 'true' : 'false'}
+              data-hovered={isHovered ? 'true' : 'false'}
+              aria-label={`Select property ${item.title}: ${labelText}`}
+              className={`px-2.5 py-0.5 rounded-full border-2 shadow-md text-[10px] font-extrabold tracking-tight whitespace-nowrap cursor-pointer transition-all duration-150 ${
+                isSelected
+                  ? 'bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
+                  : isHovered
+                    ? 'bg-white text-slate-950 border-slate-950 scale-110 ring-2 ring-emerald-500/70 shadow-xl'
+                    : 'bg-emerald-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-slate-950 hover:scale-110'
+              }`}
+            >
+              {labelText}
+            </button>
+          </AdvancedMarker>
+        );
+      });
+  }, [
+    isRealEstateMode,
+    filteredListings,
+    selectedListingId,
+    hoveredListingId,
+    areaUnit,
+    handleSelectListing,
+  ]);
+
+  const vehicleStandMarkers = useMemo(() => {
+    if (
+      isPickNDropOpen ||
+      (selectedCategory !== 'all' && selectedCategory !== 'vehicles')
+    ) {
+      return null;
+    }
+    return filteredVehicleListings.map((veh) => {
+      const cleanTitle = veh.title.replace(/^\[SAMPLE\]\s*/i, '');
+      const shortRate = veh.rate_daily_inr
+        ? `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/d`
+        : veh.rate_hourly_inr
+          ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/h`
+          : 'Hire';
+      return (
+        <AdvancedMarker
+          key={`vehicle-stand-pin-${veh.id}`}
+          position={{ lat: veh.lat, lng: veh.lng }}
+          zIndex={selectedCategory === 'vehicles' ? 920 : 620}
+        >
+          <Link
+            href={`/vehicles/${encodeURIComponent(veh.id)}`}
+            data-testid={`vehicle-map-pin-${veh.id}`}
+            title={`${cleanTitle} — ${veh.stand_locality}`}
+            className="inline-flex items-center gap-1 rounded-full border-2 border-white bg-slate-950/95 px-2.5 py-1 text-[10px] font-bold text-amber-300 shadow-lg hover:scale-105 hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] transition-transform whitespace-nowrap"
+          >
+            <Car className="h-3 w-3 shrink-0" />
+            <span className="max-w-[110px] truncate">{cleanTitle}</span>
+            <span className="font-mono text-white/90">· {shortRate}</span>
+          </Link>
+        </AdvancedMarker>
+      );
+    });
+  }, [isPickNDropOpen, selectedCategory, filteredVehicleListings]);
+
+  const draftVertexMarkers = useMemo(
+    () =>
+      inProgressPoints.map((pt, idx) => (
+        <AdvancedMarker key={`draft-pt-${idx}`} position={pt} zIndex={960}>
+          <div
+            data-testid={`draft-vertex-marker-${idx}`}
+            className="w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-950 shadow-md"
+          />
+        </AdvancedMarker>
+      )),
+    [inProgressPoints]
+  );
+
+  const customPointMarkers = useMemo(
+    () =>
+      drawnShapes
+        .filter(
+          (s) => s.type === 'point' && s.visible !== false && s.coordinates[0]
+        )
+        .map((shape) => {
+          const isSel = shape.id === selectedShapeId;
+          return (
+            <AdvancedMarker
+              key={shape.id}
+              position={shape.coordinates[0]}
+              draggable={true}
+              zIndex={isSel ? 950 : 600}
+              onClick={() => {
+                setSelectedShapeId(shape.id);
+                setIsDrawToolboxOpen(true);
+              }}
+              onDragEnd={(ev) => {
+                if (ev.latLng) {
+                  const nextPt = {
+                    lat: Number(ev.latLng.lat().toFixed(6)),
+                    lng: Number(ev.latLng.lng().toFixed(6)),
+                  };
+                  handleUpdateShape({
+                    ...shape,
+                    coordinates: [nextPt],
+                    center: nextPt,
+                  });
+                }
+              }}
+            >
+              <div
+                data-testid={`custom-point-marker-${shape.id}`}
+                className={`px-2 py-1 rounded-md border-2 shadow-lg flex items-center gap-1 text-[10px] font-bold cursor-pointer transition-transform ${
+                  isSel
+                    ? 'bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/60'
+                    : 'bg-teal-600 text-white border-white hover:scale-110'
+                }`}
+              >
+                <MapPin className="w-3 h-3 shrink-0" />
+                <span className="max-w-[90px] truncate">{shape.label}</span>
+              </div>
+            </AdvancedMarker>
+          );
+        }),
+    [drawnShapes, selectedShapeId, handleUpdateShape, setIsDrawToolboxOpen]
+  );
+
+  const selectedClusterMarkerListing = useMemo(
+    () =>
+      selectedListing &&
+      (searchScope === 'global' ||
+        isPointInViewport(selectedListing.coordinates, appliedViewportBounds))
+        ? selectedListing
+        : null,
+    [selectedListing, searchScope, appliedViewportBounds]
+  );
+
   const discoveryControlsContent =
     isActiveView && !isFullscreenMap ? (
       unifiedHeaderSlot ? (
@@ -7657,6 +8022,7 @@ export function DiscoveryWorkspace({
               isRouting={pndIsRouting}
               routeError={pndRouteError}
               verticalOffsetPx={pndCrosshairOffsetYpx}
+              topOffsetPx={isHeaderVisible && !isFullscreenMap ? headerHeight + 12 : 12}
               routeMetrics={pndRouteMetrics}
               snappedListing={pndPickerSnappedListing}
               onSelectStep={(step) => {
@@ -7665,6 +8031,7 @@ export function DiscoveryWorkspace({
                 setPndPickerSnappedListing(null);
                 const existing = step === 'pickup' ? pndPickup : pndDropoff;
                 if (existing && exploreGoogleMapRef.current) {
+                  suppressNextIdleRef.current = true;
                   exploreGoogleMapRef.current.panTo({
                     lat: existing.lat,
                     lng: existing.lng,
@@ -7672,9 +8039,13 @@ export function DiscoveryWorkspace({
                 }
               }}
               onConfirmCurrentCenter={() => {
+                const centerNow = exploreGoogleMapRef.current?.getCenter();
+                const baseCenter = centerNow
+                  ? { lat: centerNow.lat(), lng: centerNow.lng() }
+                  : mapCenter;
                 const exact = resolvePixelOffsetLatLng(
                   exploreGoogleMapRef.current,
-                  mapCenter,
+                  baseCenter,
                   0,
                   pndCrosshairOffsetYpx
                 );
@@ -7766,6 +8137,7 @@ export function DiscoveryWorkspace({
                 setPndPinTarget(target);
                 const existing = target === 'pickup' ? pndPickup : pndDropoff;
                 if (existing && exploreGoogleMapRef.current) {
+                  suppressNextIdleRef.current = true;
                   exploreGoogleMapRef.current.panTo({
                     lat: existing.lat,
                     lng: existing.lng,
@@ -8156,43 +8528,50 @@ export function DiscoveryWorkspace({
               </button>
             </div>
 
-            {/* Pass V7: Compact Horizontal Magnetic Edge-Docking Pick N Drop Handle */}
-            <DraggablePickNDropHandle
-              mapViewportRef={mapOverlayFrameRef}
-              isOpen={isPickNDropOpen}
-              hasActivePins={Boolean(pndPickup || pndDropoff)}
-              isHeaderHiddenOrFullscreen={isHidden || isFullscreenMap}
-              onToggle={() => {
-                if (panelMode === 'pick_n_drop') {
-                  handleResetAndClosePickNDrop();
-                  return;
-                }
-                setPanelMode('pick_n_drop');
-                setIsDrawToolboxOpen(false);
-                setActiveDrawTool('none');
-                if (isFullscreenMap) {
-                  setIsFullscreenMap(false);
-                }
-                if (!pndPickup || !pndDropoff) {
-                  setIsPndPickerMode(true);
-                  const nextStep = !pndPickup ? 'pickup' : 'dropoff';
-                  setPndPickerStep(nextStep);
-                  setPndPinTarget(nextStep);
-                  if (!isSplitScreen) {
-                    setMobileSheetState('collapsed');
-                  } else {
-                    updateDesktopPanelOpen(true);
+            {/* Pass V7: Compact Horizontal Magnetic Edge-Docking Pick N Drop Handle (hidden on desktop when PnD drawer is already open) */}
+            {!(
+              isSplitScreen &&
+              isDesktopPanelOpen &&
+              panelMode === 'pick_n_drop' &&
+              !isFullscreenMap
+            ) && (
+              <DraggablePickNDropHandle
+                mapViewportRef={mapOverlayFrameRef}
+                isOpen={isPickNDropOpen}
+                hasActivePins={Boolean(pndPickup || pndDropoff)}
+                isHeaderHiddenOrFullscreen={isHidden || isFullscreenMap}
+                onToggle={() => {
+                  if (panelMode === 'pick_n_drop') {
+                    handleResetAndClosePickNDrop();
+                    return;
                   }
-                } else if (isSplitScreen) {
-                  updateDesktopPanelOpen(true);
-                } else {
-                  setMobileSheetState('expanded');
-                }
-              }}
-            />
+                  setPanelMode('pick_n_drop');
+                  setIsDrawToolboxOpen(false);
+                  setActiveDrawTool('none');
+                  if (isFullscreenMap) {
+                    setIsFullscreenMap(false);
+                  }
+                  if (!pndPickup || !pndDropoff) {
+                    setIsPndPickerMode(true);
+                    const nextStep = !pndPickup ? 'pickup' : 'dropoff';
+                    setPndPickerStep(nextStep);
+                    setPndPinTarget(nextStep);
+                    if (!isSplitScreen) {
+                      setMobileSheetState('collapsed');
+                    } else {
+                      updateDesktopPanelOpen(true);
+                    }
+                  } else if (isSplitScreen) {
+                    updateDesktopPanelOpen(true);
+                  } else {
+                    setMobileSheetState('expanded');
+                  }
+                }}
+              />
+            )}
 
-            {/* Phase 60-B/C: Crosshair Banner when dropping Pick N Drop Point A / Point B */}
-            {isPickNDropOpen && pndPinTarget && (
+            {/* Phase 60-B/C: Fallback Tap-to-Pin Banner (only shown when crosshair picker is NOT active so dual Dropoff banners never stack) */}
+            {isPickNDropOpen && pndPinTarget && !isPndPickerMode && (
               <div
                 data-testid="pnd-map-pin-banner"
                 className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-emerald-500/50 bg-slate-950/90 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md"
@@ -8547,166 +8926,26 @@ export function DiscoveryWorkspace({
                   zoomCommand={zoomCommand}
                   onMapActivityStatusChange={setUniversalMapStatus}
                   onMapDragPanVisibilityChange={handleSetHeaderVisible}
+                  suppressNextIdleRef={suppressNextIdleRef}
+                  onDebouncedMapIdle={handlePndDebouncedMapIdle}
                 />
 
                 {/* Step 4F-D2 & Phase 25-B: Zillow-Emulation Real Estate Mode Price Bubbles on Property Polygons */}
-                {isRealEstateMode &&
-                  filteredListings
-                    .filter(hasValidRealEstatePolygon)
-                    .map((item) => {
-                      const boundary = item.realEstateDetails!.boundaryPolygon!;
-                      const centroid = getPolygonCentroid(boundary);
-                      const isSelected = item.id === selectedListingId;
-                      const isHovered = item.id === hoveredListingId;
-                      const labelText = getRealEstatePolygonLabel(
-                        item,
-                        areaUnit
-                      );
-                      return (
-                        <AdvancedMarker
-                          key={`re-poly-label-${item.id}`}
-                          position={centroid}
-                          zIndex={isSelected ? 1150 : isHovered ? 1050 : 650}
-                          onClick={() => handleSelectListing(item.id)}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleSelectListing(item.id)}
-                            onMouseEnter={() => setHoveredListingId(item.id)}
-                            onMouseLeave={() => setHoveredListingId(null)}
-                            data-testid={`real-estate-polygon-label-${item.id}`}
-                            data-zillow-price-bubble="true"
-                            data-listing-id={item.id}
-                            data-selected={isSelected ? 'true' : 'false'}
-                            data-hovered={isHovered ? 'true' : 'false'}
-                            aria-label={`Select property ${item.title}: ${labelText}`}
-                            className={`px-2.5 py-0.5 rounded-full border-2 shadow-md text-[10px] font-extrabold tracking-tight whitespace-nowrap cursor-pointer transition-all duration-150 ${
-                              isSelected
-                                ? 'bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
-                                : isHovered
-                                  ? 'bg-white text-slate-950 border-slate-950 scale-110 ring-2 ring-emerald-500/70 shadow-xl'
-                                  : 'bg-emerald-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-slate-950 hover:scale-110'
-                            }`}
-                          >
-                            {labelText}
-                          </button>
-                        </AdvancedMarker>
-                      );
-                    })}
+                {realEstatePolygonLabelMarkers}
 
                 {/* Phase 63-B: Active Vehicle Rental Stand Hub Pins */}
-                {!isPickNDropOpen &&
-                  (selectedCategory === 'all' ||
-                    selectedCategory === 'vehicles') &&
-                  filteredVehicleListings.map((veh) => {
-                    const cleanTitle = veh.title.replace(/^\[SAMPLE\]\s*/i, '');
-                    const shortRate = veh.rate_daily_inr
-                      ? `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/d`
-                      : veh.rate_hourly_inr
-                        ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/h`
-                        : 'Hire';
-                    return (
-                      <AdvancedMarker
-                        key={`vehicle-stand-pin-${veh.id}`}
-                        position={{ lat: veh.lat, lng: veh.lng }}
-                        zIndex={selectedCategory === 'vehicles' ? 920 : 620}
-                      >
-                        <Link
-                          href={`/vehicles/${encodeURIComponent(veh.id)}`}
-                          data-testid={`vehicle-map-pin-${veh.id}`}
-                          title={`${cleanTitle} — ${veh.stand_locality}`}
-                          className="inline-flex items-center gap-1 rounded-full border-2 border-white bg-slate-950/95 px-2.5 py-1 text-[10px] font-bold text-amber-300 shadow-lg hover:scale-105 hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] transition-transform whitespace-nowrap"
-                        >
-                          <Car className="h-3 w-3 shrink-0" />
-                          <span className="max-w-[110px] truncate">
-                            {cleanTitle}
-                          </span>
-                          <span className="font-mono text-white/90">
-                            · {shortRate}
-                          </span>
-                        </Link>
-                      </AdvancedMarker>
-                    );
-                  })}
+                {vehicleStandMarkers}
 
                 {/* In-progress draft vertices for Line, Polygon, or Rectangle */}
-                {inProgressPoints.map((pt, idx) => (
-                  <AdvancedMarker
-                    key={`draft-pt-${idx}`}
-                    position={pt}
-                    zIndex={960}
-                  >
-                    <div
-                      data-testid={`draft-vertex-marker-${idx}`}
-                      className="w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-950 shadow-md"
-                    />
-                  </AdvancedMarker>
-                ))}
+                {draftVertexMarkers}
 
                 {/* Custom User-Drawn Point Markers (Draggable & Visually Distinct) */}
-                {drawnShapes
-                  .filter(
-                    (s) =>
-                      s.type === 'point' &&
-                      s.visible !== false &&
-                      s.coordinates[0]
-                  )
-                  .map((shape) => {
-                    const isSel = shape.id === selectedShapeId;
-                    return (
-                      <AdvancedMarker
-                        key={shape.id}
-                        position={shape.coordinates[0]}
-                        draggable={true}
-                        zIndex={isSel ? 950 : 600}
-                        onClick={() => {
-                          setSelectedShapeId(shape.id);
-                          setIsDrawToolboxOpen(true);
-                        }}
-                        onDragEnd={(ev) => {
-                          if (ev.latLng) {
-                            const nextPt = {
-                              lat: Number(ev.latLng.lat().toFixed(6)),
-                              lng: Number(ev.latLng.lng().toFixed(6)),
-                            };
-                            handleUpdateShape({
-                              ...shape,
-                              coordinates: [nextPt],
-                              center: nextPt,
-                            });
-                          }
-                        }}
-                      >
-                        <div
-                          data-testid={`custom-point-marker-${shape.id}`}
-                          className={`px-2 py-1 rounded-md border-2 shadow-lg flex items-center gap-1 text-[10px] font-bold cursor-pointer transition-transform ${
-                            isSel
-                              ? 'bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/60'
-                              : 'bg-teal-600 text-white border-white hover:scale-110'
-                          }`}
-                        >
-                          <MapPin className="w-3 h-3 shrink-0" />
-                          <span className="max-w-[90px] truncate">
-                            {shape.label}
-                          </span>
-                        </div>
-                      </AdvancedMarker>
-                    );
-                  })}
+                {customPointMarkers}
 
                 {/* Standard Point Markers with Dynamic Geospatial Clustering (Zillow Price Bubbles in Real Estate Mode) */}
                 <ClusteredListingMarkers
                   listings={hideAllListingPins ? [] : clusteredMapListings}
-                  selectedListing={
-                    selectedListing &&
-                    (searchScope === 'global' ||
-                      isPointInViewport(
-                        selectedListing.coordinates,
-                        appliedViewportBounds
-                      ))
-                      ? selectedListing
-                      : null
-                  }
+                  selectedListing={selectedClusterMarkerListing}
                   selectedListingId={selectedListingId}
                   hoveredListingId={hoveredListingId}
                   isRealEstateMode={isRealEstateMode}
@@ -8767,12 +9006,16 @@ export function DiscoveryWorkspace({
                     }
                     isTwoWay={pndTripType === 'two_way'}
                     travelMode={journeyTravelMode}
+                    topOffsetPx={
+                      isHeaderVisible && !isFullscreenMap ? headerHeight + 12 : 12
+                    }
                     activeEditingTarget={
                       isPndPickerMode && pndPickerStep !== 'ready'
                         ? pndPickerStep
                         : null
                     }
                     retrySeq={pndRouteRetrySeq}
+                    onProgrammaticCameraMove={handlePndRouteCameraMove}
                     onSelectMarker={(target) => {
                       setIsJourneyStudioOpen(false);
                       setPanelMode('pick_n_drop');
@@ -8782,6 +9025,7 @@ export function DiscoveryWorkspace({
                       const existing =
                         target === 'pickup' ? pndPickup : pndDropoff;
                       if (existing && exploreGoogleMapRef.current) {
+                        suppressNextIdleRef.current = true;
                         exploreGoogleMapRef.current.panTo({
                           lat: existing.lat,
                           lng: existing.lng,

@@ -382,6 +382,13 @@ function detectOverlayOpen(): boolean {
   return Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
 }
 
+function detectPndDrawerOpen(): boolean {
+  if (typeof document === 'undefined') return false;
+  return (
+    document.documentElement.getAttribute('data-pnd-drawer-open') === 'true'
+  );
+}
+
 function computeLauncherBounds() {
   if (typeof window === 'undefined') {
     return {
@@ -591,6 +598,7 @@ export function AssistantWidget() {
   const mounted = useHydrated();
   const [isOpen, setIsOpen] = useState(false);
   const [isOverlayOpen, setIsOverlayOpen] = useState(false);
+  const [isPndDrawerOpen, setIsPndDrawerOpen] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const [history, setHistory] = useState<AssistantMessage[]>([]);
   const counterRef = useRef(1);
@@ -763,6 +771,7 @@ export function AssistantWidget() {
     const syncOverlay = () => {
       const next = detectOverlayOpen();
       setIsOverlayOpen(next);
+      setIsPndDrawerOpen(detectPndDrawerOpen());
       if (next) {
         setIsOpen(false);
       }
@@ -774,7 +783,7 @@ export function AssistantWidget() {
     const observer = new MutationObserver(syncOverlay);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-modal-open', 'style'],
+      attributeFilter: ['data-modal-open', 'data-pnd-drawer-open', 'style'],
     });
     observer.observe(document.body, {
       childList: true,
@@ -1057,13 +1066,15 @@ export function AssistantWidget() {
     return null;
   }
 
+  const isLauncherHidden = isOverlayOpen || (!isOpen && isPndDrawerOpen);
+
   const portalContent = (
     <div
       data-testid="assistant-widget-root"
-      aria-hidden={isOverlayOpen}
+      aria-hidden={isLauncherHidden}
       className={`ddoodle-assistant-root pointer-events-none fixed inset-0 overflow-hidden transition-opacity duration-200 ${
         isOpen ? 'z-[85]' : 'z-[55]'
-      } ${isOverlayOpen ? 'opacity-0' : 'opacity-100'}`}
+      } ${isLauncherHidden ? 'opacity-0' : 'opacity-100'}`}
     >
       <AnimatePresence mode="wait">
         {!isOpen ? (
@@ -1077,16 +1088,16 @@ export function AssistantWidget() {
               key="assistant-dock"
               initial={{ opacity: 0, scale: 0.85 }}
               animate={{
-                opacity: isOverlayOpen ? 0 : 1,
-                scale: isOverlayOpen ? 0.85 : 1,
+                opacity: isLauncherHidden ? 0 : 1,
+                scale: isLauncherHidden ? 0.85 : 1,
               }}
               exit={{ opacity: 0, scale: 0.85 }}
               transition={{ duration: 0.16 }}
               // v26b: fixed anchor on every page (never overlaps search bar, map
-              // controls, filter pills or form inputs) — bottom-20 right-4 / md:bottom-6 md:right-6
+              // controls, filter pills, PnD vehicle cards, or form inputs) — bottom-20 right-4 / md:bottom-6 md:right-6
               data-dock-side="right"
               className={`fixed bottom-20 right-4 md:bottom-6 md:right-6 select-none ${
-                isOverlayOpen ? 'pointer-events-none' : 'pointer-events-auto'
+                isLauncherHidden ? 'pointer-events-none' : 'pointer-events-auto'
               }`}
             >
               <button
