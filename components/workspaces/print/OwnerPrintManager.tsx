@@ -63,6 +63,8 @@ import type {
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useRealtimeTableRefresh } from '@/lib/hooks/useRealtimeTableRefresh';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 export interface PrintManagerListingRef {
   id: string;
@@ -303,10 +305,7 @@ export function OwnerPrintManager({
   const [resolvedHubId, setResolvedHubId] = useState<string | null>(null);
 
   // Feedback banner
-  const [localBanner, setLocalBanner] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
+  const setLocalBanner = useToastNotice();
 
   // Counter setup editable form state
   const [isAcceptingOrders, setIsAcceptingOrders] = useState<boolean>(false);
@@ -410,7 +409,7 @@ export function OwnerPrintManager({
       setLocalBanner({ type, text });
       onNotice?.({ type, text });
     },
-    [onNotice]
+    [onNotice, setLocalBanner]
   );
 
   const hydrateFormFromProfile = useCallback(
@@ -1046,11 +1045,11 @@ export function OwnerPrintManager({
         busy_until: nextBusyUntil,
       });
 
-      const { data, error } = await supabase
+      const { data, error } = await guardWrite(supabase
         .from('listing_print_profiles')
         .upsert(payload, { onConflict: 'listing_id' })
         .select('*')
-        .single();
+        .single(), 'Listing print profiles');
 
       if (error) throw new Error(error.message);
       const updated = normalizeClientPrintProfile(
@@ -1099,11 +1098,11 @@ export function OwnerPrintManager({
     setStatus('saving', 'Saving Print Counter & Rate Card…');
     try {
       const payload = buildProfileUpsertPayload();
-      let { data, error } = await supabase
+      let { data, error } = await guardWrite(supabase
         .from('listing_print_profiles')
         .upsert(payload, { onConflict: 'listing_id' })
         .select('*')
-        .single();
+        .single(), 'Listing print profiles');
 
       if (
         error &&
@@ -1115,11 +1114,11 @@ export function OwnerPrintManager({
           supports_pick_n_drop: _pnd,
           ...basePayload
         } = payload as Record<string, unknown>;
-        const retry = await supabase
+        const retry = await guardWrite(supabase
           .from('listing_print_profiles')
           .upsert(basePayload, { onConflict: 'listing_id' })
           .select('*')
-          .single();
+          .single(), 'Listing print profiles');
         data = retry.data;
         error = retry.error;
       }
@@ -1476,35 +1475,6 @@ export function OwnerPrintManager({
         )}
       </section>
 
-      {/* Local Status Feedback */}
-      {localBanner && (
-        <div
-          role="status"
-          className={`flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
-            localBanner.type === 'error'
-              ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-              : localBanner.type === 'success'
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            {localBanner.type === 'error' ? (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            )}
-            <span>{localBanner.text}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setLocalBanner(null)}
-            className="text-[11px] font-bold opacity-75 hover:opacity-100 cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {isLoading ? (
         <div

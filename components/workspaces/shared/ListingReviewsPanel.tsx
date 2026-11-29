@@ -15,6 +15,7 @@ import { useAuth } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 interface ReviewQueueItem {
   id: string;
@@ -51,10 +52,7 @@ export function ListingReviewsPanel({
     'queue'
   );
   const [notesById, setNotesById] = useState<Record<string, string>>({});
-  const [notice, setNotice] = useState<{
-    type: 'ok' | 'err';
-    text: string;
-  } | null>(null);
+  const setNotice = useToastNotice();
   const [pendingConfirm, setPendingConfirm] = useState<{
     item: ReviewQueueItem;
     action: 'approve' | 'request_changes' | 'reject';
@@ -126,7 +124,7 @@ export function ListingReviewsPanel({
     } finally {
       setLoading(false);
     }
-  }, [hubId, statusFilter]);
+  }, [hubId, statusFilter, setNotice]);
 
   useEffect(() => {
     let active = true;
@@ -252,17 +250,6 @@ export function ListingReviewsPanel({
         </div>
       </div>
 
-      {notice && (
-        <div
-          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-            notice.type === 'ok'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
-          }`}
-        >
-          {notice.text}
-        </div>
-      )}
 
       {loading ? (
         <div className="space-y-3" aria-busy="true" aria-label="Loading listing verification queue">

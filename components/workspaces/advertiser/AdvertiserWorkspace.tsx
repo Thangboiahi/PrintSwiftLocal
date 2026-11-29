@@ -55,6 +55,8 @@ import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 type AdvertiserSectionId =
   | 'overview'
@@ -299,10 +301,7 @@ export function AdvertiserWorkspace({
   const [subscribingPlanId, setSubscribingPlanId] = useState<string | null>(
     null
   );
-  const [notice, setNotice] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
+  const setNotice = useToastNotice();
 
   const loadWorkspaceData = useCallback(
     async (silent = false) => {
@@ -780,11 +779,11 @@ export function AdvertiserWorkspace({
     setMutatingId(row.id);
     setNotice(null);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('bulletins')
         .update({ status: nextStatus })
         .eq('id', row.id)
-        .eq('author_id', user.id);
+        .eq('author_id', user.id).select(), 'Bulletins');
       if (error) throw new Error(error.message);
       setNotice({
         type: 'success',
@@ -823,11 +822,11 @@ export function AdvertiserWorkspace({
     setMutatingId(row.id);
     setNotice(null);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('bulletins')
         .delete()
         .eq('id', row.id)
-        .eq('author_id', user.id);
+        .eq('author_id', user.id).select(), 'Bulletins');
       if (error) throw new Error(error.message);
       setNotice({
         type: 'success',
@@ -1104,34 +1103,6 @@ export function AdvertiserWorkspace({
             </div>
           </div>
 
-          {notice && (
-            <div
-              role="status"
-              className={`rounded-xl border px-4 py-3 text-xs flex items-start justify-between gap-3 ${
-                notice.type === 'error'
-                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                  : notice.type === 'success'
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
-              }`}
-            >
-              <div className="flex items-start gap-2">
-                {notice.type === 'error' ? (
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-                )}
-                <span className="font-medium">{notice.text}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                className="text-[11px] font-bold underline shrink-0 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
 
           {/* ================================================================= */}
           {/* SECTION 1: OVERVIEW & PLAN QUOTA                                  */}

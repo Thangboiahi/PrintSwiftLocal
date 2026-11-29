@@ -45,6 +45,8 @@ import {
   type VehicleRecord,
   type VehicleTypeItem,
 } from '@/lib/pick-n-drop/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 export interface PickNDropConsoleProps {
   onNotice?: (notice: {
@@ -85,10 +87,7 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
-  const [consoleBanner, setConsoleBanner] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
+  const setConsoleBanner = useToastNotice();
 
   // Per-order interactive state
   const [assignDriverMap, setAssignDriverMap] = useState<
@@ -135,7 +134,7 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
       setConsoleBanner({ type, text });
       onNotice?.({ type, text });
     },
-    [onNotice]
+    [onNotice, setConsoleBanner]
   );
 
   const loadConsoleData = useCallback(async () => {
@@ -389,13 +388,13 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
     setAppStatus('saving', 'Verifying UPI escrow');
     try {
 
-      const { error: updateErr } = await supabase
+      const { error: updateErr } = await guardWrite(supabase
         .from('delivery_orders')
         .update({
           status: 'escrow_held',
           mediator_id: authUser?.id || null,
         })
-        .eq('id', order.id);
+        .eq('id', order.id).select(), 'Delivery orders');
 
       if (updateErr) throw new Error(updateErr.message);
 
@@ -449,7 +448,7 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
     setBusyOrderId(order.id);
     setAppStatus('saving', 'Assigning driver');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('delivery_orders')
         .update({
           driver_id: selectedDriverId,
@@ -457,7 +456,7 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
           mediator_id: order.mediator_id || authUser?.id || null,
           status: 'driver_assigned',
         })
-        .eq('id', order.id);
+        .eq('id', order.id).select(), 'Delivery orders');
 
       if (error) throw new Error(error.message);
 
@@ -702,10 +701,10 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
     const nextKyc = !driver.kyc_verified;
     setAppStatus('saving', nextKyc ? 'Approving Driver KYC' : 'Revoking Driver KYC');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('drivers')
         .update({ kyc_verified: nextKyc })
-        .eq('id', driver.id);
+        .eq('id', driver.id).select(), 'Drivers');
       if (error) throw new Error(error.message);
 
       setDrivers((prev) =>
@@ -775,10 +774,10 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
   const handleToggleVehicleAvailability = async (vehicle: VehicleRecord) => {
     setTogglingVehicleId(vehicle.id);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('vehicles')
         .update({ is_available: !vehicle.is_available })
-        .eq('id', vehicle.id);
+        .eq('id', vehicle.id).select(), 'Vehicles');
 
       if (error) throw new Error(error.message);
 
@@ -855,34 +854,6 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
         </div>
       </div>
 
-      {consoleBanner && (
-        <div
-          role="status"
-          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
-            consoleBanner.type === 'success'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-              : consoleBanner.type === 'error'
-                ? 'border-rose-500/35 bg-rose-500/10 text-rose-800 dark:text-rose-200'
-                : 'border-blue-500/35 bg-blue-500/10 text-blue-800 dark:text-blue-200'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            {consoleBanner.type === 'error' ? (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            )}
-            {consoleBanner.text}
-          </span>
-          <button
-            type="button"
-            onClick={() => setConsoleBanner(null)}
-            className="rounded p-1 hover:bg-black/5"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* SUB-TAB 1: ESCROW & DISPATCH QUEUE */}
       {subTab === 'dispatch' && (

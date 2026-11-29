@@ -45,6 +45,7 @@ import type {
   MapStyleOption,
   ThemePreset,
 } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export const LOCALE_STORAGE_KEY = 'printswift_local_locale_v1';
 export const UNIFIED_SETTINGS_STORAGE_KEY = 'printswift_unified_settings_v1';
@@ -296,13 +297,13 @@ export function useSettings() {
 
         setIsSyncingProfile(true);
         setAppStatus('syncing_prefs');
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('profiles')
           .update({
             ...payload,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', activeUserId);
+          .eq('id', activeUserId).select(), 'Profiles');
         if (error) {
           setAppStatus('error');
         } else {
@@ -635,7 +636,7 @@ export function useSettings() {
           activeUserId = session?.user?.id || activeUserId;
 
           if (activeUserId) {
-            await supabase
+            await guardWrite(supabase
               .from('profiles')
               .update({
                 default_lat: payload.lat,
@@ -644,7 +645,7 @@ export function useSettings() {
                 map_settings: payload,
                 updated_at: new Date().toISOString(),
               })
-              .eq('id', activeUserId);
+              .eq('id', activeUserId).select(), 'Profiles');
           }
         }
 

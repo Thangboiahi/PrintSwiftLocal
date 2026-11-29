@@ -40,6 +40,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  SlidersHorizontal,
   Sparkles,
   Store,
   ToggleLeft,
@@ -48,7 +49,13 @@ import {
   UserCheck,
   X,
   XCircle,
+  type LucideIcon,
 } from 'lucide-react';
+import {
+  WorkspaceNavShell,
+  type WorkspaceNavGroup,
+} from '@/components/workspaces/shared/WorkspaceNavShell';
+import { HubFleetModesPanel } from '@/components/workspaces/hub/HubFleetModesPanel';
 import {
   getPreviewHubSlugCookie,
   useAuth,
@@ -76,6 +83,8 @@ import type {
   OperationsConfig,
   ServiceHubRecord,
 } from '@/lib/config/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 const HubSubTabSkeleton = () => (
   <div className="space-y-3 py-2">
@@ -158,6 +167,7 @@ type HubWorkspaceTab =
   | 'public_civic'
   | 'localities'
   | 'fleet'
+  | 'fleet_modes'
   | 'bulletins'
   | 'payments'
   | 'audit_logs';
@@ -487,10 +497,7 @@ export default function HubManagerWorkspace({
 
   const [activeTab, setActiveTab] = useState<HubWorkspaceTab>('overview');
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
-  const [bannerNotice, setBannerNotice] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
+  const setBannerNotice = useToastNotice();
 
   // Tab 1: Overview & Switches state
   const [moduleSwitchesDraft, setModuleSwitchesDraft] = useState<
@@ -838,7 +845,7 @@ export default function HubManagerWorkspace({
     (type: 'success' | 'error' | 'info', text: string) => {
       setBannerNotice({ type, text });
     },
-    []
+    [setBannerNotice]
   );
 
   // Load Hub-Scoped Data from Supabase whenever selectedHub.id changes
@@ -1211,13 +1218,13 @@ export default function HubManagerWorkspace({
     setStatus('saving', `Updating ${selectedHub.name} module switches...`);
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('service_hubs')
           .update({
             module_switches: moduleSwitchesDraft,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', selectedHub.id);
+          .eq('id', selectedHub.id).select(), 'Service hubs');
         if (error) throw new Error(error.message);
       }
       await refreshConfig(true, selectedHub.slug);
@@ -1253,13 +1260,13 @@ export default function HubManagerWorkspace({
         operating_hours: (officeContactDraft.operating_hours || '').trim(),
       };
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('service_hubs')
           .update({
             office_contact: cleanedContact,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', selectedHub.id);
+          .eq('id', selectedHub.id).select(), 'Service hubs');
         if (error) throw new Error(error.message);
       }
       await refreshConfig(true, selectedHub.slug);
@@ -1349,14 +1356,14 @@ export default function HubManagerWorkspace({
             );
           }
         } else {
-          const { error } = await supabase
+          const { error } = await guardWrite(supabase
             .from('listings')
             .update({
               status: nextStatus,
               updated_at: new Date().toISOString(),
             })
             .eq('id', listingId)
-            .eq('hub_id', selectedHub.id);
+            .eq('hub_id', selectedHub.id).select(), 'Listings');
           if (error) throw new Error(error.message);
         }
       }
@@ -1397,14 +1404,14 @@ export default function HubManagerWorkspace({
     setStatus('saving');
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('marketplace_products')
           .update({
             is_active: nextActive,
             updated_at: new Date().toISOString(),
           })
           .eq('id', productId)
-          .eq('hub_id', selectedHub.id);
+          .eq('hub_id', selectedHub.id).select(), 'Marketplace products');
         if (error) throw new Error(error.message);
       }
       setHubProducts((prev) =>
@@ -1439,7 +1446,7 @@ export default function HubManagerWorkspace({
     setStatus('saving');
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('hub_localities')
           .update({
             status: 'verified',
@@ -1447,7 +1454,7 @@ export default function HubManagerWorkspace({
             updated_at: new Date().toISOString(),
           })
           .eq('id', loc.id)
-          .eq('hub_id', selectedHub.id);
+          .eq('hub_id', selectedHub.id).select(), 'Hub localities');
         if (error) throw new Error(error.message);
       }
       setHubLocalitiesList((prev) =>
@@ -1481,14 +1488,14 @@ export default function HubManagerWorkspace({
     setStatus('saving');
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('hub_localities')
           .update({
             display_name: cleanName,
             updated_at: new Date().toISOString(),
           })
           .eq('id', loc.id)
-          .eq('hub_id', selectedHub.id);
+          .eq('hub_id', selectedHub.id).select(), 'Hub localities');
         if (error) throw new Error(error.message);
       }
       setHubLocalitiesList((prev) =>
@@ -1650,11 +1657,11 @@ export default function HubManagerWorkspace({
     setStatus('saving');
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('drivers')
           .update({ kyc_verified: nextKyc })
           .eq('id', driver.id)
-          .eq('hub_id', selectedHub.id);
+          .eq('hub_id', selectedHub.id).select(), 'Drivers');
         if (error) throw new Error(error.message);
       }
       setHubDrivers((prev) =>
@@ -1687,11 +1694,11 @@ export default function HubManagerWorkspace({
     setStatus('saving');
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('vehicles')
           .update({ is_available: nextActive })
           .eq('id', vehicle.id)
-          .eq('hub_id', selectedHub.id);
+          .eq('hub_id', selectedHub.id).select(), 'Vehicles');
         if (error) throw new Error(error.message);
       }
       setHubVehicles((prev) =>
@@ -1731,7 +1738,7 @@ export default function HubManagerWorkspace({
     setStatus('saving');
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('delivery_orders')
           .update({
             status: nextStatus,
@@ -1741,7 +1748,7 @@ export default function HubManagerWorkspace({
             updated_at: new Date().toISOString(),
           })
           .eq('id', order.id)
-          .eq('hub_id', selectedHub.id);
+          .eq('hub_id', selectedHub.id).select(), 'Delivery orders');
         if (error) throw new Error(error.message);
       }
       setHubOrders((prev) =>
@@ -1872,12 +1879,12 @@ export default function HubManagerWorkspace({
           );
           if (modErr) throw new Error(modErr.message);
         }
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('bulletin_reports')
           .update({
             status: action === 'remove_bulletin' ? 'resolved' : 'dismissed',
           })
-          .eq('id', report.id);
+          .eq('id', report.id).select(), 'Bulletin reports');
         if (error) throw new Error(error.message);
       }
       setHubBulletinReports((prev) =>
@@ -2226,6 +2233,11 @@ export default function HubManagerWorkspace({
       badge: activeOrdersCount + hubBookings.length,
     },
     {
+      id: 'fleet_modes',
+      label: 'Fleet Modes & Classes',
+      icon: SlidersHorizontal,
+    },
+    {
       id: 'bulletins',
       label: 'Bulletins & Passes',
       icon: Megaphone,
@@ -2265,14 +2277,77 @@ export default function HubManagerWorkspace({
     },
   ];
 
+  // v28a: desktop console layout — persistent collapsible rail (lg+) / sticky tabs (mobile)
+  const tabById = new Map(tabs.map((t) => [t.id, t]));
+  const HUB_NAV_GROUPS: Array<{
+    id: string;
+    label: string;
+    shortLabel: string;
+    icon: LucideIcon;
+    items: HubWorkspaceTab[];
+  }> = [
+    { id: 'hub-ops', label: 'Hub Operations', shortLabel: 'Operations', icon: Building2, items: ['overview', 'fleet', 'fleet_modes', 'payments'] },
+    { id: 'hub-moderation', label: 'Moderation Queues', shortLabel: 'Moderation', icon: ShieldCheck, items: ['listings', 'bulletins', 'applications', 'localities'] },
+    { id: 'hub-verticals', label: 'Verticals', shortLabel: 'Verticals', icon: Layers, items: ['shops_food', 'real_estate', 'bookings_stays', 'print_digital', 'public_civic'] },
+    { id: 'hub-growth', label: 'Growth & Governance', shortLabel: 'Governance', icon: Sparkles, items: ['referrals', 'featured', 'audit_logs'] },
+  ];
+  const navGroups: WorkspaceNavGroup[] = HUB_NAV_GROUPS.map((g) => ({
+    id: g.id,
+    label: g.label,
+    shortLabel: g.shortLabel,
+    icon: g.icon,
+    items: g.items
+      .map((id) => tabById.get(id))
+      .filter((t): t is NonNullable<typeof t> => Boolean(t))
+      .map((t) => ({
+        id: t.id,
+        label: t.label,
+        icon: t.icon as LucideIcon,
+        badge: typeof t.badge === 'number' && t.badge > 0 ? t.badge : undefined,
+      })),
+  }));
+
+  const hubContextSlot = (
+    <div
+      data-testid="hub-manager-nav-hub-badge"
+      className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5"
+    >
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-theme-primary text-theme-primary-foreground">
+        <MapPin className="h-3.5 w-3.5" />
+      </span>
+      <span className="min-w-0">
+        <span className="block truncate text-xs font-bold text-[var(--ps-text)]">
+          {selectedHub?.name || 'Churachandpur'} Hub
+        </span>
+        <span className="block truncate text-[10px] text-[var(--ps-text-muted)]">
+          {selectedHub?.state || 'Manipur'}
+          {canEditHubRates ? ' · Rate edits on' : ''}
+        </span>
+      </span>
+    </div>
+  );
+
   return (
     <div
       data-testid="hub-manager-workspace"
       data-selected-hub-slug={selectedHub?.slug || 'churachandpur'}
-      className="w-full min-w-0 max-w-full overflow-x-clip space-y-4 text-[var(--ps-text)]"
+      className="w-full min-w-0 max-w-full overflow-x-clip text-[var(--ps-text)]"
     >
-      {/* Top Header & Multi-Hub Branch Switcher Pill Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3 sm:p-5 shadow-xs space-y-3">
+      <WorkspaceNavShell
+        groups={navGroups}
+        activeId={activeTab}
+        onSelect={(id) => setActiveTab(id as HubWorkspaceTab)}
+        navTitle="Hub Manager Console"
+        roleGuideId="hub_manager"
+        contextSwitcherSlot={hubContextSlot}
+        testIdPrefix="hub-manager-nav"
+      >
+      <div className="space-y-4">
+      {/* Top Header & Multi-Hub Branch Switcher Pill Bar (v28a: sticky on desktop) */}
+      <div
+        data-testid="hub-manager-sticky-header"
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)]/95 p-3 sm:p-5 lg:p-3 shadow-xs space-y-3 lg:sticky lg:top-[calc(var(--header-visible-height,56px)+8px)] lg:z-[30] lg:backdrop-blur"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-theme-primary text-theme-primary-foreground shadow-xs">
@@ -2390,77 +2465,6 @@ export default function HubManagerWorkspace({
         )}
       </div>
 
-      {/* Inline Feedback Banner */}
-      {bannerNotice && (
-        <div
-          role="status"
-          data-testid="hub-manager-notice-banner"
-          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
-            bannerNotice.type === 'success'
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : bannerNotice.type === 'error'
-                ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                : 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {bannerNotice.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span className="truncate">{bannerNotice.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setBannerNotice(null)}
-            className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* 6 Compact Horizontally Scrollable Workspace Tabs */}
-      <div
-        role="tablist"
-        aria-label="Hub Manager Workspace Tabs"
-        className="flex w-full max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-1.5"
-      >
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-testid={`hub-manager-tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                isActive
-                  ? 'bg-theme-primary text-theme-primary-foreground shadow-xs'
-                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{tab.label}</span>
-              {typeof tab.badge === 'number' && tab.badge > 0 && (
-                <span
-                  className={`inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-extrabold ${
-                    isActive
-                      ? 'bg-white/20 text-theme-primary-foreground'
-                      : 'bg-slate-200 dark:bg-slate-800 text-[var(--ps-text)]'
-                  }`}
-                >
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
 
       {/* =====================================================================
           TAB 1: OVERVIEW & SWITCHES
@@ -4253,6 +4257,15 @@ export default function HubManagerWorkspace({
       {/* =====================================================================
           TAB: HUB-SCOPED AUDIT TRAIL (v21b P1-08)
           ===================================================================== */}
+      {/* v28a: hub-scoped Pick N Drop modes, vehicle classes & fares */}
+      {activeTab === 'fleet_modes' && selectedHub && (
+        <HubFleetModesPanel
+          hubId={selectedHub.id}
+          hubName={selectedHub.name}
+          canEditRates={canEditHubRates || actualRole === 'super_admin'}
+        />
+      )}
+
       {activeTab === 'audit_logs' && selectedHub && (
         <div
           data-testid="hub-manager-panel-audit-logs"
@@ -4302,6 +4315,8 @@ export default function HubManagerWorkspace({
           )}
         </div>
       )}
+      </div>
+      </WorkspaceNavShell>
       {confirmDangerDialog}
     </div>
   );

@@ -20,6 +20,7 @@ import { FormModal } from '@/components/ui/FormModal';
 import { isUuid } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { EnquiryRecord, Listing, ReviewRecord } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 type EnquiryStatus = EnquiryRecord['status'];
 
@@ -335,13 +336,13 @@ export function OwnerEnquiriesAndReviewsPanel({
           p_next_status: enquiryNextStatus,
         });
         if (rpcErr) {
-          const { error } = await supabase
+          const { error } = await guardWrite(supabase
             .from('enquiries')
             .update({
               status: enquiryNextStatus,
               owner_reply: trimmed,
             })
-            .eq('id', activeEnquiryModal.id);
+            .eq('id', activeEnquiryModal.id).select(), 'Enquiries');
           if (error) {
             throw new Error(error.message);
           }
@@ -406,10 +407,10 @@ export function OwnerEnquiriesAndReviewsPanel({
     try {
       const trimmed = reviewReplyText.trim();
       if (activeReviewModal.isLiveSupabase && isUuid(activeReviewModal.id)) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('reviews')
           .update({ owner_reply: trimmed })
-          .eq('id', activeReviewModal.id);
+          .eq('id', activeReviewModal.id).select(), 'Reviews');
         if (error) throw new Error(error.message);
         setLiveReviews((prev) =>
           prev.map((r) =>

@@ -40,6 +40,7 @@ import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
 import { uploadImage } from '@/lib/supabase/storage';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 const ANNOUNCEMENT_TYPE_OPTIONS: CustomSelectOption[] = [
   { value: 'offer', label: 'Offer', description: 'Theme-primary promotional tint' },
@@ -430,7 +431,7 @@ export function BannersOffersTab({
     setBusyKey(`save:ann:${ann.id}`);
     setAppStatus('saving', 'Updating announcement...');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('app_announcements')
         .update({
           type: ann.type,
@@ -447,7 +448,7 @@ export function BannersOffersTab({
           target_hub_ids: ann.target_hub_ids ?? [],
           is_active: ann.is_active,
         })
-        .eq('id', ann.id);
+        .eq('id', ann.id).select(), 'App announcements');
 
       if (error) {
         setAppStatus('error', error.message);
@@ -474,10 +475,10 @@ export function BannersOffersTab({
     setBusyKey(`del:ann:${id}`);
     setAppStatus('saving', 'Deleting announcement...');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('app_announcements')
         .delete()
-        .eq('id', id);
+        .eq('id', id).select(), 'App announcements');
       if (error) {
         setAppStatus('error', error.message);
         onNotify?.({ type: 'error', text: error.message });
@@ -571,7 +572,7 @@ export function BannersOffersTab({
     setBusyKey(`save:ban:${banner.id}`);
     setAppStatus('saving', 'Saving banner...');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('app_banners')
         .update({
           title: banner.title.trim(),
@@ -591,7 +592,7 @@ export function BannersOffersTab({
           target_hub_ids: banner.target_hub_ids ?? [],
           is_active: banner.is_active,
         })
-        .eq('id', banner.id);
+        .eq('id', banner.id).select(), 'App banners');
 
       if (error) {
         setAppStatus('error', error.message);
@@ -618,10 +619,10 @@ export function BannersOffersTab({
     setBusyKey(`del:ban:${id}`);
     setAppStatus('saving', 'Deleting banner...');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('app_banners')
         .delete()
-        .eq('id', id);
+        .eq('id', id).select(), 'App banners');
       if (error) {
         setAppStatus('error', error.message);
         onNotify?.({ type: 'error', text: error.message });

@@ -21,6 +21,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 export type CropPresetKey = 'logo_1_1' | 'cover_16_9' | 'gallery_4_3';
 
@@ -440,10 +441,7 @@ export function ListingMediaEditor({
 
   const [cropState, setCropState] = useState<CropModalState | null>(null);
   const [isApplyingCrop, setIsApplyingCrop] = useState(false);
-  const [mediaNotice, setMediaNotice] = useState<{
-    type: 'info' | 'err';
-    text: string;
-  } | null>(null);
+  const setMediaNotice = useToastNotice();
 
   const dragRef = useRef<{
     startX: number;
@@ -763,24 +761,6 @@ export function ListingMediaEditor({
         </div>
       </div>
 
-      {mediaNotice && (
-        <div
-          className={`rounded-xl border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
-            mediaNotice.type === 'err'
-              ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
-              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-          }`}
-        >
-          <span>{mediaNotice.text}</span>
-          <button
-            type="button"
-            onClick={() => setMediaNotice(null)}
-            className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* Hidden File Inputs */}
       <input

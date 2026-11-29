@@ -42,6 +42,8 @@ import {
   getPasswordStrength,
 } from '@/lib/validators';
 import { GoogleGIcon } from '@/components/ui/GoogleGIcon';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastMessage } from '@/lib/hooks/useToastNotice';
 
 const CHURACHANDPUR_LOCALITIES = [
   'Churachandpur Central (Lamka)',
@@ -179,7 +181,7 @@ function ProfileEditContent() {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const setSuccessMessage = useToastMessage('success');
 
   const markTouched = (key: string) => {
     setTouched((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
@@ -765,7 +767,7 @@ function ProfileEditContent() {
           throw new Error('You must be signed in to update your profile.');
         }
 
-        const { error: dbError } = await supabase
+        const { error: dbError } = await guardWrite(supabase
           .from('profiles')
           .update({
             full_name: cleanName,
@@ -777,7 +779,7 @@ function ProfileEditContent() {
             social_links: socialPayload,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', user.id);
+          .eq('id', user.id).select(), 'Profiles');
 
         if (dbError) {
           throw new Error(
@@ -882,15 +884,6 @@ function ProfileEditContent() {
           </div>
         )}
 
-        {successMessage && (
-          <div
-            role="status"
-            className="flex items-start gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
-          >
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{successMessage}</span>
-          </div>
-        )}
 
         {/* WebP Avatar Upload Section (<= 150 KB, max 512px square) */}
         <AvatarCropModal

@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/ResponsiveTableWrapper';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 type LooseEndsSubView = 'custody' | 'staff' | 'orphans' | 'media';
 
@@ -207,10 +208,10 @@ export function LooseEndsAndMediaTab({
 
   const handleRestoreActive = async (listingId: string) => {
     setAppStatus('saving', 'Restoring listing to active…');
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('listings')
       .update({ lifecycle_status: 'active', status: 'published' })
-      .eq('id', listingId);
+      .eq('id', listingId).select(), 'Listings');
     if (error) {
       setAppStatus('error', error.message);
       return;
@@ -264,10 +265,10 @@ export function LooseEndsAndMediaTab({
 
   const handleRevokeStaff = async (rowId: string) => {
     setAppStatus('saving', 'Revoking detached staff assignment…');
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('listing_staff_assignments')
       .update({ status: 'revoked' })
-      .eq('id', rowId);
+      .eq('id', rowId).select(), 'Listing staff assignments');
     if (error) {
       setAppStatus('error', error.message);
       return;

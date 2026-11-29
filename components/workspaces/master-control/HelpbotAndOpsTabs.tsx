@@ -23,6 +23,7 @@ import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
 import { updateHideSampleDataFlag } from '@/lib/supabase/platform-settings';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 /* -------------------------------------------------------------------------- */
 /* TAB 5: HELPBOT Q&A CMS                                                     */
@@ -138,7 +139,7 @@ export function HelpbotFaqTab({
     setSavingId(faq.id);
     setAppStatus('saving', 'Saving Helpbot Q&A...');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('helpbot_faqs')
         .update({
           category: faq.category.trim() || 'general',
@@ -150,7 +151,7 @@ export function HelpbotFaqTab({
           is_active: faq.is_active,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', faq.id);
+        .eq('id', faq.id).select(), 'Helpbot faqs');
 
       if (error) {
         setAppStatus('error', error.message);
@@ -170,10 +171,10 @@ export function HelpbotFaqTab({
     setSavingId(`del:${id}`);
     setAppStatus('saving', 'Removing Q&A...');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('helpbot_faqs')
         .delete()
-        .eq('id', id);
+        .eq('id', id).select(), 'Helpbot faqs');
 
       if (error) {
         setAppStatus('error', error.message);

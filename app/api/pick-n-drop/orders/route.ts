@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { checkPndAvailability } from '@/lib/pick-n-drop/availability';
 import {
   fetchServerPaymentConfig,
   fetchServerQuoteConfig,
@@ -305,6 +306,16 @@ export async function POST(req: NextRequest) {
         extra_cylinder_inr: pricing_surcharges.extra_cylinder_inr,
       },
     });
+
+    // v28a: server-side gate — never book a disabled mode / vehicle class
+    const availabilityError = await checkPndAvailability(supabaseAdmin, {
+      hubId: effectiveHubId,
+      vehicleTypeId: quote.vehicle_type?.id ? String(quote.vehicle_type.id) : null,
+      serviceMode,
+    });
+    if (availabilityError) {
+      return NextResponse.json({ error: availabilityError }, { status: 409 });
+    }
 
     const podRequired = serviceMode !== 'passenger';
     const orderCode = generateOrderCode();

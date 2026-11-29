@@ -61,6 +61,7 @@ import { ModulePausedGuard } from '@/components/shared/ModulePausedGuard';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { markBulletinsSeenNow } from '@/lib/badges/badge-bus';
 import type { NestedCategoryNode } from '@/lib/config/types';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 const BulletinComposerModal = dynamic(
   () =>
@@ -837,10 +838,7 @@ export default function BulletinPage() {
   const [selectedReason, setSelectedReason] = useState(REPORT_REASONS[0]);
   const [customReason, setCustomReason] = useState('');
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
-  const [reportFeedback, setReportFeedback] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
+  const setReportFeedback = useToastNotice();
 
   // Hydrate initial ?category=, ?q=, ?post=, ?plans=1, and ?compose=1 URL params on mount
   useEffect(() => {
@@ -1190,7 +1188,7 @@ export default function BulletinPage() {
     } finally {
       setIsDetailLoading(false);
     }
-  }, [usingFallbackData]);
+  }, [usingFallbackData, setReportFeedback]);
 
   // Auto-open bulletin detail modal when deep-linked via ?post=<id>
   useEffect(() => {
@@ -2128,22 +2126,6 @@ export default function BulletinPage() {
                       className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-rose-500/40"
                     />
 
-                    {reportFeedback && (
-                      <div
-                        className={`text-xs font-semibold flex items-center gap-1.5 ${
-                          reportFeedback.type === 'success'
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {reportFeedback.type === 'success' ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        ) : (
-                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        )}
-                        <span>{reportFeedback.message}</span>
-                      </div>
-                    )}
 
                     <div className="flex justify-end">
                       <button

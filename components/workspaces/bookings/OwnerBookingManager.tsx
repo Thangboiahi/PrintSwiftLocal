@@ -67,6 +67,7 @@ import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { getLimit } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface BookingManagerListingRef {
   id: string;
@@ -947,10 +948,10 @@ export function OwnerBookingManager({
       };
 
       if (editingResourceId) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('listing_booking_resources')
           .update(payload)
-          .eq('id', editingResourceId);
+          .eq('id', editingResourceId).select(), 'Listing booking resources');
         if (error) throw error;
       } else {
         const { error } = await supabase
@@ -985,10 +986,10 @@ export function OwnerBookingManager({
     });
     if (!ok) return;
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_booking_resources')
         .delete()
-        .eq('id', res.id);
+        .eq('id', res.id).select(), 'Listing booking resources');
       if (error) throw error;
       emitNotice('success', `"${res.name}" removed.`);
       await loadWorkspaceData();
@@ -1046,9 +1047,9 @@ export function OwnerBookingManager({
         },
       };
 
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_hotel_profiles')
-        .upsert(payload, { onConflict: 'listing_id' });
+        .upsert(payload, { onConflict: 'listing_id' }).select(), 'Listing hotel profiles');
       if (error) throw error;
 
       emitNotice('success', 'Hotel profile & hospitality rules saved.');

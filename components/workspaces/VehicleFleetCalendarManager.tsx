@@ -46,6 +46,8 @@ import { getLimit } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl, uploadImage } from '@/lib/supabase/storage';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 export interface VehicleFleetCalendarManagerProps {
   /** 'listing' | 'calendar' locks to one view (for DriverWorkspace tabs); 'both' renders internal tabs (for OwnerWorkspace) */
@@ -227,10 +229,7 @@ export function VehicleFleetCalendarManager({
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
-  const [banner, setBanner] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setBanner = useToastNotice();
 
   const populateFormFromListing = useCallback((row: VehicleListingRecord | null) => {
     if (!row) {
@@ -454,7 +453,7 @@ export function VehicleFleetCalendarManager({
     } finally {
       setIsLoading(false);
     }
-  }, [authUserId, driverRecordId, populateFormFromListing, selectedListingId]);
+  }, [authUserId, driverRecordId, populateFormFromListing, selectedListingId, setBanner]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -737,19 +736,19 @@ export function VehicleFleetCalendarManager({
         setBanner({ type: 'success', text: msg });
         onNotice?.({ type: 'success', text: msg });
       } else {
-        let { data, error } = await supabase
+        let { data, error } = await guardWrite(supabase
           .from('vehicle_listings')
           .update(extendedPayload)
           .eq('id', selectedListingId)
           .select('*')
-          .single();
+          .single(), 'Vehicle listings');
         if (error && isMissingCol(error.message)) {
-          const retry = await supabase
+          const retry = await guardWrite(supabase
             .from('vehicle_listings')
             .update(basePayload)
             .eq('id', selectedListingId)
             .select('*')
-            .single();
+            .single(), 'Vehicle listings');
           data = retry.data;
           error = retry.error;
         }
@@ -851,10 +850,10 @@ export function VehicleFleetCalendarManager({
     setBusyKey(`del-block-${blockId}`);
     setAppStatus('saving', 'Removing block…');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('vehicle_availability_blocks')
         .delete()
-        .eq('id', blockId);
+        .eq('id', blockId).select(), 'Vehicle availability blocks');
       if (error) throw new Error(error.message);
       setBlocks((prev) => prev.filter((b) => b.id !== blockId));
       setAppStatus('success', 'Block removed');
@@ -973,31 +972,6 @@ export function VehicleFleetCalendarManager({
         </div>
       )}
 
-      {banner && (
-        <div
-          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-            banner.type === 'success'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-          }`}
-        >
-          <span className="flex items-center gap-1.5">
-            {banner.type === 'success' ? (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            )}
-            <span>{banner.text}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="text-[11px] font-bold opacity-75 hover:opacity-100"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* ================================================================= */}
       {/* VIEW 1: MY VEHICLE LISTING EDITOR                                 */}

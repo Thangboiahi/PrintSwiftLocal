@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface BulletinPayPerPostConfig {
   price_inr: number;
@@ -180,7 +181,7 @@ export async function updateHideSampleDataFlag(
   }
 
   try {
-    const { error } = await supabase.from('platform_settings').upsert(
+    const { error } = await guardWrite(supabase.from('platform_settings').upsert(
       {
         key: 'hide_sample_data',
         value: { enabled },
@@ -188,7 +189,7 @@ export async function updateHideSampleDataFlag(
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'key' }
-    );
+    ).select(), 'Platform settings');
 
     if (error) {
       return { ok: false, error: error.message, settings: next };

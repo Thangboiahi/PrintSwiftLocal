@@ -3,6 +3,7 @@ import {
   type ImageCompressionPreset,
 } from '@/lib/media/image-compressor';
 import { supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export const MEDIA_BUCKET = 'media';
 export const MAX_MEDIA_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB max
@@ -208,25 +209,25 @@ export async function uploadImage(
       /^avatar-/,
       ''
     );
-    await supabase
+    await guardWrite(supabase
       .from('profiles')
       .update({
         avatar_url: publicUrl,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', cleanProfileId);
+      .eq('id', cleanProfileId).select(), 'Profiles');
   } else if (
     options.persistToTable === 'listings' &&
     targetId &&
     targetId !== 'draft'
   ) {
-    await supabase
+    await guardWrite(supabase
       .from('listings')
       .update({
         cover_image: publicUrl,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', targetId);
+      .eq('id', targetId).select(), 'Listings');
   }
 
   return {

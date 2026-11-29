@@ -52,6 +52,8 @@ import {
 } from '@/lib/driver/types';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 const ACTIVE_ORDER_STATUSES: string[] = [
   'driver_assigned',
@@ -99,10 +101,7 @@ export function DriverWorkspace() {
   const [handoverTarget, setHandoverTarget] = useState<HandoverTarget | null>(
     null
   );
-  const [notice, setNotice] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
+  const setNotice = useToastNotice();
 
   const isKycReady = Boolean(
     driver &&
@@ -272,7 +271,7 @@ export function DriverWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, [authUserId]);
+  }, [authUserId, setNotice]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -286,10 +285,10 @@ export function DriverWorkspace() {
     setTogglingOnline(true);
     const nextOnline = !driver.is_online;
     try {
-      const { error: driverErr } = await supabase
+      const { error: driverErr } = await guardWrite(supabase
         .from('drivers')
         .update({ is_online: nextOnline })
-        .eq('id', driver.id);
+        .eq('id', driver.id).select(), 'Drivers');
       if (driverErr) throw driverErr;
 
       // Sync vehicle availability if driver has a registered vehicle row
@@ -687,36 +686,6 @@ export function DriverWorkspace() {
             </div>
           )}
 
-          {/* Inline Action Notice */}
-          {notice && (
-            <div
-              role="status"
-              className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium ${
-                notice.type === 'error'
-                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                  : notice.type === 'success'
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
-              }`}
-            >
-              <div className="flex items-start gap-2 min-w-0">
-                {notice.type === 'error' ? (
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                ) : (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                )}
-                <span className="leading-relaxed">{notice.text}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                aria-label="Dismiss notification"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/5 cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
 
           {/* Active Workspace Section */}
           {activeSection === 'overview' && (

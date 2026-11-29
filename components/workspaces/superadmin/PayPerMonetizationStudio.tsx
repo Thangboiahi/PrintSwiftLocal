@@ -41,6 +41,7 @@ import {
 } from '@/lib/monetization/pay-per';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 type StudioMainTab =
   | 'marketplace_item'
@@ -208,7 +209,7 @@ export function PayPerMonetizationStudio({
     setIsSavingConfig(true);
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('pay_per_pricing_configs')
           .upsert(
             {
@@ -223,7 +224,7 @@ export function PayPerMonetizationStudio({
               max_cap_inr: targetCfg.max_cap_inr,
             },
             { onConflict: 'module_key' }
-          );
+          ).select(), 'Pay per pricing configs');
         if (error) throw new Error(error.message);
       }
 
@@ -303,7 +304,7 @@ export function PayPerMonetizationStudio({
 
     try {
       if (isSupabaseConfigured()) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('pay_per_pricing_configs')
           .upsert(
             {
@@ -318,7 +319,7 @@ export function PayPerMonetizationStudio({
               max_cap_inr: draftConfig.max_cap_inr,
             },
             { onConflict: 'module_key' }
-          );
+          ).select(), 'Pay per pricing configs');
         if (error) throw new Error(error.message);
       }
 

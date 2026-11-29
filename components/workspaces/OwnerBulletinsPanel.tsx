@@ -18,6 +18,7 @@ import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 interface OwnerBulletinItem {
   id: string;
@@ -218,10 +219,10 @@ export function OwnerBulletinsPanel({
     setArchivingId(bulletin.id);
     setAppStatus('saving', 'Archiving bulletin…');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('bulletins')
         .update({ status: 'archived' })
-        .eq('id', bulletin.id);
+        .eq('id', bulletin.id).select(), 'Bulletins');
       if (error) throw new Error(error.message);
 
       setBulletins((prev) =>

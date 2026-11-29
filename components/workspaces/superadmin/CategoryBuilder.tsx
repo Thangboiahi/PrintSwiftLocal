@@ -46,6 +46,7 @@ import {
   type CategoryRecord,
 } from '@/components/workspaces/superadmin/CategoryTreeRows';
 import { SuggestedCategoriesReview } from '@/components/workspaces/superadmin/SuggestedCategoriesReview';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export type { CategoryEntityType, CategoryRecord };
 
@@ -658,10 +659,10 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
           updatePayload.depth = item.depth;
         }
 
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('categories')
           .update(updatePayload)
-          .eq('id', item.id);
+          .eq('id', item.id).select(), 'Categories');
 
         if (error) {
           throw new Error(
@@ -913,17 +914,17 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
             basePayload.slug = draft.slug.trim().toLowerCase();
           }
 
-          let { error } = await supabase
+          let { error } = await guardWrite(supabase
             .from('categories')
             .update(basePayload)
-            .eq('id', draft.id);
+            .eq('id', draft.id).select(), 'Categories');
 
           if (error && /description/i.test(error.message)) {
             delete basePayload.description;
-            const retry = await supabase
+            const retry = await guardWrite(supabase
               .from('categories')
               .update(basePayload)
-              .eq('id', draft.id);
+              .eq('id', draft.id).select(), 'Categories');
             error = retry.error;
           }
 
@@ -1003,10 +1004,10 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       setBusyId(category.id);
       try {
         const nextActive = !category.is_active;
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('categories')
           .update({ is_active: nextActive })
-          .eq('id', category.id);
+          .eq('id', category.id).select(), 'Categories');
         if (error) throw error;
 
         onNotice?.({
@@ -1080,10 +1081,10 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
           return;
         }
 
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('categories')
           .delete()
-          .eq('id', category.id);
+          .eq('id', category.id).select(), 'Categories');
         if (error) throw error;
 
         onNotice?.({

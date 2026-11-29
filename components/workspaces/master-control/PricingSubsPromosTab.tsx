@@ -40,6 +40,7 @@ import {
 } from '@/lib/subscriptions/feature-catalog';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
 import { ComposablePlanBuilderSection } from './ComposablePlanBuilderSection';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 interface PricingSubsPromosTabProps extends MasterControlTabSharedProps {
   initialSurcharges: PricingSurchargesConfig;
@@ -548,7 +549,7 @@ export function PricingSubsPromosTab({
       );
       if (ok) {
         // Keep legacy bulletin_pay_per_post key in sync for older readers
-        await supabase.from('platform_settings').upsert(
+        await guardWrite(supabase.from('platform_settings').upsert(
           {
             key: 'bulletin_pay_per_post',
             value: {
@@ -558,7 +559,7 @@ export function PricingSubsPromosTab({
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'key' }
-        );
+        ).select(), 'Platform settings');
         await refreshGlobalConfig();
       }
     } finally {
@@ -580,7 +581,7 @@ export function PricingSubsPromosTab({
     setSavingRowId(`veh:${v.id}`);
     setAppStatus('saving', `Updating ${v.name}...`);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('vehicle_types')
         .update({
           base_fare_inr: Number(v.base_fare_inr) || 0,
@@ -592,7 +593,7 @@ export function PricingSubsPromosTab({
           supported_modes: v.supported_modes,
           is_active: v.is_active,
         })
-        .eq('id', v.id);
+        .eq('id', v.id).select(), 'Vehicle types');
 
       if (error) {
         setAppStatus('error', error.message);
@@ -613,7 +614,7 @@ export function PricingSubsPromosTab({
     setSavingRowId(`plan:${plan.id}`);
     setAppStatus('saving', `Saving ${plan.name}...`);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('subscription_plans')
         .update({
           name: plan.name.trim() || plan.slug,
@@ -655,7 +656,7 @@ export function PricingSubsPromosTab({
                 : null,
           },
         })
-        .eq('id', plan.id);
+        .eq('id', plan.id).select(), 'Subscription plans');
 
       if (error) {
         setAppStatus('error', error.message);
@@ -829,7 +830,12 @@ export function PricingSubsPromosTab({
             })
             .eq('user_id', selectedUser.id)
             .eq('plan_id', overridePlanId);
-      await targetSubQuery;
+      // v28a: never report success when RLS filtered the update to 0 rows
+      const { error: overrideErr } = await guardWrite(
+        targetSubQuery.select('id'),
+        'User subscription'
+      );
+      if (overrideErr) throw overrideErr;
 
       setAppStatus('success', 'User subscription override applied.');
       onNotify?.({
@@ -922,7 +928,7 @@ export function PricingSubsPromosTab({
     setSavingRowId(`promo:${promo.id}`);
     setAppStatus('saving', `Saving ${promo.code}...`);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('promo_codes')
         .update({
           code: promo.code.trim().toUpperCase(),
@@ -944,7 +950,7 @@ export function PricingSubsPromosTab({
           target_hub_ids: promo.target_hub_ids ?? [],
           is_active: promo.is_active,
         })
-        .eq('id', promo.id);
+        .eq('id', promo.id).select(), 'Promo codes');
 
       if (error) {
         setAppStatus('error', error.message);

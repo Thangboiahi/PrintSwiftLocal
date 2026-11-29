@@ -331,13 +331,55 @@ export interface HubVehicleRateItem {
   max_weight_kg: number;
   max_dimensions: string | null;
   supported_modes: string[];
+  /**
+   * v28a: modes this class is actually bookable for in the active hub
+   * (class `supported_modes` ∩ hub-rate `enabled_modes` ∩ hub / global mode switches).
+   */
+  enabled_modes?: string[];
   surcharges_override: Record<string, unknown>;
+}
+
+/** v28a: Pick N Drop service modes (global `pnd_service_modes` + hub `pnd_enabled_modes`). */
+export type PndServiceModeKey = 'parcel' | 'passenger' | 'gas';
+
+export interface PndModeAvailability {
+  mode: PndServiceModeKey;
+  label: string;
+  description: string | null;
+  /** Bookable right now in the active hub. */
+  enabled: boolean;
+  /** Why it is unavailable (`global` switch off, `hub` switch off, or `no_vehicle`). */
+  unavailable_reason: 'global' | 'hub' | 'no_vehicle' | null;
+  disabled_note: string | null;
+}
+
+export const PND_SERVICE_MODE_KEYS: readonly PndServiceModeKey[] = ['parcel', 'passenger', 'gas'];
+
+export const PND_SERVICE_MODE_LABELS: Record<PndServiceModeKey, string> = {
+  parcel: 'Parcel',
+  passenger: 'Ride (Taxi)',
+  gas: 'LPG Gas',
+};
+
+export function normalizePndModeList(raw: unknown, fallback: readonly string[] = PND_SERVICE_MODE_KEYS): PndServiceModeKey[] {
+  const source = Array.isArray(raw) ? raw : fallback;
+  const out: PndServiceModeKey[] = [];
+  for (const item of source) {
+    const v = String(item || '').trim().toLowerCase();
+    const mapped = v === 'ride' || v === 'taxi' ? 'passenger' : v === 'lpg' ? 'gas' : v === 'delivery' ? 'parcel' : v;
+    if ((mapped === 'parcel' || mapped === 'passenger' || mapped === 'gas') && !out.includes(mapped)) {
+      out.push(mapped);
+    }
+  }
+  return out;
 }
 
 export interface AppConfig {
   hubs: ServiceHubRecord[];
   activeHub: ServiceHubRecord;
   hubVehicleRates: HubVehicleRateItem[];
+  /** v28a: live Pick N Drop mode availability for the active hub. */
+  pndModes?: PndModeAvailability[];
   app_identity: AppIdentityConfig;
   office_and_contact: OfficeAndContactConfig;
   payment_config: PaymentConfig;

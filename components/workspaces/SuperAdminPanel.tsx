@@ -47,6 +47,8 @@ import type {
   DeliveryServiceMode,
   VehicleTypeItem,
 } from '@/lib/pick-n-drop/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 // `super_admin` is immutable via client UI/API (DB trigger enforced)
 const ROLE_OPTIONS: CustomSelectOption[] = [
@@ -143,10 +145,7 @@ export function SuperAdminUsersRolesSection({
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setFeedback = useToastNotice();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
 
   const loadUsers = useCallback(async () => {
@@ -171,7 +170,7 @@ export function SuperAdminUsersRolesSection({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [setFeedback]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -280,22 +279,6 @@ export function SuperAdminUsersRolesSection({
         </div>
       </div>
 
-      {feedback && (
-        <div
-          className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
-            feedback.type === 'success'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-          }`}
-        >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
 
       {/* Toolbar: Live Search, Role Filters, Counts, Reset */}
       <WorkspaceTableToolbar
@@ -527,10 +510,7 @@ export function SuperAdminRatesPlansSection({
   const [plans, setPlans] = useState<SubscriptionPlanRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setBanner = useToastNotice();
   const { confirm: confirmRates, dialog: ratesConfirmDialog } =
     useConfirmDialogState();
 
@@ -581,7 +561,7 @@ export function SuperAdminRatesPlansSection({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [setBanner]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -631,7 +611,7 @@ export function SuperAdminRatesPlansSection({
     setSavingId(vehicle.id);
     setAppStatus('saving', `Saving ${vehicle.name} rates…`);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('vehicle_types')
         .update({
           base_fare_inr: Number(vehicle.base_fare_inr),
@@ -641,7 +621,7 @@ export function SuperAdminRatesPlansSection({
           supported_modes: vehicle.supported_modes,
           is_active: vehicle.is_active,
         })
-        .eq('id', vehicle.id);
+        .eq('id', vehicle.id).select(), 'Vehicle types');
       if (error) throw new Error(error.message);
 
       const msg = `Updated rate card for ${vehicle.name}.`;
@@ -682,7 +662,7 @@ export function SuperAdminRatesPlansSection({
     setSavingId(plan.id);
     setAppStatus('saving', `Saving ${plan.name} plan…`);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('subscription_plans')
         .update({
           price_inr: Number(plan.price_inr),
@@ -691,7 +671,7 @@ export function SuperAdminRatesPlansSection({
           max_images_per_post: Number(plan.max_images_per_post),
           is_active: plan.is_active,
         })
-        .eq('id', plan.id);
+        .eq('id', plan.id).select(), 'Subscription plans');
       if (error) throw new Error(error.message);
 
       const msg = `Updated Bulletin plan "${plan.name}".`;
@@ -736,22 +716,6 @@ export function SuperAdminRatesPlansSection({
 
   return (
     <div className="space-y-5">
-      {banner && (
-        <div
-          className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
-            banner.type === 'success'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-          }`}
-        >
-          {banner.type === 'success' ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          )}
-          <span>{banner.text}</span>
-        </div>
-      )}
 
       {/* Vehicle Types Rate Card Editor */}
       <section className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
@@ -1055,10 +1019,7 @@ export function SuperAdminSystemAuditSection({
   const [isPurging, setIsPurging] = useState(false);
   const [hideSampleData, setHideSampleData] = useState(false);
   const [isTogglingSample, setIsTogglingSample] = useState(false);
-  const [purgeBanner, setPurgeBanner] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setPurgeBanner = useToastNotice();
   const [queueCounts, setQueueCounts] = useState<{
     pendingListings: number;
     pendingPartnerApps: number;
@@ -1575,22 +1536,6 @@ export function SuperAdminSystemAuditSection({
         </div>
       </section>
 
-      {purgeBanner && (
-        <div
-          className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
-            purgeBanner.type === 'success'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-          }`}
-        >
-          {purgeBanner.type === 'success' ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          )}
-          <span>{purgeBanner.text}</span>
-        </div>
-      )}
 
       {/* Dual Audit Streams */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

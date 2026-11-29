@@ -42,6 +42,7 @@ import {
 } from '@/lib/subscriptions/feature-catalog';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { LISTING_VERTICALS, type ListingVertical } from '@/lib/verticals/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 type BillingCycleKey =
   | 'monthly'
@@ -560,18 +561,18 @@ export function ComposablePlanBuilderSection() {
     try {
       let { error } = isNewPlan
         ? await supabase.from('subscription_plans').insert(fullPayload)
-        : await supabase
+        : await guardWrite(supabase
             .from('subscription_plans')
             .update(fullPayload)
-            .eq('id', editingPlan.id);
+            .eq('id', editingPlan.id).select(), 'Subscription plans');
 
       if (error && /column|schema cache|does not exist/i.test(error.message)) {
         const retry = isNewPlan
           ? await supabase.from('subscription_plans').insert(fallbackPayload)
-          : await supabase
+          : await guardWrite(supabase
               .from('subscription_plans')
               .update(fallbackPayload)
-              .eq('id', editingPlan.id);
+              .eq('id', editingPlan.id).select(), 'Subscription plans');
         error = retry.error;
       }
 
@@ -605,10 +606,10 @@ export function ComposablePlanBuilderSection() {
     if (!ok) return;
 
     setAppStatus('saving', 'Updating plan status…');
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('subscription_plans')
       .update({ is_active: nextActive })
-      .eq('id', plan.id);
+      .eq('id', plan.id).select(), 'Subscription plans');
     if (error) {
       setAppStatus('error', error.message);
       return;
@@ -715,22 +716,22 @@ export function ComposablePlanBuilderSection() {
     setIsSavingOverride(true);
     setAppStatus('saving', 'Saving Super-Admin manual entitlement overrides…');
     try {
-      let { error } = await supabase
+      let { error } = await guardWrite(supabase
         .from('user_subscriptions')
         .update({
           entitlement_overrides: overrideJson,
           override_reason: overrideReason.trim() || null,
           override_expires_at: expIso,
         })
-        .eq('id', overrideTarget.id);
+        .eq('id', overrideTarget.id).select(), 'User subscriptions');
 
       if (error && /column|schema cache|does not exist/i.test(error.message)) {
-        const retry = await supabase
+        const retry = await guardWrite(supabase
           .from('user_subscriptions')
           .update({
             entitlement_overrides: overrideJson,
           })
-          .eq('id', overrideTarget.id);
+          .eq('id', overrideTarget.id).select(), 'User subscriptions');
         error = retry.error;
       }
 

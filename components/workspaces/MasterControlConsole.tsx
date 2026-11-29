@@ -35,6 +35,7 @@ import {
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 const SubTabSkeleton = () => (
   <div className="space-y-3 py-2">
@@ -339,7 +340,7 @@ export function MasterControlConsole({
     ): Promise<boolean> => {
       setAppStatus('saving', 'Saving platform configuration...');
       try {
-        const { error } = await supabase.from('platform_settings').upsert(
+        const { error } = await guardWrite(supabase.from('platform_settings').upsert(
           {
             key,
             value,
@@ -347,7 +348,7 @@ export function MasterControlConsole({
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'key' }
-        );
+        ).select(), 'Platform settings');
 
         if (error) {
           setAppStatus('error', error.message);

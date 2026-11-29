@@ -41,6 +41,8 @@ import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 interface MarketplaceProductRow {
   id: string;
@@ -132,10 +134,7 @@ export function MarketplaceCatalogueManager({
   >('all');
   const [nowMs, setNowMs] = useState<number>(0);
 
-  const [banner, setBanner] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setBanner = useToastNotice();
 
   // Add / Edit Product FormModal state
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -263,7 +262,7 @@ export function MarketplaceCatalogueManager({
     } finally {
       setIsLoading(false);
     }
-  }, [authUserId, listingIdsKey, mode]);
+  }, [authUserId, listingIdsKey, mode, setBanner]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -596,16 +595,16 @@ export function MarketplaceCatalogueManager({
           in_stock: inStock,
           thumbnail_url: thumbnailUrl.trim() || null,
         };
-        let { error } = await supabase
+        let { error } = await guardWrite(supabase
           .from('marketplace_products')
           .update(updatePayload)
-          .eq('id', editingProductId);
+          .eq('id', editingProductId).select(), 'Marketplace products');
         if (error && /category_id/i.test(error.message || '')) {
           delete updatePayload.category_id;
-          const retry = await supabase
+          const retry = await guardWrite(supabase
             .from('marketplace_products')
             .update(updatePayload)
-            .eq('id', editingProductId);
+            .eq('id', editingProductId).select(), 'Marketplace products');
           error = retry.error;
         }
         if (error) throw new Error(error.message);
@@ -682,10 +681,10 @@ export function MarketplaceCatalogueManager({
     setAppStatus('saving', 'Updating stock & price…');
     try {
       const nextPrice = Number(quickPrice);
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('marketplace_products')
         .update({ price: nextPrice, in_stock: quickInStock })
-        .eq('id', quickEditItem.id);
+        .eq('id', quickEditItem.id).select(), 'Marketplace products');
       if (error) throw new Error(error.message);
 
       setProducts((prev) =>
@@ -716,10 +715,10 @@ export function MarketplaceCatalogueManager({
     setTogglingId(item.id);
     setAppStatus('saving', 'Updating stock…');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('marketplace_products')
         .update({ in_stock: nextStock })
-        .eq('id', item.id);
+        .eq('id', item.id).select(), 'Marketplace products');
       if (error) throw new Error(error.message);
 
       setProducts((prev) =>
@@ -757,10 +756,10 @@ export function MarketplaceCatalogueManager({
 
     setTogglingId(item.id);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('marketplace_products')
         .update({ is_active: nextActive })
-        .eq('id', item.id);
+        .eq('id', item.id).select(), 'Marketplace products');
       if (error) throw new Error(error.message);
 
       setProducts((prev) =>
@@ -800,10 +799,10 @@ export function MarketplaceCatalogueManager({
     setTogglingId(item.id);
     setAppStatus('saving', 'Removing product…');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('marketplace_products')
         .delete()
-        .eq('id', item.id);
+        .eq('id', item.id).select(), 'Marketplace products');
       if (error) throw new Error(error.message);
 
       setProducts((prev) => prev.filter((p) => p.id !== item.id));
@@ -985,31 +984,6 @@ export function MarketplaceCatalogueManager({
         </div>
       </div>
 
-      {banner && (
-        <div
-          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
-            banner.type === 'success'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-          }`}
-        >
-          <span className="flex items-center gap-1.5">
-            {banner.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span>{banner.text}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="opacity-70 hover:opacity-100 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
 
       {/* Product Grid with .dd-shimmer skeletons */}
       {isLoading ? (

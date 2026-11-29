@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Building2,
+  Car,
   CheckCircle2,
   ChevronRight,
   Compass,
@@ -43,6 +44,9 @@ import type {
 } from '@/lib/config/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { FleetClassesAndModesManager } from '@/components/workspaces/superadmin/FleetClassesAndModesManager';
+import { HubLocalitiesAdminManager } from '@/components/workspaces/superadmin/HubLocalitiesAdminManager';
 
 interface HubManagerRow {
   id: string;
@@ -91,7 +95,13 @@ interface VehicleTypeRow {
   is_active: boolean;
 }
 
-type InnerTab = 'service_hubs' | 'hub_managers' | 'hub_requests' | 'rate_cards';
+type InnerTab =
+  | 'service_hubs'
+  | 'hub_localities'
+  | 'hub_managers'
+  | 'hub_requests'
+  | 'rate_cards'
+  | 'vehicle_classes';
 
 const STATUS_OPTIONS: CustomSelectOption[] = [
   { value: 'active', label: 'Active', description: 'Available for full customer operations' },
@@ -472,10 +482,10 @@ export function HubsAndRatesTab({
       }
 
       if (editingHub?.id) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('service_hubs')
           .update(payload)
-          .eq('id', editingHub.id);
+          .eq('id', editingHub.id).select(), 'Service hubs');
         if (error) throw error;
       } else {
         const { error } = await supabase
@@ -510,10 +520,10 @@ export function HubsAndRatesTab({
     setAppStatus('saving', 'Updating manager permission...');
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('hub_managers')
         .update({ [field]: newVal })
-        .eq('id', manager.id);
+        .eq('id', manager.id).select(), 'Hub managers');
 
       if (error) throw error;
 
@@ -548,7 +558,7 @@ export function HubsAndRatesTab({
     try {
       // 1. Upsert into hub_managers — v21a (P0-05): canonical column is `profile_id`
       //    with UNIQUE (hub_id, profile_id) (phase66a); `user_id` does not exist.
-      const { error: insErr } = await supabase.from('hub_managers').upsert(
+      const { error: insErr } = await guardWrite(supabase.from('hub_managers').upsert(
         {
           hub_id: assignHubId,
           profile_id: selectedProfileId,
@@ -557,7 +567,7 @@ export function HubsAndRatesTab({
           is_active: true,
         },
         { onConflict: 'hub_id,profile_id' }
-      );
+      ).select(), 'Hub managers');
 
       if (insErr) throw insErr;
 
@@ -592,13 +602,76 @@ export function HubsAndRatesTab({
   };
 
   // Remove hub manager assignment
+  // v28a: quick Active ⇄ Paused toggle for a hub
+  const handleToggleHubStatus = async (hub: ServiceHubRecord) => {
+    const next: ServiceHubStatus = hub.status === 'active' ? 'paused' : 'active';
+    if (next === 'paused' && hub.is_default) {
+      onNotify?.({ type: 'error', text: 'The default hub cannot be paused. Make another hub the default first.' });
+      return;
+    }
+    setBusyKey(`status:hub:${hub.id}`);
+    try {
+      const { error } = await guardWrite(
+        supabase.from('service_hubs').update({ status: next }).eq('id', hub.id).select('id'),
+        `Hub "${hub.name}"`
+      );
+      if (error) throw error;
+      onNotify?.({
+        type: 'success',
+        text: `${hub.name} is now ${next === 'active' ? 'active' : 'paused'}.`,
+      });
+      await loadData(true);
+      await refreshGlobalConfig();
+    } catch (err) {
+      onNotify?.({ type: 'error', text: err instanceof Error ? err.message : 'Could not update hub status.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  // v28a: permanent hub delete (blocked for the default hub; cascades hub-owned config)
+  const handleDeleteHub = async (hub: ServiceHubRecord) => {
+    if (hub.is_default) {
+      onNotify?.({ type: 'error', text: 'The default hub cannot be deleted.' });
+      return;
+    }
+    const ok = await confirmHubAction({
+      title: `Delete hub "${hub.name}"?`,
+      description:
+        'This permanently deletes the hub and its hub-owned configuration (localities, rate cards, manager assignments). Listings and orders that reference it may block the delete — pause the hub instead if unsure.',
+      confirmLabel: 'Delete hub',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    setBusyKey(`delete:hub:${hub.id}`);
+    try {
+      const { error } = await guardWrite(
+        supabase.from('service_hubs').delete().eq('id', hub.id).select('id'),
+        `Hub "${hub.name}"`
+      );
+      if (error) {
+        if ((error as { code?: string }).code === '23503') {
+          throw new Error(`${hub.name} still has listings, orders or users attached. Pause it instead.`);
+        }
+        throw error;
+      }
+      onNotify?.({ type: 'success', text: `Deleted hub "${hub.name}".` });
+      await loadData(true);
+      await refreshGlobalConfig();
+    } catch (err) {
+      onNotify?.({ type: 'error', text: err instanceof Error ? err.message : 'Could not delete hub.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleRemoveManager = async (managerId: string) => {
     setBusyKey(`delete:manager:${managerId}`);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('hub_managers')
         .delete()
-        .eq('id', managerId);
+        .eq('id', managerId).select(), 'Hub managers');
       if (error) throw error;
 
       setManagers((prev) => prev.filter((m) => m.id !== managerId));
@@ -645,9 +718,9 @@ export function HubsAndRatesTab({
         two_way_multiplier: rateData.two_way_multiplier ?? vehicle.two_way_multiplier,
       };
 
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('hub_vehicle_rates')
-        .upsert(payload, { onConflict: 'hub_id,vehicle_type_id' });
+        .upsert(payload, { onConflict: 'hub_id,vehicle_type_id' }).select(), 'Hub vehicle rates');
 
       if (error) throw error;
 
@@ -715,7 +788,9 @@ export function HubsAndRatesTab({
         <div className="mt-2.5 flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
           {[
             { id: 'service_hubs', label: `Service Hubs (${localHubs.length})`, icon: Building2 },
+            { id: 'hub_localities', label: 'Hub Localities', icon: MapPin },
             { id: 'hub_managers', label: `Hub Managers (${managers.length})`, icon: Users },
+            { id: 'vehicle_classes', label: 'Vehicle Classes & Modes', icon: Car },
             { id: 'rate_cards', label: 'Hub Rate Cards', icon: Truck },
             { id: 'hub_requests', label: `Expansion Requests (${expansionRequests.length})`, icon: Compass },
           ].map((tab) => {
@@ -1186,12 +1261,33 @@ export function HubsAndRatesTab({
                   </span>
                   <button
                     type="button"
+                    onClick={() => void handleToggleHubStatus(hub)}
+                    disabled={busyKey === `status:hub:${hub.id}`}
+                    data-testid={`hub-status-toggle-${hub.slug}`}
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    {hub.status === 'active' ? 'Pause' : 'Activate'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleOpenEditHub(hub)}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                   >
                     <Edit2 className="h-3 w-3" />
                     <span>Edit</span>
                   </button>
+                  {!hub.is_default && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteHub(hub)}
+                      disabled={busyKey === `delete:hub:${hub.id}`}
+                      aria-label={`Delete hub ${hub.name}`}
+                      data-testid={`hub-delete-${hub.slug}`}
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-rose-500/40 text-rose-600 hover:bg-rose-500/10 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -1716,6 +1812,12 @@ export function HubsAndRatesTab({
           )}
         </div>
       )}
+      {/* v28a: per-hub localities CRUD */}
+      {activeTab === 'hub_localities' && <HubLocalitiesAdminManager />}
+
+      {/* v28a: vehicle classes + global Pick N Drop mode CRUD */}
+      {activeTab === 'vehicle_classes' && <FleetClassesAndModesManager />}
+
       {confirmHubDialog}
     </div>
   );

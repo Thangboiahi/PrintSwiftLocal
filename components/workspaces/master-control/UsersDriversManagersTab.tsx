@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/ResponsiveTableWrapper';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 interface UserRoleRow {
   id: string;
@@ -192,10 +193,10 @@ export function UsersDriversManagersTab() {
     if (!ok) return;
 
     setAppStatus('saving', nextVal ? 'Approving driver KYC…' : 'Suspending driver KYC…');
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('drivers')
       .update({ kyc_verified: nextVal, kyc_status: nextStatus })
-      .eq('id', driver.id);
+      .eq('id', driver.id).select(), 'Drivers');
     if (error) {
       setAppStatus('error', error.message);
       return;

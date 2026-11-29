@@ -39,6 +39,7 @@ import {
   ThemePreset,
 } from '@/lib/types';
 import { useModalLock } from '@/hooks/useModalLock';
+import { useToastMessage } from '@/lib/hooks/useToastNotice';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -471,9 +472,7 @@ export function ThemeSettingsModal({ open, onClose }: ThemeSettingsModalProps) {
   } = useAppStore();
   const [exploreMapPreset, setExploreMapPreset] = useExploreMapPreset();
 
-  const [saveCenterFeedback, setSaveCenterFeedback] = useState<string | null>(
-    null
-  );
+  const setSaveCenterFeedback = useToastMessage('success');
   const [draftMapId, setDraftMapId] = useState(configuredMapId);
   const [draftLightMapId, setDraftLightMapId] = useState(configuredLightMapId);
   const [draftDarkMapId, setDraftDarkMapId] = useState(configuredDarkMapId);
@@ -1118,15 +1117,6 @@ export function ThemeSettingsModal({ open, onClose }: ThemeSettingsModalProps) {
               </div>
             </div>
 
-            {saveCenterFeedback && (
-              <div
-                role="status"
-                className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1"
-              >
-                <Check className="w-3 h-3" />
-                <span>{saveCenterFeedback}</span>
-              </div>
-            )}
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button

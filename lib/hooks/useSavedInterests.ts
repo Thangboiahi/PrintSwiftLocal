@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/store';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { emitBookmarkChange } from '@/lib/events';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export type SavedItemType = 'listing' | 'product' | 'bulletin' | 'vehicle';
 export type FollowTargetType = 'shop_listing' | 'author';
@@ -415,14 +416,14 @@ export function useSavedInterests(): UseSavedInterestsResult {
 
       try {
         if (nextSaved) {
-          const { error } = await supabase.from('user_saved_items').upsert(
+          const { error } = await guardWrite(supabase.from('user_saved_items').upsert(
             {
               user_id: authUserId,
               item_type: type,
               item_id: cleanId,
             },
             { onConflict: 'user_id,item_type,item_id' }
-          );
+          ).select(), 'User saved items');
           if (error) throw error;
         } else {
           const { error } = await supabase
@@ -503,14 +504,14 @@ export function useSavedInterests(): UseSavedInterestsResult {
 
       try {
         if (nextFollowing) {
-          const { error } = await supabase.from('user_follows').upsert(
+          const { error } = await guardWrite(supabase.from('user_follows').upsert(
             {
               follower_id: authUserId,
               target_type: targetType,
               target_id: cleanId,
             },
             { onConflict: 'follower_id,target_type,target_id' }
-          );
+          ).select(), 'User follows');
           if (error) throw error;
         } else {
           const { error } = await supabase
@@ -615,13 +616,13 @@ export function useSavedInterests(): UseSavedInterestsResult {
             ...(validLocalityId ? { locality_id: validLocalityId } : {}),
             ...(validCategoryId ? { category_id: validCategoryId } : {}),
           };
-          const { error } = await supabase
+          const { error } = await guardWrite(supabase
             .from('user_interests')
             .upsert(payloadWithMeta, {
               onConflict: 'user_id,interest_type,interest_value',
-            });
+            }).select(), 'User interests');
           if (error) {
-            const { error: fallbackError } = await supabase
+            const { error: fallbackError } = await guardWrite(supabase
               .from('user_interests')
               .upsert(
                 {
@@ -630,7 +631,7 @@ export function useSavedInterests(): UseSavedInterestsResult {
                   interest_value: cleanValue,
                 },
                 { onConflict: 'user_id,interest_type,interest_value' }
-              );
+              ).select(), 'User interests');
             if (fallbackError) throw fallbackError;
           }
         } else {

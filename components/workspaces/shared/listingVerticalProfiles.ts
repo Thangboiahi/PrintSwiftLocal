@@ -26,6 +26,7 @@ import {
 import type { PrintTurnaroundBadge } from '@/lib/print-orders/types';
 import type { supabase as supabaseClient } from '@/lib/supabase/client';
 import type { LatLngPoint, Listing, ListingCategory } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface GeoJsonPolygon {
   type: 'Polygon';
@@ -908,7 +909,7 @@ export async function saveVerticalProfileToSupabase(params: {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listings')
         .update({
           service_details: {
@@ -921,7 +922,7 @@ export async function saveVerticalProfileToSupabase(params: {
           },
           updated_at: new Date().toISOString(),
         })
-        .eq('id', listingId);
+        .eq('id', listingId).select(), 'Listings');
       return error ? error.message : null;
     }
 
@@ -973,9 +974,9 @@ export async function saveVerticalProfileToSupabase(params: {
         payload.is_official_printswift = p.isOfficialPrintswift;
         payload.is_first_party_printswift = p.isOfficialPrintswift;
       }
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_print_profiles')
-        .upsert(payload, { onConflict: 'listing_id' });
+        .upsert(payload, { onConflict: 'listing_id' }).select(), 'Listing print profiles');
       return error ? error.message : null;
     }
 
@@ -999,10 +1000,10 @@ export async function saveVerticalProfileToSupabase(params: {
         updated_at: new Date().toISOString(),
       };
       if (b.existingResourceId) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('listing_booking_resources')
           .update(payload)
-          .eq('id', b.existingResourceId);
+          .eq('id', b.existingResourceId).select(), 'Listing booking resources');
         return error ? error.message : null;
       }
       const { error } = await supabase
@@ -1020,7 +1021,7 @@ export async function saveVerticalProfileToSupabase(params: {
         .maybeSingle();
       const prevAmenities =
         (existingHotel?.amenities as Record<string, unknown> | null) || {};
-      const { error: hotelErr } = await supabase
+      const { error: hotelErr } = await guardWrite(supabase
         .from('listing_hotel_profiles')
         .upsert(
           {
@@ -1052,7 +1053,7 @@ export async function saveVerticalProfileToSupabase(params: {
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'listing_id' }
-        );
+        ).select(), 'Listing hotel profiles');
       if (hotelErr) return hotelErr.message;
 
       const roomPayload = {
@@ -1072,10 +1073,10 @@ export async function saveVerticalProfileToSupabase(params: {
         updated_at: new Date().toISOString(),
       };
       if (h.existingRoomId) {
-        await supabase
+        await guardWrite(supabase
           .from('listing_booking_resources')
           .update(roomPayload)
-          .eq('id', h.existingRoomId);
+          .eq('id', h.existingRoomId).select(), 'Listing booking resources');
       } else {
         await supabase.from('listing_booking_resources').insert(roomPayload);
       }
@@ -1089,7 +1090,7 @@ export async function saveVerticalProfileToSupabase(params: {
         .select('payment_policy')
         .eq('listing_id', listingId)
         .maybeSingle();
-      const { error } = await supabase.from('listing_shop_profiles').upsert(
+      const { error } = await guardWrite(supabase.from('listing_shop_profiles').upsert(
         {
           listing_id: listingId,
           hub_id: hubId,
@@ -1115,7 +1116,7 @@ export async function saveVerticalProfileToSupabase(params: {
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'listing_id' }
-      );
+      ).select(), 'Listing shop profiles');
       return error ? error.message : null;
     }
 
@@ -1130,7 +1131,7 @@ export async function saveVerticalProfileToSupabase(params: {
         .select('payment_policy')
         .eq('listing_id', listingId)
         .maybeSingle();
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_restaurant_profiles')
         .upsert(
           {
@@ -1164,7 +1165,7 @@ export async function saveVerticalProfileToSupabase(params: {
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'listing_id' }
-        );
+        ).select(), 'Listing restaurant profiles');
       return error ? error.message : null;
     }
 
@@ -1208,15 +1209,15 @@ export async function saveVerticalProfileToSupabase(params: {
         last_confirmed_available_at: nowIso,
         updated_at: nowIso,
       };
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_real_estate_profiles')
-        .upsert(payload, { onConflict: 'listing_id' });
+        .upsert(payload, { onConflict: 'listing_id' }).select(), 'Listing real estate profiles');
       return error ? error.message : null;
     }
 
     if (vertical === 'public_civic') {
       const c = bundle.civic;
-      const { error } = await supabase.from('listing_civic_profiles').upsert(
+      const { error } = await guardWrite(supabase.from('listing_civic_profiles').upsert(
         {
           listing_id: listingId,
           hub_id: hubId,
@@ -1231,7 +1232,7 @@ export async function saveVerticalProfileToSupabase(params: {
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'listing_id' }
-      );
+      ).select(), 'Listing civic profiles');
       return error ? error.message : null;
     }
   } catch (err) {

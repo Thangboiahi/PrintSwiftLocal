@@ -109,6 +109,7 @@ import {
   type VerticalFormBundle,
 } from './listingVerticalProfiles';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface ListingEditorModalProps {
   isOpen: boolean;
@@ -1892,10 +1893,10 @@ export function ListingEditorModal({
         delete baseUpdatePayload.hub_id;
       }
 
-      const { error: updateErr } = await supabase
+      const { error: updateErr } = await guardWrite(supabase
         .from('listings')
         .update(baseUpdatePayload)
-        .eq('id', targetListingId);
+        .eq('id', targetListingId).select(), 'Listings');
 
       if (updateErr) {
         // Retry ONLY for schema drift (PostgREST PGRST204 "column not found"), stripping the
@@ -1911,10 +1912,10 @@ export function ListingEditorModal({
         delete baseUpdatePayload.panoramas_360;
         delete baseUpdatePayload.payment_mode;
         delete baseUpdatePayload.root_key;
-        const { error: retryErr } = await supabase
+        const { error: retryErr } = await guardWrite(supabase
           .from('listings')
           .update(baseUpdatePayload)
-          .eq('id', targetListingId);
+          .eq('id', targetListingId).select(), 'Listings');
         if (retryErr) {
           throw new Error(
             retryErr.message || 'Failed updating listing details.'

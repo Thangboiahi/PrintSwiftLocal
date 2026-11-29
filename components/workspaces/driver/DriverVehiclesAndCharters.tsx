@@ -42,6 +42,7 @@ import {
   type HandoverTarget,
 } from '@/lib/driver/types';
 import { supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface DriverScheduledBookingRow {
   id: string;
@@ -317,10 +318,10 @@ export function DriverVehiclesAndCharters({
       };
 
       if (form.id) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('vehicle_listings')
           .update({ ...payload, updated_at: new Date().toISOString() })
-          .eq('id', form.id);
+          .eq('id', form.id).select(), 'Vehicle listings');
         if (error) throw error;
         onNotice({
           type: 'success',
@@ -357,10 +358,10 @@ export function DriverVehiclesAndCharters({
     setActionBusy(true);
     try {
       const nextActive = !toggleConfirm.is_active;
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('vehicle_listings')
         .update({ is_active: nextActive, updated_at: new Date().toISOString() })
-        .eq('id', toggleConfirm.id);
+        .eq('id', toggleConfirm.id).select(), 'Vehicle listings');
       if (error) throw error;
       onNotice({
         type: 'success',
@@ -384,10 +385,10 @@ export function DriverVehiclesAndCharters({
     if (!deleteConfirm) return;
     setActionBusy(true);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('vehicle_listings')
         .delete()
-        .eq('id', deleteConfirm.id);
+        .eq('id', deleteConfirm.id).select(), 'Vehicle listings');
       if (error) throw error;
       onNotice({
         type: 'info',

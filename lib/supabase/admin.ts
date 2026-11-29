@@ -3,6 +3,7 @@
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import type { AdminRole, Listing, UserAccount, UserRoleType } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export type GovernedUserRole =
   | 'visitor'
@@ -213,7 +214,7 @@ export async function updateUserRole(
   }
 
   try {
-    const { data, error } = await supabase
+    const { data, error } = await guardWrite(supabase
       .from('profiles')
       .update({
         role: dbRoleValue,
@@ -221,7 +222,7 @@ export async function updateUserRole(
       })
       .eq('id', cleanId)
       .select('*')
-      .maybeSingle();
+      .maybeSingle(), 'Profiles');
 
     if (error) {
       return { ok: false, error: error.message };
@@ -315,14 +316,14 @@ export async function updateAppSetting(
   }
 
   try {
-    const { error } = await supabase.from('app_settings').upsert(
+    const { error } = await guardWrite(supabase.from('app_settings').upsert(
       {
         setting_key: cleanKey,
         setting_value: serializedValue,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'setting_key' }
-    );
+    ).select(), 'App settings');
 
     if (error) {
       return {

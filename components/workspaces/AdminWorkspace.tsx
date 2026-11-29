@@ -108,6 +108,7 @@ import {
 } from '@/components/workspaces/superadmin/SuperadminNavShell';
 import { useLiveNavBadges } from '@/lib/hooks/useLiveNavBadges';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 const AdminSubTabSkeleton = () => (
   <div className="space-y-3 py-2">
@@ -1386,10 +1387,7 @@ export default function AdminWorkspace({
   const [systemSubView, setSystemSubView] = useState<
     'health' | 'media' | 'localization' | 'geographic' | 'settings'
   >('health');
-  const [adminNotice, setAdminNotice] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
+  const setAdminNotice = useToastNotice();
 
   // Sync deep-link ?tab= query param on mount (preserves UniversalAppSearch shortcuts)
   useEffect(() => {
@@ -1641,7 +1639,7 @@ export default function AdminWorkspace({
       type: 'success',
       text: `Exported ${combinedListings.length} listing(s) to printswift-listings-export.csv.`,
     });
-  }, [combinedListings]);
+  }, [combinedListings, setAdminNotice]);
 
   const handleBulkImportCsvChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1696,7 +1694,7 @@ export default function AdminWorkspace({
         }
       }
     },
-    [currentUser.id, currentUser.name]
+    [currentUser.id, currentUser.name, setAdminNotice]
   );
 
   const handleConfirmBulkCsvImport = useCallback(async () => {
@@ -1773,6 +1771,7 @@ export default function AdminWorkspace({
     currentUser.id,
     importListingsBatch,
     pendingCsvImport,
+    setAdminNotice,
   ]);
 
   // Least-Privilege Role Capability Flags for the Active Admin Role (Task 4)
@@ -2086,6 +2085,7 @@ export default function AdminWorkspace({
       changeListingStatus,
       decisionNotes,
       confirmModeration,
+      setAdminNotice,
     ]
   );
 
@@ -2201,7 +2201,7 @@ export default function AdminWorkspace({
         ),
       },
     ],
-    [canManageUsers, currentUser.adminRole, updateUserRoleOrStatus]
+    [canManageUsers, currentUser.adminRole, updateUserRoleOrStatus, setAdminNotice]
   );
 
   // Columns for Master Listing Administration
@@ -2322,6 +2322,7 @@ export default function AdminWorkspace({
       canManageListings,
       changeListingStatus,
       onOpenListingOnMap,
+      setAdminNotice,
     ]
   );
 
@@ -2502,7 +2503,7 @@ export default function AdminWorkspace({
         ),
       },
     ],
-    [canManageVerification, decisionNotes, decideVerificationRequest]
+    [canManageVerification, decisionNotes, decideVerificationRequest, setAdminNotice]
   );
 
   return (
@@ -2675,27 +2676,6 @@ export default function AdminWorkspace({
         </div>
       )}
 
-      {/* Status Notice */}
-      {adminNotice && (
-        <div
-          className={`mb-5 flex items-center justify-between rounded-lg border px-4 py-3 text-sm ${
-            adminNotice.type === 'error'
-              ? 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
-              : adminNotice.type === 'success'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                : 'border-blue-500/40 bg-blue-500/10 text-blue-800 dark:text-blue-200'
-          }`}
-        >
-          <span>{adminNotice.text}</span>
-          <button
-            type="button"
-            onClick={() => setAdminNotice(null)}
-            className="rounded p-1"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
 
       {/* Renovated Responsive 5-Group Nested Superadmin Shell */}
       <SuperadminNavShell

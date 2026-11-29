@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import { PUBLIC_PROFILE_COLUMNS } from '@/lib/supabase/public-profiles';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface SupabaseProfileRow {
   id: string;
@@ -215,7 +216,7 @@ export async function updateProfileAvatarUrl(
   if (!cleanId || !isSupabaseConfigured()) return null;
 
   try {
-    const { data, error } = await supabase
+    const { data, error } = await guardWrite(supabase
       .from('profiles')
       .update({
         avatar_url: normalizedUrl || null,
@@ -223,7 +224,7 @@ export async function updateProfileAvatarUrl(
       })
       .eq('id', cleanId)
       .select('*')
-      .maybeSingle();
+      .maybeSingle(), 'Profiles');
 
     if (error || !data) return null;
     const mapped = mapRowToLiveProfile(data as SupabaseProfileRow);

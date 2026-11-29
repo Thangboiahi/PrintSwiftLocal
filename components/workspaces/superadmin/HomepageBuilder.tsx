@@ -88,6 +88,8 @@ import {
   type VehicleRateDraft,
   type VehicleTypeRateRow,
 } from '@/components/workspaces/superadmin/HomepageBuilderModals';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 type BuilderTab = 'shortcuts' | 'featured' | 'localities' | 'pnd_rates';
 
@@ -207,10 +209,7 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
   const [savingBatchOrder, setSavingBatchOrder] = useState(false);
   const [revalidating, setRevalidating] = useState(false);
   const [lastRevalidatedAt, setLastRevalidatedAt] = useState<string | null>(null);
-  const [localBanner, setLocalBanner] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setLocalBanner = useToastNotice();
 
   // Modal states (Modal-Only editing — zero inline forms)
   const [containerModalDraft, setContainerModalDraft] =
@@ -236,7 +235,7 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       setLocalBanner({ type, text });
       onNotice?.({ type, text });
     },
-    [onNotice]
+    [onNotice, setLocalBanner]
   );
 
   const triggerHomepageRevalidation = useCallback(async () => {
@@ -901,11 +900,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       const promises: Array<PromiseLike<{ error: { message: string } | null }>> = [];
 
       for (const c of pendingSequenceDiff.changedContainers) {
-        promises.push(
-          supabase
+        promises.push(guardWrite(supabase
             .from('homepage_containers')
             .update({ sort_order: c.sort_order })
-            .eq('id', c.id)
+            .eq('id', c.id).select(), 'Homepage containers')
         );
       }
       for (const item of pendingSequenceDiff.changedItems) {
@@ -915,35 +913,31 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
         if (!containersTableMissing) {
           updatePayload.container_id = item.container_id;
         }
-        promises.push(
-          supabase
+        promises.push(guardWrite(supabase
             .from('homepage_items')
             .update(updatePayload)
-            .eq('id', item.id)
+            .eq('id', item.id).select(), 'Homepage items')
         );
       }
       for (const pin of pendingSequenceDiff.changedPinned) {
-        promises.push(
-          supabase
+        promises.push(guardWrite(supabase
             .from('listings')
             .update({ is_featured: true, featured_order: pin.featured_order })
-            .eq('id', pin.id)
+            .eq('id', pin.id).select(), 'Listings')
         );
       }
       for (const loc of pendingSequenceDiff.changedLocalities) {
-        promises.push(
-          supabase
+        promises.push(guardWrite(supabase
             .from('popular_localities')
             .update({ sort_order: loc.sort_order })
-            .eq('id', loc.id)
+            .eq('id', loc.id).select(), 'Popular localities')
         );
       }
       for (const rate of pendingSequenceDiff.changedVehicleRates) {
-        promises.push(
-          supabase
+        promises.push(guardWrite(supabase
             .from('vehicle_types')
             .update({ sort_order: rate.sort_order })
-            .eq('id', rate.id)
+            .eq('id', rate.id).select(), 'Vehicle types')
         );
       }
 
@@ -1327,10 +1321,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       };
 
       if (draft.id) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('homepage_containers')
           .update(payload)
-          .eq('id', draft.id);
+          .eq('id', draft.id).select(), 'Homepage containers');
         if (error) throw error;
         emitNotice('success', `Updated container tab "${payload.title}".`);
       } else {
@@ -1363,10 +1357,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       return;
     }
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('homepage_containers')
         .update({ is_enabled: !c.is_enabled })
-        .eq('id', c.id);
+        .eq('id', c.id).select(), 'Homepage containers');
       if (error) throw error;
       emitNotice(
         'success',
@@ -1399,10 +1393,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
     if (!ok) return;
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('homepage_containers')
         .delete()
-        .eq('id', c.id);
+        .eq('id', c.id).select(), 'Homepage containers');
       if (error) throw error;
       emitNotice('success', `Deleted container "${c.title}".`);
       await Promise.all([loadContainers(), loadHomepageItems()]);
@@ -1481,10 +1475,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       }
 
       if (draft.id) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('homepage_items')
           .update(payload)
-          .eq('id', draft.id);
+          .eq('id', draft.id).select(), 'Homepage items');
         if (error) throw error;
         emitNotice('success', `Updated "${draft.title.trim()}" on live homepage.`);
       } else {
@@ -1508,10 +1502,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
 
   const handleToggleItem = async (item: HomepageItemRecord) => {
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('homepage_items')
         .update({ is_enabled: !item.is_enabled })
-        .eq('id', item.id);
+        .eq('id', item.id).select(), 'Homepage items');
       if (error) throw error;
       emitNotice(
         'success',
@@ -1538,10 +1532,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
     if (!ok) return;
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('homepage_items')
         .delete()
-        .eq('id', item.id);
+        .eq('id', item.id).select(), 'Homepage items');
       if (error) throw error;
       emitNotice('success', `Deleted "${item.title}".`);
       await loadHomepageItems();
@@ -1634,10 +1628,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
         (m, l) => Math.max(m, l.featured_order),
         0
       );
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listings')
         .update({ is_featured: true, featured_order: maxOrder + 10 })
-        .eq('id', listing.id);
+        .eq('id', listing.id).select(), 'Listings');
       if (error) throw error;
       emitNotice('success', `Pinned "${listing.title}" to Featured Places.`);
       setPinModalOpen(false);
@@ -1664,10 +1658,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
     if (!ok) return;
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listings')
         .update({ is_featured: false, featured_order: 0 })
-        .eq('id', listing.id);
+        .eq('id', listing.id).select(), 'Listings');
       if (error) throw error;
       emitNotice('success', `Unpinned "${listing.title}" from Featured Places.`);
       await loadListings();
@@ -1732,10 +1726,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       };
 
       if (draft.id) {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('popular_localities')
           .update(payload)
-          .eq('id', draft.id);
+          .eq('id', draft.id).select(), 'Popular localities');
         if (error) throw error;
         emitNotice('success', `Updated locality "${payload.name}".`);
       } else {
@@ -1761,10 +1755,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
 
   const handleToggleLocality = async (loc: PopularLocalityRecord) => {
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('popular_localities')
         .update({ is_enabled: !loc.is_enabled })
-        .eq('id', loc.id);
+        .eq('id', loc.id).select(), 'Popular localities');
       if (error) throw error;
       emitNotice(
         'success',
@@ -1791,10 +1785,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
     if (!ok) return;
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('popular_localities')
         .delete()
-        .eq('id', loc.id);
+        .eq('id', loc.id).select(), 'Popular localities');
       if (error) throw error;
       emitNotice('success', `Deleted "${loc.name}".`);
       await loadLocalities();
@@ -1831,7 +1825,7 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       const twoWayMult = Number.parseFloat(draft.two_way_multiplier);
       const maxWeight = Number.parseFloat(draft.max_weight_kg);
 
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('vehicle_types')
         .update({
           base_fare_inr: baseFare,
@@ -1840,7 +1834,7 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
           max_weight_kg: maxWeight,
           max_dimensions: draft.max_dimensions.trim() || null,
         })
-        .eq('id', draft.id);
+        .eq('id', draft.id).select(), 'Vehicle types');
       if (error) throw error;
 
       emitNotice(
@@ -1874,10 +1868,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
     }
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('vehicle_types')
         .update({ is_active: !tier.is_active })
-        .eq('id', tier.id);
+        .eq('id', tier.id).select(), 'Vehicle types');
       if (error) throw error;
       emitNotice(
         'success',
@@ -2046,26 +2040,6 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
         </div>
       )}
 
-      {/* Inline Status Banner */}
-      {localBanner && (
-        <div
-          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
-            localBanner.type === 'success'
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-              : 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
-          }`}
-        >
-          <span>{localBanner.text}</span>
-          <button
-            type="button"
-            onClick={() => setLocalBanner(null)}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
-            aria-label="Dismiss message"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* 4 Responsive Builder Tabs (44px+ touch targets, horizontal scroll on mobile) */}
       <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--ps-border)] pb-3 no-scrollbar">

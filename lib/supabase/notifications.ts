@@ -3,6 +3,7 @@
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import type { NotificationItem } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export type NotificationCategory =
   | 'orders_bookings'
@@ -862,13 +863,13 @@ export async function saveMyNotificationPreferences(
 
   try {
     const normalized = normalizeNotificationPreferences(prefs);
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('profiles')
       .update({
         notification_preferences: normalized,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', userId);
+      .eq('id', userId).select(), 'Profiles');
 
     if (error) {
       return { ok: false, error: error.message };

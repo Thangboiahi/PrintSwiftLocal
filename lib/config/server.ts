@@ -17,6 +17,11 @@ import {
   normalizeOperationsConfig,
   normalizePaymentConfig,
   normalizePricingSurcharges,
+  normalizePndModeList,
+  PND_SERVICE_MODE_KEYS,
+  PND_SERVICE_MODE_LABELS,
+  type PndModeAvailability,
+  type PndServiceModeKey,
   type AppAnnouncementRecord,
   type AppAnnouncementType,
   type AppBannerPlacement,
@@ -542,6 +547,8 @@ export async function fetchPublicAppConfig(
     faqsRes,
     announcementsRes,
     bannersRes,
+    globalModesRes,
+    hubModesRes,
   ] = await Promise.all([
     supabase
       .from('platform_settings')
@@ -557,9 +564,8 @@ export async function fetchPublicAppConfig(
     hasRealHubId
       ? supabase
           .from('hub_vehicle_rates')
-          .select(
-            'id, hub_id, vehicle_type_id, is_enabled_in_hub, base_fare_inr, per_km_rate_inr, wait_per_10min_inr, free_wait_minutes, two_way_multiplier, surcharges_override'
-          )
+          // v28a: `*` so `enabled_modes` is picked up once migrated (never breaks before)
+          .select('*')
           .eq('hub_id', activeHub.id)
       : Promise.resolve({ data: null, error: null }),
     Promise.resolve(
@@ -583,9 +589,8 @@ export async function fetchPublicAppConfig(
       ? Promise.resolve(
           supabase
             .from('hub_localities')
-            .select(
-              'id, hub_id, slug, display_name, aliases, lat, lng, status, usage_count'
-            )
+            // v28a: `*` so the new `is_active` / `sort_order` columns are honoured once migrated
+            .select('*')
             .eq('hub_id', activeHub.id)
             .eq('status', 'verified')
             .order('usage_count', { ascending: false })
@@ -626,6 +631,23 @@ export async function fetchPublicAppConfig(
       .eq('is_active', true)
       .order('sort_order', { ascending: true })
       .order('created_at', { ascending: false }),
+    // v28a: global Pick N Drop mode switches (table may not exist before migration)
+    Promise.resolve(
+      supabase
+        .from('pnd_service_modes')
+        .select('mode, label, description, is_enabled, disabled_reason, sort_order')
+        .order('sort_order', { ascending: true })
+    ).catch(() => ({ data: null, error: { message: 'pnd_service_modes_unavailable' } })),
+    // v28a: hub-level mode switches (column may not exist before migration)
+    hasRealHubId
+      ? Promise.resolve(
+          supabase
+            .from('service_hubs')
+            .select('id, pnd_enabled_modes')
+            .eq('id', activeHub.id)
+            .maybeSingle()
+        ).catch(() => ({ data: null, error: { message: 'pnd_enabled_modes_unavailable' } }))
+      : Promise.resolve({ data: null, error: null }),
   ]);
 
   const settingsMap = new Map<string, unknown>();
@@ -647,6 +669,32 @@ export async function fetchPublicAppConfig(
       }
     }
   }
+
+  // v28a: resolve global + hub mode switches
+  const globalModeRows =
+    !globalModesRes.error && Array.isArray(globalModesRes.data)
+      ? (globalModesRes.data as Array<Record<string, unknown>>)
+      : [];
+  const globalModeMap = new Map<string, Record<string, unknown>>();
+  for (const row of globalModeRows) {
+    if (row.mode) globalModeMap.set(String(row.mode), row);
+  }
+  const hubModesRow =
+    !hubModesRes.error && hubModesRes.data && typeof hubModesRes.data === 'object'
+      ? (hubModesRes.data as Record<string, unknown>)
+      : null;
+  const hubEnabledModes = normalizePndModeList(
+    hubModesRow && Array.isArray(hubModesRow.pnd_enabled_modes)
+      ? hubModesRow.pnd_enabled_modes
+      : PND_SERVICE_MODE_KEYS
+  );
+  const isModeOnGlobally = (mode: PndServiceModeKey) => {
+    const row = globalModeMap.get(mode);
+    return row ? row.is_enabled !== false : true;
+  };
+  const switchedOnModes = PND_SERVICE_MODE_KEYS.filter(
+    (m) => isModeOnGlobally(m) && hubEnabledModes.includes(m)
+  );
 
   const hubVehicleRates: HubVehicleRateItem[] = [];
   if (!vehicleTypesRes.error && Array.isArray(vehicleTypesRes.data)) {
@@ -683,10 +731,43 @@ export async function fetchPublicAppConfig(
         supported_modes: Array.isArray(vt.supported_modes)
           ? vt.supported_modes.map((m) => String(m))
           : ['parcel', 'passenger', 'gas'],
+        // v28a: class modes ∩ hub-rate modes ∩ switched-on modes
+        enabled_modes: (() => {
+          const classModes = normalizePndModeList(vt.supported_modes);
+          const rateModes = Array.isArray(override?.enabled_modes)
+            ? normalizePndModeList(override?.enabled_modes)
+            : classModes;
+          return classModes.filter(
+            (m) => rateModes.includes(m) && switchedOnModes.includes(m)
+          );
+        })(),
         surcharges_override: asPlainObj(override?.surcharges_override),
       });
     }
   }
+
+  const pndModes: PndModeAvailability[] = PND_SERVICE_MODE_KEYS.map((mode) => {
+    const row = globalModeMap.get(mode);
+    const onGlobally = isModeOnGlobally(mode);
+    const onInHub = hubEnabledModes.includes(mode);
+    const hasVehicle = hubVehicleRates.some((r) => (r.enabled_modes || []).includes(mode));
+    const reason: PndModeAvailability['unavailable_reason'] = !onGlobally
+      ? 'global'
+      : !onInHub
+        ? 'hub'
+        : // Before any vehicle data loads, never mark a mode as missing vehicles
+          hubVehicleRates.length > 0 && !hasVehicle
+          ? 'no_vehicle'
+          : null;
+    return {
+      mode,
+      label: String(row?.label || PND_SERVICE_MODE_LABELS[mode]),
+      description: row?.description ? String(row.description) : null,
+      enabled: reason === null,
+      unavailable_reason: reason,
+      disabled_note: row?.disabled_reason ? String(row.disabled_reason) : null,
+    };
+  });
 
   const legacyCategories: AppCategoryRecord[] =
     !legacyCategoriesRes.error && Array.isArray(legacyCategoriesRes.data)
@@ -879,9 +960,15 @@ export async function fetchPublicAppConfig(
     Array.isArray(hubLocalitiesRes.data) &&
     hubLocalitiesRes.data.length > 0
   ) {
-    hubLocalities = (
-      hubLocalitiesRes.data as Array<Record<string, unknown>>
-    ).map((row) => {
+    hubLocalities = (hubLocalitiesRes.data as Array<Record<string, unknown>>)
+      // v28a: hidden (inactive) localities never reach public pickers
+      .filter((row) => row.is_active !== false)
+      .sort(
+        (a, b) =>
+          Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) ||
+          Number(b.usage_count ?? 0) - Number(a.usage_count ?? 0)
+      )
+      .map((row) => {
       const rawStatus = String(row.status || 'verified').toLowerCase();
       const status: HubLocalityStatus =
         rawStatus === 'pending' || rawStatus === 'merged'
@@ -1075,6 +1162,7 @@ export async function fetchPublicAppConfig(
     hubs,
     activeHub,
     hubVehicleRates,
+    pndModes,
     app_identity: globalIdentity,
     office_and_contact: mergedOffice,
     payment_config: mergedPayment,

@@ -45,6 +45,7 @@ import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { LatLngPoint } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export type BulletinCategoryValue =
   | 'announcement'
@@ -1070,19 +1071,19 @@ export function BulletinComposerModal({
           };
 
       if (isEditing && editingBulletin) {
-        let { error: updErr } = await supabase
+        let { error: updErr } = await guardWrite(supabase
           .from('bulletins')
           .update({ ...basePayload, ...venueColumns })
           .eq('id', editingBulletin.id)
-          .eq('author_id', user.id);
+          .eq('author_id', user.id).select(), 'Bulletins');
 
         // Graceful fallback if optional v20a venue columns haven't been migrated yet
         if (updErr && /column .*venue_/i.test(updErr.message)) {
-          const retry = await supabase
+          const retry = await guardWrite(supabase
             .from('bulletins')
             .update(basePayload)
             .eq('id', editingBulletin.id)
-            .eq('author_id', user.id);
+            .eq('author_id', user.id).select(), 'Bulletins');
           updErr = retry.error;
         }
 

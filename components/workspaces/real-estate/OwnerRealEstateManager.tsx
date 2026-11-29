@@ -64,6 +64,7 @@ import type {
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { LatLngPoint } from '@/lib/types';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface RealEstateListingOption {
   id: string;
@@ -409,13 +410,13 @@ export function OwnerRealEstateManager({
     setIsInitializing(true);
     setStatus('saving', 'Initializing Real Estate profile…');
     try {
-      const { error: upErr } = await supabase
+      const { error: upErr } = await guardWrite(supabase
         .from('listings')
         .update({ listing_vertical: 'real_estate' })
-        .eq('id', selectedListing.id);
+        .eq('id', selectedListing.id).select(), 'Listings');
       if (upErr) throw upErr;
 
-      const { error: profErr } = await supabase
+      const { error: profErr } = await guardWrite(supabase
         .from('listing_real_estate_profiles')
         .upsert(
           {
@@ -427,7 +428,7 @@ export function OwnerRealEstateManager({
             price_period: 'monthly',
           },
           { onConflict: 'listing_id' }
-        );
+        ).select(), 'Listing real estate profiles');
       if (profErr) throw profErr;
 
       setEnrichedListings((prev) =>
@@ -679,7 +680,7 @@ export function OwnerRealEstateManager({
 
       const boundaryGeoJson = toClosedGeoJsonPolygon(boundaryPolygonDraft);
 
-      let { error } = await supabase
+      let { error } = await guardWrite(supabase
         .from('listing_real_estate_profiles')
         .update({
           ...baseSpecsPayload,
@@ -687,22 +688,22 @@ export function OwnerRealEstateManager({
           area_value: resolvedAreaVal > 0 ? resolvedAreaVal : null,
           boundary_geojson: boundaryGeoJson,
         })
-        .eq('listing_id', selectedListing.id);
+        .eq('listing_id', selectedListing.id).select(), 'Listing real estate profiles');
 
       if (
         error &&
         /column|schema cache|42703|PGRST204/i.test(String(error.message || ''))
       ) {
-        const retry = await supabase
+        const retry = await guardWrite(supabase
           .from('listing_real_estate_profiles')
           .update(baseSpecsPayload)
-          .eq('listing_id', selectedListing.id);
+          .eq('listing_id', selectedListing.id).select(), 'Listing real estate profiles');
         error = retry.error;
       }
       if (error) throw error;
 
       // Sync coordinates & polygon to listings.real_estate_details for Explore Map morphing
-      await supabase
+      await guardWrite(supabase
         .from('listings')
         .update({
           coordinates: coordsDraft,
@@ -715,7 +716,7 @@ export function OwnerRealEstateManager({
             showExactPin: specsDraft.show_exact_pin,
           },
         })
-        .eq('id', selectedListing.id);
+        .eq('id', selectedListing.id).select(), 'Listings');
 
       setStatus('success', 'Property specs, map polygon & privacy saved.');
       await loadRealEstateData();

@@ -171,7 +171,7 @@ export function PickNDropPanel({
 }: PickNDropPanelProps) {
   const { user: authUser } = useAuth();
   const authUserId = authUser?.id || null;
-  const { activeHub, hubVehicleRates, hubLocalities } = useAppConfig();
+  const { activeHub, hubVehicleRates, hubLocalities, pndModes } = useAppConfig();
   const activeHubId = activeHub?.id || '';
   const activeHubName = activeHub?.name || 'Churachandpur';
   const activeHubCenterLat = activeHub?.center_lat ?? 24.3335;
@@ -322,12 +322,51 @@ export function PickNDropPanel({
   }, [serviceMode, tripType, selectedVehicleId, vehicleTypes, onDraftMetaChange]);
 
   // Vehicles filtered dynamically by serviceMode
-  const visibleVehicleTypes = useMemo(() => {
-    const filtered = vehicleTypes.filter((vt) =>
-      vt.supported_modes.includes(serviceMode)
-    );
-    return filtered.length > 0 ? filtered : vehicleTypes;
-  }, [vehicleTypes, serviceMode]);
+  // v28a: strictly the classes that serve this mode in the active hub (never a
+  // disabled class as a fallback)
+  const visibleVehicleTypes = useMemo(
+    () => vehicleTypes.filter((vt) => vt.supported_modes.includes(serviceMode)),
+    [vehicleTypes, serviceMode]
+  );
+
+  // v28a: live mode availability (global switch → hub switch → at least one class)
+  const modeAvailability = useMemo(() => {
+    const byMode = new Map((pndModes || []).map((m) => [m.mode, m]));
+    const out: Record<
+      DeliveryServiceMode,
+      { enabled: boolean; note: string | null }
+    > = {
+      parcel: { enabled: true, note: null },
+      passenger: { enabled: true, note: null },
+      gas: { enabled: true, note: null },
+    };
+    (Object.keys(out) as DeliveryServiceMode[]).forEach((mode) => {
+      const live = byMode.get(mode);
+      const hasVehicle = vehicleTypes.some((vt) => vt.supported_modes.includes(mode));
+      if (live && !live.enabled && live.unavailable_reason !== 'no_vehicle') {
+        out[mode] = {
+          enabled: false,
+          note:
+            live.disabled_note ||
+            (live.unavailable_reason === 'global'
+              ? 'Temporarily unavailable'
+              : `Not available in ${activeHub?.name || 'this hub'}`),
+        };
+      } else if (!hasVehicle) {
+        out[mode] = { enabled: false, note: 'No vehicle available' };
+      }
+    });
+    return out;
+  }, [pndModes, vehicleTypes, activeHub?.name]);
+
+  const firstAvailableMode = useMemo<DeliveryServiceMode | null>(
+    () =>
+      (['parcel', 'passenger', 'gas'] as DeliveryServiceMode[]).find(
+        (m) => modeAvailability[m].enabled
+      ) ?? null,
+    [modeAvailability]
+  );
+  const isServiceModeAvailable = modeAvailability[serviceMode]?.enabled !== false;
 
   const effectiveSelectedVehicleId = useMemo(() => {
     if (visibleVehicleTypes.some((v) => v.id === selectedVehicleId)) {
@@ -356,6 +395,15 @@ export function PickNDropPanel({
     [vehicleTypes, selectedVehicleId]
   );
 
+  // v28a: if the current mode gets switched off (live config refresh), move to the
+  // first available mode so a disabled mode can never stay selected
+  useEffect(() => {
+    if (isServiceModeAvailable || !firstAvailableMode || firstAvailableMode === serviceMode) {
+      return;
+    }
+    queueMicrotask(() => handleSelectServiceMode(firstAvailableMode));
+  }, [isServiceModeAvailable, firstAvailableMode, serviceMode, handleSelectServiceMode]);
+
   // Phase 68-B: Hydrate vehicleTypes from useAppConfig().hubVehicleRates (respecting is_enabled_in_hub)
   useEffect(() => {
     if (!Array.isArray(hubVehicleRates) || hubVehicleRates.length === 0) {
@@ -379,15 +427,20 @@ export function PickNDropPanel({
         two_way_multiplier: Number(row.two_way_multiplier),
         max_weight_kg: Number(row.max_weight_kg),
         max_dimensions: row.max_dimensions ? String(row.max_dimensions) : null,
-        supported_modes: normalizeSupportedModes(row.supported_modes, slug),
+        // v28a: modes this class actually serves in the active hub
+        supported_modes: Array.isArray(row.enabled_modes)
+          ? normalizeSupportedModes(row.enabled_modes, slug)
+          : normalizeSupportedModes(row.supported_modes, slug),
         is_active: true,
       };
     });
     const isChurachandpur =
       !activeHub?.slug || activeHub.slug.toLowerCase() === 'churachandpur';
     const existingSlugs = new Set(mapped.map((v) => v.slug || v.id));
+    // v28a: seed fallbacks only fill an EMPTY live fleet — never resurrect a class
+    // that the hub manager or super admin switched off
     const reconciled = (
-      isChurachandpur
+      isChurachandpur && mapped.length === 0
         ? [
             ...mapped,
             ...FALLBACK_VEHICLE_TYPES.filter(
@@ -446,8 +499,9 @@ export function PickNDropPanel({
             const isChurachandpur =
               !activeHub?.slug || activeHub.slug.toLowerCase() === 'churachandpur';
             const normalizedSlugs = new Set(normalized.map((v) => v.slug || v.id));
+            // v28a: fallback seeds only when the live fleet is empty
             const mergedTypes = (
-              isChurachandpur
+              isChurachandpur && normalized.length === 0
                 ? [
                     ...normalized,
                     ...FALLBACK_VEHICLE_TYPES.filter(
@@ -772,6 +826,18 @@ export function PickNDropPanel({
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+
+    // v28a: never book a disabled mode or a class that doesn't serve it here
+    if (!isServiceModeAvailable) {
+      setFormError(
+        `${SERVICE_MODE_META[serviceMode].label} is ${modeAvailability[serviceMode].note?.toLowerCase() || 'unavailable right now'}. Please pick another mode.`
+      );
+      return;
+    }
+    if (!visibleVehicleTypes.some((v) => v.id === effectiveSelectedVehicleId)) {
+      setFormError('No vehicle class is available for this mode right now.');
+      return;
+    }
 
     if (!authUserId) {
       setFormError(
@@ -1178,18 +1244,26 @@ export function PickNDropPanel({
               ).map((tab) => {
                 const Icon = tab.icon;
                 const active = serviceMode === tab.id;
+                const availability = modeAvailability[tab.id];
+                const unavailable = !availability.enabled;
                 return (
                   <button
                     key={tab.id}
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    aria-disabled={unavailable}
+                    disabled={unavailable}
+                    title={unavailable ? `${tab.label}: ${availability.note || 'Unavailable'}` : undefined}
                     data-testid={`pnd-mode-${tab.id}`}
+                    data-unavailable={unavailable ? 'true' : undefined}
                     onClick={() => handleSelectServiceMode(tab.id)}
-                    className={`flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold transition-colors ${
-                      active
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    className={`flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold transition-colors ${
+                      unavailable
+                        ? 'cursor-not-allowed text-[var(--ps-text-muted)] opacity-50 line-through'
+                        : active
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -1466,6 +1540,15 @@ export function PickNDropPanel({
                 )}
               </div>
 
+              {visibleVehicleTypes.length === 0 && (
+                <p
+                  data-testid="pnd-no-vehicle-for-mode"
+                  className="rounded-lg border border-dashed border-[var(--ps-border)] px-3 py-3 text-center text-[11px] font-medium text-[var(--ps-text-muted)]"
+                >
+                  No vehicle class serves {SERVICE_MODE_META[serviceMode].label} in{' '}
+                  {activeHub?.name || 'this hub'} right now.
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-1.5">
                 {visibleVehicleTypes.map((vt) => {
                   const isSelected = vt.id === effectiveSelectedVehicleId;

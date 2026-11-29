@@ -28,6 +28,7 @@ import type {
 } from '@/lib/bookings/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface HubBookingsGovernancePanelProps {
   hubId: string;
@@ -173,13 +174,13 @@ export function HubBookingsGovernancePanel({
         ...(hotel.verified_amenities || {}),
         [amenityKey]: !hotel.verified_amenities?.[amenityKey],
       };
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_hotel_profiles')
         .update({
           verified_amenities: nextVerified,
           updated_at: new Date().toISOString(),
         })
-        .eq('listing_id', hotel.listing_id);
+        .eq('listing_id', hotel.listing_id).select(), 'Listing hotel profiles');
       if (error) throw error;
       setHotels((prev) =>
         prev.map((h) =>
@@ -212,13 +213,13 @@ export function HubBookingsGovernancePanel({
         ...hotel.payment_policy,
         shop_upi_verified: !hotel.payment_policy?.shop_upi_verified,
       };
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_hotel_profiles')
         .update({
           payment_policy: nextPolicy,
           updated_at: new Date().toISOString(),
         })
-        .eq('listing_id', hotel.listing_id);
+        .eq('listing_id', hotel.listing_id).select(), 'Listing hotel profiles');
       if (error) throw error;
       setHotels((prev) =>
         prev.map((h) =>

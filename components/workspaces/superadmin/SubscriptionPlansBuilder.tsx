@@ -54,6 +54,8 @@ import {
   type EntitlementFeatureKey,
   type PlanEntitlements,
 } from '@/lib/subscriptions/entitlements';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastMessage } from '@/lib/hooks/useToastNotice';
 
 interface SubscriptionPlanPriceRow {
   id?: string;
@@ -309,7 +311,7 @@ function PlanEditorModal({
   const [draft, setDraft] = useState<PlanDraft>(initialDraft);
   const [removedPriceIds, setRemovedPriceIds] = useState<string[]>([]);
   const [priceSeq, setPriceSeq] = useState(1);
-  const [priceNotice, setPriceNotice] = useState<string | null>(null);
+  const setPriceNotice = useToastMessage('warning');
   const [titleTouched, setTitleTouched] = useState(false);
   const [slugTouched, setSlugTouched] = useState(Boolean(initialDraft.id));
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -625,15 +627,6 @@ function PlanEditorModal({
         data-testid="subscription-plan-editor-form"
         className="space-y-5"
       >
-        {priceNotice && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs font-medium text-amber-800 dark:text-amber-200"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{priceNotice}</span>
-          </div>
-        )}
 
         {/* 1. Core Identity */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1269,7 +1262,8 @@ function PlanEditorModal({
                 { key: 'max_listings', label: 'Max Directory Listings' },
                 {
                   key: 'max_marketplace_items',
-                  label: 'Max Marketplace Items',
+                  // v28a: this is the Shop / Restaurant published-product limit (`max_products`)
+                  label: 'Max Published Products (Shop / Restaurant)',
                 },
               ] as const
             ).map((q) => {
@@ -1904,10 +1898,10 @@ export function SubscriptionPlansBuilder({
 
       let savedPlanId = draft.id;
       if (savedPlanId) {
-        let { error: updErr } = await supabase
+        let { error: updErr } = await guardWrite(supabase
           .from('subscription_plans')
           .update(planPayload)
-          .eq('id', savedPlanId);
+          .eq('id', savedPlanId).select(), 'Subscription plans');
         if (
           updErr &&
           /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived)/i.test(
@@ -1915,10 +1909,10 @@ export function SubscriptionPlansBuilder({
           )
         ) {
           stripMissingCols(updErr.message);
-          const retry = await supabase
+          const retry = await guardWrite(supabase
             .from('subscription_plans')
             .update(planPayload)
-            .eq('id', savedPlanId);
+            .eq('id', savedPlanId).select(), 'Subscription plans');
           updErr = retry.error;
         }
         if (updErr) throw new Error(updErr.message);
@@ -1975,10 +1969,10 @@ export function SubscriptionPlansBuilder({
         };
 
         if (row.id) {
-          const { error: pUpdErr } = await supabase
+          const { error: pUpdErr } = await guardWrite(supabase
             .from('subscription_plan_prices')
             .update(pricePayload)
-            .eq('id', row.id);
+            .eq('id', row.id).select(), 'Subscription plan prices');
           if (pUpdErr) throw new Error(pUpdErr.message);
         } else {
           const { error: pInsErr } = await supabase
@@ -2024,10 +2018,10 @@ export function SubscriptionPlansBuilder({
     if (!ok) return;
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('subscription_plans')
         .update({ is_active: nextActive })
-        .eq('id', plan.id);
+        .eq('id', plan.id).select(), 'Subscription plans');
       if (error) throw new Error(error.message);
       onNotice?.({
         type: 'success',
@@ -2061,10 +2055,10 @@ export function SubscriptionPlansBuilder({
 
     setDeletingPlanId(plan.id);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('subscription_plans')
         .delete()
-        .eq('id', plan.id);
+        .eq('id', plan.id).select(), 'Subscription plans');
       if (error) throw new Error(error.message);
       onNotice?.({
         type: 'info',

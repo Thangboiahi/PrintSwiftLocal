@@ -92,6 +92,7 @@ import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitl
 import { normalizePermissionsJson } from '@/lib/supabase/delegations';
 import { useLiveNavBadges } from '@/lib/hooks/useLiveNavBadges';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 const OwnerSubTabSkeleton = () => (
   <div className="space-y-3 py-2">
@@ -436,10 +437,7 @@ export default function OwnerStaffWorkspace({
       setActiveTab(initialTab);
     });
   }, [initialTab]);
-  const [statusBanner, setStatusBanner] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
+  const setStatusBanner = useToastNotice();
 
   // Listing Editor Drawer / Modal State
   const [editingListing, setEditingListing] = useState<Listing | null>(null);
@@ -477,7 +475,7 @@ export default function OwnerStaffWorkspace({
         onClearInitialDraftListing();
       }
     });
-  }, [initialDraftListing, onClearInitialDraftListing]);
+  }, [initialDraftListing, onClearInitialDraftListing, setStatusBanner]);
 
   // Custom Panorama Scene Input State
   const [newPanoramaName, setNewPanoramaName] = useState('Panorama 1 — Living Room');
@@ -638,7 +636,7 @@ export default function OwnerStaffWorkspace({
         }
       }
     };
-  }, [accessibleListingIds, effectiveOwnerId, mapDatabaseEnquiryRow]);
+  }, [accessibleListingIds, effectiveOwnerId, mapDatabaseEnquiryRow, setStatusBanner]);
 
   const ownerEnquiries = useMemo(() => {
     const localFiltered = enquiries.filter((e) =>
@@ -937,7 +935,7 @@ export default function OwnerStaffWorkspace({
       setEditorSection('basics');
       setEditingListing(JSON.parse(JSON.stringify(listing)));
     },
-    [isStaffMode, hasStaffPermission]
+    [isStaffMode, hasStaffPermission, setStatusBanner]
   );
 
   // Switch category inside editor
@@ -1187,7 +1185,7 @@ export default function OwnerStaffWorkspace({
         setStatusBanner({ type: 'error', text: msg });
       }
     },
-    [effectiveOwnerId, effectiveRole, changeListingStatus]
+    [effectiveOwnerId, effectiveRole, changeListingStatus, setStatusBanner]
   );
 
   const handleArchiveListingViaSupabase = useCallback(
@@ -1230,7 +1228,7 @@ export default function OwnerStaffWorkspace({
         });
       }
     },
-    [isStaffMode, effectiveOwnerId, changeListingStatus]
+    [isStaffMode, effectiveOwnerId, changeListingStatus, setStatusBanner]
   );
 
   const handleResubmitListingViaSupabase = useCallback(
@@ -1268,7 +1266,7 @@ export default function OwnerStaffWorkspace({
         });
       }
     },
-    [isStaffMode, hasStaffPermission, effectiveOwnerId, changeListingStatus]
+    [isStaffMode, hasStaffPermission, effectiveOwnerId, changeListingStatus, setStatusBanner]
   );
 
   const handleTransferListingOwnership = async (
@@ -1491,6 +1489,7 @@ export default function OwnerStaffWorkspace({
       handleDeleteListingViaSupabase,
       duplicateListing,
       onOpenListingOnMap,
+      setStatusBanner,
     ]
   );
 
@@ -2055,27 +2054,6 @@ export default function OwnerStaffWorkspace({
         </div>
       </div>
 
-      {/* Status Notification Toast/Banner */}
-      {statusBanner && (
-        <div
-          className={`mb-5 flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
-            statusBanner.type === 'error'
-              ? 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
-              : statusBanner.type === 'success'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                : 'border-blue-500/40 bg-blue-500/10 text-blue-800 dark:text-blue-200'
-          }`}
-        >
-          <span>{statusBanner.text}</span>
-          <button
-            type="button"
-            onClick={() => setStatusBanner(null)}
-            className="ml-4 rounded p-1 hover:bg-black/5 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
 
       {/* Staff Parent Closed Alert */}
       {isStaffMode && isStaffParentArchived && activeStaffAssignment && (

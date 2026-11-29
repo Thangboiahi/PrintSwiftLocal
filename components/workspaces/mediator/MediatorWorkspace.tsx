@@ -42,6 +42,7 @@ import {
   type MediatorSectionId,
   type MediatorVehicleType,
 } from '@/lib/mediator/types';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 export interface MediatorWorkspaceProps {
   onOpenListingOnMap?: (listingId?: string) => void;
@@ -157,10 +158,7 @@ export function MediatorWorkspace({
   const [nowMs, setNowMs] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
+  const setNotice = useToastNotice();
 
   const [paymentQueue, setPaymentQueue] = useState<MediatorPaymentQueueItem[]>(
     []
@@ -674,7 +672,7 @@ export function MediatorWorkspace({
     } finally {
       setIsLoading(false);
     }
-  }, [authUserId]);
+  }, [authUserId, setNotice]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1023,28 +1021,6 @@ export function MediatorWorkspace({
         testIdPrefix="mediator-nav"
       >
         <div className="space-y-4">
-          {/* Status Notice Banner */}
-          {notice && (
-            <div
-              role="status"
-              className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-semibold ${
-                notice.type === 'error'
-                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                  : notice.type === 'success'
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
-              }`}
-            >
-              <span>{notice.text}</span>
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                className="min-h-[36px] rounded-lg px-2.5 text-[11px] font-bold hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
 
           {/* SECTION 1: OVERVIEW & SLA PULSE */}
           {activeSection === 'overview' && (

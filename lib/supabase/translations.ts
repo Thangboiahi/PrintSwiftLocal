@@ -2,6 +2,7 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import enMessages from '@/messages/en.json';
 import mniMessages from '@/messages/mni.json';
 import paiteMessages from '@/messages/paite.json';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export const SUPPORTED_LOCALES = ['en', 'mni', 'paite'] as const;
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
@@ -350,7 +351,7 @@ export async function upsertTranslationEntry(input: {
   }
 
   try {
-    const { error } = await supabase.from('translations').upsert(
+    const { error } = await guardWrite(supabase.from('translations').upsert(
       {
         locale: input.locale,
         namespace,
@@ -359,7 +360,7 @@ export async function upsertTranslationEntry(input: {
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'locale,namespace,key' }
-    );
+    ).select(), 'Translations');
 
     if (error) {
       return { ok: false, error: error.message };
@@ -410,9 +411,9 @@ export async function upsertTranslationKeyGroup(input: {
   }
 
   try {
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('translations')
-      .upsert(rows, { onConflict: 'locale,namespace,key' });
+      .upsert(rows, { onConflict: 'locale,namespace,key' }).select(), 'Translations');
 
     if (error) {
       return { ok: false, error: error.message };
@@ -451,11 +452,11 @@ export async function deleteTranslationKeyGroup(
   }
 
   try {
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('translations')
       .delete()
       .eq('namespace', namespace)
-      .eq('key', key);
+      .eq('key', key).select(), 'Translations');
 
     if (error) {
       return { ok: false, error: error.message };

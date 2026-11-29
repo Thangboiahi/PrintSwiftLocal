@@ -91,6 +91,8 @@ import {
   type MessagesDictionary,
   type SupportedLocale,
 } from '@/lib/supabase/translations';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastMessage } from '@/lib/hooks/useToastNotice';
 
 const BASE_LANGUAGE_CATALOG: Array<{
   value: string;
@@ -193,7 +195,7 @@ function SettingsContent() {
     useConfirmDialogState();
   const [defaultLocalitySelection, setDefaultLocalitySelection] =
     useState<LocalitySelection | null>(null);
-  const [hubSaveFeedback, setHubSaveFeedback] = useState<string | null>(null);
+  const setHubSaveFeedback = useToastMessage('success');
   const [selectedLangCode, setSelectedLangCode] = useState<string>(locale);
   const [isUnifiedHubModalOpen, setIsUnifiedHubModalOpen] = useState(false);
   const [unifiedHubInitialView, setUnifiedHubInitialView] = useState<
@@ -461,13 +463,13 @@ function SettingsContent() {
     if (activeUserId && isSupabaseConfigured()) {
       setStatus('saving', 'Saving home hub');
       try {
-        await supabase
+        await guardWrite(supabase
           .from('profiles')
           .update({
             default_hub_id: targetHub.id,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', activeUserId);
+          .eq('id', activeUserId).select(), 'Profiles');
         setAuthStoreState({ defaultHubId: targetHub.id });
         setStatus('success', 'Home hub saved');
       } catch {
@@ -524,23 +526,23 @@ function SettingsContent() {
     if (activeUserId && isSupabaseConfigured() && loc.id) {
       setStatus('saving', 'Saving default locality');
       try {
-        const { error: errWithDefaultLoc } = await supabase
+        const { error: errWithDefaultLoc } = await guardWrite(supabase
           .from('profiles')
           .update({
             default_locality_id: loc.id,
             locality_id: loc.id,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', activeUserId);
+          .eq('id', activeUserId).select(), 'Profiles');
 
         if (errWithDefaultLoc) {
-          await supabase
+          await guardWrite(supabase
             .from('profiles')
             .update({
               locality_id: loc.id,
               updated_at: new Date().toISOString(),
             })
-            .eq('id', activeUserId);
+            .eq('id', activeUserId).select(), 'Profiles');
         }
         setStatus('success', 'Default locality saved');
       } catch {
@@ -593,7 +595,7 @@ function SettingsContent() {
       ...DEFAULT_NOTIFICATION_PREFERENCES,
     }));
   const [isSavingNotifPrefs, setIsSavingNotifPrefs] = useState(false);
-  const [notifSaveNotice, setNotifSaveNotice] = useState<string | null>(null);
+  const setNotifSaveNotice = useToastMessage('success');
 
   const [showPndPickerGuide, setShowPndPickerGuide] = useState<boolean>(true);
   const [showInteractiveTutorials, setShowInteractiveTutorials] =
@@ -920,15 +922,6 @@ function SettingsContent() {
             </div>
           </div>
 
-          {hubSaveFeedback && (
-            <div
-              role="status"
-              data-testid="settings-hub-save-feedback"
-              className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300"
-            >
-              {hubSaveFeedback}
-            </div>
-          )}
         </section>
 
         {/* Language & Localization Selector (CustomSelectModal) */}
@@ -1659,15 +1652,6 @@ function SettingsContent() {
             </div>
           </div>
 
-          {notifSaveNotice && (
-            <div
-              role="status"
-              data-testid="settings-notif-save-notice"
-              className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
-            >
-              {notifSaveNotice}
-            </div>
-          )}
         </section>
 
         {/* Phase 53-B: Auth-Gated "Account & Security" Section (Strictly rendered when session?.user exists) */}

@@ -32,6 +32,7 @@ import {
   type HelpbotFaqRecord,
   type HubLocalityItem,
   type HubVehicleRateItem,
+  type PndModeAvailability,
   type LegalPagesConfig,
   type NestedCategoryNode,
   normalizeAppIdentity,
@@ -175,6 +176,9 @@ function sanitizeConfigPayload(raw: unknown): AppConfig {
     hubVehicleRates: Array.isArray(obj.hubVehicleRates)
       ? (obj.hubVehicleRates as HubVehicleRateItem[])
       : [],
+    pndModes: Array.isArray(obj.pndModes)
+      ? (obj.pndModes as PndModeAvailability[])
+      : undefined,
     app_identity: normalizeAppIdentity(obj.identity ?? obj.app_identity),
     office_and_contact: normalizeOfficeAndContact(
       obj.office ?? obj.office_and_contact
@@ -251,6 +255,8 @@ export interface AppConfigContextValue {
   hubs: ServiceHubRecord[];
   activeHub: ServiceHubRecord;
   hubVehicleRates: HubVehicleRateItem[];
+  /** v28a: live Pick N Drop mode availability for the active hub (empty = unknown → all allowed). */
+  pndModes: PndModeAvailability[];
   identity: AppIdentityConfig;
   office: OfficeAndContactConfig;
   paymentConfig: PaymentConfig;
@@ -288,6 +294,7 @@ const AppConfigContext = createContext<AppConfigContextValue>({
   hubs: [DEFAULT_SERVICE_HUB],
   activeHub: DEFAULT_SERVICE_HUB,
   hubVehicleRates: [],
+  pndModes: [],
   identity: DEFAULT_APP_IDENTITY,
   office: DEFAULT_OFFICE_AND_CONTACT,
   paymentConfig: DEFAULT_PAYMENT_CONFIG,
@@ -704,6 +711,7 @@ export function AppConfigProvider({
       hubs: config.hubs,
       activeHub: config.activeHub,
       hubVehicleRates: config.hubVehicleRates,
+      pndModes: config.pndModes ?? [],
       identity: config.app_identity,
       office: config.office_and_contact,
       paymentConfig: config.payment_config,

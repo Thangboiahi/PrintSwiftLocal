@@ -36,6 +36,7 @@ import type {
 } from '@/lib/config/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 type ReferralStatus =
   | 'pending'
@@ -409,10 +410,10 @@ export function ReferralsTrackingPanel({
         updatePayload.reward_note = noteOverride.trim();
       }
 
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('referrals')
         .update(updatePayload)
-        .eq('id', row.id);
+        .eq('id', row.id).select(), 'Referrals');
 
       if (error) {
         setStatus('error', error.message);
@@ -524,7 +525,7 @@ export function ReferralsTrackingPanel({
           'Onboarding fees & referral policy saved and applied live!'
         );
       } else {
-        const { error } = await supabase.from('platform_settings').upsert(
+        const { error } = await guardWrite(supabase.from('platform_settings').upsert(
           {
             key: 'onboarding_and_referrals',
             value: cleanPayload,
@@ -532,7 +533,7 @@ export function ReferralsTrackingPanel({
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'key' }
-        );
+        ).select(), 'Platform settings');
         if (error) {
           setStatus('error', error.message);
           onNotice?.({ type: 'error', text: error.message });

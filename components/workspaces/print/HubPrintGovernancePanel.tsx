@@ -32,6 +32,7 @@ import type {
   PrintOrder,
 } from '@/lib/print-orders/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface HubPrintGovernancePanelProps {
   selectedHub: ServiceHubRecord;
@@ -395,7 +396,7 @@ export function HubPrintGovernancePanel({
         ),
       };
 
-      const { data, error } = await supabase
+      const { data, error } = await guardWrite(supabase
         .from('listing_print_profiles')
         .update({
           verified_capabilities: sanitizedVerified,
@@ -405,7 +406,7 @@ export function HubPrintGovernancePanel({
         .eq('listing_id', row.profile.listing_id)
         .eq('hub_id', hubId)
         .select('*')
-        .single();
+        .single(), 'Listing print profiles');
 
       if (error) throw new Error(error.message);
 

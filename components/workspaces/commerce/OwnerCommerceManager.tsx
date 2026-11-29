@@ -62,6 +62,7 @@ import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { getLimit } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface CommerceListingOption {
   id: string;
@@ -725,14 +726,14 @@ export function OwnerCommerceManager({
     setIsInitializing(true);
     setStatus('saving', 'Initializing storefront profile…');
     try {
-      const { error: upErr } = await supabase
+      const { error: upErr } = await guardWrite(supabase
         .from('listings')
         .update({ listing_vertical: target })
-        .eq('id', selectedListing.id);
+        .eq('id', selectedListing.id).select(), 'Listings');
       if (upErr) throw upErr;
 
       if (target === 'restaurant_food') {
-        const { error: profErr } = await supabase
+        const { error: profErr } = await guardWrite(supabase
           .from('listing_restaurant_profiles')
           .upsert(
             {
@@ -744,10 +745,10 @@ export function OwnerCommerceManager({
               prep_time_mins: 25,
             },
             { onConflict: 'listing_id' }
-          );
+          ).select(), 'Listing restaurant profiles');
         if (profErr) throw profErr;
       } else {
-        const { error: profErr } = await supabase
+        const { error: profErr } = await guardWrite(supabase
           .from('listing_shop_profiles')
           .upsert(
             {
@@ -757,7 +758,7 @@ export function OwnerCommerceManager({
               prep_time_mins: 20,
             },
             { onConflict: 'listing_id' }
-          );
+          ).select(), 'Listing shop profiles');
         if (profErr) throw profErr;
       }
 
@@ -836,10 +837,10 @@ export function OwnerCommerceManager({
     if (!selectedListing || !restaurantProfile) return;
     setBusyId('kitchen-quick');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_restaurant_profiles')
         .update(patch)
-        .eq('listing_id', selectedListing.id);
+        .eq('listing_id', selectedListing.id).select(), 'Listing restaurant profiles');
       if (error) throw error;
       setRestaurantProfile((prev) => (prev ? { ...prev, ...patch } : prev));
       setStatus('success', 'Kitchen live status updated.');
@@ -1000,10 +1001,10 @@ export function OwnerCommerceManager({
     setMenuItems((prev) =>
       prev.map((m) => (m.id === item.id ? { ...m, in_stock: nextVal } : m))
     );
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('restaurant_menu_items')
       .update({ in_stock: nextVal })
-      .eq('id', item.id);
+      .eq('id', item.id).select(), 'Restaurant menu items');
     if (error) {
       setMenuItems((prev) =>
         prev.map((m) => (m.id === item.id ? { ...m, in_stock: !nextVal } : m))
@@ -1083,15 +1084,15 @@ export function OwnerCommerceManager({
         /column|schema cache|42703|PGRST204/i.test(String(msg || ''));
 
       if (dishDraft.id) {
-        let { error } = await supabase
+        let { error } = await guardWrite(supabase
           .from('restaurant_menu_items')
           .update(extendedPayload)
-          .eq('id', dishDraft.id);
+          .eq('id', dishDraft.id).select(), 'Restaurant menu items');
         if (error && isMissingCol(error.message)) {
-          const fallback = await supabase
+          const fallback = await guardWrite(supabase
             .from('restaurant_menu_items')
             .update(basePayload)
-            .eq('id', dishDraft.id);
+            .eq('id', dishDraft.id).select(), 'Restaurant menu items');
           error = fallback.error;
         }
         if (error) throw error;
@@ -1132,10 +1133,10 @@ export function OwnerCommerceManager({
     if (!ok) return;
     setBusyId(item.id);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('restaurant_menu_items')
         .delete()
-        .eq('id', item.id);
+        .eq('id', item.id).select(), 'Restaurant menu items');
       if (error) throw error;
       setStatus('success', `${item.name} removed from menu.`);
       await loadCommerceData();
@@ -1198,10 +1199,10 @@ export function OwnerCommerceManager({
     setStockProducts((prev) =>
       prev.map((p) => (p.id === prod.id ? { ...p, in_stock: nextVal } : p))
     );
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('marketplace_products')
       .update({ in_stock: nextVal })
-      .eq('id', prod.id);
+      .eq('id', prod.id).select(), 'Marketplace products');
     if (error) {
       setStockProducts((prev) =>
         prev.map((p) => (p.id === prod.id ? { ...p, in_stock: !nextVal } : p))
@@ -1220,13 +1221,13 @@ export function OwnerCommerceManager({
     const draft = stockDrafts[productId];
     if (!draft) return;
     setBusyId(productId);
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('marketplace_products')
       .update({
         unit_label: draft.unit_label.trim() || null,
         shop_category_tag: draft.shop_category_tag.trim() || null,
       })
-      .eq('id', productId);
+      .eq('id', productId).select(), 'Marketplace products');
     if (error) {
       setStatus('error', 'Could not save product tag/unit.');
     } else {
@@ -1305,15 +1306,15 @@ export function OwnerCommerceManager({
         /column|schema cache|42703|PGRST204/i.test(String(msg || ''));
 
       if (productDraft.id) {
-        let { error } = await supabase
+        let { error } = await guardWrite(supabase
           .from('marketplace_products')
           .update(extendedPayload)
-          .eq('id', productDraft.id);
+          .eq('id', productDraft.id).select(), 'Marketplace products');
         if (error && isMissingCol(error.message)) {
-          const fallback = await supabase
+          const fallback = await guardWrite(supabase
             .from('marketplace_products')
             .update(basePayload)
-            .eq('id', productDraft.id);
+            .eq('id', productDraft.id).select(), 'Marketplace products');
           error = fallback.error;
         }
         if (error) throw error;
@@ -1358,10 +1359,10 @@ export function OwnerCommerceManager({
     if (!ok) return;
     setBusyId(prod.id);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('marketplace_products')
         .delete()
-        .eq('id', prod.id);
+        .eq('id', prod.id).select(), 'Marketplace products');
       if (error) throw error;
       setStatus('success', `${prod.title} removed from catalogue.`);
       await loadCommerceData();
@@ -1401,7 +1402,7 @@ export function OwnerCommerceManager({
       const nextUpi = restSetupDraft.shop_upi_id.trim() || null;
       const upiChanged = nextUpi !== (existingPol.shop_upi_id || null);
 
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_restaurant_profiles')
         .update({
           cuisines,
@@ -1425,7 +1426,7 @@ export function OwnerCommerceManager({
               : Boolean(existingPol.shop_upi_verified),
           },
         })
-        .eq('listing_id', selectedListing.id);
+        .eq('listing_id', selectedListing.id).select(), 'Listing restaurant profiles');
       if (error) throw error;
       setStatus('success', 'Kitchen & payment settings saved.');
       await loadCommerceData();
@@ -1461,7 +1462,7 @@ export function OwnerCommerceManager({
       const nextUpi = shopSetupDraft.shop_upi_id.trim() || null;
       const upiChanged = nextUpi !== (existingPol.shop_upi_id || null);
 
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_shop_profiles')
         .update({
           is_accepting_orders: shopSetupDraft.is_accepting_orders,
@@ -1481,7 +1482,7 @@ export function OwnerCommerceManager({
               : Boolean(existingPol.shop_upi_verified),
           },
         })
-        .eq('listing_id', selectedListing.id);
+        .eq('listing_id', selectedListing.id).select(), 'Listing shop profiles');
       if (error) throw error;
       setStatus('success', 'Storefront & payment settings saved.');
       await loadCommerceData();
@@ -1502,10 +1503,10 @@ export function OwnerCommerceManager({
       minutes === null
         ? null
         : new Date(Date.now() + minutes * 60_000).toISOString();
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('listing_shop_profiles')
       .update({ busy_until })
-      .eq('listing_id', selectedListing.id);
+      .eq('listing_id', selectedListing.id).select(), 'Listing shop profiles');
     if (error) {
       setStatus('error', 'Could not update store pause status.');
     } else {

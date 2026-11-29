@@ -15,6 +15,7 @@ import {
   DEFAULT_PAYMENT_POLICIES,
   type PaymentFeaturePolicyRow,
 } from '@/lib/payments/resolver';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 interface PaymentMethodsMatrixProps {
   onNotice?: (notice: {
@@ -227,10 +228,10 @@ export function PaymentMethodsMatrix({ onNotice }: PaymentMethodsMatrixProps) {
     }
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('payment_feature_policies')
         .update({ [field]: nextValue })
-        .eq('scope_key', row.scope_key);
+        .eq('scope_key', row.scope_key).select(), 'Payment feature policies');
 
       if (error) throw new Error(error.message);
 

@@ -42,6 +42,7 @@ import type {
 } from '@/lib/print-orders/types';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface OfficialPrintSwiftManagerProps {
   scope: 'hub_manager' | 'super_admin';
@@ -662,19 +663,19 @@ export function OfficialPrintSwiftManager({
         }
         targetListingId = String(insRes.data.id);
       } else {
-        let updRes = await supabase
+        let updRes = await guardWrite(supabase
           .from('listings')
           .update(extendedListingPayload)
-          .eq('id', targetListingId);
+          .eq('id', targetListingId).select(), 'Listings');
 
         if (
           updRes.error &&
           /column|schema cache|42703|PGRST204/i.test(updRes.error.message)
         ) {
-          updRes = await supabase
+          updRes = await guardWrite(supabase
             .from('listings')
             .update(baseListingPayload)
-            .eq('id', targetListingId);
+            .eq('id', targetListingId).select(), 'Listings');
         }
 
         if (updRes.error) {
@@ -707,9 +708,9 @@ export function OfficialPrintSwiftManager({
         updated_at: nowIso,
       };
 
-      let profRes = await supabase
+      let profRes = await guardWrite(supabase
         .from('listing_print_profiles')
-        .upsert(extendedProfilePayload, { onConflict: 'listing_id' });
+        .upsert(extendedProfilePayload, { onConflict: 'listing_id' }).select(), 'Listing print profiles');
 
       if (
         profRes.error &&
@@ -735,9 +736,9 @@ export function OfficialPrintSwiftManager({
           pickup_instructions: draft.pickupInstructions.trim() || null,
           updated_at: nowIso,
         };
-        profRes = await supabase
+        profRes = await guardWrite(supabase
           .from('listing_print_profiles')
-          .upsert(legacyProfilePayload, { onConflict: 'listing_id' });
+          .upsert(legacyProfilePayload, { onConflict: 'listing_id' }).select(), 'Listing print profiles');
       }
 
       if (profRes.error) {

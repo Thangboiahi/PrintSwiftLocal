@@ -44,6 +44,7 @@ import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 interface FeaturedSlotRow {
   id: string;
@@ -466,7 +467,7 @@ export function FeaturedPlacementsPanel({
           ? new Date(Date.now() + daysNum * 86400000).toISOString()
           : null;
 
-      const { error } = await supabase.from('featured_slots').upsert(
+      const { error } = await guardWrite(supabase.from('featured_slots').upsert(
         {
           hub_id: targetHubId,
           slot_section: slotSection,
@@ -480,7 +481,7 @@ export function FeaturedPlacementsPanel({
           set_by: user?.id || null,
         },
         { onConflict: 'hub_id,slot_section,entity_type,entity_id' }
-      );
+      ).select(), 'Featured slots');
       if (error) throw new Error(error.message);
       setStatus('success', `Featured "${picked.title}" on homepage.`);
       onNotice?.({
@@ -510,10 +511,10 @@ export function FeaturedPlacementsPanel({
     });
     if (!ok) return;
     setStatus('saving', 'Removing featured slot…');
-    const { error } = await supabase
+    const { error } = await guardWrite(supabase
       .from('featured_slots')
       .delete()
-      .eq('id', slot.id);
+      .eq('id', slot.id).select(), 'Featured slots');
     if (error) {
       setStatus('error', error.message);
       onNotice?.({ type: 'error', text: error.message });
@@ -551,7 +552,7 @@ export function FeaturedPlacementsPanel({
           ? Math.max(...existingSectionRows.map((s) => s.priority)) + 10
           : 10;
 
-      const { error: slotErr } = await supabase.from('featured_slots').upsert(
+      const { error: slotErr } = await guardWrite(supabase.from('featured_slots').upsert(
         {
           hub_id: reqRow.hub_id,
           slot_section: reqRow.slot_section,
@@ -565,17 +566,17 @@ export function FeaturedPlacementsPanel({
           set_by: user?.id || null,
         },
         { onConflict: 'hub_id,slot_section,entity_type,entity_id' }
-      );
+      ).select(), 'Featured slots');
       if (slotErr) throw new Error(slotErr.message);
 
-      await supabase
+      await guardWrite(supabase
         .from('featured_requests')
         .update({
           status: 'approved',
           reviewer_id: user?.id || null,
           reviewer_notes: `Approved & featured for ${reqRow.duration_days} days.`,
         })
-        .eq('id', reqRow.id);
+        .eq('id', reqRow.id).select(), 'Featured requests');
 
       // v21a (P0-19): SECURITY DEFINER RPC — direct inserts were blocked by RLS for Hub Managers
       await supabase.rpc('emit_notification', {
@@ -621,10 +622,10 @@ export function FeaturedPlacementsPanel({
         p_metadata: { featured_request_id: reqRow.id, request_code: reqRow.request_code },
       });
 
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('featured_requests')
         .delete()
-        .eq('id', reqRow.id);
+        .eq('id', reqRow.id).select(), 'Featured requests');
       if (error) throw new Error(error.message);
 
       setStatus('success', `${reqRow.request_code} rejected & deleted.`);

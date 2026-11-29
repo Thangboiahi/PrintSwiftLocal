@@ -24,6 +24,7 @@ import {
   type OperationsConfig,
 } from '@/lib/config/types';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 interface TaxonomyGeofenceTabProps extends MasterControlTabSharedProps {
   initialOperations: OperationsConfig;
@@ -161,7 +162,7 @@ export function TaxonomyGeofenceTab({
     setSavingKey(`cat:${cat.slug}`);
     setAppStatus('saving', `Saving ${cat.display_name}…`);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('app_categories')
         .update({
           display_name: cat.display_name.trim() || cat.slug,
@@ -171,7 +172,7 @@ export function TaxonomyGeofenceTab({
           is_active: Boolean(cat.is_active),
           updated_at: new Date().toISOString(),
         })
-        .eq('slug', cat.slug);
+        .eq('slug', cat.slug).select(), 'App categories');
       if (error) throw new Error(error.message);
 
       await refreshGlobalConfig();
@@ -234,7 +235,7 @@ export function TaxonomyGeofenceTab({
     setSavingKey(`loc:${loc.slug}`);
     setAppStatus('saving', `Saving ${loc.display_name}…`);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('app_localities')
         .update({
           display_name: loc.display_name.trim() || loc.slug,
@@ -244,7 +245,7 @@ export function TaxonomyGeofenceTab({
           is_active: Boolean(loc.is_active),
           updated_at: new Date().toISOString(),
         })
-        .eq('slug', loc.slug);
+        .eq('slug', loc.slug).select(), 'App localities');
       if (error) throw new Error(error.message);
 
       await refreshGlobalConfig();

@@ -23,6 +23,7 @@ import {
   type PlanEntitlements,
   type PlanEntitlementsOverride,
 } from '@/lib/subscriptions/entitlements';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 type SubscriptionStatus =
   | 'active'
@@ -776,10 +777,10 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
 
     setMutatingId(sub.id);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('user_subscriptions')
         .update({ status: nextStatus })
-        .eq('id', sub.id);
+        .eq('id', sub.id).select(), 'User subscriptions');
       if (error) throw new Error(error.message);
       onNotice?.({
         type: 'success',
@@ -823,14 +824,14 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
 
     setMutatingId(sub.id);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('user_subscriptions')
         .update({
           status: nextStatus,
           ends_at: nextEndsIso,
           expires_at: nextEndsIso,
         })
-        .eq('id', sub.id);
+        .eq('id', sub.id).select(), 'User subscriptions');
       if (error) throw new Error(error.message);
       onNotice?.({
         type: 'success',
@@ -897,7 +898,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     if (!editingSub) return;
     setIsSavingModal(true);
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('user_subscriptions')
         .update({
           plan_id: payload.plan_id,
@@ -910,7 +911,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
           admin_notes: payload.admin_notes,
           override_reason: payload.admin_notes,
         })
-        .eq('id', editingSub.id);
+        .eq('id', editingSub.id).select(), 'User subscriptions');
 
       if (error) throw new Error(error.message);
 

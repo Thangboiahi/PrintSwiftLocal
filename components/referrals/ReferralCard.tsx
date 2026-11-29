@@ -24,6 +24,7 @@ import {
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { buildContextualWhatsAppMessage } from '@/lib/utils/whatsapp';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 interface ReferralLedgerRow {
   id: string;
@@ -77,10 +78,7 @@ export function ReferralCard() {
     return readPendingReferralCode() || '';
   });
   const [isApplyingCode, setIsApplyingCode] = useState<boolean>(false);
-  const [applyFeedback, setApplyFeedback] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setApplyFeedback = useToastNotice();
 
   const referralsEnabled =
     onboardingAndReferrals?.referrals_enabled !== false;
@@ -417,17 +415,6 @@ export function ReferralCard() {
             </button>
           </div>
 
-          {applyFeedback && (
-            <p
-              className={`text-[11px] font-semibold ${
-                applyFeedback.type === 'success'
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-rose-600 dark:text-rose-400'
-              }`}
-            >
-              {applyFeedback.text}
-            </p>
-          )}
         </form>
       )}
 

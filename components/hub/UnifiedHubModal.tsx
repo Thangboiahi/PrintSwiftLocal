@@ -20,6 +20,7 @@ import { useHub } from '@/components/providers/AppConfigProvider';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { useAuth } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 export interface UnifiedHubModalProps {
   open: boolean;
@@ -48,10 +49,7 @@ export function UnifiedHubModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDetectingGps, setIsDetectingGps] = useState(false);
   const [gpsFeedback, setGpsFeedback] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setFeedback = useToastNotice();
 
   // Reset or sync when modal is opened
   useEffect(() => {
@@ -65,7 +63,7 @@ export function UnifiedHubModal({
         setGpsFeedback(null);
       });
     }
-  }, [open, initialView, initialCity, initialState]);
+  }, [open, initialView, initialCity, initialState, setFeedback]);
 
   if (!isHydrated || !open || typeof document === 'undefined') return null;
 
@@ -419,104 +417,6 @@ export function UnifiedHubModal({
                 </button>
               </div>
 
-              {feedback?.type === 'success' ? (
-                <div className="space-y-4 py-4 text-center">
-                  <div className="mx-auto w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-                    <Check className="w-6 h-6" />
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Request Received!
-                    </h3>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 max-w-sm mx-auto">
-                      {feedback.text}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setView('list');
-                      setFeedback(null);
-                    }}
-                    className="h-9 px-4 rounded-xl bg-theme-primary text-theme-primary-foreground font-bold text-xs shadow hover:opacity-90 transition-opacity cursor-pointer"
-                  >
-                    ← Back to Active Hubs
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={handleSubmitRequest} className="space-y-3.5">
-                  {feedback?.type === 'error' && (
-                    <div
-                      role="alert"
-                      className="p-2.5 rounded-xl text-xs font-medium bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400"
-                    >
-                      {feedback.text}
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      City / Town Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      placeholder="e.g. Imphal, Shillong, Champhai…"
-                      className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary/30"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      State / Region (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={state}
-                      onChange={(e) => setState(e.target.value)}
-                      placeholder="e.g. Manipur, Mizoram, Meghalaya…"
-                      className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary/30"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      WhatsApp or Email (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={contactInfo}
-                      onChange={(e) => setContactInfo(e.target.value)}
-                      placeholder="For launch notification"
-                      className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary/30"
-                    />
-                  </div>
-
-                  <div className="pt-2 flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setView('list')}
-                      className="h-9 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-theme-primary text-theme-primary-foreground text-xs font-bold shadow hover:opacity-95 transition-opacity disabled:opacity-50 cursor-pointer"
-                    >
-                      {isSubmitting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Send className="w-3.5 h-3.5" />
-                      )}
-                      <span>Submit Request</span>
-                    </button>
-                  </div>
-                </form>
-              )}
             </motion.div>
           )}
         </AnimatePresence>

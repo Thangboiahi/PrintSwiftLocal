@@ -46,6 +46,7 @@ import type {
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 interface ListingLite {
   id: string;
@@ -528,7 +529,7 @@ export function PrintAndSettlementsTab({
       const existingProfile = existing as ListingPrintProfile | null;
       const nowIso = new Date().toISOString();
 
-      const { error } = await supabase.from('listing_print_profiles').upsert(
+      const { error } = await guardWrite(supabase.from('listing_print_profiles').upsert(
         {
           listing_id: designateListingId,
           hub_id: effectiveDesignateHubId,
@@ -554,7 +555,7 @@ export function PrintAndSettlementsTab({
           updated_at: nowIso,
         },
         { onConflict: 'listing_id' }
-      );
+      ).select(), 'Listing print profiles');
 
       if (error) {
         setAppStatus('error', error.message);
@@ -595,14 +596,14 @@ export function PrintAndSettlementsTab({
         : 'Switching Official DD oodle Print to Pre-Launch Preview...'
     );
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_print_profiles')
         .update({
           is_accepting_orders: nextAccepting,
           busy_until: null,
           updated_at: new Date().toISOString(),
         })
-        .eq('listing_id', profile.listing_id);
+        .eq('listing_id', profile.listing_id).select(), 'Listing print profiles');
 
       if (error) {
         setAppStatus('error', error.message);
@@ -632,14 +633,14 @@ export function PrintAndSettlementsTab({
     setSavingProfileId(profile.listing_id);
     setAppStatus('saving', 'Removing Official DD oodle Print designation...');
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_print_profiles')
         .update({
           is_first_party_printswift: false,
           is_accepting_orders: false,
           updated_at: new Date().toISOString(),
         })
-        .eq('listing_id', profile.listing_id);
+        .eq('listing_id', profile.listing_id).select(), 'Listing print profiles');
 
       if (error) {
         setAppStatus('error', error.message);
@@ -744,7 +745,7 @@ export function PrintAndSettlementsTab({
     try {
       const nowIso = new Date().toISOString();
 
-      const { error: settleErr } = await supabase
+      const { error: settleErr } = await guardWrite(supabase
         .from('merchant_settlements')
         .update({
           status: 'settled',
@@ -754,7 +755,7 @@ export function PrintAndSettlementsTab({
           updated_at: nowIso,
         })
         .eq('id', settlingTarget.id)
-        .eq('status', 'eligible');
+        .eq('status', 'eligible').select(), 'Merchant settlements');
 
       if (settleErr) {
         setAppStatus('error', settleErr.message);
@@ -766,13 +767,13 @@ export function PrintAndSettlementsTab({
         settlingTarget.settlement_source === 'resource_booking' &&
         settlingTarget.resource_booking_id
       ) {
-        const { error: bookingErr } = await supabase
+        const { error: bookingErr } = await guardWrite(supabase
           .from('resource_bookings')
           .update({
             settlement_status: 'settled',
             updated_at: nowIso,
           })
-          .eq('id', settlingTarget.resource_booking_id);
+          .eq('id', settlingTarget.resource_booking_id).select(), 'Resource bookings');
 
         if (bookingErr) {
           setAppStatus('error', bookingErr.message);
@@ -786,13 +787,13 @@ export function PrintAndSettlementsTab({
         settlingTarget.settlement_source === 'shop_order' &&
         settlingTarget.shop_order_id
       ) {
-        const { error: shopErr } = await supabase
+        const { error: shopErr } = await guardWrite(supabase
           .from('shop_orders')
           .update({
             settlement_status: 'settled',
             updated_at: nowIso,
           })
-          .eq('id', settlingTarget.shop_order_id);
+          .eq('id', settlingTarget.shop_order_id).select(), 'Shop orders');
 
         if (shopErr) {
           setAppStatus('error', shopErr.message);
@@ -806,13 +807,13 @@ export function PrintAndSettlementsTab({
         settlingTarget.settlement_source === 'restaurant_order' &&
         settlingTarget.restaurant_order_id
       ) {
-        const { error: foodErr } = await supabase
+        const { error: foodErr } = await guardWrite(supabase
           .from('restaurant_orders')
           .update({
             settlement_status: 'settled',
             updated_at: nowIso,
           })
-          .eq('id', settlingTarget.restaurant_order_id);
+          .eq('id', settlingTarget.restaurant_order_id).select(), 'Restaurant orders');
 
         if (foodErr) {
           setAppStatus('error', foodErr.message);
@@ -823,13 +824,13 @@ export function PrintAndSettlementsTab({
           return;
         }
       } else if (settlingTarget.print_order_id) {
-        const { error: orderErr } = await supabase
+        const { error: orderErr } = await guardWrite(supabase
           .from('print_orders')
           .update({
             settlement_status: 'settled',
             updated_at: nowIso,
           })
-          .eq('id', settlingTarget.print_order_id);
+          .eq('id', settlingTarget.print_order_id).select(), 'Print orders');
 
         if (orderErr) {
           setAppStatus('error', orderErr.message);

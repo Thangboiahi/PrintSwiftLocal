@@ -57,6 +57,7 @@ import {
   type VehicleRecord,
   type VehicleTypeItem,
 } from '@/lib/pick-n-drop/types';
+import { useToastMessage } from '@/lib/hooks/useToastNotice';
 
 export interface OrderTrackerModalProps {
   mode?: 'modal' | 'embedded';
@@ -85,7 +86,7 @@ export function OrderTrackerModal({
   const [cancelTouched, setCancelTouched] = useState(false);
   const [cancelSubmitAttempted, setCancelSubmitAttempted] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
-  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+  const setCancelNotice = useToastMessage('success');
   const cancelReasonError =
     cancelReason.trim().length < 5
       ? 'Tell the Dispatch Mediator why (at least 5 characters).'
@@ -1094,14 +1095,6 @@ export function OrderTrackerModal({
         )}
       </div>
     </FormModal>
-    {cancelNotice && (
-      <div
-        role="status"
-        className="fixed bottom-4 left-1/2 z-[97] -translate-x-1/2 rounded-xl border border-emerald-500/30 bg-[var(--ps-surface)] px-4 py-2 text-xs font-semibold text-emerald-700 shadow-lg dark:text-emerald-300"
-      >
-        {cancelNotice}
-      </div>
-    )}
     </>
   );
 

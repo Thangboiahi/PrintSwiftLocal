@@ -31,6 +31,7 @@ import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { UserAccount } from '@/lib/types';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 interface PlanRow {
   id: string;
@@ -497,10 +498,10 @@ export function AdminBulletinManager({
     setStatus('saving', 'Dismissing report');
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('bulletin_reports')
         .update({ status: 'dismissed' })
-        .eq('id', report.id);
+        .eq('id', report.id).select(), 'Bulletin reports');
 
       if (error) {
         throw new Error(error.message || 'Could not dismiss report.');
@@ -532,10 +533,10 @@ export function AdminBulletinManager({
     setStatus('saving', 'Removing bulletin');
 
     try {
-      const { error: bulletinErr } = await supabase
+      const { error: bulletinErr } = await guardWrite(supabase
         .from('bulletins')
         .update({ status: 'removed_by_admin' })
-        .eq('id', report.bulletin_id);
+        .eq('id', report.bulletin_id).select(), 'Bulletins');
 
       if (bulletinErr) {
         throw new Error(bulletinErr.message || 'Could not remove bulletin.');
@@ -613,13 +614,13 @@ export function AdminBulletinManager({
     );
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('bulletin_post_passes')
         .update({
           status: decision,
           verified_by: authUser?.id || null,
         })
-        .eq('id', pass.id);
+        .eq('id', pass.id).select(), 'Bulletin post passes');
 
       if (error) {
         throw new Error(error.message || 'Failed to update post pass status.');

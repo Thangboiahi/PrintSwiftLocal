@@ -29,6 +29,8 @@ import type {
 } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
+import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 type StatusFilter = 'pending_manual' | 'succeeded' | 'refunded' | 'all';
 type PurposeFilter = 'all' | PaymentPurpose;
@@ -184,10 +186,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
 
   // Proof image preview modal
   const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const setBanner = useToastNotice();
 
   const loadPayments = useCallback(async (silent = false) => {
     if (!isSupabaseConfigured()) {
@@ -262,7 +261,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [setBanner]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -391,29 +390,29 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
     setAppStatus('saving', `Rejecting ${intent.intent_code}…`);
 
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('payment_intents')
         .update({
           status: 'rejected',
           refund_notes: trimmedReason,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', intent.id);
+        .eq('id', intent.id).select(), 'Payment intents');
 
       if (error) throw new Error(error.message);
 
       // Keep downstream entity clean when payment proof is rejected
       if (intent.purpose === 'bulletin_post_pass') {
-        await supabase
+        await guardWrite(supabase
           .from('bulletin_post_passes')
           .update({ status: 'rejected' })
-          .eq('id', intent.reference_id);
+          .eq('id', intent.reference_id).select(), 'Bulletin post passes');
       } else if (intent.purpose === 'vehicle_booking') {
-        await supabase
+        await guardWrite(supabase
           .from('vehicle_bookings')
           .update({ status: 'cancelled' })
           .eq('id', intent.reference_id)
-          .in('status', ['soft_hold', 'pending_payment_confirm']);
+          .in('status', ['soft_hold', 'pending_payment_confirm']).select(), 'Vehicle bookings');
       }
 
       setRejectingId(null);
@@ -682,31 +681,6 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
         )}
       </div>
 
-      {banner && (
-        <div
-          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-            banner.type === 'success'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-          }`}
-        >
-          <span className="flex items-center gap-1.5">
-            {banner.type === 'success' ? (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            )}
-            <span>{banner.text}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="text-[11px] font-bold opacity-75 hover:opacity-100"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* Queue List */}
       {isLoading ? (

@@ -1,5 +1,6 @@
 import { isUuid } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface StaffPermissionsJson {
   can_edit_details?: boolean;
@@ -237,7 +238,7 @@ export async function addDelegateByUserId(
   let storedStatus: string = 'pending';
 
   if (delegationId) {
-    const { data: updatedRow, error: updateErr } = await supabase
+    const { data: updatedRow, error: updateErr } = await guardWrite(supabase
       .from('staff_delegations')
       .update({
         // Keep already-accepted staff active; anything else becomes a fresh invite
@@ -251,7 +252,7 @@ export async function addDelegateByUserId(
       })
       .eq('id', delegationId)
       .select('*')
-      .single();
+      .single(), 'Staff delegations');
 
     if (updateErr) {
       throw new Error(updateErr.message);
@@ -313,14 +314,14 @@ export async function updateDelegatePermissions(
 ): Promise<void> {
   if (!isSupabaseConfigured()) return;
 
-  const { error } = await supabase
+  const { error } = await guardWrite(supabase
     .from('staff_delegations')
     .update({
       // v27a: never touch status here (editing scopes must not reactivate or accept)
       permissions,
       vertical_scopes: verticalScopes,
     })
-    .eq('id', delegationId.trim());
+    .eq('id', delegationId.trim()).select(), 'Staff delegations');
 
   if (error) {
     throw new Error(error.message);
@@ -340,10 +341,10 @@ export async function updateDelegateStatus(
 ): Promise<void> {
   if (!isSupabaseConfigured()) return;
 
-  const { error } = await supabase
+  const { error } = await guardWrite(supabase
     .from('staff_delegations')
     .update({ status: nextStatus })
-    .eq('id', delegationId.trim());
+    .eq('id', delegationId.trim()).select(), 'Staff delegations');
 
   if (error) {
     throw new Error(error.message);
@@ -477,10 +478,10 @@ export async function removeDelegate(
     return { deletedId: delegationId };
   }
 
-  const { error } = await supabase
+  const { error } = await guardWrite(supabase
     .from('staff_delegations')
     .delete()
-    .eq('id', delegationId.trim());
+    .eq('id', delegationId.trim()).select(), 'Staff delegations');
 
   if (error) {
     throw new Error(error.message);

@@ -46,6 +46,7 @@ import {
   updateDelegateStatus,
 } from '@/lib/supabase/delegations';
 import type { ListingVertical } from '@/lib/verticals/types';
+import { useToastMessage } from '@/lib/hooks/useToastNotice';
 
 export interface StagedStaffDelegation {
   staff_id: string;
@@ -220,7 +221,7 @@ export function StaffDelegationManager({
   }>({ used: 0, limit: 3, enabled: true });
   const [isLoading, setIsLoading] = useState<boolean>(Boolean(validListingId));
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const setSuccessMessage = useToastMessage('success');
 
   // Invite Staff FormModal state
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
@@ -920,25 +921,6 @@ export function StaffDelegationManager({
         </div>
       )}
 
-      {successMessage && (
-        <div
-          role="status"
-          data-testid="delegation-success-banner"
-          className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
-        >
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{successMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSuccessMessage(null)}
-            className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* Team List */}
       <div className="space-y-2.5">

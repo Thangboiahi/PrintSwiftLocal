@@ -53,6 +53,7 @@ import {
 } from '@/lib/referrals/pending-ref';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { PHONE_REGEX } from '@/lib/validators';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export type OnboardingTrackId = 'business_owner' | 'driver' | 'advertiser';
 
@@ -855,12 +856,12 @@ export function PartnerOnboardingClient({
       let savedCode = '';
 
       if (editingApplicationId) {
-        const { data, error } = await supabase
+        const { data, error } = await guardWrite(supabase
           .from('partner_applications')
           .update(payload)
           .eq('id', editingApplicationId)
           .select('id, application_code')
-          .single();
+          .single(), 'Partner applications');
 
         if (error) throw error;
         savedCode = String(data?.application_code || '');

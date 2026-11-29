@@ -24,6 +24,7 @@ import type {
   PropertyVisitRequest,
 } from '@/lib/real-estate/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface HubRealEstateGovernancePanelProps {
   hubId: string;
@@ -135,10 +136,10 @@ export function HubRealEstateGovernancePanel({
     setBusyKey(key);
     const nextVal = !row[field];
     try {
-      const { error } = await supabase
+      const { error } = await guardWrite(supabase
         .from('listing_real_estate_profiles')
         .update({ [field]: nextVal })
-        .eq('listing_id', row.listing_id);
+        .eq('listing_id', row.listing_id).select(), 'Listing real estate profiles');
       if (error) throw error;
       setProperties((prev) =>
         prev.map((p) =>
