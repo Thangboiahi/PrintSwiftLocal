@@ -30,7 +30,8 @@ export interface StaffDelegationRecord {
   staff_avatar_url?: string | null;
   permissions: StaffPermissionsJson;
   vertical_scopes: string[];
-  status?: 'active' | 'suspended' | 'revoked' | string;
+  /** v27a: 'pending' until the invited user accepts; 'declined' when they refuse. */
+  status?: 'pending' | 'active' | 'declined' | 'suspended' | 'revoked' | string;
   granted_at: string;
   isStagedDraft?: boolean;
 }
@@ -82,12 +83,13 @@ export async function fetchDelegations(
 
   const trimmedListingId = listingId.trim();
 
-  // Attempt relational join with profiles first (include active & suspended so Owners can reactivate or revoke)
+  // Attempt relational join with profiles first (include pending/declined invites plus
+  // active & suspended rows so Owners can cancel, re-invite, reactivate or revoke)
   const { data: joinedData, error: joinError } = await supabase
     .from('staff_delegations')
     .select('*, profiles:staff_id(id, username, full_name, avatar_url)')
     .eq('listing_id', trimmedListingId)
-    .in('status', ['active', 'suspended', 'inactive'])
+    .in('status', ['pending', 'active', 'declined', 'suspended', 'inactive'])
     .order('granted_at', { ascending: false });
 
   type RawDelegationRow = {
@@ -223,19 +225,26 @@ export async function addDelegateByUserId(
   // Check if already delegated on this listing
   const { data: existingRow } = await supabase
     .from('staff_delegations')
-    .select('id')
+    .select('id, status')
     .eq('listing_id', trimmedListingId)
     .eq('staff_id', staffProfile.id)
     .maybeSingle();
 
   let delegationId = existingRow?.id ? String(existingRow.id) : '';
   let grantedAt = new Date().toISOString();
+  // v27a: new delegations are invitations. The DB gate (`trg_a00_v27a_staff_invite_gate`)
+  // forces 'pending' on insert and on re-invites; we echo back whatever status it stored.
+  let storedStatus: string = 'pending';
 
   if (delegationId) {
     const { data: updatedRow, error: updateErr } = await supabase
       .from('staff_delegations')
       .update({
-        status: 'active',
+        // Keep already-accepted staff active; anything else becomes a fresh invite
+        status:
+          existingRow?.status === 'active' || existingRow?.status === 'suspended'
+            ? existingRow.status
+            : 'pending',
         permissions,
         vertical_scopes: verticalScopes,
         staff_name: staffProfile.full_name || staffProfile.username,
@@ -250,13 +259,14 @@ export async function addDelegateByUserId(
     if (updatedRow?.granted_at) {
       grantedAt = String(updatedRow.granted_at);
     }
+    if (updatedRow?.status) storedStatus = String(updatedRow.status);
   } else {
     const { data: insertedRow, error: insertError } = await supabase
       .from('staff_delegations')
       .insert({
         listing_id: trimmedListingId,
         staff_id: staffProfile.id,
-        status: 'active',
+        status: 'pending',
         permissions,
         vertical_scopes: verticalScopes,
         staff_name: staffProfile.full_name || staffProfile.username,
@@ -271,6 +281,7 @@ export async function addDelegateByUserId(
     if (insertedRow?.granted_at) {
       grantedAt = String(insertedRow.granted_at);
     }
+    if (insertedRow?.status) storedStatus = String(insertedRow.status);
   }
 
   const cleanUsername = staffProfile.username.replace(/^@+/, '').toLowerCase();
@@ -285,7 +296,7 @@ export async function addDelegateByUserId(
     staff_avatar_url: staffProfile.avatar_url || null,
     permissions: normalizePermissionsJson(permissions),
     vertical_scopes: verticalScopes,
-    status: 'active',
+    status: storedStatus,
     granted_at: grantedAt,
   };
 }
@@ -305,9 +316,9 @@ export async function updateDelegatePermissions(
   const { error } = await supabase
     .from('staff_delegations')
     .update({
+      // v27a: never touch status here (editing scopes must not reactivate or accept)
       permissions,
       vertical_scopes: verticalScopes,
-      status: 'active',
     })
     .eq('id', delegationId.trim());
 
@@ -317,13 +328,15 @@ export async function updateDelegatePermissions(
 }
 
 /**
- * Transitions a staff delegation status (`active`, `suspended`, `revoked`).
+ * Transitions a staff delegation status (`active`, `suspended`, `revoked`, `pending` re-invite).
+ * v27a: owners can only re-activate rows the staff member previously accepted; the DB gate
+ * turns any other activation into a new 'pending' invitation.
  * Server-side trigger `trg_enforce_and_audit_staff_delegation_v18a` enforces `max_staff`
  * when reactivating and immediately cuts off RLS access on `suspended`/`revoked`.
  */
 export async function updateDelegateStatus(
   delegationId: string,
-  nextStatus: 'active' | 'suspended' | 'revoked'
+  nextStatus: 'active' | 'suspended' | 'revoked' | 'pending'
 ): Promise<void> {
   if (!isSupabaseConfigured()) return;
 
@@ -475,3 +488,57 @@ export async function removeDelegate(
 
   return { deletedId: delegationId.trim() };
 }
+
+// -----------------------------------------------------------------------------
+// v27a — Invitee side: pending staff invitations + accept / decline
+// -----------------------------------------------------------------------------
+export interface PendingStaffInvite {
+  id: string;
+  listing_id: string;
+  listing_title: string;
+  listing_vertical?: string | null;
+  owner_name: string;
+  vertical_scopes: string[];
+  invited_at: string | null;
+}
+
+/** Lists the signed-in user's pending staff invitations (`get_my_pending_staff_invites`). */
+export async function fetchMyPendingStaffInvites(): Promise<PendingStaffInvite[]> {
+  if (!isSupabaseConfigured()) return [];
+  const { data, error } = await supabase.rpc('get_my_pending_staff_invites');
+  if (error || !Array.isArray(data)) return [];
+  return (data as Array<Record<string, unknown>>).map((row) => ({
+    id: String(row.id || ''),
+    listing_id: String(row.listing_id || ''),
+    listing_title: String(row.listing_title || 'Business Listing'),
+    listing_vertical: (row.listing_vertical as string | null) ?? null,
+    owner_name: String(row.owner_name || 'Business Owner'),
+    vertical_scopes: Array.isArray(row.vertical_scopes)
+      ? (row.vertical_scopes as unknown[]).map((v) => String(v))
+      : [],
+    invited_at: row.invited_at ? String(row.invited_at) : null,
+  })).filter((r) => r.id);
+}
+
+/** Accepts or declines a pending staff invitation (`respond_to_staff_delegation`). */
+export async function respondToStaffInvite(
+  delegationId: string,
+  action: 'accept' | 'decline'
+): Promise<{ status: string; listing_title: string }> {
+  if (!isSupabaseConfigured()) {
+    throw new Error('Supabase backend is not configured.');
+  }
+  const { data, error } = await supabase.rpc('respond_to_staff_delegation', {
+    p_delegation_id: delegationId,
+    p_action: action,
+  });
+  if (error) throw new Error(error.message);
+  const payload = (data || {}) as Record<string, unknown>;
+  return {
+    status: String(payload.status || (action === 'accept' ? 'active' : 'declined')),
+    listing_title: String(payload.listing_title || 'the business'),
+  };
+}
+
+/** Browser event fired after an invite response so badges / desks refresh instantly. */
+export const STAFF_INVITES_CHANGED_EVENT = 'ddoodle:staff-invites-changed';

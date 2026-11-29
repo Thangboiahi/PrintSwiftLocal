@@ -1,5 +1,7 @@
 'use client';
 
+import { PendingStaffInvitesPanel } from '@/components/shared/PendingStaffInvitesPanel';
+import { getDisplayRoleLabel } from '@/lib/roles';
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -853,14 +855,16 @@ function ProfileContent() {
                     >
                       {profileState.fullName}
                     </h1>
-                    <span
-                      data-testid="profile-active-role-badge"
-                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${getRolePillStyle(
-                        profileState.role
-                      )}`}
-                    >
-                      {formatRoleLabel(profileState.role)}
-                    </span>
+                    {getDisplayRoleLabel(profileState.role) && (
+                      <span
+                        data-testid="profile-active-role-badge"
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${getRolePillStyle(
+                          profileState.role
+                        )}`}
+                      >
+                        {getDisplayRoleLabel(profileState.role)}
+                      </span>
+                    )}
                     <Link
                       href="/settings"
                       data-testid="profile-home-hub-badge"
@@ -977,6 +981,9 @@ function ProfileContent() {
             />
           </section>
 
+          {/* v27a: pending staff invitations (opt-in acceptance) */}
+          <PendingStaffInvitesPanel />
+
           {/* 2. Quick Workspace Launcher Card or Partner Onboarding CTA */}
           {hasWorkspaceAccess ? (
             <Link
@@ -1012,7 +1019,9 @@ function ProfileContent() {
                   <p className="text-xs text-[var(--ps-text-muted)] truncate">
                     {isDriverRole
                       ? 'Manage Pick N Drop dispatches, Scheduled Vehicle Bookings, GPS shift & OTPs'
-                      : `Open ${formatRoleLabel(profileState.role)} tools, queues, and live operations`}
+                      : getDisplayRoleLabel(profileState.role)
+                        ? `Open ${getDisplayRoleLabel(profileState.role)} tools, queues, and live operations`
+                        : 'Open your workspace tools, queues, and live operations'}
                   </p>
                 </div>
               </div>

@@ -373,6 +373,8 @@ function ProfileEditContent() {
   >([]);
   const [isLoadingIdentities, setIsLoadingIdentities] = useState(true);
   const [isLinkingGoogle, setIsLinkingGoogle] = useState(false);
+  const [isUnlinkingGoogle, setIsUnlinkingGoogle] = useState(false);
+  const [identitiesReloadSeq, setIdentitiesReloadSeq] = useState(0);
   const [googleLinkStatus, setGoogleLinkStatus] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -461,7 +463,7 @@ function ProfileEditContent() {
     return () => {
       active = false;
     };
-  }, [authUser]);
+  }, [authUser, identitiesReloadSeq]);
 
   const googleIdentity = useMemo(
     () => identities.find((item) => item.provider === 'google') || null,
@@ -472,6 +474,55 @@ function ProfileEditContent() {
     const raw = googleIdentity?.identity_data?.email;
     return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
   }, [googleIdentity]);
+
+  // v27a: Google can only be unlinked when another sign-in identity (email/password)
+  // exists, otherwise the account would be locked out.
+  const hasEmailIdentity = useMemo(
+    () => identities.some((item) => item.provider === 'email'),
+    [identities]
+  );
+  const canUnlinkGoogle = Boolean(googleIdentity) && identities.length >= 2 && hasEmailIdentity;
+
+  const handleUnlinkGoogle = async () => {
+    setGoogleLinkStatus(null);
+    if (!googleIdentity) return;
+    if (!canUnlinkGoogle) {
+      const text =
+        'Google is your only sign-in method. Set an account password below first, then you can unlink Google.';
+      setGoogleLinkStatus({ type: 'error', text });
+      showToast({ type: 'error', message: text });
+      return;
+    }
+    const ok = await confirm({
+      title: 'Unlink Google account?',
+      description: googleLinkedEmail
+        ? `You will no longer be able to sign in with Google (${googleLinkedEmail}). You can still sign in with your email and password.`
+        : 'You will no longer be able to sign in with Google. You can still sign in with your email and password.',
+      confirmLabel: 'Unlink Google',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    setIsUnlinkingGoogle(true);
+    try {
+      const { error } = await supabase.auth.unlinkIdentity(
+        googleIdentity as unknown as Parameters<typeof supabase.auth.unlinkIdentity>[0]
+      );
+      if (error) throw error;
+      setIdentities((prev) => prev.filter((item) => item.provider !== 'google'));
+      setIdentitiesReloadSeq((n) => n + 1);
+      setGoogleLinkStatus({ type: 'success', text: 'Google account unlinked.' });
+      showToast({ type: 'success', message: 'Google account unlinked.' });
+    } catch (err) {
+      const text =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not unlink Google right now. Please try again.';
+      setGoogleLinkStatus({ type: 'error', text });
+      showToast({ type: 'error', message: text });
+    } finally {
+      setIsUnlinkingGoogle(false);
+    }
+  };
 
   const handleConnectGoogle = async () => {
     setGoogleLinkStatus(null);
@@ -564,6 +615,8 @@ function ProfileEditContent() {
         type: 'success',
         text: 'Password updated successfully.',
       });
+      // v27a: a new password may add an email identity, unlocking "Unlink Google"
+      setIdentitiesReloadSeq((n) => n + 1);
     } catch (err) {
       setPasswordStatus({
         type: 'error',
@@ -1183,8 +1236,39 @@ function ProfileEditContent() {
                   </>
                 )}
               </button>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleUnlinkGoogle()}
+                disabled={isUnlinkingGoogle}
+                aria-disabled={!canUnlinkGoogle}
+                data-testid="profile-unlink-google-btn"
+                className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border px-4 text-xs font-bold disabled:opacity-60 cursor-pointer ${
+                  canUnlinkGoogle
+                    ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                }`}
+              >
+                {isUnlinkingGoogle ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Unlinking…</span>
+                  </>
+                ) : (
+                  <span>Unlink Google</span>
+                )}
+              </button>
+            )}
           </div>
+
+          {googleIdentity && !isLoadingIdentities && !canUnlinkGoogle && (
+            <p
+              data-testid="profile-unlink-google-guard"
+              className="text-[11px] text-amber-700 dark:text-amber-300"
+            >
+              Google is your only sign-in method. Set a password below to enable unlinking.
+            </p>
+          )}
 
           {googleLinkStatus && (
             <div

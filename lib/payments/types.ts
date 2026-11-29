@@ -76,6 +76,61 @@ export interface VehicleFixedRoute {
   duration_label?: string;
 }
 
+function pickRouteText(row: Record<string, unknown>, keys: string[]): string {
+  for (const k of keys) {
+    const v = row[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+    if (v && typeof v === 'object') {
+      const nested = (v as Record<string, unknown>).name ?? (v as Record<string, unknown>).label;
+      if (typeof nested === 'string' && nested.trim()) return nested.trim();
+    }
+  }
+  return '';
+}
+
+function pickRouteNumber(row: Record<string, unknown>, keys: string[]): number {
+  for (const k of keys) {
+    const n = Number(row[k]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+/**
+ * v27a — Normalizes `vehicle_listings.fixed_routes` JSON into `VehicleFixedRoute`.
+ * Seeded / legacy rows use `from` / `to` / `duration_hours` (and occasionally
+ * `route_name` / `label` like "A → B") while the UI expects `origin` / `destination`,
+ * which previously rendered "undefined → undefined" in the route/tariff picker.
+ * Array order is preserved so `route:<idx>` pricing keys still match the server RPC.
+ */
+export function normalizeVehicleFixedRoutes(raw: unknown): VehicleFixedRoute[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item, idx) => {
+    const row = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+    let origin = pickRouteText(row, ['origin', 'from', 'from_location', 'source', 'start', 'origin_name', 'from_hub']);
+    let destination = pickRouteText(row, ['destination', 'to', 'to_location', 'dest', 'end', 'destination_name', 'to_hub']);
+    if (!origin || !destination) {
+      const name = pickRouteText(row, ['route_name', 'label', 'name', 'title']);
+      const parts = name.split(/\s*(?:→|->|↔|–|—)\s*|\s+(?:to|-)\s+/i).filter(Boolean);
+      if (!origin && parts[0]) origin = parts[0];
+      if (!destination && parts[1]) destination = parts[1];
+      if (!origin && !destination && name) origin = name;
+    }
+    const hours = pickRouteNumber(row, ['duration_hours', 'hours']);
+    const durationLabel =
+      pickRouteText(row, ['duration_label', 'duration']) ||
+      (hours > 0 ? `${hours} hr${hours === 1 ? '' : 's'}` : '');
+    const fullFare = pickRouteNumber(row, ['full_vehicle_fare_inr', 'full_fare_inr']);
+    return {
+      origin: origin || `Route ${idx + 1}`,
+      destination: destination || 'Destination',
+      fare_inr: pickRouteNumber(row, ['fare_inr', 'fare_per_seat_inr', 'seat_fare_inr', 'fare', 'price_inr', 'price']),
+      ...(fullFare > 0 ? { full_vehicle_fare_inr: fullFare } : {}),
+      ...(durationLabel ? { duration_label: durationLabel } : {}),
+    };
+  });
+}
+
 export interface VehicleListingRecord {
   id: string;
   origin_hub_id?: string | null;

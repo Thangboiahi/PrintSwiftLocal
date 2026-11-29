@@ -24,6 +24,7 @@ import type {
   VehicleFixedRoute,
   VehicleListingRecord,
 } from '@/lib/payments/types';
+import { normalizeVehicleFixedRoutes } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 
@@ -175,9 +176,7 @@ export function VehiclesDirectoryClient() {
           ? (row.vehicle_types[0] as Record<string, unknown> | undefined)
           : (row.vehicle_types as Record<string, unknown> | undefined);
 
-        const fixedRoutes = Array.isArray(row.fixed_routes)
-          ? (row.fixed_routes as VehicleFixedRoute[])
-          : [];
+        const fixedRoutes = normalizeVehicleFixedRoutes(row.fixed_routes);
 
         return {
           id: String(row.id || ''),

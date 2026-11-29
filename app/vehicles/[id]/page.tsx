@@ -12,6 +12,7 @@ import {
   type VehicleAvailabilityBlockRecord,
   type VehicleFixedRoute,
   type VehicleListingRecord,
+  normalizeVehicleFixedRoutes,
 } from '@/lib/payments/types';
 import { getPublicSupabaseConfig } from '@/lib/env';
 
@@ -86,9 +87,7 @@ export async function generateMetadata({
     };
   }
 
-  const routes = Array.isArray(vehicle.fixed_routes)
-    ? (vehicle.fixed_routes as VehicleFixedRoute[])
-    : [];
+  const routes = normalizeVehicleFixedRoutes(vehicle.fixed_routes);
   const minSeatFare = routes.reduce<number | null>((acc, r) => {
     const fare = Number(
       r?.fare_inr ||
@@ -309,9 +308,7 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
       rawVehicle.rate_per_km_inr != null
         ? Number(rawVehicle.rate_per_km_inr)
         : null,
-    fixed_routes: Array.isArray(rawVehicle.fixed_routes)
-      ? (rawVehicle.fixed_routes as VehicleFixedRoute[])
-      : [],
+    fixed_routes: normalizeVehicleFixedRoutes(rawVehicle.fixed_routes),
     features: Array.isArray(rawVehicle.features)
       ? (rawVehicle.features as string[])
       : [],

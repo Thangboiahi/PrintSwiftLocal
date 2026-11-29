@@ -20,6 +20,8 @@ export interface DraggablePickNDropHandleProps {
   hasActivePins: boolean;
   onToggle: () => void;
   isHeaderHiddenOrFullscreen?: boolean;
+  /** v27a: compact stage text shown only while Pick N Drop is active (e.g. "Pin Dropoff (B)"). */
+  stageLabel?: string | null;
 }
 
 const STORAGE_KEY = 'ddoodle_pnd_handle_dock_v8';
@@ -93,6 +95,7 @@ export function DraggablePickNDropHandle({
   isOpen,
   hasActivePins,
   onToggle,
+  stageLabel = null,
 }: DraggablePickNDropHandleProps) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
@@ -232,7 +235,7 @@ export function DraggablePickNDropHandle({
       computeAndCommitDock(dockRef.current, undefined, true);
     }, 20);
     return () => window.clearTimeout(timer);
-  }, [isOpen, hasActivePins, computeAndCommitDock]);
+  }, [isOpen, hasActivePins, stageLabel, computeAndCommitDock]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -378,12 +381,12 @@ export function DraggablePickNDropHandle({
       aria-label={
         isOpen
           ? 'Close Pick N Drop map route planner'
-          : 'Open Pick N Drop map route planner (drag to dock)'
+          : 'Pick N Drop'
       }
       title={
         isOpen
-          ? 'Tap to close Pick N Drop (Drag to dock left or right)'
-          : 'Tap to open Pick N Drop on map (Drag to dock left or right)'
+          ? 'Tap to close Pick N Drop and clear the route'
+          : 'Pick N Drop'
       }
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={handlePointerDown}
@@ -398,7 +401,9 @@ export function DraggablePickNDropHandle({
         transition: isDragging ? 'none' : FLOATING_DOCK_SPRING_TRANSITION,
         willChange: 'left, top',
       }}
-      className={`pointer-events-auto absolute z-[28] h-9 px-2.5 rounded-full flex items-center gap-1.5 select-none backdrop-blur-md shadow-lg border ${
+      className={`pointer-events-auto absolute z-[28] h-11 min-w-[44px] rounded-full flex items-center justify-center select-none backdrop-blur-md shadow-lg border ${
+        isOpen ? 'gap-1.5 pl-2 pr-1.5' : 'w-11 px-0'
+      } ${
         isDragging
           ? 'cursor-grabbing scale-105'
           : 'cursor-pointer hover:scale-[1.03]'
@@ -409,28 +414,34 @@ export function DraggablePickNDropHandle({
       }`}
     >
       <span
-        className={`flex h-5 w-5 items-center justify-center rounded-full shrink-0 ${
+        className={`relative flex h-7 w-7 items-center justify-center rounded-full shrink-0 ${
           isOpen
             ? 'bg-white/20 text-white'
             : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
         }`}
       >
-        <Package className="w-3 h-3 stroke-[2.25]" aria-hidden="true" />
+        <Package className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+        {hasActivePins && !isOpen && (
+          <span
+            aria-hidden="true"
+            className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--ps-surface)]"
+          />
+        )}
       </span>
 
-      <span className="text-[11px] font-bold tracking-tight whitespace-nowrap leading-none">
-        Pick N Drop
-      </span>
-
-      {hasActivePins && !isOpen && (
-        <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 text-[9px] font-extrabold leading-none">
-          A→B
+      {/* v27a: icon-only when inactive; stage-synced text only while active */}
+      {isOpen && (
+        <span
+          data-testid="pnd-map-handle-stage"
+          className="max-w-[160px] truncate text-[11px] font-bold tracking-tight whitespace-nowrap leading-none"
+        >
+          {stageLabel || 'Pick N Drop'}
         </span>
       )}
 
       {isOpen && (
-        <span className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/20 text-white">
-          <X className="w-2.5 h-2.5" aria-hidden="true" />
+        <span className="ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/20 text-white">
+          <X className="w-3 h-3" aria-hidden="true" />
         </span>
       )}
     </button>

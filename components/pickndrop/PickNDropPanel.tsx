@@ -74,6 +74,8 @@ import {
 
 export interface PickNDropPanelProps {
   isActive?: boolean;
+  /** v27a: reports the selected vehicle's live total fare (₹) so the map pill can show it. */
+  onActiveFareChange?: (fareInr: number | null) => void;
   onBackToListings: () => void;
   pickup: PickNDropPoint | null;
   dropoff: PickNDropPoint | null;
@@ -165,6 +167,7 @@ export function PickNDropPanel({
   onDismissAttachedItem,
   initialNotes = '',
   onDraftMetaChange,
+  onActiveFareChange,
 }: PickNDropPanelProps) {
   const { user: authUser } = useAuth();
   const authUserId = authUser?.id || null;
@@ -654,6 +657,14 @@ export function PickNDropPanel({
   const activeBreakdown =
     activeQuote?.breakdown || activeQuote?.fare_breakdown || null;
 
+  const activeFareInr =
+    activeQuote && Number.isFinite(Number(activeQuote.total_fare_inr))
+      ? Math.round(Number(activeQuote.total_fare_inr))
+      : null;
+  useEffect(() => {
+    onActiveFareChange?.(activeFareInr);
+  }, [activeFareInr, onActiveFareChange]);
+
   const hubLandmarkPool = useMemo<PickNDropPoint[]>(() => {
     const fromHub = hubLocalities
       .filter(
@@ -1077,20 +1088,7 @@ export function PickNDropPanel({
           </div>
         )}
 
-        {showReturnToFullFormLink && routeMetrics && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-2.5 py-1.5">
-            <span
-              data-testid="pnd-live-route-metrics"
-              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums"
-            >
-              <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>
-                {routeMetrics.distanceKm.toFixed(1)} km · ~
-                {routeMetrics.durationMin} min road
-              </span>
-            </span>
-          </div>
-        )}
+        {/* v27a: route distance/time lives on the map reference badge — no duplicate here */}
 
         {attachedItem?.title && (
           <div

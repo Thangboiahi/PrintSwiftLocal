@@ -1,4 +1,6 @@
 import React from 'react';
+import { PendingStaffInvitesPanel } from '@/components/shared/PendingStaffInvitesPanel';
+import { getDisplayRoleLabel } from '@/lib/roles';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import {
@@ -139,7 +141,10 @@ export default async function WorkspaceDispatcherPage({
 
   // If the user holds exactly 1 hat and did not arrive from an access-denied redirect,
   // take them straight to their single workspace segment.
-  if (!rawDenied && ctx.authorizedHats.length === 1) {
+  // v27a: `?invites=1` (staff-invite notifications) keeps the launcher open so the
+  // Accept / Decline cards are visible even for single-hat accounts.
+  const showInvites = typeof params?.invites === 'string';
+  if (!rawDenied && !showInvites && ctx.authorizedHats.length === 1) {
     redirect(getWorkspaceRouteForHat(ctx.authorizedHats[0]));
   }
 
@@ -153,9 +158,14 @@ export default async function WorkspaceDispatcherPage({
         {/* Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-2xs">
           <div className="space-y-1">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ps-accent)]/12 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent)]">
-              Role: {ctx.effectiveRole}
-            </span>
+            {getDisplayRoleLabel(ctx.effectiveRole) && (
+              <span
+                data-testid="workspace-role-badge"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ps-accent)]/12 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent)]"
+              >
+                {getDisplayRoleLabel(ctx.effectiveRole)}
+              </span>
+            )}
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--ps-text)]">
               Operational Workspaces
             </h1>
@@ -198,14 +208,17 @@ export default async function WorkspaceDispatcherPage({
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
             <div className="space-y-1">
               <p className="font-bold">
-                Access Restricted for &ldquo;{rawDenied}&rdquo; Workspace
+                This workspace isn&rsquo;t available on your account
               </p>
               <p className="text-[11px] opacity-90">
-                Your account ({ctx.effectiveRole}) does not currently hold the required role or partner assignment for that desk. Choose one of your active workspaces below or submit a Partner / Driver KYC application.
+                Your account does not currently have access to this workspace. Choose an available workspace below or submit a Partner / Driver application.
               </p>
             </div>
           </div>
         )}
+
+        {/* v27a: pending staff invitations — the Staff Desk appears only after Accept */}
+        <PendingStaffInvitesPanel />
 
         {/* Active Hat Cards */}
         {ctx.authorizedHats.length > 0 ? (
@@ -266,7 +279,7 @@ export default async function WorkspaceDispatcherPage({
 
             <div className="space-y-2 max-w-md mx-auto">
               <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
-                No Active Partner Hat • Role: {ctx.effectiveRole}
+                No Workspace Yet
               </span>
               <h2 className="text-xl font-extrabold tracking-tight text-[var(--ps-text)]">
                 Workspace Access Required

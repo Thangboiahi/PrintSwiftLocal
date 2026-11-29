@@ -1,5 +1,6 @@
 'use client';
 
+import { getDisplayRoleLabel } from '@/lib/roles';
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -216,10 +217,12 @@ export default function PublicUserProfilePage() {
                   <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--ps-text)]">
                     {resolvedProfile.fullName}
                   </h1>
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>{resolvedProfile.roleLabel}</span>
-                  </span>
+                  {getDisplayRoleLabel(resolvedProfile.roleLabel) && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>{getDisplayRoleLabel(resolvedProfile.roleLabel)}</span>
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-[var(--ps-text-muted)] max-w-2xl leading-relaxed">
                   {resolvedProfile.bio}

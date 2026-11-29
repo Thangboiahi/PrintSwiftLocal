@@ -32,6 +32,7 @@ import type {
   VehicleListingRecord,
   VehiclePricingModel,
 } from '@/lib/payments/types';
+import { normalizeVehicleFixedRoutes } from '@/lib/payments/types';
 import type { VehicleTypeItem } from '@/lib/pick-n-drop/types';
 import {
   buildSafeGoogleMapsRouteUrl,
@@ -211,9 +212,7 @@ export function DriverVehiclesAndCharters({
         listing.rate_per_km_inr != null ? String(listing.rate_per_km_inr) : '',
       advance_percent: String(listing.advance_percent ?? 25),
       with_driver: listing.with_driver !== false,
-      fixed_routes: Array.isArray(listing.fixed_routes)
-        ? listing.fixed_routes
-        : [],
+      fixed_routes: normalizeVehicleFixedRoutes(listing.fixed_routes),
     };
     setForm(next);
     setInitialSnapshot(JSON.stringify(next));

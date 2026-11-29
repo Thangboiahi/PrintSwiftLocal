@@ -8,12 +8,14 @@ import {
   PauseCircle,
   PlayCircle,
   Search,
+  Send,
   Shield,
   Sparkles,
   Trash2,
   UserPlus,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import { StaffDelegationSkeleton } from '@/components/shared/Skeletons';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
@@ -556,7 +558,9 @@ export function StaffDelegationManager({
         onChangeTargetListingId?.(targetId);
       }
       setSuccessMessage(
-        `Delegated @${created.staff_username} (${created.staff_name}) successfully.`
+        created.status === 'pending'
+          ? `Invitation sent to @${created.staff_username} (${created.staff_name}). Access starts once they accept.`
+          : `Updated @${created.staff_username} (${created.staff_name}) successfully.`
       );
       setIsInviteModalOpen(false);
       void loadSeatSummary();
@@ -646,6 +650,53 @@ export function StaffDelegationManager({
       setEditingDelegate(null);
     } finally {
       setIsSavingEdit(false);
+    }
+  };
+
+  // v27a: owner cancels a pending invite (status -> revoked, invitee is notified)
+  const handleCancelInvite = async (del: StaffDelegationRecord) => {
+    const ok = await confirm({
+      title: `Cancel invite for @${del.staff_username}?`,
+      description: `@${del.staff_username} (${del.staff_name}) has not accepted yet. Cancelling withdraws the invitation.`,
+      confirmLabel: 'Cancel Invite',
+      variant: 'warning',
+    });
+    if (!ok) return;
+    setBusyRowId(del.id);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      await updateDelegateStatus(del.id, 'revoked');
+      setDelegations((prev) => prev.filter((item) => item.id !== del.id));
+      setSuccessMessage(`Invitation for @${del.staff_username} cancelled.`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to cancel the invitation.'
+      );
+    } finally {
+      setBusyRowId(null);
+    }
+  };
+
+  // v27a: re-send an invite the staff member declined
+  const handleReinvite = async (del: StaffDelegationRecord) => {
+    setBusyRowId(del.id);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      await updateDelegateStatus(del.id, 'pending');
+      setDelegations((prev) =>
+        prev.map((item) =>
+          item.id === del.id ? { ...item, status: 'pending' } : item
+        )
+      );
+      setSuccessMessage(`Invitation re-sent to @${del.staff_username}.`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to re-send the invitation.'
+      );
+    } finally {
+      setBusyRowId(null);
     }
   };
 
@@ -913,8 +964,32 @@ export function StaffDelegationManager({
         ) : (
           <div className="space-y-2.5" data-testid="delegations-list">
             {displayTeam.map((del) => {
+              const isPendingInvite = del.status === 'pending';
+              const isDeclinedInvite = del.status === 'declined';
               const isSuspended =
-                del.status && del.status !== 'active';
+                Boolean(del.status) &&
+                del.status !== 'active' &&
+                !isPendingInvite &&
+                !isDeclinedInvite;
+              const statusBadge = isPendingInvite
+                ? {
+                    label: 'Pending Acceptance',
+                    cls: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+                  }
+                : isDeclinedInvite
+                  ? {
+                      label: 'Declined',
+                      cls: 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+                    }
+                  : isSuspended
+                    ? {
+                        label: String(del.status).replace(/_/g, ' '),
+                        cls: 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300',
+                      }
+                    : {
+                        label: 'Active',
+                        cls: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+                      };
               const isBusy = busyRowId === del.id;
               const activePermissionLabels = CORE_PERMISSION_OPTIONS.filter(
                 (opt) => Boolean(del.permissions?.[opt.key])
@@ -957,13 +1032,10 @@ export function StaffDelegationManager({
                             · {del.staff_name}
                           </span>
                           <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
-                              isSuspended
-                                ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            }`}
+                            data-testid={`delegation-status-${del.id}`}
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${statusBadge.cls}`}
                           >
-                            {isSuspended ? del.status : 'Active'}
+                            {statusBadge.label}
                           </span>
                         </div>
 
@@ -1000,7 +1072,33 @@ export function StaffDelegationManager({
                         <span>Permissions</span>
                       </button>
 
-                      {!isDraftStagingMode && (
+                      {!isDraftStagingMode && isPendingInvite && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleCancelInvite(del)}
+                          data-testid={`cancel-invite-btn-${del.id}`}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          <span>Cancel Invite</span>
+                        </button>
+                      )}
+
+                      {!isDraftStagingMode && isDeclinedInvite && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleReinvite(del)}
+                          data-testid={`reinvite-btn-${del.id}`}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          <span>Re-invite</span>
+                        </button>
+                      )}
+
+                      {!isDraftStagingMode && !isPendingInvite && !isDeclinedInvite && (
                         <button
                           type="button"
                           disabled={isBusy}
@@ -1050,7 +1148,7 @@ export function StaffDelegationManager({
           'Each staff member can have distinct scopes across enquiries, catalogue, bookings, or print queue.',
         ]}
         cautions={[
-          'Delegated staff gain immediate operational access upon confirmation, but are strictly blocked by RLS from deleting listings or changing billing plans.',
+          'The invited member gets a notification and only gains operational access after they tap Accept. Staff are always blocked by RLS from deleting listings or changing billing plans.',
         ]}
         isDirty={Boolean(selectedCandidate) || Boolean(contactInput.trim())}
         isValid={inviteValidationErrors.length === 0}

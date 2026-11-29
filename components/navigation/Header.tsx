@@ -1,5 +1,6 @@
 'use client';
 
+import { getDisplayRoleLabel } from '@/lib/roles';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useHydrated } from '@/hooks/useHydrated';
 import { createPortal } from 'react-dom';
@@ -1343,12 +1344,14 @@ export function Header({
                             <div className="font-bold text-sm text-[var(--ps-text)] truncate">
                               {resolvedUserLabel}
                             </div>
-                            <div
-                              data-testid="header-dropdown-role-badge"
-                              className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ps-accent)] mt-0.5"
-                            >
-                              Role: {effectiveRole}
-                            </div>
+                            {getDisplayRoleLabel(effectiveRole) && (
+                              <div
+                                data-testid="header-dropdown-role-badge"
+                                className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ps-accent)] mt-0.5"
+                              >
+                                {getDisplayRoleLabel(effectiveRole)}
+                              </div>
+                            )}
                           </div>
                         </div>
                       ) : (

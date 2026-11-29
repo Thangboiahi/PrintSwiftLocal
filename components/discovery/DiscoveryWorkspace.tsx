@@ -1878,6 +1878,19 @@ export interface DiscoveryWorkspaceProps {
   isHeaderHidden?: boolean;
 }
 
+
+/** v27a: equirectangular distance in metres (fine for < 1 km guards). */
+function approxDistanceMeters(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const R = 6371000;
+  const cosLat = Math.cos((((a.lat + b.lat) / 2) * Math.PI) / 180);
+  const dx = (((b.lng - a.lng) * Math.PI) / 180) * cosLat * R;
+  const dy = (((b.lat - a.lat) * Math.PI) / 180) * R;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
 export function DiscoveryWorkspace({
   apiKeyAvailable,
   isActiveView = true,
@@ -2775,6 +2788,8 @@ export function DiscoveryWorkspace({
   const [pndVehicleSlug, setPndVehicleSlug] = useState<string | null>(null);
   const [pndRouteMetrics, setPndRouteMetrics] =
     useState<PickNDropRouteMetrics | null>(null);
+  // v27a: live fare reported by PickNDropPanel for the map pill stage text
+  const [pndActiveFareInr, setPndActiveFareInr] = useState<number | null>(null);
   const [pndIsRouting, setPndIsRouting] = useState<boolean>(false);
   const [pndRouteError, setPndRouteError] = useState<string | null>(null);
   const [pndRouteRetrySeq, setPndRouteRetrySeq] = useState<number>(0);
@@ -2879,6 +2894,7 @@ export function DiscoveryWorkspace({
     setPndIsRouting(false);
     setPndAttachedItem(null);
     setPndInitialNotes('');
+    setPndActiveFareInr(null);
     setPndPickerStep('pickup');
     patchPickNDropDraft({ pickup: null, dropoff: null, activePinTarget: null });
     handleClosePickNDrop();
@@ -3750,6 +3766,28 @@ export function DiscoveryWorkspace({
       if (shouldHydratePndOnce && pndParamsKey) {
         consumedPndParamsKeyRef.current = pndParamsKey;
 
+        // v27a: a contextual launch (product / listing / summary / detail / print /
+        // homepage shortcut) is always a FRESH start: wipe the previous A, B, route,
+        // parcel prefill and vehicle tier before applying the new launch params, and
+        // never resurrect a stale Point B from the saved cross-page draft.
+        const isContextualLaunch = Boolean(
+          pickupListingIdParam || pickupCoord || itemTitleParam
+        );
+        if (isContextualLaunch) {
+          setPndRouteMetrics(null);
+          setPndRouteError(null);
+          setPndIsRouting(false);
+          setPndActiveFareInr(null);
+          setPndAttachedItem(null);
+          setPndInitialNotes('');
+          if (!dropoffCoord && !dropoffListingIdParam) {
+            updatePndDropoff(null);
+          }
+          if (!pickupCoord) {
+            updatePndPickup(null);
+          }
+        }
+
         const resolvedPickup = pickupCoord
           ? {
               lat: pickupCoord.lat,
@@ -3768,7 +3806,8 @@ export function DiscoveryWorkspace({
               label: dropoffLabelParam || 'Selected Dropoff Location',
             }
           : (modeParam === 'pick_n_drop' || isPndFlagTrue) &&
-              !dropoffListingIdParam
+              !dropoffListingIdParam &&
+              !isContextualLaunch
             ? savedDraft.dropoff
             : null;
 
@@ -3794,12 +3833,17 @@ export function DiscoveryWorkspace({
             ? 'passenger'
             : serviceTypeParam === 'gas' || serviceTypeParam === 'lpg'
               ? 'gas'
-              : serviceTypeParam === 'parcel'
+              : serviceTypeParam === 'parcel' || isContextualLaunch
                 ? 'parcel'
                 : savedDraft.serviceType;
         const resolvedTripMode: DeliveryTripType =
-          tripModeParam === 'two_way' ? 'two_way' : savedDraft.tripMode;
-        const resolvedVehicleSlug = vehicleParam || savedDraft.vehicleTypeSlug;
+          tripModeParam === 'two_way'
+            ? 'two_way'
+            : isContextualLaunch
+              ? 'one_way'
+              : savedDraft.tripMode;
+        const resolvedVehicleSlug =
+          vehicleParam || (isContextualLaunch ? null : savedDraft.vehicleTypeSlug);
         setPndServiceType(resolvedServiceType);
         setPndTripType(resolvedTripMode);
         setPndVehicleSlug(resolvedVehicleSlug);
@@ -5487,6 +5531,14 @@ export function DiscoveryWorkspace({
         label: listing.locality ? `${cleanTitle} (${listing.locality})` : cleanTitle,
       };
       setPndPickerSnappedListing(null);
+      // v27a: never auto-snap Point B onto Point A (same shop / < 15 m)
+      if (
+        pndPickerStep !== 'pickup' &&
+        pndPickup &&
+        approxDistanceMeters(pndPickup, pt) < 15
+      ) {
+        return;
+      }
       if (pndPickerStep === 'pickup') {
         updatePndPickup(pt);
         patchPickNDropDraft({ pickup: { ...pt, listingId: listing.id } });
@@ -5519,8 +5571,11 @@ export function DiscoveryWorkspace({
       const cosLat = Math.cos((lat * Math.PI) / 180);
       let best: Listing | null = null;
       let bestDist = 30;
+      const guardPickup = pndPickerStep !== 'pickup' ? pndPickup : null;
       for (const l of activeDirectoryListings) {
         if (!l || !hasValidListingCoordinates(l)) continue;
+        // v27a: while picking Point B, ignore the Point A listing itself (< 15 m)
+        if (guardPickup && approxDistanceMeters(guardPickup, l.coordinates) < 15) continue;
         const dx = ((l.coordinates.lng - lng) * Math.PI) / 180 * cosLat * R;
         const dy = ((l.coordinates.lat - lat) * Math.PI) / 180 * R;
         const d = Math.sqrt(dx * dx + dy * dy);
@@ -5531,7 +5586,7 @@ export function DiscoveryWorkspace({
       }
       return best;
     },
-    [activeDirectoryListings]
+    [activeDirectoryListings, pndPickerStep, pndPickup]
   );
 
   // Sync crosshair coordinates, locality label, and nearby listing snap chip strictly on settled map idle / step activation
@@ -6340,6 +6395,15 @@ export function DiscoveryWorkspace({
         }}
         onStartPickNDrop={() => {
           const cleanTitle = splitSamplePrefix(item.title).title || item.title;
+          // v27a: fresh start — clear the previous B, route, fare, parcel prefill & tier
+          updatePndDropoff(null);
+          setPndRouteMetrics(null);
+          setPndRouteError(null);
+          setPndIsRouting(false);
+          setPndActiveFareInr(null);
+          setPndInitialNotes('');
+          setPndVehicleSlug(null);
+          setPndTripType('one_way');
           updatePndPickup({
             lat: item.coordinates.lat,
             lng: item.coordinates.lng,
@@ -6352,20 +6416,19 @@ export function DiscoveryWorkspace({
               label: `${cleanTitle}${item.locality ? ` (${item.locality})` : ''}`,
               listingId: item.id,
             },
+            dropoff: null,
           });
           setPndAttachedItem(null);
           setPanelMode('pick_n_drop');
           setIsFullscreenMap(false);
-          // v26a: Point A locked to this listing → focus Point B for the user
-          if (!pndDropoff) {
-            setIsPndPickerMode(true);
-            setPndPickerStep('dropoff');
-            setPndPinTarget('dropoff');
-          }
+          // v26a/v27a: Point A locked to this listing → Point B stays empty and focused
+          setIsPndPickerMode(true);
+          setPndPickerStep('dropoff');
+          setPndPinTarget('dropoff');
           if (isSplitScreen) {
             updateDesktopPanelOpen(true);
           } else {
-            setMobileSheetState(pndDropoff ? 'expanded' : 'collapsed');
+            setMobileSheetState('collapsed');
           }
           handleCenterOnListing(item);
         }}
@@ -8519,6 +8582,15 @@ export function DiscoveryWorkspace({
                 mapViewportRef={mapOverlayFrameRef}
                 isOpen={isPickNDropOpen}
                 hasActivePins={Boolean(pndPickup || pndDropoff)}
+                stageLabel={
+                  !pndPickup
+                    ? 'Pin Pickup (A)'
+                    : !pndDropoff
+                      ? 'Pin Dropoff (B)'
+                      : pndActiveFareInr !== null
+                        ? `Route Ready · ₹${pndActiveFareInr}`
+                        : 'Route Ready'
+                }
                 isHeaderHiddenOrFullscreen={isHidden || isFullscreenMap}
                 onToggle={() => {
                   if (panelMode === 'pick_n_drop') {
@@ -9290,7 +9362,35 @@ export function DiscoveryWorkspace({
                     )}
                   </div>
 
-                  {/* Phase 29: Subtle, compact mobile collapse/expand control icons pinned at absolute top-2 right-2 */}
+                  {/* v27a: Pick N Drop sheet uses ONE clean collapse/expand toggle */}
+                  {panelMode === 'pick_n_drop' ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveClusterSummary(null);
+                        setMobileSheetState(
+                          mobileSheetState === 'expanded' ? 'collapsed' : 'expanded'
+                        );
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      aria-expanded={mobileSheetState === 'expanded'}
+                      aria-label={
+                        mobileSheetState === 'expanded'
+                          ? 'Collapse Pick N Drop panel'
+                          : 'Expand Pick N Drop panel'
+                      }
+                      data-testid="pnd-sheet-toggle-btn"
+                      className="absolute top-1.5 right-2 z-20 inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)]/70 bg-[var(--ps-bg)]/90 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors"
+                    >
+                      {mobileSheetState === 'expanded' ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronUp className="w-4 h-4" />
+                      )}
+                    </button>
+                  ) : (
+                  /* Phase 29: Subtle, compact mobile collapse/expand control icons pinned at absolute top-2 right-2 */
                   <div
                     role="group"
                     aria-label="Results panel size"
@@ -9356,6 +9456,7 @@ export function DiscoveryWorkspace({
                       <ChevronUp className="w-3 h-3 shrink-0" />
                     </button>
                   </div>
+                  )}
 
                   {/* Collapsed Preview Line */}
                   {mobileSheetState === 'collapsed' &&
@@ -9446,6 +9547,7 @@ export function DiscoveryWorkspace({
                         attachedItem={pndAttachedItem}
                         onDismissAttachedItem={() => setPndAttachedItem(null)}
                         initialNotes={pndInitialNotes}
+                        onActiveFareChange={setPndActiveFareInr}
                       />
                     ) : (
                       <>
@@ -9787,6 +9889,7 @@ export function DiscoveryWorkspace({
                       attachedItem={pndAttachedItem}
                       onDismissAttachedItem={() => setPndAttachedItem(null)}
                       initialNotes={pndInitialNotes}
+                      onActiveFareChange={setPndActiveFareInr}
                     />
                   ) : (
                     <>

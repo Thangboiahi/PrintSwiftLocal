@@ -1,5 +1,6 @@
 'use client';
 
+import { getDisplayRoleLabel } from '@/lib/roles';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -1988,12 +1989,14 @@ export default function OwnerStaffWorkspace({
                 ? 'Staff / Agent Delegated Workspace'
                 : 'Listing Owner Workspace'}
             </span>
-            <span
-              data-testid="workspace-user-role-badge"
-              className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300"
-            >
-              Role: {effectiveRole.replace(/_/g, ' ')}
-            </span>
+            {getDisplayRoleLabel(effectiveRole) && (
+              <span
+                data-testid="workspace-user-role-badge"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300"
+              >
+                {getDisplayRoleLabel(effectiveRole)}
+              </span>
+            )}
             {isStaffMode && (
               <span
                 data-testid="workspace-staff-access-badge"

@@ -1,5 +1,6 @@
 'use client';
 
+import { PendingStaffInvitesPanel } from '@/components/shared/PendingStaffInvitesPanel';
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -236,6 +237,8 @@ export function NotificationInboxDrawer({
 
       {/* Body List */}
       <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-[var(--ps-border)]/70">
+        {/* v27a: pending staff invitations as actionable cards */}
+        <PendingStaffInvitesPanel variant="compact" className="p-3" />
         {isLoading ? (
           <div
             data-testid="notification-inbox-skeleton"

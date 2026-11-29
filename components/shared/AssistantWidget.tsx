@@ -235,9 +235,11 @@ function mapHelpbotRecordsToTopics(
         ? 'Interactive Role Guides & Checklists (All 8 Roles)'
         : allowedRoles.length > 1
           ? `Interactive Guides & Checklists (${allowedRoles.length} Active Roles)`
-          : 'Visitor Guide & Quick-Start Checklist',
+          : 'User Guide & Quick-Start Checklist',
     keywords: ['guide', 'guides', 'help', 'tutorial', 'checklist', 'how to'],
-    response: `Open /guides to explore step-by-step interactive checklists, workflows, and safety tips tailored to your account (${allowedRoleTitles}).`,
+    response: `Open /guides to explore step-by-step interactive checklists, workflows, and safety tips tailored to your account${
+      allowedRoles.some((r) => r !== 'visitor') ? ` (${allowedRoleTitles})` : ''
+    }.`,
     deepLinkUrl: '/guides',
   };
 
