@@ -235,7 +235,7 @@ export function NotificationInboxDrawer({
       </div>
 
       {/* Body List */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[var(--ps-border)]/70">
+      <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-[var(--ps-border)]/70">
         {isLoading ? (
           <div
             data-testid="notification-inbox-skeleton"

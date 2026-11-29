@@ -506,3 +506,16 @@ h1, h2, h3, h4 {
     transform: none !important;
   }
 }
+
+/* v26b: overlays never chain scroll to the page behind them */
+[aria-modal="true"],
+[data-scroll-lock="true"],
+[aria-modal="true"] .overflow-y-auto,
+[aria-modal="true"] .overflow-auto,
+[aria-modal="true"] .overflow-y-scroll,
+[data-scroll-lock="true"] .overflow-y-auto,
+[data-scroll-lock="true"] .overflow-auto,
+[data-scroll-lock="true"] .overflow-y-scroll,
+[role="dialog"] .overflow-y-auto {
+  overscroll-behavior: contain;
+}

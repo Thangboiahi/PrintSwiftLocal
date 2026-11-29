@@ -1228,7 +1228,7 @@ export function HubServiceLauncherAndCivicStrip({
           className="flex items-center gap-1.5 overflow-x-auto flex-nowrap pb-1 no-scrollbar"
         >
           <span className="inline-flex shrink-0 items-center text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] pr-1">
-            Explore Hubs:
+            Explore Localities:
           </span>
           {enabledPopularLocalities.map((loc) => (
             <Link

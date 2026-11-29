@@ -984,7 +984,7 @@ export function FilterBar({
             <>
               <div
                 data-testid="explore-sort-backdrop"
-                className="fixed inset-0 bg-black/50 z-[95]"
+                data-scroll-lock="true" className="fixed inset-0 bg-black/50 z-[95]"
                 onClick={closeSort}
               />
               <div

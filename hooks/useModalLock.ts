@@ -2,12 +2,13 @@
 
 import { useEffect, useId, useRef } from 'react';
 
-let activeModalLockCount = 0;
-let savedBodyOverflow = '';
-let savedBodyTouchAction = '';
-let savedHtmlOverscroll = '';
+import {
+  OVERLAY_STATE_EVENT,
+  acquireScrollLock,
+  getScrollLockCount,
+} from '@/lib/ui/scroll-lock';
 
-export const OVERLAY_STATE_EVENT = 'ddoodle:overlay-state-change';
+export { OVERLAY_STATE_EVENT };
 
 interface ModalBackEntry {
   id: string;
@@ -30,17 +31,8 @@ function ensurePopStateListener() {
   popstateListenerAttached = true;
 }
 
-function emitOverlayState(count: number) {
-  if (typeof window === 'undefined') return;
-  window.dispatchEvent(
-    new CustomEvent(OVERLAY_STATE_EVENT, {
-      detail: { openCount: count, isOpen: count > 0 },
-    })
-  );
-}
-
 export function getActiveModalLockCount(): number {
-  return activeModalLockCount;
+  return getScrollLockCount();
 }
 
 /**
@@ -98,33 +90,10 @@ export function useModalBackHandler(
 export function useModalLock(isOpen: boolean, onClose?: () => void): void {
   useModalBackHandler(isOpen, onClose);
 
+  // v26b: hard, ref-counted html+body lock with exact scrollY restore (iOS-safe)
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') return;
-
-    if (activeModalLockCount === 0) {
-      savedBodyOverflow = document.body.style.overflow;
-      savedBodyTouchAction = document.body.style.touchAction;
-      savedHtmlOverscroll = document.documentElement.style.overscrollBehavior;
-
-      document.body.style.overflow = 'hidden';
-      document.body.style.touchAction = 'none';
-      document.documentElement.style.overscrollBehavior = 'none';
-      document.documentElement.setAttribute('data-modal-open', 'true');
-    }
-
-    activeModalLockCount += 1;
-    emitOverlayState(activeModalLockCount);
-
-    return () => {
-      activeModalLockCount = Math.max(0, activeModalLockCount - 1);
-      if (activeModalLockCount === 0) {
-        document.body.style.overflow = savedBodyOverflow;
-        document.body.style.touchAction = savedBodyTouchAction;
-        document.documentElement.style.overscrollBehavior = savedHtmlOverscroll;
-        document.documentElement.removeAttribute('data-modal-open');
-      }
-      emitOverlayState(activeModalLockCount);
-    };
+    return acquireScrollLock();
   }, [isOpen]);
 }
 

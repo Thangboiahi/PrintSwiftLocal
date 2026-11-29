@@ -17,6 +17,12 @@ export interface ListingFeedProps {
   onReloadFeed?: () => Promise<void> | void;
   className?: string;
   gridClassName?: string;
+  /** v26b: hide the inline "Showing 1–N | Reload" sub-row (Reload lives in the parent header bar) */
+  hideReloadBar?: boolean;
+  /** v26b: increment to trigger a reload from an external header control */
+  reloadSignal?: number;
+  /** v26b: notified when the feed's refreshing state changes */
+  onRefreshingChange?: (refreshing: boolean) => void;
 }
 
 const PAGE_LIMIT = 20;
@@ -37,6 +43,9 @@ export function ListingFeed({
   onReloadFeed,
   className = '',
   gridClassName = 'space-y-3',
+  hideReloadBar = false,
+  reloadSignal = 0,
+  onRefreshingChange,
 }: ListingFeedProps) {
   const [offset, setOffset] = useState<number>(0);
   const [limit] = useState<number>(PAGE_LIMIT);
@@ -199,6 +208,18 @@ export function ListingFeed({
     }
   };
 
+  // v26b: external Reload trigger (header bar icon)
+  const lastReloadSignalRef = useRef(reloadSignal);
+  useEffect(() => {
+    if (reloadSignal === lastReloadSignalRef.current) return;
+    lastReloadSignalRef.current = reloadSignal;
+    void handleReload();
+  }, [reloadSignal, handleReload]);
+
+  useEffect(() => {
+    onRefreshingChange?.(isRefreshing);
+  }, [isRefreshing, onRefreshingChange]);
+
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
     if (touchStartYRef.current === null) return;
     const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
@@ -231,7 +252,8 @@ export function ListingFeed({
       onTouchEnd={handleTouchEnd}
       className={className}
     >
-      {/* Top Pull-to-Refresh / Reload Action Bar */}
+      {/* Top Pull-to-Refresh / Reload Action Bar (hidden when the parent header owns Reload) */}
+      {!hideReloadBar && (
       <div className="flex items-center justify-between gap-2 mb-2.5 px-1">
         <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
           {feedItems.length === 0
@@ -252,6 +274,7 @@ export function ListingFeed({
           <span>{isRefreshing ? 'Reloading...' : 'Reload'}</span>
         </button>
       </div>
+      )}
 
       {/* Refreshing skeleton indicator */}
       {isRefreshing && (

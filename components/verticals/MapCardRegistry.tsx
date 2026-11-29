@@ -9,6 +9,10 @@ import {
 } from '@/components/discovery/ListingCard';
 import { BookingMapCard } from '@/components/verticals/bookings/BookingMapCard';
 import { CivicMapCard } from '@/components/verticals/civic/CivicMapCard';
+import {
+  CardDistanceContext,
+  formatCompactDistance,
+} from '@/components/verticals/CardDistanceContext';
 import { HotelMapCard } from '@/components/verticals/hotels/HotelMapCard';
 import { RealEstateMapCard } from '@/components/verticals/real-estate/RealEstateMapCard';
 import { RestaurantMapCard } from '@/components/verticals/restaurants/RestaurantMapCard';
@@ -242,48 +246,35 @@ export function MapCardRegistry({
     );
   };
 
-  const formattedDist =
-    distanceAnchorLabel ||
-    (typeof distanceFromAnchorKm === 'number' &&
-    Number.isFinite(distanceFromAnchorKm)
-      ? distanceFromAnchorKm < 1
-        ? `${Math.max(10, Math.round(distanceFromAnchorKm * 1000))} m away`
-        : `${distanceFromAnchorKm.toFixed(1)} km away`
+  // v26b: distance renders INSIDE each card beside the locality (`Bijang · 379 m`)
+  const compactDist =
+    formatCompactDistance(distanceFromAnchorKm) ||
+    (distanceAnchorLabel
+      ? distanceAnchorLabel.replace(/\s+(away|from selected)$/i, '')
       : null);
 
-  if (!isPinnedSelected && !formattedDist) {
-    return renderCardContent();
+  const content = (
+    <CardDistanceContext.Provider value={compactDist}>
+      {renderCardContent()}
+    </CardDistanceContext.Provider>
+  );
+
+  if (!isPinnedSelected) {
+    return content;
   }
 
   return (
     <div
-      data-pinned-selected={isPinnedSelected ? 'true' : undefined}
-      className={`w-full max-w-[440px] mx-auto space-y-1 ${
-        isPinnedSelected
-          ? 'rounded-2xl p-1 ring-2 ring-amber-400/80 bg-amber-500/8'
-          : ''
-      }`}
+      data-pinned-selected="true"
+      className="w-full max-w-[440px] mx-auto space-y-1 rounded-2xl p-1 ring-2 ring-amber-400/80 bg-amber-500/8"
     >
-      <div className="flex items-center justify-between gap-2 px-1.5">
-        {isPinnedSelected ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 text-slate-950 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide">
-            <MapPin className="w-2.5 h-2.5" aria-hidden="true" />
-            <span>Selected on Map</span>
-          </span>
-        ) : (
-          <span />
-        )}
-        {formattedDist && (
-          <span
-            data-testid={`card-distance-badge-${item.id}`}
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] tabular-nums"
-          >
-            <Navigation className="w-2.5 h-2.5 text-[var(--ps-accent)]" aria-hidden="true" />
-            <span>{formattedDist}</span>
-          </span>
-        )}
+      <div className="flex items-center px-1.5">
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 text-slate-950 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide">
+          <MapPin className="w-2.5 h-2.5" aria-hidden="true" />
+          <span>Selected on Map</span>
+        </span>
       </div>
-      {renderCardContent()}
+      {content}
     </div>
   );
 }

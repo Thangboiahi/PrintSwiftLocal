@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
-  Chrome,
   Eye,
   EyeOff,
   Globe,
@@ -33,6 +32,7 @@ import {
   normalizePhoneToE164,
 } from '@/components/ui/PhoneInput';
 import { compressAvatarToWebp } from '@/lib/media/pod-compressor';
+import { AvatarCropModal } from '@/components/profile/AvatarCropModal';
 import { useAppStore, useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import {
@@ -41,6 +41,7 @@ import {
   formatUsername,
   getPasswordStrength,
 } from '@/lib/validators';
+import { GoogleGIcon } from '@/components/ui/GoogleGIcon';
 
 const CHURACHANDPUR_LOCALITIES = [
   'Churachandpur Central (Lamka)',
@@ -171,6 +172,7 @@ function ProfileEditContent() {
   const [initialSnapshot, setInitialSnapshot] = useState<string>('');
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [cropSourceFile, setCropSourceFile] = useState<File | null>(null);
   const [avatarInfo, setAvatarInfo] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -579,13 +581,16 @@ function ProfileEditContent() {
   const showError = (key: string): string | null =>
     touched[key] || submitAttempted ? fieldErrors[key] || null : null;
 
-  const handleAvatarFileSelected = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
+  // v26b: picking a photo opens the circular Crop & Zoom modal first
+  const handleAvatarFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setErrorMessage(null);
+    setCropSourceFile(file);
+  };
 
+  const uploadAvatarFile = async (file: File) => {
     setErrorMessage(null);
     setSuccessMessage(null);
     setAvatarInfo(null);
@@ -642,6 +647,7 @@ function ProfileEditContent() {
       );
     } finally {
       setIsUploadingAvatar(false);
+      setCropSourceFile(null);
     }
   };
 
@@ -834,7 +840,18 @@ function ProfileEditContent() {
         )}
 
         {/* WebP Avatar Upload Section (<= 150 KB, max 512px square) */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4">
+        <AvatarCropModal
+          file={cropSourceFile}
+          isApplying={isUploadingAvatar}
+          onCancel={() => {
+            if (!isUploadingAvatar) setCropSourceFile(null);
+          }}
+          onApply={(cropped) => uploadAvatarFile(cropped)}
+        />
+        <div
+          data-testid="profile-avatar-section"
+          className="flex flex-row items-center gap-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4"
+        >
           <div className="relative h-20 w-20 shrink-0">
             {avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -875,7 +892,7 @@ function ProfileEditContent() {
                 ) : (
                   <>
                     <Camera className="h-4 w-4" />
-                    <span>Upload Photo (Auto WebP)</span>
+                    <span>Change Photo</span>
                   </>
                 )}
               </button>
@@ -896,7 +913,7 @@ function ProfileEditContent() {
             </div>
             <p className="text-[11px] text-[var(--ps-text-muted)]">
               {avatarInfo ||
-                'Square-cropped and compressed automatically to <= 150 KB WebP (512×512px max).'}
+                'Pick a photo, crop & zoom it, and we compress it to ≤150 KB WebP (512×512).'}
             </p>
           </div>
         </div>
@@ -979,6 +996,7 @@ function ProfileEditContent() {
               id="profile-edit-locality"
               testId="profile-edit-locality"
               label={`Preferred Locality (${activeHub?.name || 'Churachandpur'})`}
+              hideLabel
               options={localityOptions}
               value={preferredLocality}
               onChange={(val) => setPreferredLocality(val)}
@@ -1123,7 +1141,7 @@ function ProfileEditContent() {
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <Chrome className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
+                <GoogleGIcon className="h-4 w-4 shrink-0" />
                 <span className="text-xs font-bold text-[var(--ps-text)]">
                   Google Sign-In
                 </span>
@@ -1160,7 +1178,7 @@ function ProfileEditContent() {
                   </>
                 ) : (
                   <>
-                    <Chrome className="h-4 w-4 text-[var(--ps-accent)]" />
+                    <GoogleGIcon className="h-4 w-4 shrink-0" />
                     <span>Connect Google Account</span>
                   </>
                 )}

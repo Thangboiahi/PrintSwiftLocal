@@ -13,7 +13,6 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
-import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import {
   formatBookingInr,
   getBookingUnitShortLabel,
@@ -151,41 +150,20 @@ export function BookingSummaryModal({
           </div>
         ) : null
       }
-      footerSlot={
-        <div className="flex items-center gap-2">
-          {liveCaps.canBookVenueOrStay ? (
-            <Link
-              href={`/listing/${encodeURIComponent(listing.id)}/book`}
-              onClick={onClose}
-              data-testid="booking-summary-primary-cta"
-              className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700"
-            >
-              <span>Book Slot</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          ) : listing.contactPhone?.trim() ? (
-            <a
-              href={`tel:${listing.contactPhone.replace(/[^+\d]/g, '')}`}
-              data-testid="booking-summary-call-cta"
-              className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700"
-            >
-              <Phone className="h-3.5 w-3.5" />
-              <span>Call to Enquire</span>
-            </a>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenFullDetailPage(listing.id);
-            }}
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-          >
-            <span>Open Full Details</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      }
+      shortcuts={[
+        {
+          key: 'book_now',
+          label: 'Book Now',
+          icon: CalendarDays,
+          href: `/listing/${encodeURIComponent(listing.id)}/book`,
+          tone: 'primary',
+          testId: 'booking-summary-primary-cta',
+        },
+      ]}
+      onOpenFullDetails={() => {
+        onClose();
+        onOpenFullDetailPage(listing.id);
+      }}
     >
       <div className="space-y-3">
         {/* Today's Quick Slots */}
@@ -311,16 +289,6 @@ export function BookingSummaryModal({
           </span>
         </div>
 
-        {/* Shared Location Mini-Map */}
-        <DynamicListingLocationMap
-          listingId={listing.id}
-          title={listing.title}
-          locality={listing.locality}
-          address={listing.address}
-          coordinates={listing.coordinates}
-          listingVertical="booking_venue"
-          compact
-        />
       </div>
     </ListingSummarySheetShell>
   );

@@ -1135,6 +1135,8 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
   const caps = resolveListingLiveCapabilities(listing, printProfile);
   const resolvedVertical = caps.vertical;
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
+  // v26b: show the crisp vertical/category icon until the logo has actually loaded
+  const [logoLoaded, setLogoLoaded] = useState(false);
 
   // Real Estate Privacy Pin: apply deterministic ~180m neighborhood offset when show_exact_pin === false
   const isRealEstatePin =
@@ -1433,16 +1435,7 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
         }
       >
         {/* Lightweight Minimized Business Logo OR Vertical/Category Icon */}
-        {hasLogo && caps.logoUrl ? (
-          <img
-            src={toLightweightLogoSrc(caps.logoUrl, 64)}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setLogoLoadFailed(true)}
-            className="w-full h-full rounded-full object-cover bg-white"
-          />
-        ) : isCivicPin ? (
+        {isCivicPin ? (
           <ShieldCheck
             className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'}
           />
@@ -1462,6 +1455,19 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
           <CategoryMarkerIcon
             category={listing.category}
             className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'}
+          />
+        )}
+        {hasLogo && caps.logoUrl && (
+          <img
+            src={toLightweightLogoSrc(caps.logoUrl, 64)}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setLogoLoaded(true)}
+            onError={() => setLogoLoadFailed(true)}
+            className={`absolute inset-0 w-full h-full rounded-full object-cover bg-white transition-opacity duration-200 ${
+              logoLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         )}
 
@@ -2707,6 +2713,9 @@ export function DiscoveryWorkspace({
     qty?: number;
   } | null>(null);
   const [pndInitialNotes, setPndInitialNotes] = useState<string>('');
+  // v26b: header-bar Reload for the Explore feed (replaces the "Showing 1–N | Reload" sub-row)
+  const [feedReloadSeq, setFeedReloadSeq] = useState<number>(0);
+  const [isFeedRefreshing, setIsFeedRefreshing] = useState<boolean>(false);
   const [urlSearchStr, setUrlSearchStr] = useState<string | null>(null);
   const [customMapMarkers, setCustomMapMarkers] = useState<CustomMapMarker[]>(
     () => readPickNDropDraft().customMarkers
@@ -9038,6 +9047,21 @@ export function DiscoveryWorkspace({
                               : 'Visible Map Area'}
                           </span>
                         </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFeedReloadSeq((n) => n + 1);
+                          }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          disabled={isFeedRefreshing}
+                          aria-label="Reload listings"
+                          title="Reload listings"
+                          data-testid="mobile-sheet-reload-btn"
+                          className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 transition-colors shrink-0"
+                        >
+                          <RotateCcw className={`w-3.5 h-3.5 ${isFeedRefreshing ? 'animate-spin' : ''}`} />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -9271,6 +9295,9 @@ export function DiscoveryWorkspace({
                           isLoading={effectiveIsLoading}
                           onSelectListing={handleSelectListing}
                           onReloadFeed={handleRetryDiscoveryFetch}
+                          hideReloadBar
+                          reloadSignal={feedReloadSeq}
+                          onRefreshingChange={setIsFeedRefreshing}
                           className="col-span-full"
                           gridClassName="grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start"
                           renderCard={(item) =>
@@ -9439,6 +9466,22 @@ export function DiscoveryWorkspace({
                         </button>
                       </>
                     ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFeedReloadSeq((n) => n + 1);
+                          }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          disabled={isFeedRefreshing}
+                          aria-label="Reload listings"
+                          title="Reload listings"
+                          data-testid="desktop-header-reload-btn"
+                          className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 transition-colors shrink-0"
+                        >
+                          <RotateCcw className={`w-3.5 h-3.5 ${isFeedRefreshing ? 'animate-spin' : ''}`} />
+                        </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -9460,6 +9503,7 @@ export function DiscoveryWorkspace({
                           {searchScope === 'global' ? 'Directory' : 'Map Area'}
                         </span>
                       </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -9593,6 +9637,9 @@ export function DiscoveryWorkspace({
                         isLoading={effectiveIsLoading}
                         onSelectListing={handleSelectListing}
                         onReloadFeed={handleRetryDiscoveryFetch}
+                        hideReloadBar
+                        reloadSignal={feedReloadSeq}
+                        onRefreshingChange={setIsFeedRefreshing}
                         gridClassName={
                           isMobileLandscape ? 'space-y-2' : 'space-y-3'
                         }

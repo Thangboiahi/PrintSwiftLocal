@@ -24,6 +24,8 @@ export interface CustomSelectModalProps {
   testId?: string;
   disabled?: boolean;
   className?: string;
+  /** v26b: keep `label` for the sheet title / aria but don't render it visibly (parent renders its own label) */
+  hideLabel?: boolean;
 }
 
 /**
@@ -41,6 +43,7 @@ export function CustomSelectModal({
   testId,
   disabled = false,
   className = '',
+  hideLabel = false,
 }: CustomSelectModalProps) {
   const isMounted = useHydrated();
   const [isOpen, setIsOpen] = useState(false);
@@ -68,7 +71,7 @@ export function CustomSelectModal({
 
   return (
     <div className={`w-full ${className}`.trim()}>
-      {label && (
+      {label && !hideLabel && (
         <label
           htmlFor={id}
           className="block text-xs font-semibold text-[var(--ps-text)] mb-1.5"
@@ -161,7 +164,7 @@ export function CustomSelectModal({
               <div
                 role="radiogroup"
                 aria-label={label || placeholder}
-                className="p-3 space-y-1.5 overflow-y-auto"
+                className="p-3 space-y-1.5 overflow-y-auto overscroll-contain"
               >
                 {options.map((opt) => {
                   const isSelected = opt.value === value;

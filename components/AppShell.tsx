@@ -41,6 +41,7 @@ import { ShareProvider } from '@/components/ui/ShareSheetModal';
 import { InteractiveTutorialOverlay } from '@/components/tutorials/InteractiveTutorialOverlay';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { ToastProvider } from '@/components/ui/ToastProvider';
+import { GlobalOverlayScrollGuard } from '@/components/shared/GlobalOverlayScrollGuard';
 import { capturePendingReferralCodeFromSearch } from '@/lib/referrals/pending-ref';
 import { HubWelcomeModal } from '@/components/hub/HubWelcomeModal';
 import { AuthModal } from '@/components/auth/AuthModal';
@@ -796,6 +797,8 @@ export default function AppShell({
           <ShareProvider>
             {/* v26a: global auto-dismissing form feedback toasts */}
             <ToastProvider />
+            {/* v26b: universal hard background scroll lock for all aria-modal overlays */}
+            <GlobalOverlayScrollGuard />
             <MapsAvailabilityProvider apiKeyAvailable={apiKeyAvailable}>
               {apiKeyAvailable ? (
                 <APIProvider

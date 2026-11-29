@@ -33,7 +33,6 @@ import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
-import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
 import type { Listing } from '@/lib/types';
@@ -398,47 +397,43 @@ export function CivicSummaryModal({
             )}
           </div>
         }
-        footerSlot={
-          <div className="flex flex-wrap items-center gap-2">
-            {primaryHelpline ? (
-              <a
-                href={sanitizeTelHref(primaryHelpline.phone)}
-                className={`inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold shadow-xs transition ${
-                  primaryHelpline.is_emergency
-                    ? 'bg-rose-600 text-white hover:bg-rose-700'
-                    : 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] hover:opacity-95'
-                }`}
-              >
-                <Phone className="h-4 w-4" />
-                <span>Call {primaryHelpline.phone}</span>
-              </a>
-            ) : null}
-
-            {onGetDirections ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onGetDirections(listing);
-                  onClose();
-                }}
-                className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-              >
-                <Navigation className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Route on Map</span>
-              </button>
-            ) : (
-              <a
-                href={googleMapsDirUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-              >
-                <ExternalLink className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Google Maps</span>
-              </a>
-            )}
-          </div>
+        hidePickNDrop
+        hideContactShortcuts
+        onDirections={
+          onGetDirections
+            ? () => {
+                onGetDirections(listing);
+                onClose();
+              }
+            : undefined
         }
+        shortcuts={[
+          ...(primaryHelpline
+            ? [
+                {
+                  key: 'call_helpline',
+                  label: `Call ${primaryHelpline.phone}`,
+                  icon: Phone,
+                  href: sanitizeTelHref(primaryHelpline.phone),
+                  tone: 'primary' as const,
+                  testId: 'civic-summary-primary-cta',
+                },
+              ]
+            : []),
+          ...(onCenterOnMap
+            ? [
+                {
+                  key: 'focus',
+                  label: 'Highlight Pin',
+                  icon: Crosshair,
+                  onClick: () => {
+                    onCenterOnMap(listing);
+                    onClose();
+                  },
+                },
+              ]
+            : []),
+        ]}
       >
         {isLoading ? (
           <div className="space-y-3">
@@ -579,32 +574,9 @@ export function CivicSummaryModal({
                 </div>
               )}
 
-              <DynamicListingLocationMap
-                listingId={listing.id}
-                title={listing.title}
-                locality={listing.locality}
-                address={listing.address}
-                coordinates={listing.coordinates}
-                listingVertical="public_civic"
-                showPickNDrop={false}
-                compact
-              />
 
-              {(onCenterOnMap || profile?.official_website) && (
+              {profile?.official_website && (
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {onCenterOnMap && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onCenterOnMap(listing);
-                        onClose();
-                      }}
-                      className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-                    >
-                      <Crosshair className="h-4 w-4" />
-                      <span>Highlight Pin</span>
-                    </button>
-                  )}
 
                   {profile?.official_website && (
                     <a

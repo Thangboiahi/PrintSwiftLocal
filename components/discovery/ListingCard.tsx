@@ -44,6 +44,7 @@ import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import { useAppStore } from '@/lib/store';
 import { AreaUnit, Listing } from '@/lib/types';
 import { ListingThumbnail } from './SelectedListingCard';
+import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface ListingCardProps {
   item: Listing;
@@ -462,7 +463,7 @@ export function ListingCard({
                 className="w-3 h-3 shrink-0 text-[var(--ps-accent)]"
                 aria-hidden="true"
               />
-              <span className="truncate font-medium">{item.locality}</span>
+              <CardLocalityWithDistance locality={item.locality} />
               {distancePill && (
                 <span className="shrink-0 rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--ps-text)] tabular-nums">
                   {distancePill}

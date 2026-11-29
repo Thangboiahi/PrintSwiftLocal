@@ -268,7 +268,7 @@ export function PhoneInputWithCountry({
 
       <div className="flex items-stretch gap-2">
         {/* Country Dial Code Trigger via CustomSelectModal */}
-        <div className={variant === 'floating' ? 'w-[116px] shrink-0' : 'w-[104px] shrink-0'}>
+        <div className={variant === 'floating' ? 'w-[132px] shrink-0' : 'w-[124px] shrink-0'}>
           <CustomSelectModal
             value={activeCountry.code}
             onChange={handleCountryChange}

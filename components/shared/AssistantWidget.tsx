@@ -1082,34 +1082,20 @@ export function AssistantWidget() {
               }}
               exit={{ opacity: 0, scale: 0.85 }}
               transition={{ duration: 0.16 }}
-              style={{
-                left: launcherPos.x,
-                top: launcherPos.y,
-                transition: isDraggingLauncher
-                  ? 'none'
-                  : FLOATING_DOCK_SPRING_TRANSITION,
-                willChange: 'left, top',
-              }}
-              data-dock-side={dockState.side}
-              className={`fixed select-none ${
+              // v26b: fixed anchor on every page (never overlaps search bar, map
+              // controls, filter pills or form inputs) — bottom-20 right-4 / md:bottom-6 md:right-6
+              data-dock-side="right"
+              className={`fixed bottom-20 right-4 md:bottom-6 md:right-6 select-none ${
                 isOverlayOpen ? 'pointer-events-none' : 'pointer-events-auto'
               }`}
             >
               <button
                 type="button"
-                onPointerDown={handleLauncherPointerDown}
-                onPointerMove={handleLauncherPointerMove}
-                onPointerUp={(e) => finishLauncherPointer(e, false)}
-                onPointerCancel={(e) => finishLauncherPointer(e, true)}
                 onClick={handleLauncherClick}
-                aria-label={`Open ${shortName} Assistant (drag to move)`}
-                title={`Tap to open ${shortName} Assistant or drag to reposition`}
+                aria-label={`Open ${shortName} Assistant`}
+                title={`Open ${shortName} Assistant`}
                 data-testid="assistant-docked-tab"
-                className={`relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md touch-none select-none transition-transform ${
-                  isDraggingLauncher
-                    ? 'scale-105 cursor-grabbing shadow-2xl ring-white/50'
-                    : 'cursor-grab hover:scale-105 active:scale-95'
-                }`}
+                className="relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md select-none transition-transform cursor-pointer hover:scale-105 active:scale-95"
               >
                 <BotMessageSquare className="h-5 w-5 text-theme-primary-foreground drop-shadow-sm pointer-events-none" />
                 <span className="pointer-events-none absolute top-1.5 right-1.5 flex h-2 w-2">

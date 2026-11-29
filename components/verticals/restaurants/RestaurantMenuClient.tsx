@@ -885,7 +885,7 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => setCustomizingItem(null)}
-            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -987,7 +987,7 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => !isSubmitting && setIsCheckoutOpen(false)}
-            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
           >
             <form
               onSubmit={handlePlaceFoodOrder}
@@ -1238,7 +1238,7 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => !isSubmittingTable && setIsTableModalOpen(false)}
-            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
           >
             <div
               onClick={(e) => e.stopPropagation()}

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   ArrowRight,
   BadgeCheck,
+  CalendarCheck,
   Car,
   Droplets,
   Lock,
@@ -15,7 +16,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
-import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import {
   formatIndianPropertyPrice,
   getFreshnessState,
@@ -200,30 +200,23 @@ export function RealEstateSummaryModal({
           )}
         </div>
       }
-      footerSlot={
-        <div className="flex items-center gap-2">
-          <Link
-            href={`/listing/${encodeURIComponent(listing.id)}#request-visit`}
-            onClick={() => onOpenFullDetailPage(listing.id)}
-            data-testid="real-estate-summary-primary-cta"
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700"
-          >
-            <span>Request Visit</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenFullDetailPage(listing.id);
-            }}
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-          >
-            <span>Open Full Details</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      }
+      shortcuts={[
+        {
+          key: 'request_visit',
+          label: 'Request Visit',
+          icon: CalendarCheck,
+          onClick: () => {
+            onClose();
+            onOpenFullDetailPage(listing.id);
+          },
+          tone: 'primary',
+          testId: 'real-estate-summary-primary-cta',
+        },
+      ]}
+      onOpenFullDetails={() => {
+        onClose();
+        onOpenFullDetailPage(listing.id);
+      }}
     >
       {isLoading ? (
         <div
@@ -288,33 +281,6 @@ export function RealEstateSummaryModal({
           </div>
 
           {/* Interactive Location & Guaranteed Polygon Mini-Map */}
-          <DynamicListingLocationMap
-            listingId={listing.id}
-            title={listing.title}
-            locality={listing.locality}
-            address={listing.address}
-            coordinates={listing.coordinates}
-            listingVertical="real_estate"
-            boundaryPolygon={listing.realEstateDetails?.boundaryPolygon}
-            boundaryGeoJson={
-              profile?.boundary_geojson ?? summary.boundary_geojson
-            }
-            secondaryBoundaryGeoJson={listing.boundary_geojson}
-            areaSqft={
-              profile?.area_sqft ??
-              (summary.area_sqft ? Number(summary.area_sqft) : null)
-            }
-            landAreaText={
-              profile?.land_area_text ??
-              (typeof summary.land_area_text === 'string'
-                ? summary.land_area_text
-                : null)
-            }
-            pattaStatus={pattaStatus}
-            pattaVerified={pattaVerified}
-            showExactPin={showExactPin}
-            compact
-          />
 
           {/* Approximate Location Privacy Notice */}
           {!showExactPin && (

@@ -807,7 +807,10 @@ function SettingsContent() {
     <div className="w-full bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 pt-2 pb-20 sm:px-6 lg:px-8 lg:pb-10">
       <div className="mx-auto max-w-4xl space-y-4">
         {/* Compact Conditional Sub-Navigation Pill */}
+        {/* v26b: solid sticky sub-bar so section titles never show through / collide */}
         <PageSubNavPill
+          className="!pointer-events-auto -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pb-2 bg-[var(--ps-bg)] border-b border-[var(--ps-border)]/60 mb-2"
+          pillClassName="!bg-[var(--ps-surface)]"
           backHref="/explore"
           backLabel="Back to Map"
           trailing={

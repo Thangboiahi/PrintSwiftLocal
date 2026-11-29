@@ -1653,7 +1653,7 @@ export function PrintAndSettlementsTab({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+                data-scroll-lock="true" className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
                 onClick={() => {
                   if (!isMarkingSettled) setSettlingTarget(null);
                 }}

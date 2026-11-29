@@ -23,6 +23,7 @@ import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { ShareButton } from '@/components/ui/ShareButton';
 import type { Listing } from '@/lib/types';
 import type { CivicDepartmentType } from '@/lib/verticals/types';
+import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface CivicMapCardProps {
   item: Listing;
@@ -207,49 +208,6 @@ export function CivicMapCard({
               )}
             </div>
 
-            <div className="flex items-center shrink-0 gap-0.5 -mr-1 -mt-0.5">
-              <ShareButton
-                compact
-                title={splitSamplePrefix(item.title).title}
-                text={`${splitSamplePrefix(item.title).title} (${item.locality}) — Public Helpline on DD oodle`}
-                url={`/explore?civic=${encodeURIComponent(item.id)}`}
-                label={`Share ${splitSamplePrefix(item.title).title}`}
-                testId={`share-civic-${item.id}`}
-                className="border-transparent bg-transparent"
-              />
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCenterOnMap();
-                }}
-                aria-label={`Locate ${item.title} on map`}
-                title="Locate on Map"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white transition-colors"
-              >
-                <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleSave();
-                  void toggleUnifiedSave('listing', item.id);
-                }}
-                aria-label={effectiveSaved ? 'Remove from saved' : 'Save public service'}
-                title={effectiveSaved ? 'Saved' : 'Save'}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white transition-colors"
-              >
-                <Bookmark
-                  className={`h-3.5 w-3.5 ${
-                    effectiveSaved
-                      ? 'fill-current text-[var(--ps-accent)]'
-                      : ''
-                  }`}
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
           </div>
 
           {(() => {
@@ -271,7 +229,7 @@ export function CivicMapCard({
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
             <span className="inline-flex items-center gap-1 min-w-0">
               <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
-              <span className="truncate font-medium">{item.locality}</span>
+              <CardLocalityWithDistance locality={item.locality} />
             </span>
             <span className="text-slate-300 dark:text-slate-700">·</span>
             <span className="truncate text-[10px] font-semibold text-slate-500 dark:text-slate-400">
@@ -306,7 +264,7 @@ export function CivicMapCard({
         </div>
       )}
 
-      {/* Consistent 44px+ Action Footer: Share + Save + Locate + 1-Tap Call / View Contacts */}
+      {/* v26b: ONE action row — Call · Share · Bookmark · Focus */}
       <div
         onClick={(e) => e.stopPropagation()}
         className="flex items-center justify-between gap-1.5 pt-2.5 border-t border-slate-200/80 dark:border-slate-800"

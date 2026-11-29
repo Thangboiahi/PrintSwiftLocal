@@ -11,7 +11,6 @@ import {
   Phone,
 } from 'lucide-react';
 import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
-import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import {
   addDaysToYmd,
   diffYmdDays,
@@ -161,40 +160,20 @@ export function HotelSummaryModal({
           </span>
         ) : null
       }
-      footerSlot={
-        <div className="flex items-center gap-2">
-          {liveCaps.canBookVenueOrStay ? (
-            <Link
-              href={bookUrl}
-              onClick={onClose}
-              data-testid="hotel-summary-primary-cta"
-              className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700"
-            >
-              <span>View Rooms &amp; Book</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          ) : listing.contactPhone?.trim() ? (
-            <a
-              href={`tel:${listing.contactPhone.replace(/[^+\d]/g, '')}`}
-              className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700"
-            >
-              <Phone className="h-3.5 w-3.5" />
-              <span>Call for Rooms</span>
-            </a>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenFullDetailPage(listing.id);
-            }}
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-          >
-            <span>Open Full Details</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      }
+      shortcuts={[
+        {
+          key: 'book_now',
+          label: 'Book Now',
+          icon: BedDouble,
+          href: bookUrl,
+          tone: 'primary',
+          testId: 'hotel-summary-primary-cta',
+        },
+      ]}
+      onOpenFullDetails={() => {
+        onClose();
+        onOpenFullDetailPage(listing.id);
+      }}
     >
       <div className="space-y-3">
         {/* Compact Check-In / Check-Out Selector */}
@@ -279,16 +258,6 @@ export function HotelSummaryModal({
           </div>
         )}
 
-        {/* Shared Location Mini-Map */}
-        <DynamicListingLocationMap
-          listingId={listing.id}
-          title={listing.title}
-          locality={listing.locality}
-          address={listing.address}
-          coordinates={listing.coordinates}
-          listingVertical="hotel_stay"
-          compact
-        />
       </div>
     </ListingSummarySheetShell>
   );

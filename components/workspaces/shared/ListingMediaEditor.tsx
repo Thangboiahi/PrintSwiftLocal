@@ -1175,7 +1175,7 @@ export function ListingMediaEditor({
       {/* Built-in Canvas Crop & Pan/Zoom Modal */}
       {cropState && (
         <div
-          className="fixed inset-0 z-[10050] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          data-scroll-lock="true" className="fixed inset-0 z-[10050] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => {
             if (!isApplyingCrop) {
               revokeIfBlobUrl(cropState.sourceUrl);

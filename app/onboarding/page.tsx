@@ -676,7 +676,7 @@ function GuidedOnboardingInner() {
 
             <div className="space-y-1">
               <PhoneInput
-                label="Mobile Number (+91) *"
+                label="Mobile Number (+91)"
                 value={phone}
                 onChange={(val) => {
                   setPhone(val);
@@ -706,6 +706,7 @@ function GuidedOnboardingInner() {
                 id="onboarding-locality"
                 testId="onboarding-locality"
                 label={`Preferred ${activeHub?.name || 'Churachandpur'} Locality`}
+                hideLabel
                 options={localityOptions}
                 value={preferredLocality}
                 onChange={(val) => setPreferredLocality(val)}
@@ -797,19 +798,22 @@ function GuidedOnboardingInner() {
                       },
                       {
                         ok: passwordStrength.hasSpecial,
-                        label: '1 symbol (@$!%*?&.#^_-)',
+                        label: '1 symbol (@ $ ! % * ? & . # ^ _ -)',
+                        wide: true,
                       },
                     ].map((rule) => (
                       <div
                         key={rule.label}
-                        className={`inline-flex items-center gap-1 ${
+                        className={`flex items-start gap-1 min-w-0 ${
+                          'wide' in rule && rule.wide ? 'col-span-2' : ''
+                        } ${
                           rule.ok
                             ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
                             : 'text-[var(--ps-text-muted)]'
                         }`}
                       >
-                        <Check className="h-3 w-3 shrink-0" />
-                        <span>{rule.label}</span>
+                        <Check className="h-3 w-3 shrink-0 mt-0.5" />
+                        <span className="break-words">{rule.label}</span>
                       </div>
                     ))}
                   </div>

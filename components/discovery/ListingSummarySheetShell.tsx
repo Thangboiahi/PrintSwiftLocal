@@ -2,14 +2,30 @@
 
 import React, { useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
+  ArrowRight,
   BadgeCheck,
   Bookmark,
+  Car,
+  Clock,
+  IndianRupee,
+  Leaf,
   MapPin,
+  MessageCircle,
+  Navigation,
+  Phone,
+  Printer,
   Share2,
+  ShieldCheck,
+  Siren,
+  Sparkles,
   Star,
+  Truck,
+  Wifi,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
@@ -24,6 +40,65 @@ import { useAppStore } from '@/lib/store';
 import type { Listing } from '@/lib/types';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { buildListingSharePayload, type SharePayload } from '@/lib/utils/share';
+import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+
+/** v26b: one interactive vertical shortcut in the single summary shortcut row */
+export interface SummaryShortcut {
+  key: string;
+  label: string;
+  icon?: LucideIcon;
+  href?: string;
+  external?: boolean;
+  onClick?: () => void;
+  tone?: 'primary' | 'neutral' | 'success';
+  testId?: string;
+}
+
+export interface SummaryFeaturePill {
+  key: string;
+  label: string;
+  icon?: LucideIcon;
+}
+
+const FEATURE_KEYWORDS: Array<{ re: RegExp; label: string; icon: LucideIcon }> = [
+  { re: /pure[\s_-]*veg|vegetarian/i, label: 'Pure Veg', icon: Leaf },
+  { re: /parking/i, label: 'Parking', icon: Car },
+  { re: /wi-?fi/i, label: 'Wi-Fi', icon: Wifi },
+  { re: /24\s*[x×]\s*7|24\/7|emergency/i, label: '24×7 Emergency', icon: Siren },
+  { re: /patta/i, label: 'Patta Verified', icon: ShieldCheck },
+  { re: /sangam/i, label: 'Sangam Area', icon: MapPin },
+  { re: /30\s*m(in)?\s*print|express\s*print|quick\s*print/i, label: '30m Print', icon: Printer },
+  { re: /pick[\s_-]*n[\s_-]*drop|delivery/i, label: 'Delivery', icon: Truck },
+];
+
+/** Concise icon feature pills derived from live listing data (hours, UPI, tags). */
+export function deriveListingFeaturePills(listing: Listing): SummaryFeaturePill[] {
+  const pills: SummaryFeaturePill[] = [];
+  const seen = new Set<string>();
+  const push = (pill: SummaryFeaturePill) => {
+    if (seen.has(pill.label)) return;
+    seen.add(pill.label);
+    pills.push(pill);
+  };
+  const hours = listing.opening_hours?.trim();
+  if (hours) push({ key: 'hours', label: hours.length > 28 ? `${hours.slice(0, 27)}…` : hours, icon: Clock });
+  if (listing.payment_mode === 'upi' || listing.payment_mode === 'both') {
+    push({ key: 'upi', label: 'UPI Accepted', icon: IndianRupee });
+  }
+  const haystack = [
+    ...(listing.custom_tags || []),
+    listing.subcategory,
+    ...Object.entries(listing.customFields || {})
+      .filter(([, v]) => v === true || (typeof v === 'string' && v.length < 40))
+      .map(([k, v]) => (v === true ? k : `${k} ${v}`)),
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  for (const kw of FEATURE_KEYWORDS) {
+    if (kw.re.test(haystack)) push({ key: kw.label, label: kw.label, icon: kw.icon });
+  }
+  return pills.slice(0, 8);
+}
 
 export interface ListingSummarySheetShellProps {
   listing: Listing;
@@ -42,10 +117,22 @@ export interface ListingSummarySheetShellProps {
   shareVerticalBadge?: string | null;
   /** Optional verified override */
   isVerifiedOverride?: boolean;
-  /** Optional quick action row rendered directly under identity strip */
+  /** Optional extra vertical-specific block (e.g. civic helplines) under the shortcuts row */
   quickActionsSlot?: React.ReactNode;
-  /** Optional sticky footer bar (Primary vertical CTA + Open Full Details) */
+  /** Optional sticky footer bar — avoid; prefer `shortcuts` (zero duplicate CTAs) */
   footerSlot?: React.ReactNode;
+  /** v26b: vertical primary shortcuts (Order Print, Book Now, Order Menu…). Call/WhatsApp/Full Details are auto-added. */
+  shortcuts?: SummaryShortcut[];
+  /** v26b: extra feature pills merged with auto-derived ones */
+  featurePills?: SummaryFeaturePill[];
+  /** v26b: Full Details handler (defaults to linking `/listing/[id]`) */
+  onOpenFullDetails?: () => void;
+  /** v26b: in-app directions handler (falls back to Google Maps link) */
+  onDirections?: () => void;
+  /** v26b: hide the Pick N Drop icon in the top bar (e.g. civic records) */
+  hidePickNDrop?: boolean;
+  /** v26b: hide auto Call / WhatsApp shortcuts (vertical supplies its own) */
+  hideContactShortcuts?: boolean;
   /** Hide save bookmark button (e.g., for civic records if undesired) */
   hideSaveButton?: boolean;
   /** Optional extra header content inside identity block */
@@ -56,6 +143,9 @@ export interface ListingSummarySheetShellProps {
   ariaLabel?: string;
   children: React.ReactNode;
 }
+
+const TOPBAR_BTN =
+  'inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]';
 
 function computeDistanceLabel(
   anchor: { lat: number; lng: number } | null | undefined,
@@ -94,6 +184,12 @@ export function ListingSummarySheetShell({
   footerSlot,
   hideSaveButton = false,
   identityExtraSlot,
+  shortcuts = [],
+  featurePills = [],
+  onOpenFullDetails,
+  onDirections,
+  hidePickNDrop = false,
+  hideContactShortcuts = false,
   maxWidthClassName = 'max-w-lg',
   testId = 'listing-summary-sheet',
   ariaLabel,
@@ -134,6 +230,78 @@ export function ListingSummarySheetShell({
     () => computeDistanceLabel(customDefaultCenter, listing.coordinates),
     [customDefaultCenter, listing.coordinates]
   );
+
+  const hasCoords =
+    Number.isFinite(listing.coordinates?.lat) &&
+    Number.isFinite(listing.coordinates?.lng) &&
+    !(listing.coordinates.lat === 0 && listing.coordinates.lng === 0);
+  const directionsUrl = hasCoords
+    ? `https://www.google.com/maps/dir/?api=1&destination=${listing.coordinates.lat},${listing.coordinates.lng}`
+    : null;
+  const pickNDropHref = `/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(
+    listing.id
+  )}${
+    hasCoords
+      ? `&pickupLat=${listing.coordinates.lat}&pickupLng=${listing.coordinates.lng}&pickupLabel=${encodeURIComponent(
+          listing.locality ? `${cleanTitle} (${listing.locality})` : cleanTitle
+        )}`
+      : ''
+  }`;
+
+  const resolvedFeaturePills = useMemo(() => {
+    const merged = [...featurePills, ...deriveListingFeaturePills(listing)];
+    const seen = new Set<string>();
+    return merged.filter((p) => {
+      if (seen.has(p.label)) return false;
+      seen.add(p.label);
+      return true;
+    });
+  }, [featurePills, listing]);
+
+  const resolvedShortcuts = useMemo(() => {
+    const list: SummaryShortcut[] = [...shortcuts];
+    const phone = listing.contactPhone?.replace(/[^+\d]/g, '') || '';
+    const waSource = listing.whatsapp || listing.contactPhone || '';
+    const waUrl = waSource.replace(/[^\d]/g, '').length >= 10
+      ? buildContextualWhatsAppUrl(waSource, {
+          type: 'listing_enquiry',
+          listingTitle: listing.title,
+          locality: listing.locality,
+          url:
+            typeof window !== 'undefined'
+              ? `${window.location.origin}/listing/${encodeURIComponent(listing.id)}`
+              : `/listing/${encodeURIComponent(listing.id)}`,
+        })
+      : null;
+    if (!hideContactShortcuts && phone) {
+      list.push({ key: 'call', label: 'Call', icon: Phone, href: `tel:${phone}` });
+    }
+    if (!hideContactShortcuts && waUrl) {
+      list.push({
+        key: 'whatsapp',
+        label: 'WhatsApp',
+        icon: MessageCircle,
+        href: waUrl,
+        external: true,
+        tone: 'success',
+      });
+    }
+    list.push({
+      key: 'full_details',
+      label: 'Full Details',
+      icon: ArrowRight,
+      ...(onOpenFullDetails
+        ? { onClick: onOpenFullDetails }
+        : { href: `/listing/${encodeURIComponent(listing.id)}` }),
+      testId: 'summary-sheet-full-details',
+    });
+    const seen = new Set<string>();
+    return list.filter((sc) => {
+      if (seen.has(sc.key)) return false;
+      seen.add(sc.key);
+      return true;
+    });
+  }, [shortcuts, listing, hideContactShortcuts, onOpenFullDetails]);
 
   const handleToggleSave = () => {
     toggleSavedListing(listing.id);
@@ -184,6 +352,84 @@ export function ListingSummarySheetShell({
           <span className="h-1 w-10 rounded-full bg-[var(--ps-border)]" />
         </div>
 
+        {/* v26b: Sticky translucent icon-only action bar (Directions · Pick N Drop · Bookmark · Share · Close) */}
+        <div
+          data-testid="summary-sheet-topbar"
+          className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-1 border-b border-[var(--ps-border)]/70 bg-[var(--ps-surface)]/90 px-2 py-1 backdrop-blur-md"
+        >
+          <div className="flex items-center gap-0.5">
+            {onDirections ? (
+              <button
+                type="button"
+                onClick={onDirections}
+                aria-label={`Directions to ${cleanTitle}`}
+                title="Directions"
+                data-testid="summary-sheet-directions-btn"
+                className={TOPBAR_BTN}
+              >
+                <Navigation className="h-[18px] w-[18px]" />
+              </button>
+            ) : directionsUrl && (
+              <a
+                href={directionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Directions to ${cleanTitle}`}
+                title="Directions"
+                data-testid="summary-sheet-directions-btn"
+                className={TOPBAR_BTN}
+              >
+                <Navigation className="h-[18px] w-[18px]" />
+              </a>
+            )}
+            {!hidePickNDrop && (
+              <Link
+                href={pickNDropHref}
+                onClick={onClose}
+                aria-label={`Pick N Drop from ${cleanTitle}`}
+                title="Pick N Drop"
+                data-testid="summary-sheet-pnd-btn"
+                className={TOPBAR_BTN}
+              >
+                <Truck className="h-[18px] w-[18px]" />
+              </Link>
+            )}
+            {!hideSaveButton && (
+              <button
+                type="button"
+                onClick={handleToggleSave}
+                aria-label={effectiveSaved ? 'Remove bookmark' : 'Save listing'}
+                aria-pressed={effectiveSaved}
+                title={effectiveSaved ? 'Saved' : 'Bookmark'}
+                data-testid="summary-sheet-save-btn"
+                className={`${TOPBAR_BTN} ${effectiveSaved ? 'text-[var(--ps-accent)]' : ''}`}
+              >
+                <Bookmark className={`h-[18px] w-[18px] ${effectiveSaved ? 'fill-current' : ''}`} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleShare}
+              aria-label={`Share ${cleanTitle}`}
+              title="Share"
+              data-testid="summary-sheet-share-btn"
+              className={TOPBAR_BTN}
+            >
+              <Share2 className="h-[18px] w-[18px]" />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close summary sheet"
+            title="Close"
+            data-testid="summary-sheet-close-btn"
+            className={TOPBAR_BTN}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
         {/* Scrollable Content Region */}
         <div className="flex-1 overflow-y-auto overscroll-contain">
           {/* Top Full-Bleed Rounded Auto-Scrolling Photo Gallery + Lightbox + 360° */}
@@ -196,61 +442,10 @@ export function ListingSummarySheetShell({
               category={listing.category}
               listingVertical={listing.listing_vertical}
               coordinates={listing.coordinates}
-              aspectClassName="aspect-[16/10]"
+              aspectClassName="aspect-[16/9]"
               roundedClassName="rounded-2xl sm:rounded-none"
               autoPlayMs={4000}
               topLeftSlot={verticalBadgeSlot}
-              topRightSlot={
-                <>
-                  {!hideSaveButton && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleSave();
-                      }}
-                      aria-label={effectiveSaved ? 'Remove bookmark' : 'Save listing'}
-                      title={effectiveSaved ? 'Saved' : 'Save listing'}
-                      data-testid="summary-sheet-save-btn"
-                      className={`inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-full border backdrop-blur-md transition-colors cursor-pointer ${
-                        effectiveSaved
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'border-white/25 bg-slate-950/70 text-white hover:bg-slate-950/90'
-                      }`}
-                    >
-                      <Bookmark
-                        className={`h-4 w-4 ${effectiveSaved ? 'fill-current' : ''}`}
-                      />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleShare();
-                    }}
-                    aria-label={`Share ${cleanTitle}`}
-                    title={`Share ${cleanTitle}`}
-                    data-testid="summary-sheet-share-btn"
-                    className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-slate-950/70 text-white backdrop-blur-md hover:bg-slate-950/90 transition-colors cursor-pointer"
-                  >
-                    <Share2 className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onClose();
-                    }}
-                    aria-label="Close summary sheet"
-                    title="Close"
-                    data-testid="summary-sheet-close-btn"
-                    className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-slate-950/70 text-white backdrop-blur-md hover:bg-slate-950/90 transition-colors cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </>
-              }
             />
           </div>
 
@@ -303,8 +498,8 @@ export function ListingSummarySheetShell({
                   </span>
                 </span>
                 {distanceText && (
-                  <span className="rounded-md bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-accent)] tabular-nums shrink-0">
-                    {distanceText}
+                  <span className="shrink-0 font-semibold tabular-nums text-[var(--ps-text)]">
+                    · {distanceText.replace(' away', '')}
                   </span>
                 )}
               </div>
@@ -312,10 +507,89 @@ export function ListingSummarySheetShell({
               {identityExtraSlot}
             </div>
 
-            {/* Vertical-Synced Quick Action Row */}
+            {/* v26b: concise icon feature pills */}
+            {resolvedFeaturePills.length > 0 && (
+              <div data-testid="summary-sheet-feature-pills" className="flex flex-wrap gap-1.5">
+                {resolvedFeaturePills.map((pill) => {
+                  const Icon = pill.icon || Sparkles;
+                  return (
+                    <span
+                      key={pill.key}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ps-text)]"
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+                      <span className="truncate max-w-[180px]">{pill.label}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* v26b: single row of interactive vertical shortcuts (zero duplicates) */}
+            <div
+              data-testid="summary-sheet-shortcuts"
+              className="-mx-4 flex gap-2 overflow-x-auto overscroll-contain px-4 pb-0.5 sm:-mx-5 sm:px-5 [scrollbar-width:none]"
+            >
+              {resolvedShortcuts.map((sc) => {
+                const Icon = sc.icon;
+                const cls = `inline-flex min-h-[44px] h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer ${
+                  sc.tone === 'primary'
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs hover:opacity-95'
+                    : sc.tone === 'success'
+                      ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+                }`;
+                const content = (
+                  <>
+                    {Icon && sc.key !== 'full_details' && <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                    <span>{sc.label}</span>
+                    {sc.key === 'full_details' && <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
+                  </>
+                );
+                if (sc.href && !sc.onClick) {
+                  return sc.external || /^(tel:|https?:)/.test(sc.href) ? (
+                    <a
+                      key={sc.key}
+                      href={sc.href}
+                      target={sc.external ? '_blank' : undefined}
+                      rel={sc.external ? 'noopener noreferrer' : undefined}
+                      data-testid={sc.testId}
+                      className={cls}
+                    >
+                      {content}
+                    </a>
+                  ) : (
+                    <Link
+                      key={sc.key}
+                      href={sc.href}
+                      onClick={onClose}
+                      data-testid={sc.testId}
+                      className={cls}
+                    >
+                      {content}
+                    </Link>
+                  );
+                }
+                return (
+                  <button
+                    key={sc.key}
+                    type="button"
+                    onClick={() => {
+                      sc.onClick?.();
+                    }}
+                    data-testid={sc.testId}
+                    className={cls}
+                  >
+                    {content}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Optional vertical-specific extras (e.g. civic helplines) */}
             {quickActionsSlot}
 
-            {/* Main Vertical Body + Embedded Location Map */}
+            {/* Main Vertical Body (no embedded map — the Explore map is already behind) */}
             {children}
           </div>
         </div>

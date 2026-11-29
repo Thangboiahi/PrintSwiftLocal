@@ -1013,7 +1013,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
       {previewProofUrl && (
         <div
           onClick={() => setPreviewProofUrl(null)}
-          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4"
+          data-scroll-lock="true" className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}

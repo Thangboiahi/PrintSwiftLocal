@@ -147,7 +147,7 @@ export function ShareSheetModal({
   const hasValidImage = Boolean(
     normalizedImg && failedImageUrl !== normalizedImg
   );
-  const titleInitials = (payload?.title || 'DD')
+  const titleInitials = (payload?.monogram?.trim() || payload?.title || 'DD')
     .split(/\s+/)
     .slice(0, 2)
     .map((w) => w.charAt(0).toUpperCase())

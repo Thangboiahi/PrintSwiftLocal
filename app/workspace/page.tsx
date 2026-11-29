@@ -170,7 +170,13 @@ export default async function WorkspaceDispatcherPage({
               className="min-h-[44px] px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] inline-flex items-center gap-1.5 transition-colors"
             >
               <Compass className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-              <span>8-Role Guides</span>
+              <span>
+                {['admin', 'super_admin', 'hub_manager'].includes(
+                  String(ctx.effectiveRole || '').toLowerCase()
+                )
+                  ? 'Role Guides'
+                  : 'User Guide'}
+              </span>
             </Link>
             <Link
               href="/explore"

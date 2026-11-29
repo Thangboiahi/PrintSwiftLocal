@@ -6,7 +6,6 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
-  Chrome,
   Eye,
   EyeOff,
   KeyRound,
@@ -29,6 +28,7 @@ import {
 } from '@/lib/validators';
 import { TestRoleShortcuts } from '@/components/auth/TestRoleShortcuts';
 import { useModalLock } from '@/hooks/useModalLock';
+import { GoogleGIcon } from '@/components/ui/GoogleGIcon';
 
 export interface AuthModalProps {
   open?: boolean;
@@ -480,7 +480,7 @@ export function AuthModal({
                   </>
                 ) : (
                   <>
-                    <Chrome className="h-4 w-4 text-[var(--ps-accent)]" />
+                    <GoogleGIcon className="h-4 w-4 shrink-0" />
                     <span>Continue with Google</span>
                   </>
                 )}

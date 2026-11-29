@@ -2061,7 +2061,7 @@ export function OwnerBookingManager({
         createPortal(
           <div
             onClick={() => !isSavingWalkIn && setIsWalkInOpen(false)}
-            className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
           >
             <form
               onSubmit={handleSubmitWalkIn}
@@ -2209,7 +2209,7 @@ export function OwnerBookingManager({
         createPortal(
           <div
             onClick={() => !isSavingResource && handleCancelResourceModal()}
-            className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
           >
             <form
               onSubmit={handleSaveResource}

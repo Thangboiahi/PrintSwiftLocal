@@ -13,7 +13,6 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
-import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import type { MenuDietType } from '@/lib/commerce/types';
@@ -215,66 +214,30 @@ export function RestaurantSummaryModal({
           </div>
         ) : null
       }
-      quickActionsSlot={
-        whatsappUrl || listing.contactPhone?.trim() || profile?.allow_table_booking ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {listing.contactPhone?.trim() && (
-              <a
-                href={`tel:${listing.contactPhone.replace(/[^+\d]/g, '')}`}
-                className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-              >
-                <Phone className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Call</span>
-              </a>
-            )}
-            {whatsappUrl && (
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15"
-              >
-                <MessageCircle className="h-4 w-4" />
-                <span>WhatsApp</span>
-              </a>
-            )}
-            {profile?.allow_table_booking && (
-              <Link
-                href={`/listing/${encodeURIComponent(listing.id)}#reserve-table`}
-                onClick={onClose}
-                className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-              >
-                <CalendarDays className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-                <span>Book Table</span>
-              </Link>
-            )}
-          </div>
-        ) : null
-      }
-      footerSlot={
-        <div className="flex items-center gap-2">
-          <Link
-            href={`/listing/${encodeURIComponent(listing.id)}`}
-            onClick={onClose}
-            data-testid="restaurant-summary-primary-cta"
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-orange-700"
-          >
-            <span>{canOrderNow ? 'Menu & Order' : 'View Full Menu'}</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenFullDetailPage(listing.id);
-            }}
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-          >
-            <span>Open Full Details</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      }
+      shortcuts={[
+        {
+          key: 'order_menu',
+          label: canOrderNow ? 'Order Menu' : 'View Menu',
+          icon: UtensilsCrossed,
+          href: `/listing/${encodeURIComponent(listing.id)}`,
+          tone: 'primary',
+          testId: 'restaurant-summary-primary-cta',
+        },
+        ...(profile?.allow_table_booking
+          ? [
+              {
+                key: 'book_table',
+                label: 'Book Table',
+                icon: CalendarDays,
+                href: `/listing/${encodeURIComponent(listing.id)}#reserve-table`,
+              },
+            ]
+          : []),
+      ]}
+      onOpenFullDetails={() => {
+        onClose();
+        onOpenFullDetailPage(listing.id);
+      }}
     >
       <div className="space-y-3">
         {/* Cuisine Pills */}
@@ -337,15 +300,6 @@ export function RestaurantSummaryModal({
           )}
         </div>
 
-        <DynamicListingLocationMap
-          listingId={listing.id}
-          title={listing.title}
-          locality={listing.locality}
-          address={listing.address}
-          coordinates={listing.coordinates}
-          listingVertical="restaurant_food"
-          compact
-        />
       </div>
     </ListingSummarySheetShell>
   );

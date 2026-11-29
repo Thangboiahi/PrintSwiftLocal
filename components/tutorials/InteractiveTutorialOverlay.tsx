@@ -328,7 +328,9 @@ export function InteractiveTutorialOverlay() {
     }
 
     // Desktop (>= 640px): Measure rendered card & strictly clamp inside [16, vw - cardW - 16] and [16, vh - cardH - 16]
-    const cardW = Math.min(cardSize.width || 356, vw - 32, 380);
+    // v26b: explicit width (w-80 = 320px, max 90vw) — never derived from the measured
+    // card width, which could collapse into a 1-word column next to narrow flex targets.
+    const cardW = Math.min(320, Math.round(vw * 0.9));
     let desiredLeft = Math.round((vw - cardW) / 2);
     let desiredTop = Math.round((vh - cardH) / 2);
 
@@ -358,7 +360,7 @@ export function InteractiveTutorialOverlay() {
       left: clampedLeft,
       top: clampedTop,
       width: cardW,
-      maxWidth: 380,
+      maxWidth: '90vw',
     };
   }, [targetRect, viewportSize, cardSize]);
 
@@ -424,7 +426,7 @@ export function InteractiveTutorialOverlay() {
             style={popoverStyle}
             onClick={(e) => e.stopPropagation()}
             data-testid="interactive-tutorial-popover"
-            className="fixed z-10 max-h-[calc(100dvh-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+            className="fixed z-10 w-72 sm:w-80 max-w-[90vw] shrink-0 max-h-[calc(100dvh-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
           >
             {/* Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-4 py-2.5">

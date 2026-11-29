@@ -8,6 +8,8 @@
 
 export interface SharePayload {
   title: string;
+  /** v26b: explicit monogram for the share card thumbnail (e.g. the sharer's initials) */
+  monogram?: string | null;
   text?: string;
   url?: string;
   whatsappMessage?: string;
@@ -37,6 +39,7 @@ export interface ResolvedSharePayload {
   rating: number | null;
   isVerified: boolean;
   subtitle: string | null;
+  monogram: string | null;
 }
 
 export type ShareOutcome = 'native' | 'cancelled' | 'fallback' | 'unsupported';
@@ -142,6 +145,7 @@ export function normalizeSharePayload(payload: SharePayload): ResolvedSharePaylo
     rating,
     isVerified,
     subtitle,
+    monogram: payload.monogram?.trim() || null,
   };
 }
 

@@ -1115,7 +1115,7 @@ function ProfileContent() {
                   className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
                 >
                   <Shield className="h-4 w-4 text-amber-500 shrink-0" />
-                  <span className="truncate">Hub Manager Desk</span>
+                  <span className="truncate">Hub Desk</span>
                 </Link>
               )}
               {(normalizedRole === 'mediator' ||
@@ -1127,7 +1127,7 @@ function ProfileContent() {
                   className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
                 >
                   <Shield className="h-4 w-4 text-sky-500 shrink-0" />
-                  <span className="truncate">Dispatch Mediator Desk</span>
+                  <span className="truncate">Dispatch Desk</span>
                 </Link>
               )}
               {(normalizedRole === 'admin' ||
@@ -1153,7 +1153,7 @@ function ProfileContent() {
                 className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
               >
                 <BadgeCheck className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-                <span className="truncate">Role Guides &amp; Checklists</span>
+                <span className="truncate">Role Guides</span>
               </Link>
             </div>
           </section>

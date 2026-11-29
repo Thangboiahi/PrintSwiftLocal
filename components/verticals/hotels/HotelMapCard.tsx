@@ -21,6 +21,7 @@ import { ShareButton } from '@/components/ui/ShareButton';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
+import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface HotelMapCardProps {
   item: Listing;
@@ -182,7 +183,7 @@ export function HotelMapCard({
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)]">
             <span className="inline-flex items-center gap-1 min-w-0">
               <MapPin className="h-3 w-3 shrink-0" />
-              <span className="truncate font-medium">{item.locality}</span>
+              <CardLocalityWithDistance locality={item.locality} />
             </span>
             {Number(item.rating || 0) > 0 && (
               <>

@@ -16,7 +16,6 @@ import {
   Truck,
 } from 'lucide-react';
 import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
-import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import { BookingSummaryModal } from '@/components/verticals/bookings/BookingSummaryModal';
 import { CivicSummaryModal } from '@/components/verticals/civic/CivicSummaryModal';
 import { HotelSummaryModal } from '@/components/verticals/hotels/HotelSummaryModal';
@@ -214,57 +213,24 @@ export function SummaryModalRegistry({
               </span>
             </div>
           }
-          quickActionsSlot={
-            <div className="flex flex-wrap items-center gap-2">
-              {listing.contactPhone?.trim() && (
-                <a
-                  href={`tel:${listing.contactPhone.replace(/[^+\d]/g, '')}`}
-                  className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-                >
-                  <Phone className="h-4 w-4 text-[var(--ps-accent)]" />
-                  <span>Call</span>
-                </a>
-              )}
-              <Link
-                href={`/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listing.id)}`}
-                onClick={onClose}
-                className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-              >
-                <Truck className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Pick N Drop</span>
-              </Link>
-            </div>
+          shortcuts={
+            canOrderPrint
+              ? [
+                  {
+                    key: 'order_print',
+                    label: 'Order Print',
+                    icon: Printer,
+                    href: `/listing/${encodeURIComponent(listing.id)}/print`,
+                    tone: 'primary',
+                    testId: 'print-summary-primary-cta',
+                  },
+                ]
+              : []
           }
-          footerSlot={
-            <div className="flex items-center gap-2">
-              {canOrderPrint && (
-                <Link
-                  href={`/listing/${encodeURIComponent(listing.id)}/print`}
-                  onClick={onClose}
-                  className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95"
-                >
-                  <Printer className="h-4 w-4" />
-                  <span>Order Print</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenFullDetailPage(listing.id);
-                }}
-                className={`inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer ${
-                  canOrderPrint
-                    ? 'border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
-                    : 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] hover:opacity-95'
-                }`}
-              >
-                <span>Open Full Details</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          }
+          onOpenFullDetails={() => {
+            onClose();
+            onOpenFullDetailPage(listing.id);
+          }}
         >
           <div className="space-y-3">
             {verifiedCaps.length > 0 && (
@@ -294,15 +260,6 @@ export function SummaryModalRegistry({
               </span>
             </div>
 
-            <DynamicListingLocationMap
-              listingId={listing.id}
-              title={listing.title}
-              locality={listing.locality}
-              address={listing.address}
-              coordinates={listing.coordinates}
-              listingVertical="print_digital"
-              compact
-            />
           </div>
         </ListingSummarySheetShell>
       </AnimatePresence>
@@ -311,21 +268,6 @@ export function SummaryModalRegistry({
 
   // 3. General & All Other Verticals -> Unified Quick Summary Sheet
   const priceLabel = getListingPriceLabel(listing);
-  const whatsappUrl =
-    listing.whatsapp || listing.contactPhone
-      ? buildContextualWhatsAppUrl(
-          listing.whatsapp || listing.contactPhone || '',
-          {
-            type: 'listing_enquiry',
-            listingTitle: listing.title,
-            locality: listing.locality,
-            url:
-              typeof window !== 'undefined'
-                ? `${window.location.origin}/listing/${encodeURIComponent(listing.id)}`
-                : `/listing/${encodeURIComponent(listing.id)}`,
-          }
-        )
-      : null;
 
   return (
     <AnimatePresence>
@@ -345,75 +287,18 @@ export function SummaryModalRegistry({
             </span>
           ) : null
         }
-        quickActionsSlot={
-          <div className="flex flex-wrap items-center gap-2">
-            {listing.contactPhone?.trim() && (
-              <a
-                href={`tel:${listing.contactPhone.replace(/[^+\d]/g, '')}`}
-                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-              >
-                <Phone className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Call</span>
-              </a>
-            )}
-            {whatsappUrl && (
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15"
-              >
-                <MessageCircle className="h-4 w-4" />
-                <span>WhatsApp</span>
-              </a>
-            )}
-            {onGetDirections ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onGetDirections(listing);
-                  onClose();
-                }}
-                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-              >
-                <Navigation className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Directions</span>
-              </button>
-            ) : (
-              <a
-                href={`https://www.google.com/maps/dir/?api=1&destination=${listing.coordinates.lat},${listing.coordinates.lng}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-              >
-                <ExternalLink className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Directions</span>
-              </a>
-            )}
-            <Link
-              href={`/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listing.id)}`}
-              onClick={onClose}
-              data-testid="quick-summary-pick-n-drop-btn"
-              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-            >
-              <Truck className="h-4 w-4 text-[var(--ps-accent)]" />
-              <span>Pick N Drop</span>
-            </Link>
-          </div>
+        onDirections={
+          onGetDirections
+            ? () => {
+                onGetDirections(listing);
+                onClose();
+              }
+            : undefined
         }
-        footerSlot={
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenFullDetailPage(listing.id);
-            }}
-            className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 cursor-pointer"
-          >
-            <span>Open Full Details</span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        }
+        onOpenFullDetails={() => {
+          onClose();
+          onOpenFullDetailPage(listing.id);
+        }}
       >
         <div className="space-y-3">
           {(listing.shortDescription || listing.description) && (
@@ -422,15 +307,6 @@ export function SummaryModalRegistry({
             </p>
           )}
 
-          <DynamicListingLocationMap
-            listingId={listing.id}
-            title={listing.title}
-            locality={listing.locality}
-            address={listing.address}
-            coordinates={listing.coordinates}
-            listingVertical={vertical}
-            compact
-          />
         </div>
       </ListingSummarySheetShell>
     </AnimatePresence>
