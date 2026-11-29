@@ -1,5 +1,6 @@
 'use client';
 
+import { showToast } from '@/components/ui/ToastProvider';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -761,12 +762,14 @@ function ProfileEditContent() {
 
       setInitialSnapshot(currentSnapshot);
       setSuccessMessage('Profile saved successfully.');
+      showToast({ type: 'success', message: 'Profile saved successfully.' });
     } catch (err) {
-      setErrorMessage(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Unable to save profile changes right now.'
-      );
+          : 'Unable to save profile changes right now.';
+      setErrorMessage(msg);
+      showToast({ type: 'error', message: msg });
     } finally {
       setIsSaving(false);
     }

@@ -160,15 +160,19 @@ export function ListingDetailHeroClient({
       )}`
     : null;
 
+  // v26a: launching Pick N Drop from a listing pre-fills Point A (pickup) = this listing,
+  // then focuses Point B (dropoff) for the user.
   const pndHref = hasCoords
-    ? `/pick-n-drop?dropoffLat=${encodeURIComponent(
+    ? `/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(
+        listingId
+      )}&pickupLat=${encodeURIComponent(
         String(coordinates.lat)
-      )}&dropoffLng=${encodeURIComponent(
+      )}&pickupLng=${encodeURIComponent(
         String(coordinates.lng)
-      )}&dropoffLabel=${encodeURIComponent(
-        locality ? `${title}, ${locality}` : title
+      )}&pickupLabel=${encodeURIComponent(
+        locality ? `${title} (${locality})` : title
       )}`
-    : '/pick-n-drop';
+    : `/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listingId)}`;
 
   const normalizedOwnerAvatar = ownerAvatar?.trim() || null;
   const showOwnerAvatarImg =

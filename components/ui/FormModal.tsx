@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useHydrated } from '@/hooks/useHydrated';
@@ -26,6 +27,7 @@ import {
   type ConfirmDialogVariant,
 } from '@/components/ui/ConfirmDialog';
 import { useModalLock } from '@/hooks/useModalLock';
+import { showToast } from '@/components/ui/ToastProvider';
 
 
 interface FormModalValidationContextValue {
@@ -74,6 +76,11 @@ export interface FormModalProps {
   maxWidthClassName?: string;
   onSubmit: () => void | Promise<void>;
   onClose: () => void;
+  /**
+   * v26a: toast shown when a submit resolves and the parent closes the modal.
+   * Defaults to "Saved successfully."; pass `false` to suppress.
+   */
+  successToastMessage?: string | false;
   children: React.ReactNode;
 }
 
@@ -99,6 +106,7 @@ export function FormModal({
   maxWidthClassName = 'max-w-2xl',
   onSubmit,
   onClose,
+  successToastMessage = 'Saved successfully.',
   children,
 }: FormModalProps) {
   const titleId = useId();
@@ -108,9 +116,26 @@ export function FormModal({
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  // v26a: set the moment a submit starts so no close path (backdrop, Escape,
+  // Android back, nested dialog bubbling) can show a false "Discard" prompt.
+  const bypassDirtyGuardRef = useRef(false);
+  const submitSucceededRef = useRef(false);
+  const successToastRef = useRef(successToastMessage);
+  const isOpenRef = useRef(isOpen);
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+  useEffect(() => {
+    successToastRef.current = successToastMessage;
+  }, [successToastMessage]);
 
   // Reset validation/submit state whenever modal closes programmatically
   useEffect(() => {
+    if (isOpen) {
+      bypassDirtyGuardRef.current = false;
+      submitSucceededRef.current = false;
+      return;
+    }
     if (!isOpen) {
       queueMicrotask(() => {
         setSubmitAttempted(false);
@@ -128,7 +153,7 @@ export function FormModal({
 
   const requestClose = useCallback(() => {
     if (isSubmitting) return;
-    if (isDirty) {
+    if (isDirty && !bypassDirtyGuardRef.current) {
       setDiscardConfirmOpen(true);
       return;
     }
@@ -162,7 +187,31 @@ export function FormModal({
   };
 
   const handleConfirmedSubmit = async () => {
-    await onSubmit();
+    bypassDirtyGuardRef.current = true;
+    try {
+      await onSubmit();
+      submitSucceededRef.current = true;
+    } catch (err) {
+      bypassDirtyGuardRef.current = false;
+      submitSucceededRef.current = false;
+      showToast({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Could not save. Please try again.',
+      });
+    }
+    // If the parent kept the modal open (it handled an error itself), re-arm the
+    // dirty guard and drop the pending success toast.
+    // Otherwise (parent closed it) show the success toast.
+    window.setTimeout(() => {
+      if (!submitSucceededRef.current) return;
+      submitSucceededRef.current = false;
+      if (isOpenRef.current) {
+        bypassDirtyGuardRef.current = false;
+        return;
+      }
+      const msg = successToastRef.current;
+      if (msg) showToast({ type: 'success', message: msg });
+    }, 150);
     setSubmitConfirmOpen(false);
     setDiscardConfirmOpen(false);
     setShowHints(false);

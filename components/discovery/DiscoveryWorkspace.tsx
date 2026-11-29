@@ -2787,6 +2787,20 @@ export function DiscoveryWorkspace({
     patchPickNDropDraft({ dropoff: next });
   }, []);
 
+  // v26a: `X` on the Pick N Drop pill / drawer = full reset (A, B, route, parcel prefill) + exit
+  const handleResetAndClosePickNDrop = useCallback(() => {
+    setPndPickup(null);
+    setPndDropoff(null);
+    setPndRouteMetrics(null);
+    setPndRouteError(null);
+    setPndIsRouting(false);
+    setPndAttachedItem(null);
+    setPndInitialNotes('');
+    setPndPickerStep('pickup');
+    patchPickNDropDraft({ pickup: null, dropoff: null, activePinTarget: null });
+    handleClosePickNDrop();
+  }, [handleClosePickNDrop]);
+
   const handleMovePickup = useCallback(
     (coords: { lat: number; lng: number }) => {
       const instant = resolveInstantCoordinateLabel(
@@ -3669,6 +3683,15 @@ export function DiscoveryWorkspace({
           setPndPinTarget(resolvedPinTarget);
           setIsPndPickerMode(true);
           setPndPickerStep(resolvedPinTarget);
+        } else if (
+          (pickupListingIdParam || pickupCoord) &&
+          !resolvedDropoff &&
+          !dropoffListingIdParam
+        ) {
+          // v26a: contextual launch (product / listing / featured) → Point A prefilled, focus Point B
+          setPndPinTarget('dropoff');
+          setIsPndPickerMode(true);
+          setPndPickerStep('dropoff');
         } else if (
           !pickupListingIdParam &&
           !itemTitleParam &&
@@ -5393,6 +5416,64 @@ export function DiscoveryWorkspace({
     }
   }, [mapZoomLevel, liveViewportBounds]);
 
+  // v26a: Auto-lock a listed item as the active Point A / Point B (tap pin/card OR crosshair over marker)
+  const applyPndListingSnap = useCallback(
+    (listing: Listing) => {
+      if (!hasValidListingCoordinates(listing)) return;
+      const cleanTitle = listing.title.replace(/^\[SAMPLE\]\s*/i, '');
+      const pt: PickNDropPoint = {
+        lat: roundCoord(listing.coordinates.lat, 6),
+        lng: roundCoord(listing.coordinates.lng, 6),
+        label: listing.locality ? `${cleanTitle} (${listing.locality})` : cleanTitle,
+      };
+      setPndPickerSnappedListing(null);
+      if (pndPickerStep === 'pickup') {
+        updatePndPickup(pt);
+        patchPickNDropDraft({ pickup: { ...pt, listingId: listing.id } });
+        if (!pndDropoff) {
+          setPndPickerStep('dropoff');
+          setPndPinTarget('dropoff');
+        } else {
+          setPndPickerStep('ready');
+          setPndPinTarget(null);
+        }
+      } else {
+        updatePndDropoff(pt);
+        patchPickNDropDraft({ dropoff: { ...pt, listingId: listing.id } });
+        if (!pndPickup) {
+          setPndPickerStep('pickup');
+          setPndPinTarget('pickup');
+        } else {
+          setPndPickerStep('ready');
+          setPndPinTarget(null);
+        }
+      }
+    },
+    [pndPickerStep, pndPickup, pndDropoff, updatePndPickup, updatePndDropoff]
+  );
+
+  // v26a: nearest listing marker within ~30 m of the crosshair (equirectangular approx.)
+  const findListingUnderCrosshair = useCallback(
+    (lat: number, lng: number): Listing | null => {
+      const R = 6371000;
+      const cosLat = Math.cos((lat * Math.PI) / 180);
+      let best: Listing | null = null;
+      let bestDist = 30;
+      for (const l of activeDirectoryListings) {
+        if (!l || !hasValidListingCoordinates(l)) continue;
+        const dx = ((l.coordinates.lng - lng) * Math.PI) / 180 * cosLat * R;
+        const dy = ((l.coordinates.lat - lat) * Math.PI) / 180 * R;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < bestDist) {
+          bestDist = d;
+          best = l;
+        }
+      }
+      return best;
+    },
+    [activeDirectoryListings]
+  );
+
   // Select Listing Handler (synchronizes selection + switches to map mode if needed + centers map + collapses mobile sheet to bar)
   // Phase 72-B: public_civic listings terminate directly at CivicSummaryModal (no /listing/[id] detail route)
   const handleSelectListing = useCallback(
@@ -5405,7 +5486,7 @@ export function DiscoveryWorkspace({
       // Pass V5: Listing-pin snapping inside Pick N Drop Crosshair Picker mode
       if (isPndPickerMode && pndPickerStep !== 'ready') {
         handleCenterOnListing(target);
-        setPndPickerSnappedListing(target);
+        applyPndListingSnap(target);
         return;
       }
       setDiscoveryMode('map');
@@ -5425,6 +5506,7 @@ export function DiscoveryWorkspace({
       isPndPickerMode,
       pndPickerStep,
       setMobileSheetState,
+      applyPndListingSnap,
     ]
   );
 
@@ -6079,17 +6161,33 @@ export function DiscoveryWorkspace({
           handleGetDirectionsToListing(item);
         }}
         onStartPickNDrop={() => {
-          setPndPickup({
+          const cleanTitle = splitSamplePrefix(item.title).title || item.title;
+          updatePndPickup({
             lat: item.coordinates.lat,
             lng: item.coordinates.lng,
-            label: `${item.title}${item.locality ? ` (${item.locality})` : ''}`,
+            label: `${cleanTitle}${item.locality ? ` (${item.locality})` : ''}`,
           });
+          patchPickNDropDraft({
+            pickup: {
+              lat: item.coordinates.lat,
+              lng: item.coordinates.lng,
+              label: `${cleanTitle}${item.locality ? ` (${item.locality})` : ''}`,
+              listingId: item.id,
+            },
+          });
+          setPndAttachedItem(null);
           setPanelMode('pick_n_drop');
           setIsFullscreenMap(false);
+          // v26a: Point A locked to this listing → focus Point B for the user
+          if (!pndDropoff) {
+            setIsPndPickerMode(true);
+            setPndPickerStep('dropoff');
+            setPndPinTarget('dropoff');
+          }
           if (isSplitScreen) {
             updateDesktopPanelOpen(true);
           } else {
-            setMobileSheetState('expanded');
+            setMobileSheetState(pndDropoff ? 'expanded' : 'collapsed');
           }
           handleCenterOnListing(item);
         }}
@@ -7571,6 +7669,11 @@ export function DiscoveryWorkspace({
                   0,
                   pndCrosshairOffsetYpx
                 );
+                const underCrosshair = findListingUnderCrosshair(exact.lat, exact.lng);
+                if (underCrosshair) {
+                  applyPndListingSnap(underCrosshair);
+                  return;
+                }
                 const pt: PickNDropPoint = {
                   lat: exact.lat,
                   lng: exact.lng,
@@ -7598,43 +7701,7 @@ export function DiscoveryWorkspace({
                   }
                 }
               }}
-              onSnapListing={(listing) => {
-                const cleanTitle = listing.title.replace(/^\[SAMPLE\]\s*/i, '');
-                const pt: PickNDropPoint = {
-                  lat: roundCoord(listing.coordinates.lat, 6),
-                  lng: roundCoord(listing.coordinates.lng, 6),
-                  label: listing.locality
-                    ? `${cleanTitle} (${listing.locality})`
-                    : cleanTitle,
-                };
-                if (pndPickerStep === 'pickup') {
-                  updatePndPickup(pt);
-                  patchPickNDropDraft({
-                    pickup: { ...pt, listingId: listing.id },
-                  });
-                  setPndPickerSnappedListing(null);
-                  if (!pndDropoff) {
-                    setPndPickerStep('dropoff');
-                    setPndPinTarget('dropoff');
-                  } else {
-                    setPndPickerStep('ready');
-                    setPndPinTarget(null);
-                  }
-                } else {
-                  updatePndDropoff(pt);
-                  patchPickNDropDraft({
-                    dropoff: { ...pt, listingId: listing.id },
-                  });
-                  setPndPickerSnappedListing(null);
-                  if (!pndPickup) {
-                    setPndPickerStep('pickup');
-                    setPndPinTarget('pickup');
-                  } else {
-                    setPndPickerStep('ready');
-                    setPndPinTarget(null);
-                  }
-                }
-              }}
+              onSnapListing={applyPndListingSnap}
               onDismissSnapListing={() => setPndPickerSnappedListing(null)}
               onUseMyGps={handleLocateMe}
               onSwapPoints={() => {
@@ -8088,7 +8155,7 @@ export function DiscoveryWorkspace({
               isHeaderHiddenOrFullscreen={isHidden || isFullscreenMap}
               onToggle={() => {
                 if (panelMode === 'pick_n_drop') {
-                  handleClosePickNDrop();
+                  handleResetAndClosePickNDrop();
                   return;
                 }
                 setPanelMode('pick_n_drop');
@@ -8896,16 +8963,14 @@ export function DiscoveryWorkspace({
               <div
                 data-testid="mobile-listing-bottom-sheet"
                 data-explore-mobile-sheet="true"
-                data-sheet-state={
-                  panelMode === 'pick_n_drop' && mobileSheetState === 'collapsed'
-                    ? 'partial'
-                    : mobileSheetState
-                }
+                data-sheet-state={mobileSheetState}
                 className={`absolute left-0 right-0 bottom-0 z-[35] bg-[var(--ps-surface)]/98 backdrop-blur-md rounded-t-3xl border-t border-[var(--ps-border)] shadow-xl flex flex-col overflow-hidden transition-all duration-200 pointer-events-auto ${
                   panelMode === 'pick_n_drop'
                     ? mobileSheetState === 'expanded'
                       ? 'h-[82%]'
-                      : 'h-[48%] max-h-[460px] min-h-[260px]'
+                      : mobileSheetState === 'collapsed'
+                        ? 'h-[76px] max-h-[76px]'
+                        : 'h-[48%] max-h-[460px] min-h-[260px]'
                     : mobileSheetState === 'collapsed'
                       ? 'h-[76px] max-h-[76px]'
                       : mobileSheetState === 'partial'
@@ -8986,7 +9051,7 @@ export function DiscoveryWorkspace({
                     onPointerDown={(e) => e.stopPropagation()}
                     className="absolute top-2 right-2 z-20 inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--ps-bg)]/90 border border-[var(--ps-border)]/70 shrink-0"
                   >
-                    {panelMode !== 'pick_n_drop' && (
+                    {(
                       <button
                         type="button"
                         onClick={() => {
@@ -9070,8 +9135,7 @@ export function DiscoveryWorkspace({
                 </div>
 
                 {/* Scrollable Body inside Partial / Expanded Sheet (always rendered in Pick N Drop mode) */}
-                {(mobileSheetState !== 'collapsed' ||
-                  panelMode === 'pick_n_drop') && (
+                {mobileSheetState !== 'collapsed' && (
                   <div
                     id="explore-scroll-container"
                     data-explore-scroll="true"
@@ -9091,7 +9155,7 @@ export function DiscoveryWorkspace({
                     data-testid="mobile-sheet-results-list"
                     className={
                       panelMode === 'pick_n_drop'
-                        ? 'flex-1 overflow-y-auto overscroll-contain p-3'
+                        ? 'flex-1 overflow-y-auto overscroll-contain p-3 pb-24'
                         : 'flex-1 overflow-y-auto p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start'
                     }
                   >
@@ -9366,7 +9430,7 @@ export function DiscoveryWorkspace({
                         </button>
                         <button
                           type="button"
-                          onClick={handleClosePickNDrop}
+                          onClick={handleResetAndClosePickNDrop}
                           aria-label="Close Pick N Drop"
                           data-testid="pnd-drawer-close-btn"
                           className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors"

@@ -332,6 +332,16 @@ export function PrintOrderClient({
   const [fileConfigs, setFileConfigs] = useState<Record<string, LocalFileConfig>>(
     {}
   );
+  // v26a: always-visible pre-order print settings (defaults for new files + apply-to-all)
+  const [defaultFileConfig, setDefaultFileConfig] = useState<LocalFileConfig>(
+    () => createDefaultFileConfig()
+  );
+  const defaultFileConfigRef = useRef<LocalFileConfig>(defaultFileConfig);
+  useEffect(() => {
+    defaultFileConfigRef.current = defaultFileConfig;
+  }, [defaultFileConfig]);
+  const [instantInstructions, setInstantInstructions] = useState<string>('');
+  const [stapleRequested, setStapleRequested] = useState<boolean>(false);
   const [handoverMode, setHandoverMode] =
     useState<PrintHandoverMode>('walk_in_pickup');
   const [sealedEnvelope, setSealedEnvelope] = useState<boolean>(false);
@@ -483,7 +493,10 @@ export function PrintOrderClient({
           mime === 'image/jpeg' ||
           mime === 'image/png' ||
           mime === 'image/webp' ||
-          /\.(jpe?g|png|webp)$/i.test(lowerName)
+          mime === 'image/heic' ||
+          mime === 'image/heif' ||
+          (mime.startsWith('image/') && mime !== 'image/svg+xml') ||
+          /\.(jpe?g|png|webp|heic|heif)$/i.test(lowerName)
         ) {
           imageFiles.push(file);
         } else {
@@ -630,7 +643,7 @@ export function PrintOrderClient({
           setInstantFiles((prev) => [...prev, uploadedRecord]);
           setFileConfigs((prev) => ({
             ...prev,
-            [uploadedRecord.id]: createDefaultFileConfig(),
+            [uploadedRecord.id]: { ...defaultFileConfigRef.current },
           }));
           setFilePreviewMap((prev) => ({
             ...prev,
@@ -652,10 +665,15 @@ export function PrintOrderClient({
           }));
         }
       } catch (err) {
+        const hasHeic = imageFiles.some((img) =>
+          /\.(heic|heif)$/i.test(img.name) || /heic|heif/i.test(img.type)
+        );
         setUploadError(
-          err instanceof Error
-            ? err.message
-            : 'Failed to prepare or upload your document.'
+          hasHeic
+            ? 'This browser cannot decode HEIC/HEIF photos. Please pick JPEG/PNG (iPhone: Settings → Camera → Formats → Most Compatible) and try again.'
+            : err instanceof Error
+              ? err.message
+              : 'Failed to prepare or upload your document.'
         );
       } finally {
         setIsStitchingPhotos(false);
@@ -717,6 +735,29 @@ export function PrintOrderClient({
     },
     []
   );
+
+  // v26a: global print settings — updates defaults AND every attached file instantly
+  const applyGlobalPrintConfig = useCallback(
+    (patch: Partial<LocalFileConfig>) => {
+      setDefaultFileConfig((prev) => ({ ...prev, ...patch }));
+      setFileConfigs((prev) => {
+        const next: Record<string, LocalFileConfig> = {};
+        for (const [id, cfg] of Object.entries(prev)) {
+          next[id] = { ...cfg, ...patch };
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const combinedInstantInstructions = useMemo(() => {
+    const parts: string[] = [];
+    if (stapleRequested) parts.push('Staple: yes');
+    const note = instantInstructions.trim();
+    if (note) parts.push(note);
+    return parts.join(' · ').slice(0, 1000);
+  }, [instantInstructions, stapleRequested]);
 
   // Build fileOptions payload for quote & create APIs
   const fileOptionsPayload = useMemo(() => {
@@ -889,6 +930,7 @@ export function PrintOrderClient({
           sealedEnvelopeRequested: canSealedEnvelope ? sealedEnvelope : false,
           paymentRail: effectiveRail,
           fileOptions: fileOptionsPayload,
+          customerInstructions: combinedInstantInstructions,
         }),
       });
 
@@ -944,7 +986,7 @@ export function PrintOrderClient({
 
   // Upload optional reference file for Custom Digital Job
   const handleCustomFilesSelected = useCallback(
-    async (fileList: FileList | null) => {
+    async (fileList: FileList | File[] | null) => {
       if (!fileList || fileList.length === 0) return;
       setCustomUploadError(null);
 
@@ -957,7 +999,7 @@ export function PrintOrderClient({
       const rawFiles = Array.from(fileList);
       const imageFiles = rawFiles.filter(
         (f) =>
-          f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name)
+          f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)
       );
       const pdfFiles = rawFiles.filter(
         (f) =>
@@ -1185,6 +1227,8 @@ export function PrintOrderClient({
     setExpandedPreviewIds({});
     setStagedInstantPreviews([]);
     setFileConfigs({});
+    setInstantInstructions('');
+    setStapleRequested(false);
     setQuoteSnapshot(null);
     setQuoteError(null);
     setUploadError(null);
@@ -1804,19 +1848,29 @@ export function PrintOrderClient({
                             multiple
                             className="hidden"
                             onChange={(e) => {
-                              void handleInstantFilesSelected(e.target.files);
+                              // v26a: snapshot the LIVE FileList before resetting value,
+                              // otherwise the async handler reads an emptied list.
+                              const picked = e.target.files
+                                ? Array.from(e.target.files)
+                                : [];
                               e.target.value = '';
+                              void handleInstantFilesSelected(picked);
                             }}
                           />
                           <input
                             ref={photoInputRef}
                             type="file"
-                            accept="image/jpeg,image/png,image/webp"
+                            accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif"
                             multiple
                             className="hidden"
                             onChange={(e) => {
-                              void handleInstantFilesSelected(e.target.files);
+                              // v26a: snapshot the LIVE FileList before resetting value,
+                              // otherwise the async handler reads an emptied list.
+                              const picked = e.target.files
+                                ? Array.from(e.target.files)
+                                : [];
                               e.target.value = '';
+                              void handleInstantFilesSelected(picked);
                             }}
                           />
 
@@ -1865,20 +1919,34 @@ export function PrintOrderClient({
                                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                                   <button
                                     type="button"
-                                    disabled={!isAuthenticated}
                                     data-testid="print-upload-pdf-btn"
-                                    onClick={() => pdfInputRef.current?.click()}
-                                    className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
+                                    onClick={() => {
+                                      if (!isAuthenticated) {
+                                        setUploadError(
+                                          'Please sign in first to upload documents for printing.'
+                                        );
+                                        return;
+                                      }
+                                      pdfInputRef.current?.click();
+                                    }}
+                                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
                                   >
                                     <FileText className="h-3.5 w-3.5" />
                                     <span>Add PDF Files</span>
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={!isAuthenticated}
                                     data-testid="print-upload-photos-btn"
-                                    onClick={() => photoInputRef.current?.click()}
-                                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 transition-colors cursor-pointer"
+                                    onClick={() => {
+                                      if (!isAuthenticated) {
+                                        setUploadError(
+                                          'Please sign in first to upload documents for printing.'
+                                        );
+                                        return;
+                                      }
+                                      photoInputRef.current?.click();
+                                    }}
+                                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 transition-colors cursor-pointer"
                                   >
                                     <Camera className="h-3.5 w-3.5 text-theme-primary" />
                                     <span>Camera / Gallery → PDF</span>
@@ -1898,6 +1966,242 @@ export function PrintOrderClient({
                               <span>{uploadError}</span>
                             </div>
                           )}
+
+                          {/* v26a: Always-Visible Pre-Order Print Settings */}
+                          <div
+                            data-testid="print-global-settings"
+                            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[var(--ps-text)]">
+                                Print Settings
+                              </span>
+                              <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                                {instantFiles.length > 0
+                                  ? `Applies to all ${instantFiles.length} file${instantFiles.length === 1 ? '' : 's'} · live quote`
+                                  : 'Set now · applied to files you add'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                              {/* Color vs B&W */}
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                  Color
+                                </span>
+                                <div className="grid grid-cols-2 gap-1">
+                                  {(
+                                    [
+                                      ['bw', 'B&W'],
+                                      ['color', 'Color'],
+                                    ] as const
+                                  ).map(([mode, label]) => (
+                                    <button
+                                      key={mode}
+                                      type="button"
+                                      disabled={mode === 'color' && !canColor}
+                                      data-testid={`print-global-color-${mode}`}
+                                      onClick={() => applyGlobalPrintConfig({ color_mode: mode })}
+                                      className={`min-h-[44px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                        defaultFileConfig.color_mode === mode
+                                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                      }`}
+                                    >
+                                      {label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Sides */}
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                  Sides
+                                </span>
+                                <div className="grid grid-cols-2 gap-1">
+                                  {(
+                                    [
+                                      [false, 'Single'],
+                                      [true, 'Duplex'],
+                                    ] as const
+                                  ).map(([duplex, label]) => (
+                                    <button
+                                      key={label}
+                                      type="button"
+                                      disabled={duplex && !canDuplex}
+                                      data-testid={`print-global-duplex-${duplex ? 'on' : 'off'}`}
+                                      onClick={() => applyGlobalPrintConfig({ duplex })}
+                                      className={`min-h-[44px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                        defaultFileConfig.duplex === duplex
+                                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                      }`}
+                                    >
+                                      {label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Paper Size */}
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                  Paper
+                                </span>
+                                <div className="grid grid-cols-2 gap-1">
+                                  {(['A4', 'A3'] as const).map((sz) => (
+                                    <button
+                                      key={sz}
+                                      type="button"
+                                      disabled={sz === 'A3' && !canA3}
+                                      data-testid={`print-global-paper-${sz}`}
+                                      onClick={() => applyGlobalPrintConfig({ paper_size: sz })}
+                                      className={`min-h-[44px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                        defaultFileConfig.paper_size === sz
+                                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                      }`}
+                                    >
+                                      {sz}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Copies Stepper */}
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                  Copies
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    aria-label="Decrease copies"
+                                    onClick={() =>
+                                      applyGlobalPrintConfig({
+                                        copies: Math.max(1, defaultFileConfig.copies - 1),
+                                      })
+                                    }
+                                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] cursor-pointer"
+                                  >
+                                    <Minus className="h-3.5 w-3.5" />
+                                  </button>
+                                  <span
+                                    data-testid="print-global-copies"
+                                    className="flex-1 text-center text-sm font-bold tabular-nums text-[var(--ps-text)]"
+                                  >
+                                    {defaultFileConfig.copies}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label="Increase copies"
+                                    onClick={() =>
+                                      applyGlobalPrintConfig({
+                                        copies: Math.min(200, defaultFileConfig.copies + 1),
+                                      })
+                                    }
+                                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] cursor-pointer"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Page Range */}
+                              <div className="space-y-1 col-span-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                  Pages
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => applyGlobalPrintConfig({ page_range: 'all' })}
+                                    className={`min-h-[44px] shrink-0 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
+                                      defaultFileConfig.page_range.trim().toLowerCase() === 'all'
+                                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                    }`}
+                                  >
+                                    All
+                                  </button>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    data-testid="print-global-page-range"
+                                    placeholder="Custom e.g. 1-3, 5"
+                                    value={
+                                      defaultFileConfig.page_range.trim().toLowerCase() === 'all'
+                                        ? ''
+                                        : defaultFileConfig.page_range
+                                    }
+                                    onChange={(e) =>
+                                      applyGlobalPrintConfig({
+                                        page_range: e.target.value.replace(/[^0-9,\-\s]/g, '') || 'all',
+                                      })
+                                    }
+                                    className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Finishing */}
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                {
+                                  key: 'binding',
+                                  label: 'Spiral Binding',
+                                  active: defaultFileConfig.binding,
+                                  enabled: canSpiralBinding,
+                                  toggle: () =>
+                                    applyGlobalPrintConfig({ binding: !defaultFileConfig.binding }),
+                                },
+                                {
+                                  key: 'lamination',
+                                  label: 'Lamination',
+                                  active: defaultFileConfig.lamination,
+                                  enabled: canLamination,
+                                  toggle: () =>
+                                    applyGlobalPrintConfig({
+                                      lamination: !defaultFileConfig.lamination,
+                                    }),
+                                },
+                                {
+                                  key: 'staple',
+                                  label: 'Staple',
+                                  active: stapleRequested,
+                                  enabled: true,
+                                  toggle: () => setStapleRequested((v) => !v),
+                                },
+                              ].map((opt) => (
+                                <button
+                                  key={opt.key}
+                                  type="button"
+                                  disabled={!opt.enabled}
+                                  aria-pressed={opt.active}
+                                  data-testid={`print-global-${opt.key}`}
+                                  onClick={opt.toggle}
+                                  className={`min-h-[44px] rounded-full border px-3.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    opt.active
+                                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                  }`}
+                                >
+                                  {opt.active ? '✓ ' : ''}
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+
+                            <textarea
+                              data-testid="print-instant-instructions"
+                              value={instantInstructions}
+                              onChange={(e) => setInstantInstructions(e.target.value.slice(0, 900))}
+                              rows={2}
+                              placeholder="Special instructions for the shop (optional) — e.g. print page 2 in color, collate sets"
+                              className="w-full min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                            />
+                          </div>
 
                           {/* Immediate Local Pre-Upload Preview Strip (Photos & PDFs before/during upload) */}
                           {stagedInstantPreviews.length > 0 && (
@@ -1935,14 +2239,20 @@ export function PrintOrderClient({
                                       </span>
                                     </div>
                                     {staged.isImage ? (
-                                      <div className="relative h-32 w-full overflow-hidden rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)]">
+                                      <a
+                                        href={staged.objectUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Tap to inspect full size"
+                                        className="relative block h-32 w-full overflow-hidden rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] cursor-zoom-in"
+                                      >
                                         {/* eslint-disable-next-line @next/next/no-img-element */}
                                         <img
                                           src={staged.objectUrl}
                                           alt={staged.fileName}
                                           className="h-full w-full object-contain"
                                         />
-                                      </div>
+                                      </a>
                                     ) : (
                                       <div className="relative h-40 w-full overflow-hidden rounded-lg border border-[var(--ps-border)] bg-white">
                                         <iframe
@@ -2937,12 +3247,17 @@ export function PrintOrderClient({
                           <input
                             ref={customFileInputRef}
                             type="file"
-                            accept="application/pdf,image/jpeg,image/png,image/webp"
+                            accept="application/pdf,.pdf,image/*,.heic,.heif"
                             multiple
                             className="hidden"
                             onChange={(e) => {
-                              void handleCustomFilesSelected(e.target.files);
+                              // v26a: snapshot the LIVE FileList before resetting value,
+                              // otherwise the async handler reads an emptied list.
+                              const picked = e.target.files
+                                ? Array.from(e.target.files)
+                                : [];
                               e.target.value = '';
+                              void handleCustomFilesSelected(picked);
                             }}
                           />
                           <button

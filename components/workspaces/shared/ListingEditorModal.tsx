@@ -4,8 +4,10 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import { showToast } from '@/components/ui/ToastProvider';
 import { useHydrated } from '@/hooks/useHydrated';
 import { createPortal } from 'react-dom';
 import {
@@ -529,6 +531,11 @@ export function ListingEditorModal({
   const [stagedStaff, setStagedStaff] = useState<StagedStaffDelegation[]>([]);
 
   const [isDirty, setIsDirty] = useState(false);
+  // v26a: set immediately on successful submit so no close path can show the discard guard
+  const bypassDirtyGuardRef = useRef(false);
+  useEffect(() => {
+    if (isOpen) bypassDirtyGuardRef.current = false;
+  }, [isOpen]);
   const [resumedDraftNotice, setResumedDraftNotice] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
 
@@ -933,7 +940,7 @@ export function ListingEditorModal({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !confirmAction && !showLeaveConfirm) {
-        if (isDirty) {
+        if (isDirty && !bypassDirtyGuardRef.current) {
           setShowLeaveConfirm(true);
         } else {
           onClose();
@@ -1006,6 +1013,10 @@ export function ListingEditorModal({
 
   const handleAttemptClose = useCallback(() => {
     if (isSubmitting) return;
+    if (bypassDirtyGuardRef.current) {
+      onClose();
+      return;
+    }
     if (isDirty) {
       setShowLeaveConfirm(true);
       return;
@@ -1486,6 +1497,32 @@ export function ListingEditorModal({
     return null;
   };
 
+  // v26a: per-step validation for the combined `Save & Next` action
+  const validateStep = (stepId: EditorStepId): string | null => {
+    if (stepId === 'core') {
+      if (!title.trim() || title.trim().length < 3) {
+        return 'Please enter a valid listing title (minimum 3 characters).';
+      }
+      if (!hubId) return 'Please select a Service Hub.';
+      if (!localityName.trim()) return 'Please select or enter a Locality name.';
+      if (!contactPhone.trim()) {
+        return 'A contact phone number is required before continuing.';
+      }
+      if (vertical === 'public_civic' && !isPrivilegedOfficialRole) {
+        return 'Only Hub Managers or Super-Admins can create or edit Public Civic records.';
+      }
+    }
+    if (stepId === 'media_hours') {
+      const unnamed = (mediaDraft.panoramas360 || []).find(
+        (v) => !v.label || !v.label.trim()
+      );
+      if (unnamed) {
+        return 'Please enter a Custom View Name for every 360° panorama view.';
+      }
+    }
+    return null;
+  };
+
   const activeFeaturesList = useMemo(
     () => summarizeActiveVerticalFeatures(vertical, bundle),
     [vertical, bundle]
@@ -1947,10 +1984,16 @@ export function ListingEditorModal({
         }
       }
 
+      bypassDirtyGuardRef.current = true;
       clearSessionDraft();
       revokeMediaDraftPreviews(mediaDraft);
       setIsDirty(false);
       setStatus('success');
+      showToast({
+        type: 'success',
+        message:
+          mode === 'create' ? 'Listing submitted successfully.' : 'Listing saved successfully.',
+      });
       setConfirmAction(null);
 
       const requiresOrChosePayPer =
@@ -1978,6 +2021,10 @@ export function ListingEditorModal({
       setErrorBanner(
         err instanceof Error ? err.message : 'Unable to save listing.'
       );
+      showToast({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to save listing.',
+      });
       setConfirmAction(null);
     } finally {
       setIsSubmitting(false);
@@ -1999,7 +2046,13 @@ export function ListingEditorModal({
   return createPortal(
     <div
       className="fixed inset-0 z-[88] bg-black/60 backdrop-blur-xs flex items-center justify-center sm:p-4"
-      onClick={handleAttemptClose}
+      onClick={(e) => {
+        // v26a: only a direct backdrop tap closes. Clicks inside nested confirm
+        // modals bubble through the React tree and used to trigger the false
+        // "Leave Listing Form?" prompt right after a successful submit.
+        if (e.target !== e.currentTarget) return;
+        handleAttemptClose();
+      }}
     >
       <div
         role="dialog"
@@ -3125,11 +3178,21 @@ export function ListingEditorModal({
               <button
                 type="button"
                 disabled={isSubmitting}
-                onClick={() => setActiveStep(STEP_ITEMS[stepIdx + 1].id)}
+                onClick={() => {
+                  // v26a: Save & Next — validate this step, commit the draft, then advance
+                  const stepErr = validateStep(activeStep);
+                  if (stepErr) {
+                    setErrorBanner(stepErr);
+                    return;
+                  }
+                  setErrorBanner(null);
+                  // Draft auto-persists to sessionStorage (dirty-state effect) on step change
+                  setActiveStep(STEP_ITEMS[stepIdx + 1].id);
+                }}
                 data-testid="listing-editor-next-btn"
                 className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
               >
-                Next <ArrowRight className="w-3.5 h-3.5" />
+                Save &amp; Next <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
@@ -3155,8 +3218,10 @@ export function ListingEditorModal({
                   data-testid="listing-editor-submit-verification-btn"
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold cursor-pointer disabled:opacity-50 shadow-xs"
                 >
-                  <Send className="w-3.5 h-3.5" /> Submit Listing for
-                  Verification
+                  <Send className="w-3.5 h-3.5" />{' '}
+                  {stepIdx === STEP_ITEMS.length - 1
+                    ? 'Submit'
+                    : 'Submit for Verification'}
                 </button>
               </>
             ) : (

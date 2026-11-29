@@ -24,6 +24,11 @@ import {
 } from '@/lib/role-override';
 import { parseMapSettings } from '@/lib/map-settings';
 import { purgeCustomerOfflineOtps } from '@/lib/offline/pwa-store';
+import {
+  hardReloadToHome,
+  requestServerSignOut,
+  wipeClientAuthStorage,
+} from '@/lib/auth/full-signout';
 
 export const STORAGE_KEY_AUTH_SESSION = 'printswift_local_auth_session_v1';
 
@@ -1102,12 +1107,16 @@ export function useAuth(): UseAuthResult {
     }
     if (isSupabaseConfigured()) {
       try {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' });
       } catch {
         // Ignore network error on placeholder credentials and clear local session
       }
     }
+    // v26a: server-side revoke + explicit `sb-*` / override cookie expiry
+    await requestServerSignOut();
+    wipeClientAuthStorage();
     setAuthStoreState(DEFAULT_AUTH_STATE);
+    hardReloadToHome();
   }, []);
 
   return useMemo(() => {

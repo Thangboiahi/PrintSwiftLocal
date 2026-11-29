@@ -1449,7 +1449,12 @@ export function PickNDropPanel({
                   </span>
                 ) : activeQuote ? (
                   <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                    {activeQuote.distance_km} km •{' '}
+                    {/* v26a: same route distance as the map pill (client route), fallback to server quote */}
+                    {(routeMetrics && pickup && dropoff
+                      ? routeMetrics.distanceKm
+                      : Number(activeQuote.distance_km)
+                    ).toFixed(1)}{' '}
+                    km •{' '}
                     {tripType === 'two_way' ? 'Return' : 'One-Way'}
                   </span>
                 ) : routeMetrics && pickup && dropoff ? (
@@ -1758,7 +1763,7 @@ export function PickNDropPanel({
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-[var(--ps-text-muted)]">
                     Base ₹{activeBreakdown.base_fare_inr} +{' '}
-                    {activeQuote.distance_km} km
+                    {Number(activeQuote.distance_km).toFixed(1)} km
                     {tripType === 'two_way'
                       ? ` × ${activeBreakdown.two_way_multiplier}x`
                       : ''}

@@ -101,7 +101,7 @@ export function LooseEndsAndMediaTab({
           supabase
             .from('listing_staff_assignments')
             .select(
-              'id, listing_id, staff_user_id, status, listings(title, lifecycle_status)'
+              'id, listing_id, staff_id, status, listings(title, lifecycle_status)'
             )
             .neq('status', 'active')
             .limit(60),
@@ -162,7 +162,7 @@ export function LooseEndsAndMediaTab({
             return {
               id: String(r.id || ''),
               listing_id: String(r.listing_id || ''),
-              staff_user_id: String(r.staff_user_id || ''),
+              staff_user_id: String(r.staff_id || ''),
               status: String(r.status || 'suspended_parent_closed'),
               listingTitle: String(joined?.title || 'Closed Business'),
               parentLifecycle: String(joined?.lifecycle_status || 'archived'),
