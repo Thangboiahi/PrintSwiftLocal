@@ -207,6 +207,7 @@ export function PhoneInputWithCountry({
     () =>
       COUNTRY_DIAL_OPTIONS.map((c) => ({
         value: c.code,
+        triggerLabel: `${c.flag} ${c.code}`,
         label: `${c.flag} ${c.code} · ${c.label.replace(/\s*\(\+\d+\)/, '')}`,
       })),
     []
@@ -215,12 +216,10 @@ export function PhoneInputWithCountry({
   const heightClass =
     variant === 'floating'
       ? 'h-[58px]'
-      : variant === 'sm'
-        ? 'h-9'
-        : 'h-10';
+      : 'min-h-[44px] h-11';
 
   return (
-    <div className={`w-full ${className}`} data-testid={testId}>
+    <div className={`w-full min-w-0 ${className}`} data-testid={testId}>
       {(label || onSameAsPhoneChange) && variant !== 'floating' && (
         <div className="mb-1.5 flex items-center justify-between gap-2">
           {label ? (
@@ -266,17 +265,20 @@ export function PhoneInputWithCountry({
         </div>
       )}
 
-      <div className="flex items-stretch gap-2">
-        {/* Country Dial Code Trigger via CustomSelectModal */}
-        <div className={variant === 'floating' ? 'w-[132px] shrink-0' : 'w-[124px] shrink-0'}>
+      <div className="flex items-center gap-2 w-full min-w-0">
+        {/* Compact Country Dial Code Trigger via CustomSelectModal */}
+        <div className="w-[86px] sm:w-[92px] shrink-0 whitespace-nowrap">
           <CustomSelectModal
             value={activeCountry.code}
             onChange={handleCountryChange}
             options={selectOptions}
-            placeholder="+91"
+            label="Select Country Code"
+            hideLabel
+            placeholder="🇮🇳 +91"
             disabled={disabled || Boolean(sameAsPhoneChecked)}
             testId={`${testId}-country`}
-            className={`${heightClass} !rounded-xl !px-2.5 !py-0 border ${
+            className="w-full"
+            triggerClassName={`${heightClass} !rounded-xl !px-2 !py-0 !gap-1 whitespace-nowrap ${
               error
                 ? '!border-rose-500/80'
                 : '!border-[var(--border-subtle,var(--ps-border))]'
@@ -285,7 +287,7 @@ export function PhoneInputWithCountry({
         </div>
 
         {/* Local Digits Input */}
-        <div className="relative flex-1 min-w-0">
+        <div className="relative flex-1 min-w-0 w-full">
           <input
             id={id}
             type="tel"
@@ -303,16 +305,16 @@ export function PhoneInputWithCountry({
             data-testid={`${testId}-digits`}
             className={
               variant === 'floating'
-                ? `peer w-full ${heightClass} px-4 pt-5 pb-1.5 rounded-xl bg-[var(--bg-surface,var(--ps-surface))] border ${
+                ? `peer flex-1 min-w-0 w-full ${heightClass} px-4 pt-5 pb-1.5 rounded-xl bg-[var(--bg-surface,var(--ps-surface))] border ${
                     error
                       ? 'border-rose-500/80 focus:border-rose-500'
                       : 'border-[var(--border-subtle,var(--ps-border))] focus:border-[var(--brand-primary,var(--ps-accent))]'
                   } text-[var(--text-primary,var(--ps-text))] text-[15px] font-medium outline-none transition-all duration-200 focus:ring-2 focus:ring-[var(--brand-primary,var(--ps-accent))]/20 disabled:opacity-60`
-                : `w-full ${heightClass} rounded-xl border ${
+                : `flex-1 min-w-0 w-full ${heightClass} rounded-xl border ${
                     error
                       ? 'border-rose-500/80 focus:border-rose-500'
                       : 'border-[var(--border-subtle,var(--ps-border))] focus:border-[var(--brand-primary,var(--ps-accent))]'
-                  } bg-[var(--bg-surface,var(--ps-surface))] px-3 pr-12 text-xs font-medium text-[var(--text-primary,var(--ps-text))] placeholder:text-[var(--text-muted,var(--ps-text-muted))] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary,var(--ps-accent))]/20 disabled:opacity-60`
+                  } bg-[var(--bg-surface,var(--ps-surface))] px-3 pr-11 text-xs font-medium text-[var(--text-primary,var(--ps-text))] placeholder:text-[var(--text-muted,var(--ps-text-muted))] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary,var(--ps-accent))]/20 disabled:opacity-60`
             }
           />
           {variant === 'floating' && label && (

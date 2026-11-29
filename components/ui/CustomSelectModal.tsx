@@ -11,6 +11,8 @@ import { useModalLock } from '@/hooks/useModalLock';
 export interface CustomSelectOption {
   value: string;
   label: string;
+  /** Optional concise label rendered inside the closed trigger button */
+  triggerLabel?: string;
   description?: string;
 }
 
@@ -24,6 +26,7 @@ export interface CustomSelectModalProps {
   testId?: string;
   disabled?: boolean;
   className?: string;
+  triggerClassName?: string;
   /** v26b: keep `label` for the sheet title / aria but don't render it visibly (parent renders its own label) */
   hideLabel?: boolean;
 }
@@ -43,6 +46,7 @@ export function CustomSelectModal({
   testId,
   disabled = false,
   className = '',
+  triggerClassName = '',
   hideLabel = false,
 }: CustomSelectModalProps) {
   const isMounted = useHydrated();
@@ -51,6 +55,9 @@ export function CustomSelectModal({
   useModalLock(isOpen, () => setIsOpen(false));
 
   const selectedOption = options.find((opt) => opt.value === value) || null;
+  const triggerText = selectedOption
+    ? selectedOption.triggerLabel || selectedOption.label
+    : placeholder;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -93,14 +100,14 @@ export function CustomSelectModal({
         onClick={() => {
           if (!disabled) setIsOpen(true);
         }}
-        className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+        className={`w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${triggerClassName}`.trim()}
       >
         <span
           className={`truncate text-left ${
             selectedOption ? 'text-[var(--ps-text)]' : 'text-[var(--ps-text-muted)]'
           }`}
         >
-          {selectedOption ? selectedOption.label : placeholder}
+          {triggerText}
         </span>
         <ChevronDown
           className={`h-4 w-4 shrink-0 text-[var(--ps-text-muted)] transition-transform duration-200 ${

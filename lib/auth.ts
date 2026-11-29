@@ -209,6 +209,7 @@ let lastRawAuthSession: string | null = null;
 let hasInitializedFromStorage = false;
 let supabaseListenerInitialized = false;
 let inflightRoleSyncUserId: string | null = null;
+let lastDispatchedAuthUserId: string | null = null;
 const authListeners = new Set<() => void>();
 
 function normalizeSynchronizedRole(raw?: unknown): SynchronizedRole {
@@ -943,6 +944,7 @@ export function useAuth(): UseAuthResult {
       .then(({ data }) => {
         if (data?.session?.user) {
           const nextUser = data.session.user;
+          lastDispatchedAuthUserId = nextUser.id;
           const initialRole = resolveInitialRole(nextUser.email);
           setAuthStoreState((prev) => {
             const isSameUser = prev.user?.id === nextUser.id;
@@ -986,6 +988,7 @@ export function useAuth(): UseAuthResult {
           void syncAuthenticatedProfileRole(nextUser, data.session, true);
         } else {
           // No active @supabase/ssr cookie session — clear any stale localStorage snapshot
+          lastDispatchedAuthUserId = null;
           setAuthStoreState(DEFAULT_AUTH_STATE);
         }
       })
@@ -1049,13 +1052,16 @@ export function useAuth(): UseAuthResult {
             };
           });
 
+          const isGenuineNewSignIn =
+            event === 'SIGNED_IN' && lastDispatchedAuthUserId !== nextUser.id;
+
           void syncAuthenticatedProfileRole(nextUser, session, true).then(() => {
             if (
               typeof window !== 'undefined' &&
-              (event === 'SIGNED_IN' ||
-                event === 'USER_UPDATED' ||
-                event === 'TOKEN_REFRESHED')
+              isGenuineNewSignIn &&
+              lastDispatchedAuthUserId !== nextUser.id
             ) {
+              lastDispatchedAuthUserId = nextUser.id;
               window.dispatchEvent(
                 new CustomEvent('printswift:auth-changed', {
                   detail: { event, userId: nextUser.id },
@@ -1064,6 +1070,7 @@ export function useAuth(): UseAuthResult {
             }
           });
         } else {
+          lastDispatchedAuthUserId = null;
           void purgeCustomerOfflineOtps();
           clearLegacySupabaseLocalStorage();
           setAuthStoreState(DEFAULT_AUTH_STATE);
@@ -1093,6 +1100,7 @@ export function useAuth(): UseAuthResult {
 
   const signOut = useCallback(async () => {
     const currentUserId = getAuthSnapshot().user?.id;
+    lastDispatchedAuthUserId = null;
     await purgeCustomerOfflineOtps(currentUserId);
     clearUnauthorizedViewRoleState();
     clearLegacySupabaseLocalStorage();

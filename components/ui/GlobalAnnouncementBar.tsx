@@ -278,9 +278,7 @@ export function GlobalAnnouncementBar() {
       onMouseLeave={() => setIsPaused(false)}
       onTouchStart={() => setIsPaused(true)}
       onTouchEnd={() => setIsPaused(false)}
-      className={`relative w-full shrink-0 ${
-        hasMobileExtras ? 'h-auto py-1 sm:py-0 sm:h-[44px]' : 'h-[44px]'
-      } min-h-[44px] overflow-hidden flex items-center px-2.5 sm:px-3.5 text-xs font-medium transition-colors duration-200 ${style.wrapper}`}
+      className={`relative w-full shrink-0 h-[56px] sm:h-[42px] min-h-[56px] sm:min-h-[42px] overflow-hidden flex items-center px-2.5 sm:px-3.5 text-xs font-medium transition-colors duration-200 ${style.wrapper}`}
     >
       <div className="mx-auto flex h-full w-full max-w-[1600px] items-center justify-between gap-2 overflow-hidden">
         <div className="min-w-0 flex-1 h-full flex items-center overflow-hidden">
@@ -291,9 +289,7 @@ export function GlobalAnnouncementBar() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18, ease: 'easeInOut' }}
-              // v26b: on mobile, promo code + CTA drop to a slim 2nd tier so the
-              // signboard marquee gets full-width breathing room
-              className="flex w-full flex-wrap sm:flex-nowrap items-center justify-center gap-x-2 gap-y-1 overflow-hidden"
+              className="flex w-full flex-wrap sm:flex-nowrap items-center justify-center gap-x-2 gap-y-0.5 overflow-hidden"
             >
               <span className="inline-flex items-center gap-1 shrink-0">
                 <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -309,7 +305,7 @@ export function GlobalAnnouncementBar() {
               <div
                 ref={viewportRef}
                 data-testid="announcement-marquee-viewport"
-                className={`relative min-w-0 basis-0 flex-1 sm:basis-auto sm:flex-initial sm:max-w-full overflow-hidden flex items-center min-h-[24px] ${
+                className={`relative min-w-0 basis-0 flex-1 sm:basis-auto sm:flex-initial sm:max-w-full overflow-hidden flex items-center min-h-[20px] ${
                   isOverflowing ? 'justify-start' : 'justify-center'
                 }`}
               >
@@ -317,7 +313,7 @@ export function GlobalAnnouncementBar() {
                 <span
                   ref={measureRef}
                   aria-hidden="true"
-                  className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap leading-snug"
+                  className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap leading-tight"
                 >
                   {currentMessage}
                 </span>
@@ -330,7 +326,7 @@ export function GlobalAnnouncementBar() {
                         '--dd-marquee-duration': `${marqueeDurationSec}s`,
                       } as React.CSSProperties
                     }
-                    className="dd-signboard-marquee-track leading-snug"
+                    className="dd-signboard-marquee-track leading-tight"
                   >
                     <span className="inline-block pr-10">{currentMessage}</span>
                     <span aria-hidden="true" className="inline-block pr-10">
@@ -338,7 +334,7 @@ export function GlobalAnnouncementBar() {
                     </span>
                   </div>
                 ) : (
-                  <p className="whitespace-nowrap leading-snug">
+                  <p className="whitespace-nowrap leading-tight">
                     {currentMessage}
                   </p>
                 )}
@@ -351,7 +347,7 @@ export function GlobalAnnouncementBar() {
                   type="button"
                   onClick={() => void handleCopyPromo()}
                   aria-label={`Copy promo code ${promoCode}`}
-                  className={`inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${style.promoBtn}`}
+                  className={`inline-flex h-5.5 sm:h-6 shrink-0 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${style.promoBtn}`}
                 >
                   {copiedId === current.id ? (
                     <>

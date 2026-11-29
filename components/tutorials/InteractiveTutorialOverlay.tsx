@@ -40,9 +40,23 @@ interface RectBox {
   height: number;
 }
 
+function rectsEqual(a: RectBox | null, b: RectBox | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.top - b.top) <= 1 &&
+    Math.abs(a.left - b.left) <= 1 &&
+    Math.abs(a.width - b.width) <= 1 &&
+    Math.abs(a.height - b.height) <= 1
+  );
+}
+
 function hasBlockingModalOpen(): boolean {
   if (typeof document === 'undefined') return true;
   if (getActiveModalLockCount() > 0) return true;
+  if (document.documentElement.getAttribute('data-modal-open') === 'true') {
+    return true;
+  }
   const activeDialogs = document.querySelectorAll(
     '[role="dialog"][aria-modal="true"]'
   );
@@ -52,6 +66,31 @@ function hasBlockingModalOpen(): boolean {
     }
     return true;
   }
+  if (
+    document.querySelector(
+      '[data-testid="quick-summary-modal"], [data-testid="civic-summary-modal"], [data-testid="listing-summary-sheet"]'
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isPickNDropSurfaceActive(): boolean {
+  if (typeof document === 'undefined') return false;
+  if (document.documentElement.getAttribute('data-pnd-drawer-open') === 'true') {
+    return true;
+  }
+  return Boolean(
+    document.querySelector(
+      '[data-testid="pnd-center-crosshair"], [data-testid="pnd-picker-action-dock"], [data-testid="pick-n-drop-panel"]'
+    )
+  );
+}
+
+function isTutorialSuppressedBySurface(): boolean {
+  if (hasBlockingModalOpen()) return true;
+  if (isPickNDropSurfaceActive()) return true;
   return false;
 }
 
@@ -70,10 +109,10 @@ function measureTarget(selector: string): RectBox | null {
     }
     const pad = 6;
     return {
-      top: Math.max(4, rect.top - pad),
-      left: Math.max(4, rect.left - pad),
-      width: Math.min(window.innerWidth - 8, rect.width + pad * 2),
-      height: Math.min(window.innerHeight - 8, rect.height + pad * 2),
+      top: Math.max(4, Math.round(rect.top - pad)),
+      left: Math.max(4, Math.round(rect.left - pad)),
+      width: Math.min(window.innerWidth - 8, Math.round(rect.width + pad * 2)),
+      height: Math.min(window.innerHeight - 8, Math.round(rect.height + pad * 2)),
     };
   } catch {
     return null;
@@ -103,8 +142,9 @@ export function InteractiveTutorialOverlay() {
   );
   const [stepIndex, setStepIndex] = useState<number>(0);
   const [targetRect, setTargetRect] = useState<RectBox | null>(null);
-  const [recheckToken, setRecheckToken] = useState<number>(0);
+  const [manualResetToken, setManualResetToken] = useState<number>(0);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
+  const rafMeasureRef = React.useRef<number | null>(null);
   const [cardSize, setCardSize] = useState<{ width: number; height: number }>({
     width: 340,
     height: 224,
@@ -117,74 +157,100 @@ export function InteractiveTutorialOverlay() {
     height: 844,
   });
 
-  const currentStep = useMemo(() => {
-    if (!activeTour) return null;
-    return activeTour.steps[stepIndex] || null;
-  }, [activeTour, stepIndex]);
+  const resolvedTour = useMemo(
+    () => resolveTourForPath(pathname, searchStr),
+    [pathname, searchStr]
+  );
 
-  // Listen to modal close or tutorial reset events to re-evaluate auto-start
+  const steps = useMemo(() => activeTour?.steps ?? [], [activeTour]);
+
+  const currentStep = useMemo(() => {
+    if (!activeTour || steps.length === 0) return null;
+    return steps[stepIndex] || null;
+  }, [activeTour, steps, stepIndex]);
+
+  // Listen to explicit tutorial reset events (never re-trigger loops from generic modal toggles)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handleEvent = () => {
-      setRecheckToken((n) => n + 1);
+    const handleTutorialStateChanged = () => {
+      setManualResetToken((n) => n + 1);
     };
-    window.addEventListener(OVERLAY_STATE_EVENT, handleEvent);
-    window.addEventListener(TUTORIALS_STATE_CHANGED_EVENT, handleEvent);
+    const handleSurfaceSuppression = () => {
+      if (isTutorialSuppressedBySurface()) {
+        setActiveTour((prev) => (prev ? null : prev));
+      }
+    };
+
+    window.addEventListener(
+      TUTORIALS_STATE_CHANGED_EVENT,
+      handleTutorialStateChanged
+    );
+    window.addEventListener(OVERLAY_STATE_EVENT, handleSurfaceSuppression);
+
+    const attrObserver = new MutationObserver(handleSurfaceSuppression);
+    attrObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-modal-open', 'data-pnd-drawer-open'],
+    });
+
     return () => {
-      window.removeEventListener(OVERLAY_STATE_EVENT, handleEvent);
-      window.removeEventListener(TUTORIALS_STATE_CHANGED_EVENT, handleEvent);
+      window.removeEventListener(
+        TUTORIALS_STATE_CHANGED_EVENT,
+        handleTutorialStateChanged
+      );
+      window.removeEventListener(OVERLAY_STATE_EVENT, handleSurfaceSuppression);
+      attrObserver.disconnect();
     };
   }, []);
 
-  // Auto-trigger tour on route entry ONLY if first visit & zero blocking modals are open
+  // Auto-trigger tour once on route entry ONLY if never completed/dismissed & zero modals/PnD active
   useEffect(() => {
     if (!mounted) return;
-    const tour = resolveTourForPath(pathname, searchStr);
-
-    if (!tour || !shouldAutoStartTour(tour.id)) {
+    if (!resolvedTour || !shouldAutoStartTour(resolvedTour.id)) {
       queueMicrotask(() => {
-        setActiveTour((prev) => (prev?.id === tour?.id ? prev : null));
+        setActiveTour((prev) =>
+          prev && resolvedTour && prev.id === resolvedTour.id && shouldAutoStartTour(prev.id)
+            ? prev
+            : null
+        );
       });
       return;
     }
 
-    // Already displaying this exact tour
-    if (activeTour?.id === tour.id) return;
+    if (isTutorialSuppressedBySurface()) {
+      return;
+    }
 
     const timer = window.setTimeout(() => {
-      if (!shouldAutoStartTour(tour.id)) return;
-      if (hasBlockingModalOpen()) return;
-      setActiveTour(tour);
+      if (!shouldAutoStartTour(resolvedTour.id)) return;
+      if (isTutorialSuppressedBySurface()) return;
+      setActiveTour((prev) => (prev?.id === resolvedTour.id ? prev : resolvedTour));
       setStepIndex(0);
     }, 900);
 
     return () => window.clearTimeout(timer);
-  }, [mounted, pathname, searchStr, recheckToken, activeTour?.id]);
+  }, [mounted, resolvedTour, manualResetToken]);
 
-  // Dismiss gracefully if another blocking modal opens while tutorial is visible
-  useEffect(() => {
-    if (!activeTour) return;
-    if (hasBlockingModalOpen()) {
-      queueMicrotask(() => {
-        setActiveTour(null);
-      });
-    }
-  }, [activeTour, recheckToken]);
-
-  // Measure target element & viewport geometry on resize/scroll
+  // Measure target element & viewport geometry on resize/scroll with rAF throttling
   useEffect(() => {
     if (!activeTour || !currentStep || typeof window === 'undefined') {
-      queueMicrotask(() => setTargetRect(null));
       return;
     }
 
-    const syncViewportAndTarget = () => {
+    const performMeasure = () => {
+      rafMeasureRef.current = null;
       const vw = window.innerWidth;
       const vh = Math.round(window.visualViewport?.height || window.innerHeight);
       setViewportSize((prev) =>
         prev.width === vw && prev.height === vh ? prev : { width: vw, height: vh }
       );
-      setTargetRect(measureTarget(currentStep.targetSelector));
+      const nextRect = measureTarget(currentStep.targetSelector);
+      setTargetRect((prev) => (rectsEqual(prev, nextRect) ? prev : nextRect));
+    };
+
+    const scheduleMeasure = () => {
+      if (rafMeasureRef.current !== null) return;
+      rafMeasureRef.current = window.requestAnimationFrame(performMeasure);
     };
 
     const syncRectWithScroll = () => {
@@ -199,20 +265,24 @@ export function InteractiveTutorialOverlay() {
           }
         }
       }
-      syncViewportAndTarget();
+      scheduleMeasure();
     };
 
-    syncViewportAndTarget();
+    performMeasure();
     const initialTimer = window.setTimeout(syncRectWithScroll, 120);
 
-    window.addEventListener('resize', syncViewportAndTarget);
-    window.addEventListener('scroll', syncViewportAndTarget, { passive: true });
-    window.visualViewport?.addEventListener('resize', syncViewportAndTarget);
+    window.addEventListener('resize', scheduleMeasure);
+    window.addEventListener('scroll', scheduleMeasure, { passive: true });
+    window.visualViewport?.addEventListener('resize', scheduleMeasure);
     return () => {
       window.clearTimeout(initialTimer);
-      window.removeEventListener('resize', syncViewportAndTarget);
-      window.removeEventListener('scroll', syncViewportAndTarget);
-      window.visualViewport?.removeEventListener('resize', syncViewportAndTarget);
+      if (rafMeasureRef.current !== null) {
+        window.cancelAnimationFrame(rafMeasureRef.current);
+        rafMeasureRef.current = null;
+      }
+      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('scroll', scheduleMeasure);
+      window.visualViewport?.removeEventListener('resize', scheduleMeasure);
     };
   }, [activeTour, currentStep]);
 
@@ -248,6 +318,7 @@ export function InteractiveTutorialOverlay() {
     }
     setActiveTour(null);
     setStepIndex(0);
+    setTargetRect(null);
   }, [activeTour]);
 
   const handleSkipForNow = useCallback(() => {
@@ -256,28 +327,30 @@ export function InteractiveTutorialOverlay() {
     }
     setActiveTour(null);
     setStepIndex(0);
+    setTargetRect(null);
   }, [activeTour]);
 
   const handleDisableForever = useCallback(() => {
     writeTutorialsDisabledPermanently(true);
     setActiveTour(null);
     setStepIndex(0);
+    setTargetRect(null);
   }, []);
 
   const handleNext = useCallback(() => {
     if (!activeTour) return;
-    if (stepIndex + 1 >= activeTour.steps.length) {
+    if (stepIndex + 1 >= steps.length) {
       handleFinish();
     } else {
       setStepIndex((idx) => idx + 1);
     }
-  }, [activeTour, stepIndex, handleFinish]);
+  }, [activeTour, stepIndex, steps.length, handleFinish]);
 
   const handleBack = useCallback(() => {
     setStepIndex((idx) => Math.max(0, idx - 1));
   }, []);
 
-  // Escape key temporarily skips current tour
+  // Escape key dismisses current tour cleanly
   useEffect(() => {
     if (!activeTour) return;
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -328,8 +401,6 @@ export function InteractiveTutorialOverlay() {
     }
 
     // Desktop (>= 640px): Measure rendered card & strictly clamp inside [16, vw - cardW - 16] and [16, vh - cardH - 16]
-    // v26b: explicit width (w-80 = 320px, max 90vw) — never derived from the measured
-    // card width, which could collapse into a 1-word column next to narrow flex targets.
     const cardW = Math.min(320, Math.round(vw * 0.9));
     let desiredLeft = Math.round((vw - cardW) / 2);
     let desiredTop = Math.round((vh - cardH) / 2);
@@ -369,22 +440,29 @@ export function InteractiveTutorialOverlay() {
       ? createPortal(
           <AnimatePresence>
       {activeTour && currentStep && (
-        <div
+        <motion.div
+          key={`tour-shell-${activeTour.id}`}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
           data-testid="interactive-tutorial-overlay"
           role="dialog"
           aria-modal="true"
           aria-label={`${activeTour.label} quick guide`}
           className="fixed inset-0 z-[88] pointer-events-auto"
         >
-          {/* Dimmed backdrop when no target rect, or spotlight shadow ring around target */}
-          {targetRect ? (
-            <motion.div
-              key={`spotlight-${currentStep.id}`}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              onClick={handleSkipForNow}
+          {/* Single persistent click-catcher + backdrop/spotlight (never remounts per step, preventing blink loops) */}
+          <div
+            onClick={handleSkipForNow}
+            className={`fixed inset-0 transition-colors duration-200 ${
+              targetRect ? 'bg-transparent' : 'bg-slate-950/60 backdrop-blur-[1px]'
+            }`}
+            aria-hidden="true"
+          />
+
+          {targetRect && (
+            <div
               style={{
                 position: 'fixed',
                 top: targetRect.top,
@@ -393,40 +471,17 @@ export function InteractiveTutorialOverlay() {
                 height: targetRect.height,
                 boxShadow: '0 0 0 9999px rgba(2, 6, 23, 0.58)',
               }}
-              className="rounded-2xl ring-2 ring-theme-primary pointer-events-none transition-all duration-200"
-            />
-          ) : (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              onClick={handleSkipForNow}
-              className="fixed inset-0 bg-slate-950/60 backdrop-blur-[1px]"
+              className="rounded-2xl ring-2 ring-theme-primary pointer-events-none transition-[top,left,width,height] duration-200"
             />
           )}
 
-          {/* Click-catcher backdrop so tapping outside skips for now */}
-          {targetRect && (
-            <div
-              onClick={handleSkipForNow}
-              className="fixed inset-0 bg-transparent"
-              aria-hidden="true"
-            />
-          )}
-
-          {/* Floating Themed Tooltip Popover (Zero Horizontal or Vertical Overflow) */}
-          <motion.div
+          {/* Stably mounted Floating Themed Tooltip Popover (updates content without remount flicker) */}
+          <div
             ref={cardRef}
-            key={`card-${activeTour.id}-${stepIndex}`}
-            initial={{ opacity: 0, y: 10, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.97 }}
-            transition={{ duration: 0.18 }}
             style={popoverStyle}
             onClick={(e) => e.stopPropagation()}
             data-testid="interactive-tutorial-popover"
-            className="fixed z-10 w-72 sm:w-80 max-w-[90vw] shrink-0 max-h-[calc(100dvh-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+            className="fixed z-10 w-72 sm:w-80 max-w-[90vw] shrink-0 max-h-[calc(100dvh-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl transition-[top,left] duration-200"
           >
             {/* Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-4 py-2.5">
@@ -434,16 +489,16 @@ export function InteractiveTutorialOverlay() {
                 <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">
                   {activeTour.label} · Step {stepIndex + 1} of{' '}
-                  {activeTour.steps.length}
+                  {steps.length}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={handleSkipForNow}
                 aria-label="Close tutorial"
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-bg)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
+                className="inline-flex h-11 w-11 -mr-2 -my-2 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-bg)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
@@ -458,7 +513,7 @@ export function InteractiveTutorialOverlay() {
 
               {/* Progress dots */}
               <div className="flex items-center gap-1.5 pt-1">
-                {activeTour.steps.map((s, idx) => (
+                {steps.map((s, idx) => (
                   <span
                     key={s.id}
                     className={`h-1.5 rounded-full transition-all ${
@@ -480,7 +535,7 @@ export function InteractiveTutorialOverlay() {
                   type="button"
                   onClick={handleSkipForNow}
                   data-testid="tutorial-skip-btn"
-                  className="text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
+                  className="min-h-[44px] px-1 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
                 >
                   Skip for now
                 </button>
@@ -491,7 +546,7 @@ export function InteractiveTutorialOverlay() {
                       type="button"
                       onClick={handleBack}
                       data-testid="tutorial-back-btn"
-                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                      className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" />
                       <span>Back</span>
@@ -501,9 +556,9 @@ export function InteractiveTutorialOverlay() {
                     type="button"
                     onClick={handleNext}
                     data-testid="tutorial-next-btn"
-                    className="inline-flex h-8 items-center gap-1 rounded-xl bg-theme-primary px-3 text-xs font-bold text-theme-primary-foreground shadow-xs hover:opacity-95 transition-opacity cursor-pointer"
+                    className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-theme-primary-foreground shadow-xs hover:opacity-95 transition-opacity cursor-pointer"
                   >
-                    {stepIndex + 1 >= activeTour.steps.length ? (
+                    {stepIndex + 1 >= steps.length ? (
                       <>
                         <Check className="h-3.5 w-3.5" />
                         <span>Done</span>
@@ -529,8 +584,8 @@ export function InteractiveTutorialOverlay() {
                 </button>
               </div>
             </div>
-          </motion.div>
-        </div>
+          </div>
+        </motion.div>
       )}
     </AnimatePresence>,
     document.body

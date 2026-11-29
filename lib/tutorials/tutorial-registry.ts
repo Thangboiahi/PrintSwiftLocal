@@ -32,6 +32,7 @@ export interface TutorialTourDefinition {
 }
 
 export const STORAGE_KEY_TUTORIALS_COMPLETED = 'dd_tutorials_completed';
+export const STORAGE_KEY_TUTORIALS_DISMISSED = 'dd_tutorials_dismissed';
 export const STORAGE_KEY_TUTORIALS_DISABLED =
   'dd_tutorials_disabled_permanently';
 export const SESSION_KEY_TUTORIALS_SKIPPED = 'dd_tutorials_session_skipped';
@@ -145,7 +146,12 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
       const cleanPath = (pathname || '/').split('?')[0] || '/';
       if (cleanPath.startsWith('/pick-n-drop')) return true;
       if (cleanPath.startsWith('/explore')) {
-        return new URLSearchParams(search).get('mode') === 'pick_n_drop';
+        const sp = new URLSearchParams(search);
+        return (
+          sp.get('mode') === 'pick_n_drop' ||
+          sp.get('pnd') === '1' ||
+          Boolean(sp.get('pickupListingId'))
+        );
       }
       return false;
     },
@@ -254,12 +260,16 @@ export function resolveTourForPath(
   const cleanPath = (pathname || '/').split('?')[0] || '/';
   const rawSearch =
     search || (pathname.includes('?') ? pathname.slice(pathname.indexOf('?')) : '');
-  // Prioritize pick_n_drop walkthrough when /explore?mode=pick_n_drop is active
-  if (
-    cleanPath.startsWith('/explore') &&
-    new URLSearchParams(rawSearch).get('mode') === 'pick_n_drop'
-  ) {
-    return TUTORIAL_TOURS.find((t) => t.id === 'pick_n_drop') || null;
+  // Prioritize pick_n_drop walkthrough when Pick N Drop launch params are active on /explore
+  if (cleanPath.startsWith('/explore')) {
+    const sp = new URLSearchParams(rawSearch);
+    if (
+      sp.get('mode') === 'pick_n_drop' ||
+      sp.get('pnd') === '1' ||
+      Boolean(sp.get('pickupListingId'))
+    ) {
+      return TUTORIAL_TOURS.find((t) => t.id === 'pick_n_drop') || null;
+    }
   }
   return TUTORIAL_TOURS.find((t) => t.matchPath(cleanPath, rawSearch)) || null;
 }
@@ -323,19 +333,38 @@ export function writeTutorialsDisabledPermanently(disabled: boolean): void {
 
 export function readSessionSkippedTutorials(): TutorialTourId[] {
   if (typeof window === 'undefined') return [];
+  const merged = new Set<TutorialTourId>();
+  try {
+    const localRaw = window.localStorage.getItem(STORAGE_KEY_TUTORIALS_DISMISSED);
+    if (localRaw) {
+      const parsed = JSON.parse(localRaw) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) {
+          if (typeof id === 'string' && TUTORIAL_TOURS.some((tour) => tour.id === id)) {
+            merged.add(id as TutorialTourId);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore localStorage errors
+  }
   try {
     const raw = window.sessionStorage.getItem(SESSION_KEY_TUTORIALS_SKIPPED);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (id): id is TutorialTourId =>
-        typeof id === 'string' &&
-        TUTORIAL_TOURS.some((tour) => tour.id === id)
-    );
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) {
+          if (typeof id === 'string' && TUTORIAL_TOURS.some((tour) => tour.id === id)) {
+            merged.add(id as TutorialTourId);
+          }
+        }
+      }
+    }
   } catch {
-    return [];
+    // Ignore sessionStorage errors
   }
+  return Array.from(merged);
 }
 
 export function markTutorialSkippedForSession(tourId: TutorialTourId): void {
@@ -343,10 +372,9 @@ export function markTutorialSkippedForSession(tourId: TutorialTourId): void {
   try {
     const current = new Set(readSessionSkippedTutorials());
     current.add(tourId);
-    window.sessionStorage.setItem(
-      SESSION_KEY_TUTORIALS_SKIPPED,
-      JSON.stringify(Array.from(current))
-    );
+    const serialized = JSON.stringify(Array.from(current));
+    window.localStorage.setItem(STORAGE_KEY_TUTORIALS_DISMISSED, serialized);
+    window.sessionStorage.setItem(SESSION_KEY_TUTORIALS_SKIPPED, serialized);
     notifyTutorialChange();
   } catch {
     // Ignore storage errors
@@ -364,6 +392,7 @@ export function resetAllTutorials(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(STORAGE_KEY_TUTORIALS_COMPLETED);
+    window.localStorage.removeItem(STORAGE_KEY_TUTORIALS_DISMISSED);
     window.localStorage.removeItem(STORAGE_KEY_TUTORIALS_DISABLED);
     window.localStorage.removeItem(STORAGE_KEY_PND_PICKER_TIPS_HIDDEN);
     window.sessionStorage.removeItem(SESSION_KEY_TUTORIALS_SKIPPED);

@@ -1298,38 +1298,42 @@ export function HubServiceLauncherAndCivicStrip({
         </div>
       )}
 
-      {/* Slim Emergency & Civic Helplines Strip */}
-      <div
-        data-testid="landing-civic-quick-bar"
-        className="rounded-xl border border-rose-500/25 bg-rose-500/8 dark:bg-rose-950/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-      >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          {topAlert ? (
-            <>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold shrink-0">
-                <AlertTriangle className="w-3 h-3" />
-                <span>LIVE ALERT</span>
-              </span>
-              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {topAlert.title}: {topAlert.alertText}
-              </span>
-            </>
-          ) : (
-            <>
-              <Phone className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-              <span className="font-medium text-slate-800 dark:text-slate-200">
-                Need verified 24×7 hospitals, police, fire, or {activeHubName} govt helplines?
-              </span>
-            </>
-          )}
-        </div>
+      {/* Emergency & Govt Directory Shortcut Card (Matches Spotlight Cards Above) */}
+      <div data-testid="landing-civic-quick-bar">
         <Link
           href="/civic"
           data-testid="landing-civic-directory-cta"
-          className="inline-flex items-center gap-1 font-bold text-rose-700 dark:text-rose-300 hover:underline whitespace-nowrap shrink-0"
+          className="group flex items-center justify-between gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/8 dark:bg-rose-950/35 p-3.5 transition-all hover:shadow-xs hover:border-rose-500/45"
         >
-          <span>Emergency &amp; Govt Directory</span>
-          <ArrowRight className="w-3.5 h-3.5" />
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white shadow-2xs">
+              {topAlert ? (
+                <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <Phone className="h-5 w-5" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="text-xs font-bold text-rose-950 dark:text-rose-100 group-hover:text-rose-700 dark:group-hover:text-rose-200 transition-colors">
+                  Emergency &amp; Govt Directory
+                </p>
+                {topAlert && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] font-extrabold text-slate-950 leading-none">
+                    LIVE ALERT
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px] text-rose-900/80 dark:text-rose-200/80 line-clamp-2 leading-snug">
+                {topAlert
+                  ? `${topAlert.title}: ${topAlert.alertText}`
+                  : `Verified 24×7 hospitals, police, fire & ${
+                      activeHubName === 'Churachandpur' ? 'Lamka' : activeHubName
+                    } helplines`}
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-300 group-hover:translate-x-0.5 transition-transform" />
         </Link>
       </div>
     </section>

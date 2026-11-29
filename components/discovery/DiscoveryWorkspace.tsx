@@ -168,7 +168,6 @@ import {
   ResponsiveLayoutProfile,
 } from '@/lib/types';
 import { ListingThumbnail, SelectedListingCard } from './SelectedListingCard';
-import { CategoryDetailView } from '@/components/listings/CategoryDetailView';
 import { ListingFeed } from '@/components/listings/ListingFeed';
 import { InteractiveVectorMap } from '@/components/shared/InteractiveVectorMap';
 import {
@@ -3290,8 +3289,6 @@ export function DiscoveryWorkspace({
   const [isLoadingSelectedDetails, setIsLoadingSelectedDetails] =
     useState<boolean>(false);
   const [hoveredListingId, setHoveredListingId] = useState<string | null>(null);
-  const [isExpandedDetailModalOpen, setIsExpandedDetailModalOpen] =
-    useState<boolean>(false);
   const [summaryModalListing, setSummaryModalListing] =
     useState<Listing | null>(null);
   const [pendingCivicDeepLinkId, setPendingCivicDeepLinkId] = useState<
@@ -3391,7 +3388,7 @@ export function DiscoveryWorkspace({
         setHas360Only(false);
         setHasCatalogueOnly(false);
         setActiveSpatialFilterShapeId(null);
-        setIsExpandedDetailModalOpen(false);
+        setSummaryModalListing(null);
         setActiveClusterSummary(null);
         setMapCenter(nextCenter);
         setCurrentMapCenter(nextCenter);
@@ -4301,12 +4298,11 @@ export function DiscoveryWorkspace({
     };
   }, [isSearchFocused, isSortPopoverOpen, setIsSearchFocused]);
 
-  const expandedDetailsModalRef = useRef<HTMLDivElement | null>(null);
   const cloudStyleModalRef = useRef<HTMLDivElement | null>(null);
 
-  // Step 4D Package 2A/2B: Escape key dismissal for Cloud Style modal and Expanded Details overlay
+  // Step 4D Package 2A: Escape key dismissal for Cloud Style modal
   useEffect(() => {
-    if (!isCloudStyleModalOpen && !isExpandedDetailModalOpen) return;
+    if (!isCloudStyleModalOpen) return;
     const handleModalEscape = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape') return;
       // Defer if an AppShell-level modal is open on top
@@ -4323,22 +4319,13 @@ export function DiscoveryWorkspace({
         ev.preventDefault();
         ev.stopImmediatePropagation();
         setIsCloudStyleModalOpen(false);
-        return;
-      }
-      if (
-        isExpandedDetailModalOpen &&
-        isTopmostActiveModal('expanded-details-overlay')
-      ) {
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        setIsExpandedDetailModalOpen(false);
       }
     };
     document.addEventListener('keydown', handleModalEscape);
     return () => {
       document.removeEventListener('keydown', handleModalEscape);
     };
-  }, [isCloudStyleModalOpen, isExpandedDetailModalOpen]);
+  }, [isCloudStyleModalOpen]);
 
   // Phase 68-B: Populate localities strictly from verified hubLocalities for activeHub.id
   const configuredLocalityNames = useMemo(() => {
@@ -4517,7 +4504,7 @@ export function DiscoveryWorkspace({
       setSelectedSubcategoryId(null);
       setSelectedPrintCapability('all');
       setSelectedListingId(null);
-      setIsExpandedDetailModalOpen(false);
+      setSummaryModalListing(null);
       setActiveClusterSummary(null);
       if (cat !== 'real_estate') {
         setSelectedPropertyType('all');
@@ -5210,12 +5197,6 @@ export function DiscoveryWorkspace({
   });
 
   useModalFocusManagement({
-    id: 'expanded-details-overlay',
-    open: Boolean(isExpandedDetailModalOpen && selectedListing),
-    dialogRef: expandedDetailsModalRef,
-  });
-
-  useModalFocusManagement({
     id: 'cloud-style-modal',
     open: isCloudStyleModalOpen,
     dialogRef: cloudStyleModalRef,
@@ -5336,7 +5317,7 @@ export function DiscoveryWorkspace({
       !isPointInViewport(selectedListing.coordinates, targetBounds)
     ) {
       setSelectedListingId(null);
-      setIsExpandedDetailModalOpen(false);
+      setSummaryModalListing(null);
     }
 
     setIsLiveFetching(true);
@@ -5402,7 +5383,7 @@ export function DiscoveryWorkspace({
           !isPointInViewport(selectedListing.coordinates, targetBounds)
         ) {
           setSelectedListingId(null);
-          setIsExpandedDetailModalOpen(false);
+          setSummaryModalListing(null);
         }
       } else {
         setHasCameraMoved(false);
@@ -5767,7 +5748,6 @@ export function DiscoveryWorkspace({
 
   const handleClearSelection = useCallback(() => {
     setSelectedListingId(null);
-    setIsExpandedDetailModalOpen(false);
     setSummaryModalListing(null);
   }, []);
 
@@ -5793,7 +5773,7 @@ export function DiscoveryWorkspace({
         onFullscreenMapChange?.(false);
       }
       setDiscoveryMode('map');
-      setIsExpandedDetailModalOpen(false);
+      setSummaryModalListing(null);
       setActiveClusterSummary(null);
 
       if (isSplitScreen && !isDesktopPanelOpen) {
@@ -6126,7 +6106,7 @@ export function DiscoveryWorkspace({
     setHasCatalogueOnly(false);
     setActiveSpatialFilterShapeId(null);
     setSelectedListingId(null);
-    setIsExpandedDetailModalOpen(false);
+    setSummaryModalListing(null);
     setActiveClusterSummary(null);
   };
 
@@ -9194,7 +9174,7 @@ export function DiscoveryWorkspace({
                         ? activeRouteEstimate
                         : null
                     }
-                    onExpandDetails={() => setIsExpandedDetailModalOpen(true)}
+                    onExpandDetails={() => setSummaryModalListing(selectedListing)}
                     onOpenFullPage={onOpenFullDetailPage}
                     showReopenSidebarAction={
                       selectedOverlayLayout.showReopenSidebarAction
@@ -9411,7 +9391,7 @@ export function DiscoveryWorkspace({
                     onScroll={(e) => {
                       if (
                         isActiveView &&
-                        !isExpandedDetailModalOpen &&
+                        !summaryModalListing &&
                         panelMode === 'listings' &&
                         e.currentTarget.clientHeight > 0
                       ) {
@@ -9760,7 +9740,7 @@ export function DiscoveryWorkspace({
                   onScroll={(e) => {
                     if (
                       isActiveView &&
-                      !isExpandedDetailModalOpen &&
+                      !summaryModalListing &&
                       panelMode === 'listings' &&
                       e.currentTarget.clientHeight > 0
                     ) {
@@ -9919,7 +9899,7 @@ export function DiscoveryWorkspace({
           setSelectedCategory(cat);
           setSelectedSubcategoryId(null);
           setSelectedListingId(null);
-          setIsExpandedDetailModalOpen(false);
+          setSummaryModalListing(null);
           setActiveClusterSummary(null);
           if (cat !== 'real_estate' && cat !== 'all') {
             setSelectedPropertyType('all');
@@ -9969,41 +9949,6 @@ export function DiscoveryWorkspace({
             handleGetDirectionsToListing(target);
           }}
         />
-      )}
-
-      {/* =====================================================================
-          PART F: EXPANDED DETAIL OVERLAY SHEET OVER MAP VIEW
-         ===================================================================== */}
-      {isActiveView &&
-        isExpandedDetailModalOpen &&
-        selectedListing &&
-        !selectedListing.is_civic_record &&
-        selectedListing.listing_vertical !== 'public_civic' && (
-        <div
-          ref={expandedDetailsModalRef}
-          tabIndex={-1}
-          className="fixed inset-0 z-[9999] bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto outline-none"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Expanded details for ${selectedListing.title}`}
-          data-testid="expanded-details-overlay"
-        >
-          <div className="relative z-[9999] w-full max-w-5xl max-h-[85vh] rounded-t-3xl sm:rounded-2xl bg-[var(--ps-bg)] border border-[var(--ps-border)] shadow-2xl overflow-y-auto">
-            <CategoryDetailView
-              listing={selectedListing}
-              mode="map_expanded"
-              apiKeyAvailable={apiKeyAvailable}
-              onBackToMap={() => setIsExpandedDetailModalOpen(false)}
-              onOpenFullPage={(id) => {
-                setIsExpandedDetailModalOpen(false);
-                onOpenFullDetailPage(id);
-              }}
-              onSelectRelatedListing={(id) => {
-                setSelectedListingId(id);
-              }}
-            />
-          </div>
-        </div>
       )}
 
       {/* =====================================================================

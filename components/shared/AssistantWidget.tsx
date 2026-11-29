@@ -642,7 +642,6 @@ export function AssistantWidget() {
     top: 0,
     height: 720,
   });
-  const [isInputFocused, setIsInputFocused] = useState<boolean>(false);
 
   const panelDragControls = useDragControls();
 
@@ -1135,11 +1134,11 @@ export function AssistantWidget() {
             style={
               isMobileViewport
                 ? {
-                    left: 8,
-                    right: 8,
-                    top: mobileVp.top + 8,
-                    height: Math.max(220, mobileVp.height - 16),
-                    maxHeight: Math.max(220, mobileVp.height - 16),
+                    left: 0,
+                    right: 0,
+                    top: mobileVp.top,
+                    height: Math.max(220, mobileVp.height),
+                    maxHeight: Math.max(220, mobileVp.height),
                   }
                 : {
                     left: panelPos.x,
@@ -1154,10 +1153,10 @@ export function AssistantWidget() {
             aria-modal="false"
             aria-label={`${shortName} Assistant`}
             data-testid="assistant-widget-panel"
-            className={`pointer-events-auto fixed shadow-2xl rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col z-[85] ${
+            className={`pointer-events-auto fixed shadow-2xl bg-white dark:bg-slate-900 flex flex-col z-[85] ${
               isMobileViewport
-                ? 'w-auto'
-                : 'w-[min(380px,calc(100vw-24px))]'
+                ? 'inset-0 w-full max-w-full overflow-x-hidden overflow-y-hidden rounded-none border-0'
+                : 'w-[min(380px,calc(100vw-24px))] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800'
             }`}
           >
             {/* Header-only drag handle bar (desktop only) */}
@@ -1174,8 +1173,8 @@ export function AssistantWidget() {
             {/* Header Bar */}
             <div className="flex items-center justify-between gap-2 bg-theme-primary px-3.5 py-2.5 text-theme-primary-foreground select-none shrink-0 shadow-xs">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/20">
-                  <BotMessageSquare className="h-3.5 w-3.5 text-theme-primary-foreground" />
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/20">
+                  <BotMessageSquare className="h-4 w-4 text-theme-primary-foreground" />
                 </div>
                 <div className="min-w-0">
                   <span className="text-xs font-bold tracking-tight truncate block leading-tight">
@@ -1187,16 +1186,16 @@ export function AssistantWidget() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
                   onClick={handleResetChat}
                   title="Reset conversation"
                   aria-label="Reset conversation"
                   data-testid="assistant-widget-reset-btn"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
+                  className="inline-flex min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
                 >
-                  <RotateCcw className="h-3 w-3" />
+                  <RotateCcw className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -1204,15 +1203,15 @@ export function AssistantWidget() {
                   title={`Close ${shortName} Assistant`}
                   aria-label={`Close ${shortName} Assistant`}
                   data-testid="assistant-widget-close-btn"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
+                  className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1.5 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
             </div>
 
             {/* Security / Knowledge Banner */}
-            <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+            <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
               <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span className="truncate">
                 Local knowledge base &amp; FAQs — instant &amp; offline ready.
@@ -1226,7 +1225,7 @@ export function AssistantWidget() {
               style={{ overscrollBehavior: 'contain' }}
               onWheel={(e) => e.stopPropagation()}
               onTouchMove={(e) => e.stopPropagation()}
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 bg-slate-50/70 dark:bg-slate-950/70 p-3.5 select-text"
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2.5 bg-slate-50/70 dark:bg-slate-950/70 p-3.5 select-text"
             >
               {messages.map((msg) => {
                 const safeUrl = isSafeDeepLink(msg.deepLinkUrl)
@@ -1242,7 +1241,7 @@ export function AssistantWidget() {
                     }`}
                   >
                     <div
-                      className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs space-y-2 ${
+                      className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs space-y-2 break-words ${
                         msg.sender === 'user'
                           ? 'bg-theme-primary text-theme-primary-foreground rounded-br-xs'
                           : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 rounded-bl-xs'
@@ -1300,9 +1299,9 @@ export function AssistantWidget() {
             </div>
 
             {/* Dynamic Clickable Topic Chips */}
-            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2 shrink-0">
-              <div className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                <HelpCircle className="h-3 w-3 text-theme-primary" />
+            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-2 shrink-0 w-full max-w-full overflow-hidden">
+              <div className="mb-1.5 px-3.5 flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <HelpCircle className="h-3 w-3 text-theme-primary shrink-0" />
                 <span>Quick FAQ Topics</span>
               </div>
               <div
@@ -1310,10 +1309,10 @@ export function AssistantWidget() {
                 style={{ overscrollBehavior: 'contain' }}
                 onWheel={(e) => e.stopPropagation()}
                 onTouchMove={(e) => e.stopPropagation()}
-                className={`flex gap-1.5 overflow-y-auto overscroll-contain custom-scrollbar ${
-                  isMobileViewport && (isInputFocused || mobileVp.height < 520)
-                    ? 'flex-nowrap overflow-x-auto max-h-10 pb-0.5'
-                    : 'flex-wrap max-h-20 sm:max-h-24'
+                className={`flex gap-1.5 px-3.5 overscroll-contain custom-scrollbar ${
+                  isMobileViewport
+                    ? 'flex-nowrap overflow-x-auto overflow-y-hidden pb-1.5 pr-5'
+                    : 'flex-wrap overflow-y-auto max-h-24 pb-1'
                 }`}
               >
                 {activeTopics.map((topic) => (
@@ -1322,7 +1321,7 @@ export function AssistantWidget() {
                     type="button"
                     data-testid={`assistant-topic-chip-${topic.id}`}
                     onClick={() => appendInteraction(topic.label, false)}
-                    className="shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 text-left text-[11px] font-semibold text-slate-700 dark:text-slate-300 transition hover:border-theme-primary hover:text-theme-primary hover:bg-theme-primary/5 cursor-pointer"
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-700 dark:text-slate-300 transition hover:border-theme-primary hover:text-theme-primary hover:bg-theme-primary/5 cursor-pointer"
                   >
                     {topic.label}
                   </button>
@@ -1336,30 +1335,28 @@ export function AssistantWidget() {
                 e.preventDefault();
                 appendInteraction(inputValue, true);
               }}
-              className="flex items-center gap-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shrink-0"
+              className="flex items-center gap-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shrink-0 w-full max-w-full"
             >
               <input
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 onFocus={() => {
-                  setIsInputFocused(true);
                   window.setTimeout(scrollMessagesToBottom, 60);
                 }}
-                onBlur={() => setIsInputFocused(false)}
                 placeholder="Type a question to send to WhatsApp support..."
                 aria-label={`Ask ${shortName} Assistant or message WhatsApp support`}
                 data-testid="assistant-widget-input"
-                className="h-9 flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary"
+                className="min-h-[44px] h-11 flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary"
               />
               <button
                 type="submit"
                 disabled={!inputValue.trim()}
                 aria-label="Send to WhatsApp support"
                 data-testid="assistant-widget-send-btn"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-theme-primary text-theme-primary-foreground transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer shadow-xs"
+                className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-theme-primary text-theme-primary-foreground transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer shadow-xs"
               >
-                <Send className="h-3.5 w-3.5" />
+                <Send className="h-4 w-4" />
               </button>
             </form>
           </motion.div>

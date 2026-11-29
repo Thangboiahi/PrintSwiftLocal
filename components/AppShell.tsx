@@ -95,9 +95,11 @@ const AppShellMountedContext = createContext<boolean>(false);
 
 function AppShellInner({
   apiKey,
+  initialUserId,
   children,
 }: {
   apiKey: string;
+  initialUserId?: string | null;
   children?: React.ReactNode;
 }) {
   const {
@@ -139,6 +141,18 @@ function AppShellInner({
     signOut: handleSignOut,
     avatarUrl: authAvatarUrl,
   } = useAuth();
+  const lastSyncedUserIdRef = useRef<string | null>(initialUserId ?? null);
+  const prevInitialUserIdRef = useRef<string | null | undefined>(initialUserId);
+  const refreshDebounceTimerRef = useRef<number | null>(null);
+  const lastRefreshAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (prevInitialUserIdRef.current !== initialUserId) {
+      prevInitialUserIdRef.current = initialUserId;
+      lastSyncedUserIdRef.current = initialUserId ?? null;
+    }
+  }, [initialUserId]);
+
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [optimisticProfile, setOptimisticProfile] =
@@ -311,10 +325,33 @@ function AppShellInner({
       const detail = (
         ev as CustomEvent<{ userId?: string | null; event?: string }>
       ).detail;
-      if (!detail?.userId || detail.userId !== activeAuthUserId) {
+      const eventName = detail?.event || '';
+      const nextUserId = detail?.userId ?? null;
+
+      if (eventName === 'INITIAL_SESSION' || eventName === 'TOKEN_REFRESHED') {
+        return;
+      }
+      if (nextUserId === lastSyncedUserIdRef.current) {
+        return;
+      }
+
+      lastSyncedUserIdRef.current = nextUserId;
+      if (!nextUserId || nextUserId !== activeAuthUserId) {
         setOptimisticProfile(null);
       }
-      router.refresh();
+
+      const now = Date.now();
+      if (now - lastRefreshAtRef.current < 1500) {
+        return;
+      }
+      if (refreshDebounceTimerRef.current !== null) {
+        window.clearTimeout(refreshDebounceTimerRef.current);
+      }
+      refreshDebounceTimerRef.current = window.setTimeout(() => {
+        refreshDebounceTimerRef.current = null;
+        lastRefreshAtRef.current = Date.now();
+        router.refresh();
+      }, 150);
     };
 
     const handleOpenAuthModalEvent = () => {
@@ -339,6 +376,10 @@ function AppShellInner({
     );
 
     return () => {
+      if (refreshDebounceTimerRef.current !== null) {
+        window.clearTimeout(refreshDebounceTimerRef.current);
+        refreshDebounceTimerRef.current = null;
+      }
       window.removeEventListener(
         'printswift:unmount-overlays',
         handleUnmountOverlays
@@ -805,10 +846,20 @@ export default function AppShell({
                   apiKey={resolvedApiKey}
                   libraries={['marker', 'geometry', 'places', 'routes']}
                 >
-                  <AppShellInner apiKey={resolvedApiKey}>{children}</AppShellInner>
+                  <AppShellInner
+                    apiKey={resolvedApiKey}
+                    initialUserId={serverProfile?.id ?? null}
+                  >
+                    {children}
+                  </AppShellInner>
                 </APIProvider>
               ) : (
-                <AppShellInner apiKey="">{children}</AppShellInner>
+                <AppShellInner
+                  apiKey=""
+                  initialUserId={serverProfile?.id ?? null}
+                >
+                  {children}
+                </AppShellInner>
               )}
               <InteractiveTutorialOverlay />
             </MapsAvailabilityProvider>
