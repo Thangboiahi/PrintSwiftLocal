@@ -1,4 +1,6 @@
+import React from 'react';
 import type { LucideIcon } from 'lucide-react';
+import { DynamicLucideIcon } from '@/components/ui/DynamicLucideIcon';
 import {
   Activity,
   Ambulance,
@@ -269,28 +271,130 @@ export const ICON_REGISTRY: IconRegistryItem[] = [
   { key: 'award', label: 'Featured & Tiers', category: 'admin', keywords: ['spotlight', 'premium', 'plan', 'rank'], icon: Award },
 ];
 
+export type AppIconComponent = React.ComponentType<{
+  className?: string;
+  style?: React.CSSProperties;
+  'aria-hidden'?: boolean | 'true' | 'false';
+  size?: string | number;
+  strokeWidth?: string | number;
+}>;
+
 const ICON_LOOKUP = new Map<string, IconRegistryItem>();
 for (const item of ICON_REGISTRY) {
   ICON_LOOKUP.set(item.key, item);
 }
 
+const EMOJI_COMPONENT_CACHE = new Map<string, AppIconComponent>();
+const DYNAMIC_COMPONENT_CACHE = new Map<string, AppIconComponent>();
+
 /**
- * Normalizes either a kebab-case `icon_key` (e.g. `shopping-bag`) or a legacy
- * PascalCase Lucide icon name (e.g. `ShoppingBag`) into a canonical registry key.
+ * Returns true if the input represents a short emoji / pictograph icon string
+ * (e.g. "🚌", "🏆", "🍛", "✨") rather than a Lucide icon name.
+ */
+export function isEmojiIconKey(raw?: string | null): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 16) return false;
+  // Must contain an Extended Pictographic / emoji symbol and no ASCII letters
+  if (/[a-zA-Z]/.test(trimmed)) return false;
+  return /\p{Extended_Pictographic}/u.test(trimmed);
+}
+
+/**
+ * Normalizes either a kebab-case `icon_key` (e.g. `shopping-bag`, `bus-front`),
+ * a PascalCase Lucide icon name (e.g. `ShoppingBag`, `Building2`), or a short
+ * emoji (e.g. `🏆`) into a canonical icon key.
  */
 export function normalizeIconKey(raw?: string | null): string {
   if (!raw || typeof raw !== 'string') return 'tag';
   const trimmed = raw.trim();
   if (!trimmed) return 'tag';
-  return trimmed
+  if (isEmojiIconKey(trimmed)) {
+    return trimmed;
+  }
+  const basicKebab = trimmed
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
     .replace(/[\s_]+/g, '-')
     .toLowerCase();
+  if (ICON_LOOKUP.has(basicKebab)) {
+    return basicKebab;
+  }
+  const withDigitHyphen = basicKebab.replace(/([a-z])([0-9])/g, '$1-$2');
+  return withDigitHyphen || 'tag';
+}
+
+export function isCuratedIconKey(raw?: string | null): boolean {
+  const normalized = normalizeIconKey(raw);
+  return ICON_LOOKUP.has(normalized);
+}
+
+function formatCustomLucideLabel(key: string): string {
+  return key
+    .split('-')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function getEmojiComponent(emoji: string): AppIconComponent {
+  const cached = EMOJI_COMPONENT_CACHE.get(emoji);
+  if (cached) return cached;
+  const EmojiIcon: AppIconComponent = ({
+    className = '',
+    style,
+    'aria-hidden': ariaHidden = true,
+  }) =>
+    React.createElement(
+      'span',
+      {
+        className: `inline-flex items-center justify-center leading-none not-italic select-none ${className}`.trim(),
+        style: { fontSize: '1em', ...style },
+        role: 'img',
+        'aria-hidden': ariaHidden,
+      },
+      emoji
+    );
+  EmojiIcon.displayName = `EmojiIcon(${emoji})`;
+  EMOJI_COMPONENT_CACHE.set(emoji, EmojiIcon);
+  return EmojiIcon;
+}
+
+function getDynamicLucideComponent(kebabName: string): AppIconComponent {
+  const cached = DYNAMIC_COMPONENT_CACHE.get(kebabName);
+  if (cached) return cached;
+  const DynamicComp: AppIconComponent = (props) =>
+    React.createElement(DynamicLucideIcon, { name: kebabName, ...props });
+  DynamicComp.displayName = `DynamicLucideIcon(${kebabName})`;
+  DYNAMIC_COMPONENT_CACHE.set(kebabName, DynamicComp);
+  return DynamicComp;
 }
 
 export function getIconItemByKey(raw?: string | null): IconRegistryItem {
   const normalized = normalizeIconKey(raw);
-  return ICON_LOOKUP.get(normalized) ?? ICON_LOOKUP.get('tag')!;
+  const curated = ICON_LOOKUP.get(normalized);
+  if (curated) return curated;
+
+  if (isEmojiIconKey(normalized)) {
+    return {
+      key: normalized,
+      label: `Emoji ${normalized}`,
+      category: 'commerce',
+      keywords: ['emoji', 'custom'],
+      icon: getEmojiComponent(normalized) as unknown as LucideIcon,
+    };
+  }
+
+  if (/^[a-z][a-z0-9-]*$/.test(normalized)) {
+    return {
+      key: normalized,
+      label: formatCustomLucideLabel(normalized),
+      category: 'commerce',
+      keywords: ['custom', 'lucide', normalized],
+      icon: getDynamicLucideComponent(normalized) as unknown as LucideIcon,
+    };
+  }
+
+  return ICON_LOOKUP.get('tag')!;
 }
 
 export function getIconByKey(raw?: string | null): LucideIcon {

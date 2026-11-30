@@ -6,7 +6,6 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  Truck,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
@@ -25,15 +24,22 @@ import {
 } from '@/lib/config/types';
 
 /**
- * v28a — Superadmin Vehicle Classes & Pick N Drop Modes
+ * v29b — Tab 2 · Sub-Tab 2: Vehicle Classes & Modes
  *
- * - Global mode switches (`public.pnd_service_modes`): Parcel · Ride (Taxi) · LPG Gas
- * - Vehicle classes (`public.vehicle_types`): Create / Edit / Toggle / Delete with
- *   supported modes, weight, base fare, per-km, wait charge, free wait and the
- *   round-trip multiplier.
- * Every write is zero-row guarded and reports through the global floating toast.
+ * - Global service modes (`public.pnd_service_modes` + optional icon keys in
+ *   `platform_settings.pnd_mode_icons`): Parcel · Ride (Taxi) · LPG Gas,
+ *   with live Available/Unavailable toggle switches and an Edit FormModal.
+ * - Global vehicle classes (`public.vehicle_types`): Preview-first cards with
+ *   DynamicLucideIcon / emoji rendering, global active toggle, FormModal CRUD
+ *   (with upgraded hybrid IconPicker), and ConfirmDialog delete.
+ * Every write chains `.select()` via `guardWrite` and reports via floating toasts.
  */
 
+const DEFAULT_MODE_ICON_KEYS: Record<PndServiceModeKey, string> = {
+  parcel: 'package',
+  passenger: 'car-taxi-front',
+  gas: 'flame',
+};
 
 interface VehicleClassRow {
   id: string;
@@ -56,9 +62,18 @@ interface GlobalModeRow {
   mode: PndServiceModeKey;
   label: string;
   description: string | null;
+  icon: string;
   is_enabled: boolean;
   disabled_reason: string | null;
   sort_order: number;
+}
+
+interface ModeDraft {
+  label: string;
+  icon: string;
+  description: string;
+  disabled_reason: string;
+  is_enabled: boolean;
 }
 
 interface ClassDraft {
@@ -151,16 +166,26 @@ function FieldError({ show, message }: { show: boolean; message?: string }) {
 }
 
 const inputClass =
-  'h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-sm text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)] focus:ring-2 focus:ring-[var(--ps-ring)]';
+  'h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-sm text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)] focus:ring-2 focus:ring-[var(--ps-ring)]';
 
 export function FleetClassesAndModesManager() {
   const { refreshConfig } = useAppConfig();
   const [classes, setClasses] = useState<VehicleClassRow[]>([]);
   const [modes, setModes] = useState<GlobalModeRow[]>([]);
+  const [modeIconMap, setModeIconMap] = useState<Record<string, string>>({
+    ...DEFAULT_MODE_ICON_KEYS,
+  });
   const [modesTableMissing, setModesTableMissing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
+  // Mode edit modal state
+  const [editingMode, setEditingMode] = useState<GlobalModeRow | null>(null);
+  const [modeDraft, setModeDraft] = useState<ModeDraft | null>(null);
+  const [initialModeDraft, setInitialModeDraft] = useState<ModeDraft | null>(null);
+  const [modeSubmitAttempted, setModeSubmitAttempted] = useState(false);
+
+  // Vehicle class modal state
   const [editing, setEditing] = useState<VehicleClassRow | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [draft, setDraft] = useState<ClassDraft>(EMPTY_DRAFT);
@@ -176,7 +201,7 @@ export function FleetClassesAndModesManager() {
       return;
     }
     setLoading(true);
-    const [vtRes, modeRes] = await Promise.all([
+    const [vtRes, modeRes, iconSettingRes] = await Promise.all([
       supabase
         .from('vehicle_types')
         .select('*')
@@ -186,7 +211,27 @@ export function FleetClassesAndModesManager() {
         .from('pnd_service_modes')
         .select('mode, label, description, is_enabled, disabled_reason, sort_order')
         .order('sort_order', { ascending: true }),
+      supabase
+        .from('platform_settings')
+        .select('value')
+        .eq('key', 'pnd_mode_icons')
+        .maybeSingle(),
     ]);
+
+    const parsedIcons: Record<string, string> = { ...DEFAULT_MODE_ICON_KEYS };
+    if (
+      !iconSettingRes.error &&
+      iconSettingRes.data?.value &&
+      typeof iconSettingRes.data.value === 'object'
+    ) {
+      const raw = iconSettingRes.data.value as Record<string, unknown>;
+      for (const k of PND_SERVICE_MODE_KEYS) {
+        if (typeof raw[k] === 'string' && raw[k].trim()) {
+          parsedIcons[k] = raw[k].trim();
+        }
+      }
+    }
+    setModeIconMap(parsedIcons);
 
     if (vtRes.error) {
       toast.error(`Could not load vehicle classes: ${vtRes.error.message}`);
@@ -218,6 +263,7 @@ export function FleetClassesAndModesManager() {
           mode: m,
           label: PND_SERVICE_MODE_LABELS[m],
           description: null,
+          icon: parsedIcons[m] || DEFAULT_MODE_ICON_KEYS[m],
           is_enabled: true,
           disabled_reason: null,
           sort_order: (i + 1) * 10,
@@ -235,6 +281,7 @@ export function FleetClassesAndModesManager() {
             mode: m,
             label: String(r?.label || PND_SERVICE_MODE_LABELS[m]),
             description: r?.description ? String(r.description) : null,
+            icon: parsedIcons[m] || DEFAULT_MODE_ICON_KEYS[m],
             is_enabled: r ? r.is_enabled !== false : true,
             disabled_reason: r?.disabled_reason ? String(r.disabled_reason) : null,
             sort_order: Number(r?.sort_order ?? (i + 1) * 10),
@@ -282,6 +329,7 @@ export function FleetClassesAndModesManager() {
               label: row.label,
               description: row.description,
               is_enabled: next,
+              disabled_reason: row.disabled_reason,
               sort_order: row.sort_order,
             },
             { onConflict: 'mode' }
@@ -298,6 +346,84 @@ export function FleetClassesAndModesManager() {
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const openEditMode = (row: GlobalModeRow) => {
+    const d: ModeDraft = {
+      label: row.label,
+      icon: row.icon || DEFAULT_MODE_ICON_KEYS[row.mode],
+      description: row.description || '',
+      disabled_reason: row.disabled_reason || '',
+      is_enabled: row.is_enabled,
+    };
+    setEditingMode(row);
+    setModeDraft(d);
+    setInitialModeDraft(d);
+    setModeSubmitAttempted(false);
+  };
+
+  const closeModeModal = () => {
+    setEditingMode(null);
+    setModeDraft(null);
+  };
+
+  const modeErrors = useMemo(() => {
+    const e: Record<string, string> = {};
+    if (!modeDraft) return e;
+    if (!modeDraft.label.trim()) e.label = 'Mode label is required.';
+    return e;
+  }, [modeDraft]);
+
+  const handleSubmitMode = async () => {
+    if (!editingMode || !modeDraft) return;
+    if (modesTableMissing) {
+      throw new Error('Run the v28a migration to edit pnd_service_modes.');
+    }
+
+    const label = modeDraft.label.trim();
+    const { error } = await guardWrite(
+      supabase
+        .from('pnd_service_modes')
+        .upsert(
+          {
+            mode: editingMode.mode,
+            label,
+            description: modeDraft.description.trim() || null,
+            disabled_reason: modeDraft.disabled_reason.trim() || null,
+            is_enabled: modeDraft.is_enabled,
+            sort_order: editingMode.sort_order,
+          },
+          { onConflict: 'mode' }
+        )
+        .select('mode'),
+      `Service mode "${label}"`
+    );
+    if (error) throw new Error(error.message);
+
+    // Persist optional custom icon key in platform_settings.pnd_mode_icons
+    const nextIconMap = {
+      ...modeIconMap,
+      [editingMode.mode]: modeDraft.icon || DEFAULT_MODE_ICON_KEYS[editingMode.mode],
+    };
+    const { error: iconErr } = await guardWrite(
+      supabase
+        .from('platform_settings')
+        .upsert(
+          { key: 'pnd_mode_icons', value: nextIconMap },
+          { onConflict: 'key' }
+        )
+        .select('key'),
+      'Service mode icon'
+    );
+    if (iconErr) {
+      // Non-fatal if platform_settings is restricted; mode row already saved
+      console.warn('Could not persist pnd_mode_icons:', iconErr.message);
+    } else {
+      setModeIconMap(nextIconMap);
+    }
+
+    closeModeModal();
+    await refreshLive();
   };
 
   // ---------------------------------------------------------------- Classes
@@ -391,39 +517,12 @@ export function FleetClassesAndModesManager() {
     }
   };
 
-  const handleToggleClassMode = async (row: VehicleClassRow, m: PndServiceModeKey) => {
-    const nextModes = row.supported_modes.includes(m)
-      ? row.supported_modes.filter((x) => x !== m)
-      : PND_SERVICE_MODE_KEYS.filter((k) => k === m || row.supported_modes.includes(k));
-    if (nextModes.length === 0) {
-      toast.warning('A vehicle class needs at least one mode. Hide the class instead.');
-      return;
-    }
-    setBusyKey(`class:${row.id}:${m}`);
-    try {
-      const { error } = await guardWrite(
-        supabase.from('vehicle_types').update({ supported_modes: nextModes }).eq('id', row.id).select('id'),
-        `Vehicle class "${row.name}"`
-      );
-      if (error) throw error;
-      setClasses((prev) => prev.map((c) => (c.id === row.id ? { ...c, supported_modes: nextModes } : c)));
-      toast.success(
-        `${row.name}: ${PND_SERVICE_MODE_LABELS[m]} ${nextModes.includes(m) ? 'enabled' : 'disabled'}.`
-      );
-      await refreshConfig(true).catch(() => null);
-    } catch (err) {
-      toast.error(err);
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
   const handleDelete = async (row: VehicleClassRow) => {
     const ok = await confirm({
       title: `Delete "${row.name}"?`,
       description:
-        'This permanently removes the vehicle class and its per-hub rate cards. Classes already used by registered vehicles or past orders cannot be deleted — hide them instead.',
-      confirmLabel: 'Delete class',
+        'Permanently removes this vehicle class and its per-hub rate cards. Classes referenced by registered vehicles or orders cannot be deleted — toggle inactive instead.',
+      confirmLabel: 'Delete Class',
       variant: 'danger',
     });
     if (!ok) return;
@@ -437,7 +536,7 @@ export function FleetClassesAndModesManager() {
         const code = (error as { code?: string }).code;
         if (code === '23503') {
           throw new Error(
-            `${row.name} is used by vehicles or orders, so it can't be deleted. Toggle it off to hide it instead.`
+            `${row.name} is used by vehicles or orders and cannot be deleted. Switch it off instead.`
           );
         }
         throw error;
@@ -456,212 +555,346 @@ export function FleetClassesAndModesManager() {
   const validationSummary = submitAttempted ? Object.values(errors) : [];
 
   return (
-    <div className="space-y-4" data-testid="fleet-classes-modes-manager">
-      {/* Global mode switches */}
-      <section className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 shadow-xs">
+    <div className="space-y-5" data-testid="fleet-classes-modes-manager">
+      {/* ================================================================= */}
+      {/* 1. GLOBAL SERVICE MODES (`pnd_service_modes`)                     */}
+      {/* ================================================================= */}
+      <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h4 className="text-sm font-bold text-[var(--ps-text)]">Global Pick N Drop Modes</h4>
-            <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Switch a mode off to hide it in every hub. Hub managers can only further restrict a mode for their own hub.
+            <h4 className="text-sm font-bold text-[var(--ps-text)]">
+              Global Service Modes ({modes.length})
+            </h4>
+            <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
+              Master switches for Parcel, Ride (Taxi), and LPG Gas. Turning a mode off disables it across all hubs.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void refreshLive()}
-            className="inline-flex h-11 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
+            <span>Refresh</span>
           </button>
         </div>
+
         {modesTableMissing && (
-          <p className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200">
-            The <code>pnd_service_modes</code> table is missing. Run{' '}
-            <code>20261129_pass_v28a_crud_rls_and_fleet_modes.sql</code> to enable global mode switches.
+          <p className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
+            The <code className="font-mono">pnd_service_modes</code> table is missing. Run{' '}
+            <code className="font-mono">20261129_pass_v28a_crud_rls_and_fleet_modes.sql</code> to enable global mode switches.
           </p>
         )}
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
           {modes.map((m) => {
-            const Icon = PND_MODE_ICONS[m.mode];
-            const classCount = classes.filter((c) => c.is_active && c.supported_modes.includes(m.mode)).length;
+            const classCount = classes.filter(
+              (c) => c.is_active && c.supported_modes.includes(m.mode)
+            ).length;
             return (
-              <div
+              <article
                 key={m.mode}
                 data-testid={`global-mode-${m.mode}`}
-                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 ${
+                className={`flex flex-col gap-2.5 rounded-2xl border p-3.5 ${
                   m.is_enabled
                     ? 'border-emerald-500/40 bg-emerald-500/5'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] opacity-80'
                 }`}
               >
-                <div className="flex min-w-0 items-center gap-2">
-                  <Icon className={`h-4 w-4 shrink-0 ${m.is_enabled ? 'text-emerald-600' : 'text-[var(--ps-text-muted)]'}`} />
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-bold text-[var(--ps-text)]">{m.label}</p>
-                    <p className="text-[10px] text-[var(--ps-text-muted)]">
-                      {m.is_enabled ? 'Available' : 'Unavailable'} · {classCount} class{classCount === 1 ? '' : 'es'}
-                    </p>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                        m.is_enabled
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                      }`}
+                    >
+                      {React.createElement(getIconByKey(m.icon), {
+                        className: 'h-5 w-5',
+                        'aria-hidden': true,
+                      })}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-[var(--ps-text)]">{m.label}</p>
+                      <p className="truncate text-[11px] text-[var(--ps-text-muted)]">
+                        <span className="font-mono">{m.mode}</span> · {classCount}{' '}
+                        {classCount === 1 ? 'class' : 'classes'}
+                      </p>
+                    </div>
                   </div>
+                  <ModeSwitch
+                    checked={m.is_enabled}
+                    disabled={busyKey === `mode:${m.mode}`}
+                    onChange={(next) => void handleToggleMode(m, next)}
+                    label={`Toggle ${m.label} globally`}
+                    testId={`global-mode-toggle-${m.mode}`}
+                  />
                 </div>
-                <ModeSwitch
-                  checked={m.is_enabled}
-                  disabled={busyKey === `mode:${m.mode}`}
-                  onChange={(next) => void handleToggleMode(m, next)}
-                  label={`Toggle ${m.label} globally`}
-                  testId={`global-mode-toggle-${m.mode}`}
-                />
-              </div>
+
+                {m.description && (
+                  <p className="line-clamp-2 text-[11px] text-[var(--ps-text-muted)]">
+                    {m.description}
+                  </p>
+                )}
+
+                <div className="mt-auto flex items-center justify-between gap-2 pt-1">
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      m.is_enabled
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                    }`}
+                  >
+                    {m.is_enabled ? 'Global Available' : 'Global Unavailable'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openEditMode(m)}
+                    disabled={modesTableMissing}
+                    data-testid={`edit-global-mode-${m.mode}`}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-45 cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>Edit</span>
+                  </button>
+                </div>
+              </article>
             );
           })}
         </div>
       </section>
 
-      {/* Vehicle classes */}
-      <section className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 shadow-xs">
+      {/* ================================================================= */}
+      {/* 2. GLOBAL VEHICLE CLASSES (`vehicle_types`)                       */}
+      {/* ================================================================= */}
+      <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h4 className="text-sm font-bold text-[var(--ps-text)]">Vehicle Classes</h4>
-            <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Global defaults. Hubs inherit these rates unless a hub rate card overrides them.
+            <h4 className="text-sm font-bold text-[var(--ps-text)]">
+              Global Vehicle Classes ({classes.length})
+            </h4>
+            <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
+              Default fares and supported modes inherited by every hub unless overridden in Hub Fleet Rates.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openCreate}
-            data-testid="vehicle-class-create-btn"
-            className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            New Vehicle Class
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void refreshLive()}
+              aria-label="Refresh vehicle classes"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={openCreate}
+              data-testid="vehicle-class-create-btn"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Vehicle Class</span>
+            </button>
+          </div>
         </div>
 
         {loading && classes.length === 0 ? (
-          <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="dd-shimmer h-36 rounded-xl" />
+              <div key={i} className="dd-shimmer h-40 rounded-2xl" />
             ))}
           </div>
         ) : classes.length === 0 ? (
-          <p className="mt-3 rounded-lg border border-dashed border-[var(--ps-border)] px-3 py-6 text-center text-xs text-[var(--ps-text-muted)]">
-            No vehicle classes yet. Create the first one to enable Pick N Drop bookings.
+          <p className="mt-3 rounded-xl border border-dashed border-[var(--ps-border)] px-4 py-8 text-center text-xs text-[var(--ps-text-muted)]">
+            No vehicle classes yet. Add your first vehicle class to enable Pick N Drop bookings.
           </p>
         ) : (
-          <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
-            {classes.map((row) => {
-              const Icon = row.icon ? getIconByKey(row.icon) : Truck;
-              return (
-                <article
-                  key={row.id}
-                  data-testid={`vehicle-class-card-${row.slug}`}
-                  className={`flex flex-col gap-2 rounded-xl border p-3 ${
-                    row.is_active ? 'border-[var(--ps-border)]' : 'border-dashed border-[var(--ps-border)] opacity-70'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--ps-surface-alt)]">
-                        <Icon className="h-4 w-4 text-[var(--ps-text)]" />
+          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {classes.map((row) => (
+              <article
+                key={row.id}
+                data-testid={`vehicle-class-card-${row.slug}`}
+                className={`flex flex-col gap-3 rounded-2xl border bg-[var(--ps-bg)] p-3.5 ${
+                  row.is_active
+                    ? 'border-[var(--ps-border)]'
+                    : 'border-dashed border-[var(--ps-border)] opacity-70'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-surface-alt)] text-[var(--ps-text)]">
+                      {React.createElement(getIconByKey(row.icon || 'truck'), {
+                        className: 'h-5 w-5',
+                        'aria-hidden': true,
+                      })}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-[var(--ps-text)]">{row.name}</p>
+                      <p className="truncate text-[11px] text-[var(--ps-text-muted)]">
+                        <span className="font-mono">{row.slug}</span> · Max {row.max_weight_kg} kg
+                      </p>
+                    </div>
+                  </div>
+                  <ModeSwitch
+                    checked={row.is_active}
+                    disabled={busyKey === `class:${row.id}`}
+                    onChange={() => void handleToggleClass(row)}
+                    label={`Toggle ${row.name} active`}
+                    testId={`vehicle-class-active-${row.slug}`}
+                  />
+                </div>
+
+                {/* Supported Modes Badges */}
+                <div className="flex flex-wrap gap-1.5">
+                  {PND_SERVICE_MODE_KEYS.map((m) => {
+                    const on = row.supported_modes.includes(m);
+                    const ModeIcon = PND_MODE_ICONS[m];
+                    return (
+                      <span
+                        key={m}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                          on
+                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] line-through opacity-60'
+                        }`}
+                      >
+                        <ModeIcon className="h-3 w-3" />
+                        <span>{PND_SERVICE_MODE_LABELS[m]}</span>
                       </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-[var(--ps-text)]">{row.name}</p>
-                        <p className="truncate text-[10px] text-[var(--ps-text-muted)]">
-                          {row.slug} · up to {row.max_weight_kg} kg
-                        </p>
-                      </div>
-                    </div>
-                    <ModeSwitch
-                      checked={row.is_active}
-                      disabled={busyKey === `class:${row.id}`}
-                      onChange={() => void handleToggleClass(row)}
-                      label={`Toggle ${row.name} active`}
-                      testId={`vehicle-class-active-${row.slug}`}
-                    />
-                  </div>
+                    );
+                  })}
+                </div>
 
-                  <div className="flex flex-wrap gap-1.5">
-                    {PND_SERVICE_MODE_KEYS.map((m) => {
-                      const on = row.supported_modes.includes(m);
-                      const ModeIcon = PND_MODE_ICONS[m];
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          aria-pressed={on}
-                          disabled={busyKey === `class:${row.id}:${m}`}
-                          onClick={() => void handleToggleClassMode(row, m)}
-                          className={`inline-flex min-h-[44px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
-                            on
-                              ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                              : 'border-[var(--ps-border)] text-[var(--ps-text-muted)] line-through'
-                          }`}
-                        >
-                          <ModeIcon className="h-3.5 w-3.5" />
-                          {PND_SERVICE_MODE_LABELS[m]}
-                        </button>
-                      );
-                    })}
-                  </div>
+                {/* Read-Only Rate Strip */}
+                <div className="rounded-xl border border-[var(--ps-border)]/70 bg-[var(--ps-surface)] px-2.5 py-2 text-[11px] font-medium text-[var(--ps-text-muted)]">
+                  <span className="font-bold text-[var(--ps-text)]">Base ₹{row.base_fare_inr}</span>
+                  {' · '}
+                  <span>₹{row.per_km_rate_inr}/km</span>
+                  {' · '}
+                  <span>Wait ₹{row.wait_per_10min_inr}/10m</span>
+                  {' · '}
+                  <span>Free {row.free_wait_minutes}m</span>
+                  {' · '}
+                  <span>RT {row.two_way_multiplier}×</span>
+                </div>
 
-                  <dl className="grid grid-cols-3 gap-1 text-[10px] text-[var(--ps-text-muted)]">
-                    <div>
-                      <dt>Base</dt>
-                      <dd className="text-xs font-bold text-[var(--ps-text)]">₹{row.base_fare_inr}</dd>
-                    </div>
-                    <div>
-                      <dt>Per km</dt>
-                      <dd className="text-xs font-bold text-[var(--ps-text)]">₹{row.per_km_rate_inr}</dd>
-                    </div>
-                    <div>
-                      <dt>Round-trip</dt>
-                      <dd className="text-xs font-bold text-[var(--ps-text)]">×{row.two_way_multiplier}</dd>
-                    </div>
-                    <div>
-                      <dt>Wait / 10 min</dt>
-                      <dd className="text-xs font-bold text-[var(--ps-text)]">₹{row.wait_per_10min_inr}</dd>
-                    </div>
-                    <div>
-                      <dt>Free wait</dt>
-                      <dd className="text-xs font-bold text-[var(--ps-text)]">{row.free_wait_minutes} min</dd>
-                    </div>
-                    <div>
-                      <dt>Order</dt>
-                      <dd className="text-xs font-bold text-[var(--ps-text)]">{row.sort_order}</dd>
-                    </div>
-                  </dl>
-
-                  <div className="mt-auto flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(row)}
-                      data-testid={`vehicle-class-edit-${row.slug}`}
-                      className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(row)}
-                      disabled={busyKey === `delete:${row.id}`}
-                      aria-label={`Delete ${row.name}`}
-                      className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-rose-500/40 text-rose-600 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
+                <div className="mt-auto flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(row)}
+                    data-testid={`vehicle-class-edit-${row.slug}`}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>Edit Class</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(row)}
+                    disabled={busyKey === `delete:${row.id}`}
+                    aria-label={`Delete ${row.name}`}
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-500/35 text-rose-600 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50 dark:text-rose-400"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </article>
+            ))}
           </div>
         )}
       </section>
 
+      {/* ================================================================= */}
+      {/* MODAL A: EDIT GLOBAL SERVICE MODE                                 */}
+      {/* ================================================================= */}
+      {editingMode && modeDraft && (
+        <FormModal
+          isOpen={Boolean(editingMode)}
+          title={`Edit Service Mode — ${editingMode.label}`}
+          subtitle={`Mode key: ${editingMode.mode}. Controls platform-wide availability and public copy.`}
+          isDirty={JSON.stringify(modeDraft) !== JSON.stringify(initialModeDraft)}
+          isValid={Object.keys(modeErrors).length === 0}
+          validationSummary={modeSubmitAttempted ? Object.values(modeErrors) : []}
+          onSubmitAttempt={() => setModeSubmitAttempted(true)}
+          submitLabel="Save Service Mode"
+          successToastMessage={`Service mode "${modeDraft.label.trim()}" updated.`}
+          onSubmit={handleSubmitMode}
+          onClose={closeModeModal}
+        >
+          <div className="space-y-3">
+            <label className="block text-xs font-semibold text-[var(--ps-text)]">
+              Display Label *
+              <input
+                type="text"
+                className={`${inputClass} mt-1`}
+                value={modeDraft.label}
+                onChange={(e) => setModeDraft((prev) => (prev ? { ...prev, label: e.target.value } : prev))}
+                placeholder="e.g. Parcel"
+              />
+              <FieldError show={modeSubmitAttempted} message={modeErrors.label} />
+            </label>
+
+            <IconPicker
+              label="Mode Icon (Curated, Lucide Name, or Emoji)"
+              value={modeDraft.icon}
+              onChange={(icon) => setModeDraft((prev) => (prev ? { ...prev, icon } : prev))}
+              testId={`mode-icon-picker-${editingMode.mode}`}
+            />
+
+            <label className="block text-xs font-semibold text-[var(--ps-text)]">
+              Description
+              <textarea
+                rows={2}
+                className="mt-1 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-sm text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
+                value={modeDraft.description}
+                onChange={(e) =>
+                  setModeDraft((prev) => (prev ? { ...prev, description: e.target.value } : prev))
+                }
+                placeholder="Short customer-facing explanation of this mode."
+              />
+            </label>
+
+            {!modeDraft.is_enabled && (
+              <label className="block text-xs font-semibold text-[var(--ps-text)]">
+                Unavailable Notice (optional)
+                <input
+                  type="text"
+                  className={`${inputClass} mt-1`}
+                  value={modeDraft.disabled_reason}
+                  onChange={(e) =>
+                    setModeDraft((prev) =>
+                      prev ? { ...prev, disabled_reason: e.target.value } : prev
+                    )
+                  }
+                  placeholder="e.g. Temporarily paused for maintenance"
+                />
+              </label>
+            )}
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] px-3 py-1">
+              <span className="text-xs font-semibold text-[var(--ps-text)]">
+                Global Available
+              </span>
+              <ModeSwitch
+                checked={modeDraft.is_enabled}
+                onChange={(next) =>
+                  setModeDraft((prev) => (prev ? { ...prev, is_enabled: next } : prev))
+                }
+                label="Global available"
+              />
+            </div>
+          </div>
+        </FormModal>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL B: ADD / EDIT VEHICLE CLASS                                 */}
+      {/* ================================================================= */}
       <FormModal
         isOpen={modalOpen}
-        title={editing ? `Edit ${editing.name}` : 'New Vehicle Class'}
-        subtitle="Global defaults for Pick N Drop. Hub rate cards can override fares per hub."
+        title={editing ? `Edit Vehicle Class — ${editing.name}` : 'Add Vehicle Class'}
+        subtitle="Global defaults for Pick N Drop. Per-hub rate cards can override fares and modes."
         hints={[
           'Supported modes decide which booking tabs (Parcel / Ride / LPG Gas) can use this class.',
           'Round-trip multiplier applies to two-way trips (e.g. 1.75 = 75% extra for the return leg).',
@@ -670,16 +903,20 @@ export function FleetClassesAndModesManager() {
         isValid={isValid}
         validationSummary={validationSummary}
         onSubmitAttempt={() => setSubmitAttempted(true)}
-        submitLabel={editing ? 'Save Class' : 'Create Class'}
+        submitLabel={editing ? 'Save Vehicle Class' : 'Create Vehicle Class'}
         confirmSubmitTitle={editing ? 'Save vehicle class?' : 'Create vehicle class?'}
-        confirmSubmitDescription="Changes go live in the Pick N Drop booking panel immediately."
-        successToastMessage={editing ? `Vehicle class "${draft.name.trim()}" saved.` : `Vehicle class "${draft.name.trim()}" created.`}
+        confirmSubmitDescription="Changes take effect immediately across Pick N Drop and hub rate cards."
+        successToastMessage={
+          editing
+            ? `Vehicle class "${draft.name.trim()}" saved.`
+            : `Vehicle class "${draft.name.trim()}" created.`
+        }
         onSubmit={handleSubmit}
         onClose={closeModal}
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block text-xs font-semibold text-[var(--ps-text)]">
-            Name
+            Name *
             <input
               className={`${inputClass} mt-1`}
               value={draft.name}
@@ -697,7 +934,7 @@ export function FleetClassesAndModesManager() {
             <FieldError show={show('name')} message={errors.name} />
           </label>
           <label className="block text-xs font-semibold text-[var(--ps-text)]">
-            Slug
+            Slug *
             <input
               className={`${inputClass} mt-1 font-mono`}
               value={draft.slug}
@@ -712,23 +949,25 @@ export function FleetClassesAndModesManager() {
           </label>
           <div className="sm:col-span-2">
             <IconPicker
-              label="Icon"
+              label="Vehicle Icon (Curated, Lucide Name, or Emoji)"
               value={draft.icon}
               onChange={(icon) => patch({ icon })}
               testId="vehicle-class-icon-picker"
             />
           </div>
           <fieldset className="sm:col-span-2">
-            <legend className="text-xs font-semibold text-[var(--ps-text)]">Supported modes</legend>
-            <div className="mt-1 flex flex-wrap gap-2">
+            <legend className="text-xs font-semibold text-[var(--ps-text)]">Supported Modes *</legend>
+            <div className="mt-1.5 flex flex-wrap gap-2">
               {PND_SERVICE_MODE_KEYS.map((m) => {
                 const on = draft.supported_modes.includes(m);
                 const ModeIcon = PND_MODE_ICONS[m];
                 return (
                   <label
                     key={m}
-                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3 text-xs font-semibold cursor-pointer ${
-                      on ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-[var(--ps-border)] text-[var(--ps-text)]'
+                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold cursor-pointer ${
+                      on
+                        ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-[var(--ps-border)] text-[var(--ps-text)]'
                     }`}
                   >
                     <input
@@ -738,7 +977,7 @@ export function FleetClassesAndModesManager() {
                       onChange={() => toggleDraftMode(m)}
                     />
                     <ModeIcon className="h-3.5 w-3.5" />
-                    {PND_SERVICE_MODE_LABELS[m]}
+                    <span>{PND_SERVICE_MODE_LABELS[m]}</span>
                   </label>
                 );
               })}
@@ -748,9 +987,9 @@ export function FleetClassesAndModesManager() {
           {(
             [
               ['max_weight_kg', 'Max weight (kg)', '1'],
-              ['base_fare_inr', 'Base fare (₹)', '0.5'],
-              ['per_km_rate_inr', 'Per-km rate (₹)', '0.5'],
-              ['wait_per_10min_inr', 'Wait charge per 10 min (₹)', '0.5'],
+              ['base_fare_inr', 'Default base fare (₹)', '0.5'],
+              ['per_km_rate_inr', 'Default per-km rate (₹)', '0.5'],
+              ['wait_per_10min_inr', 'Wait charge / 10 min (₹)', '0.5'],
               ['free_wait_minutes', 'Free wait (minutes)', '1'],
               ['two_way_multiplier', 'Round-trip multiplier', '0.05'],
               ['sort_order', 'Display order', '1'],
@@ -779,8 +1018,10 @@ export function FleetClassesAndModesManager() {
               placeholder="e.g. 120 x 80 x 80 cm"
             />
           </label>
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ps-border)] px-3 sm:col-span-2">
-            <span className="text-xs font-semibold text-[var(--ps-text)]">Active (bookable in hubs)</span>
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] px-3 py-1 sm:col-span-2">
+            <span className="text-xs font-semibold text-[var(--ps-text)]">
+              Active (bookable globally)
+            </span>
             <ModeSwitch
               checked={draft.is_active}
               onChange={(next) => patch({ is_active: next })}

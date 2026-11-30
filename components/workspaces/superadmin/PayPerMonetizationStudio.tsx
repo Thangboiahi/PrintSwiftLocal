@@ -585,7 +585,7 @@ export function PayPerMonetizationStudio({
               </div>
             </div>
           </div>
-          <span className="inline-flex min-w-[24px] items-center justify-center rounded-md bg-[var(--ps-accent)] px-1.5 py-0.5 text-[11px] font-bold text-white">
+          <span className="inline-flex min-w-[24px] items-center justify-center rounded-md bg-[var(--ps-accent)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--ps-accent-fg)]">
             {pendingOrderCount}
           </span>
         </button>
@@ -605,7 +605,7 @@ export function PayPerMonetizationStudio({
                   }}
                   className={`min-h-[44px] rounded-xl px-4 py-2 text-xs font-bold transition-all cursor-pointer ${
                     realEstateSubKey === 'real_estate_sale'
-                      ? 'bg-[var(--ps-accent)] text-white'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-secondary)]'
                   }`}
                 >
@@ -619,7 +619,7 @@ export function PayPerMonetizationStudio({
                   }}
                   className={`min-h-[44px] rounded-xl px-4 py-2 text-xs font-bold transition-all cursor-pointer ${
                     realEstateSubKey === 'real_estate_rent'
-                      ? 'bg-[var(--ps-accent)] text-white'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-secondary)]'
                   }`}
                 >
@@ -678,7 +678,7 @@ export function PayPerMonetizationStudio({
                   <button
                     type="button"
                     onClick={() => openEditConfigModal(currentModuleKey)}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 py-2 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 py-2 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
                     Configure Slabs, Bands &amp; Add-ons
@@ -1012,7 +1012,7 @@ export function PayPerMonetizationStudio({
                   onClick={() => setOrderStatusFilter(tab.id)}
                   className={`min-h-[40px] rounded-xl px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                     orderStatusFilter === tab.id
-                      ? 'bg-[var(--ps-accent)] text-white'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-secondary)]'
                   }`}
                 >
@@ -1376,7 +1376,7 @@ export function PayPerMonetizationStudio({
                         }}
                         className={`min-h-[38px] rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
                           slab.is_popular
-                            ? 'bg-[var(--ps-accent)] text-white'
+                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                             : 'border border-[var(--ps-border)] text-[var(--ps-text-secondary)]'
                         }`}
                       >

@@ -43,6 +43,7 @@ import { useAppStore, useAuth } from '@/lib/store';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { FormModal } from '@/components/ui/FormModal';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
@@ -74,7 +75,6 @@ import { exportListingsToCsv } from '@/lib/utils/export';
 import { parseListingsCsvFile } from '@/lib/utils/import';
 import {
   AdminRole,
-  DynamicFieldDefinition,
   Listing,
   ListingCategory,
   ListingStatus,
@@ -101,6 +101,7 @@ import {
 } from '@/components/shared/ModerationControls';
 import { MediatorDeskRedirectCard } from '@/components/workspaces/shared/MediatorDeskRedirectCard';
 import type { MasterControlSubTab } from '@/components/workspaces/MasterControlConsole';
+import type { TaxonomySubTab } from '@/components/workspaces/superadmin/TaxonomyAndFieldsConsole';
 import { useAppConfig, useHub } from '@/components/providers/AppConfigProvider';
 import {
   SuperadminNavShell,
@@ -152,10 +153,10 @@ const AuditLogsViewer = dynamic(
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
-const CategoryBuilder = dynamic(
+const TaxonomyAndFieldsConsole = dynamic(
   () =>
-    import('@/components/workspaces/superadmin/CategoryBuilder').then(
-      (m) => m.CategoryBuilder
+    import('@/components/workspaces/superadmin/TaxonomyAndFieldsConsole').then(
+      (m) => m.TaxonomyAndFieldsConsole
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
@@ -170,6 +171,13 @@ const HomepageBuilder = dynamic(
   () =>
     import('@/components/workspaces/superadmin/HomepageBuilder').then(
       (m) => m.HomepageBuilder
+    ),
+  { ssr: false, loading: AdminSubTabSkeleton }
+);
+const HubsAndLogisticsConsole = dynamic(
+  () =>
+    import('@/components/workspaces/superadmin/HubsAndLogisticsConsole').then(
+      (m) => m.HubsAndLogisticsConsole
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
@@ -216,6 +224,7 @@ type AdminTab =
   | 'moderation_civic'
   | 'escrow_disputes'
   | 'homepage_builder'
+  | 'hubs_logistics'
   | 'categories_icons'
   | 'subscription_plans'
   | 'pay_per_monetization'
@@ -1265,9 +1274,6 @@ export default function AdminWorkspace({
     decideVerificationRequest,
     moderationCases,
     decideModerationCase,
-    dynamicFields,
-    saveDynamicField,
-    deleteDynamicField,
     platformSettings,
     updatePlatformSettings,
   } = useAppStore();
@@ -1382,8 +1388,13 @@ export default function AdminWorkspace({
   const [subscribersSubView, setSubscribersSubView] = useState<
     'subscribers' | 'referrals'
   >('subscribers');
+  const [hubsLogisticsSubView, setHubsLogisticsSubView] = useState<
+    'hubs_localities' | 'vehicle_classes' | 'hub_fleet_rates'
+  >('hubs_localities');
+  const [taxonomySubView, setTaxonomySubView] =
+    useState<TaxonomySubTab>('categories');
   const [hubsBrandSubView, setHubsBrandSubView] =
-    useState<MasterControlSubTab>('hubs_rates');
+    useState<MasterControlSubTab>('brand_legal');
   const [systemSubView, setSystemSubView] = useState<
     'health' | 'media' | 'localization' | 'geographic' | 'settings'
   >('health');
@@ -1415,12 +1426,51 @@ export default function AdminWorkspace({
       } else if (rawTab === 'brand') {
         setActiveTab('hubs_brand');
         setHubsBrandSubView('brand_legal');
+      } else if (
+        rawTab === 'hubs' ||
+        rawTab === 'hubs_logistics' ||
+        rawTab === 'hubs_rates' ||
+        rawTab === 'localities' ||
+        rawTab === 'popular_localities'
+      ) {
+        setActiveTab('hubs_logistics');
+        setHubsLogisticsSubView('hubs_localities');
+      } else if (
+        rawTab === 'vehicle_classes' ||
+        rawTab === 'pnd_modes' ||
+        rawTab === 'modes'
+      ) {
+        setActiveTab('hubs_logistics');
+        setHubsLogisticsSubView('vehicle_classes');
+      } else if (
+        rawTab === 'fleet' ||
+        rawTab === 'fleet_rates' ||
+        rawTab === 'rate_cards'
+      ) {
+        setActiveTab('hubs_logistics');
+        setHubsLogisticsSubView('hub_fleet_rates');
       } else if (rawTab === 'audit' || rawTab === 'audit_logs') {
         setActiveTab('audit_logs');
       } else if (rawTab === 'users' || rawTab === 'users_roles') {
         setActiveTab('users_roles');
-      } else if (rawTab === 'categories' || rawTab === 'categories_icons') {
+      } else if (
+        rawTab === 'taxonomy' ||
+        rawTab === 'taxonomy_fields' ||
+        rawTab === 'categories' ||
+        rawTab === 'categories_icons' ||
+        rawTab === 'app_categories'
+      ) {
         setActiveTab('categories_icons');
+        setTaxonomySubView('categories');
+      } else if (rawTab === 'dynamic_fields' || rawTab === 'fields') {
+        setActiveTab('categories_icons');
+        setTaxonomySubView('dynamic_fields');
+      } else if (
+        rawTab === 'category_suggestions' ||
+        rawTab === 'suggested_categories'
+      ) {
+        setActiveTab('categories_icons');
+        setTaxonomySubView('suggestions');
       } else if (rawTab === 'homepage' || rawTab === 'homepage_builder') {
         setActiveTab('homepage_builder');
       } else if (rawTab === 'payments' || rawTab === 'payment_methods') {
@@ -1814,15 +1864,6 @@ export default function AdminWorkspace({
   const [geoLocalityInput, setGeoLocalityInput] = useState<string>(
     selectedGeoListing?.locality || 'New Lamka'
   );
-
-  // Dynamic Field Modal State
-  const [isDynamicFieldModalOpen, setIsDynamicFieldModalOpen] = useState(false);
-  const [newFieldLabel, setNewFieldLabel] = useState('');
-  const [newFieldCategory, setNewFieldCategory] =
-    useState<ListingCategory>('business');
-  const [newFieldType, setNewFieldType] =
-    useState<DynamicFieldDefinition['fieldType']>('text');
-  const [newFieldRequired, setNewFieldRequired] = useState(false);
 
   // Command Centre Analytics
   const commandMetrics = useMemo(() => {
@@ -2759,16 +2800,23 @@ export default function AdminWorkspace({
               items: [
                 {
                   id: 'homepage_builder',
-                  label: 'Homepage Builder',
-                  shortLabel: 'Homepage',
+                  label: 'Homepage & Promos',
+                  shortLabel: 'Homepage & Promos',
                   icon: LayoutGrid,
                   hidden: !isSuperAdminExclusive,
                   badge: liveAdminBadges.adminBreakdown.featuredRequests,
                 },
                 {
+                  id: 'hubs_logistics',
+                  label: 'Hubs & Logistics',
+                  shortLabel: 'Hubs & Logistics',
+                  icon: Globe,
+                  hidden: !isSuperAdminExclusive,
+                },
+                {
                   id: 'categories_icons',
-                  label: 'Categories & Icons',
-                  shortLabel: 'Categories',
+                  label: 'Taxonomy & Fields',
+                  shortLabel: 'Taxonomy & Fields',
                   icon: FolderTree,
                   badge: liveAdminBadges.adminBreakdown.categories,
                 },
@@ -2796,8 +2844,8 @@ export default function AdminWorkspace({
                 },
                 {
                   id: 'hubs_brand',
-                  label: 'Hubs, Brand & Ops',
-                  shortLabel: 'Hubs & Brand',
+                  label: 'Brand & Operations',
+                  shortLabel: 'Brand & Ops',
                   icon: Building2,
                   hidden: !isSuperAdminExclusive,
                 },
@@ -2969,27 +3017,15 @@ export default function AdminWorkspace({
       {activeTab === 'listings' && (
         <div className="space-y-4">
           {isSuperAdminExclusive && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'master', label: 'Listing Master Table' },
-                  { id: 'reviews', label: 'Pending Media & Listing Reviews' },
-                ] as const
-              ).map((sub) => (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => setListingsSubView(sub.id)}
-                  className={`inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
-                    listingsSubView === sub.id
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  {sub.label}
-                </button>
-              ))}
-            </div>
+            <ScrollableTabRail
+              ariaLabel="Listings queue views"
+              activeId={listingsSubView}
+              onSelect={setListingsSubView}
+              items={[
+                { id: 'master', label: 'Listing Master Table' },
+                { id: 'reviews', label: 'Pending Media & Listing Reviews' },
+              ]}
+            />
           )}
 
           {listingsSubView === 'reviews' && isSuperAdminExclusive ? (
@@ -3095,30 +3131,19 @@ export default function AdminWorkspace({
 
       {/* OPERATIONS: REVIEWS, MODERATION & CIVIC SUB-SWITCHER (Consolidated live Supabase queues — P2-06) */}
       {activeTab === 'moderation_civic' && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              {
-                id: 'verification',
-                label: `Verification Queue (${verificationQueueListings.length})`,
-              },
-              { id: 'civic', label: 'Public & Civic Desk' },
-            ] as const
-          ).map((sub) => (
-            <button
-              key={sub.id}
-              type="button"
-              onClick={() => setModerationSubView(sub.id)}
-              className={`inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
-                moderationSubView === sub.id
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              {sub.label}
-            </button>
-          ))}
-        </div>
+        <ScrollableTabRail
+          ariaLabel="Moderation and civic views"
+          activeId={moderationSubView}
+          onSelect={setModerationSubView}
+          items={[
+            {
+              id: 'verification',
+              label: 'Verification Queue',
+              badge: verificationQueueListings.length,
+            },
+            { id: 'civic', label: 'Public & Civic Desk' },
+          ]}
+        />
       )}
 
       {/* VERIFICATION CENTRE SUB-VIEW */}
@@ -3163,41 +3188,29 @@ export default function AdminWorkspace({
 
       {/* SYSTEM HEALTH SUB-SWITCHER (Consolidated live Supabase health, media & localization — P2-06) */}
       {activeTab === 'system_health' && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ...(isSuperAdminExclusive
-                ? ([
-                    { id: 'health', label: 'Production Mode & 48h POD Purge' },
-                    { id: 'media', label: 'Loose-Ends & Media' },
-                  ] as const)
-                : ([] as const)),
-              { id: 'localization', label: 'Localization (EN/Paite/MNI)' },
-            ] satisfies Array<{
-              id: 'health' | 'media' | 'localization' | 'geographic' | 'settings';
-              label: string;
-            }>
-          ).map((sub) => (
-            <button
-              key={sub.id}
-              type="button"
-              onClick={() => setSystemSubView(sub.id)}
-              className={`inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
-                systemSubView === sub.id
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              {sub.label}
-            </button>
-          ))}
-        </div>
+        <ScrollableTabRail
+          ariaLabel="System health sections"
+          activeId={systemSubView}
+          onSelect={setSystemSubView}
+          items={[
+            ...(isSuperAdminExclusive
+              ? ([
+                  { id: 'health', label: 'Production Mode & 48h POD Purge' },
+                  { id: 'media', label: 'Loose-Ends & Media' },
+                ] as const)
+              : ([] as const)),
+            { id: 'localization', label: 'Localization (EN/Paite/MNI)' },
+          ]}
+        />
       )}
 
-      {/* PLATFORM BUILDERS: CATEGORIES & ICONS (Consolidated single canonical 3-Level CategoryBuilder — P2-06) */}
+      {/* PLATFORM BUILDERS: TAXONOMY & FIELDS (Unified L1-L3 Categories, Dynamic Fields & Suggestions — v29c) */}
       {activeTab === 'categories_icons' && (
         <div className="space-y-6">
-          <CategoryBuilder onNotice={setAdminNotice} />
+          <TaxonomyAndFieldsConsole
+            initialSubTab={taxonomySubView}
+            onNotice={setAdminNotice}
+          />
         </div>
       )}
 
@@ -3248,35 +3261,20 @@ export default function AdminWorkspace({
           String(adminRoleDisplay || '').toLowerCase()
         ) && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'pick_n_drop', label: 'Pick N Drop, Fleet & Escrow' },
-                  ...(isSuperAdminExclusive
-                    ? ([
-                        { id: 'payments_queue', label: 'Unified Payments Queue' },
-                        { id: 'print_settlements', label: 'Print & Settlements' },
-                      ] as const)
-                    : ([] as const)),
-                ] satisfies Array<{
-                  id: 'pick_n_drop' | 'payments_queue' | 'print_settlements';
-                  label: string;
-                }>
-              ).map((sub) => (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => setEscrowSubView(sub.id)}
-                  className={`inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
-                    escrowSubView === sub.id
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  {sub.label}
-                </button>
-              ))}
-            </div>
+            <ScrollableTabRail
+              ariaLabel="Escrow and settlements views"
+              activeId={escrowSubView}
+              onSelect={setEscrowSubView}
+              items={[
+                { id: 'pick_n_drop', label: 'Pick N Drop, Fleet & Escrow' },
+                ...(isSuperAdminExclusive
+                  ? ([
+                      { id: 'payments_queue', label: 'Unified Payments Queue' },
+                      { id: 'print_settlements', label: 'Print & Settlements' },
+                    ] as const)
+                  : ([] as const)),
+              ]}
+            />
 
             {escrowSubView === 'pick_n_drop' && (
               <MediatorDeskRedirectCard />
@@ -3295,34 +3293,30 @@ export default function AdminWorkspace({
           </div>
         )}
 
-      {/* PLATFORM BUILDERS: HOMEPAGE BUILDER (v15c) */}
+      {/* PLATFORM BUILDERS: HOMEPAGE & PROMOS (v29a) */}
       {activeTab === 'homepage_builder' && isSuperAdminExclusive && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { id: 'builder', label: 'Homepage Builder & Fleet Rates' },
-                { id: 'banners', label: 'Banners & Offers' },
-                { id: 'featured', label: 'Featured Slots' },
-              ] as const
-            ).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => setHomepageSubView(sub.id)}
-                className={`inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
-                  homepageSubView === sub.id
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                }`}
-              >
-                {sub.label}
-              </button>
-            ))}
-          </div>
+          <ScrollableTabRail
+            ariaLabel="Homepage and promos sections"
+            testId="homepage-promos-subtab-rail"
+            activeId={homepageSubView}
+            onSelect={setHomepageSubView}
+            items={[
+              { id: 'builder', label: 'Homepage Sections' },
+              { id: 'banners', label: 'Announcements & Banners' },
+              {
+                id: 'featured',
+                label: 'Featured Slots',
+                badge:
+                  liveAdminBadges.adminBreakdown.featuredRequests > 0
+                    ? liveAdminBadges.adminBreakdown.featuredRequests
+                    : undefined,
+              },
+            ]}
+          />
 
           {homepageSubView === 'builder' && (
-            <HomepageBuilder onNotice={setAdminNotice} />
+            <HomepageBuilder mode="homepage_only" onNotice={setAdminNotice} />
           )}
           {homepageSubView === 'banners' && (
             <MasterControlConsole
@@ -3358,27 +3352,15 @@ export default function AdminWorkspace({
       {/* PLATFORM BUILDERS: PAYMENT METHODS (v15b) */}
       {activeTab === 'payment_methods' && isSuperAdminExclusive && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { id: 'matrix', label: '3-Tier Payment Matrix' },
-                { id: 'gateway', label: 'Gateway & UPI Keys' },
-              ] as const
-            ).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => setPaymentMethodsSubView(sub.id)}
-                className={`inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
-                  paymentMethodsSubView === sub.id
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                }`}
-              >
-                {sub.label}
-              </button>
-            ))}
-          </div>
+          <ScrollableTabRail
+            ariaLabel="Payment methods views"
+            activeId={paymentMethodsSubView}
+            onSelect={setPaymentMethodsSubView}
+            items={[
+              { id: 'matrix', label: '3-Tier Payment Matrix' },
+              { id: 'gateway', label: 'Gateway & UPI Keys' },
+            ]}
+          />
 
           {paymentMethodsSubView === 'matrix' ? (
             <PaymentMethodsMatrix onNotice={setAdminNotice} />
@@ -3393,33 +3375,25 @@ export default function AdminWorkspace({
         </div>
       )}
 
-      {/* PLATFORM BUILDERS: HUBS, BRAND & OPERATIONS */}
+      {/* PLATFORM BUILDERS: TAB 2 — HUBS & LOGISTICS (v29b) */}
+      {activeTab === 'hubs_logistics' && isSuperAdminExclusive && (
+        <HubsAndLogisticsConsole initialSubTab={hubsLogisticsSubView} />
+      )}
+
+      {/* PLATFORM BUILDERS: BRAND & OPERATIONS (Remaining non-hub settings) */}
       {activeTab === 'hubs_brand' && isSuperAdminExclusive && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { id: 'hubs_rates', label: 'Hubs & Rates' },
-                { id: 'brand_legal', label: 'Brand, Office & Legal' },
-                { id: 'taxonomy', label: 'Taxonomy & Geofence' },
-                { id: 'helpbot', label: 'Helpbot Q&A' },
-                { id: 'operations', label: 'Operations & Switches' },
-              ] as const
-            ).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => setHubsBrandSubView(sub.id)}
-                className={`inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
-                  hubsBrandSubView === sub.id
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                }`}
-              >
-                {sub.label}
-              </button>
-            ))}
-          </div>
+          <ScrollableTabRail
+            ariaLabel="Brand and operations sections"
+            activeId={hubsBrandSubView}
+            onSelect={setHubsBrandSubView}
+            items={[
+              { id: 'brand_legal', label: 'Brand, Office & Legal' },
+              { id: 'taxonomy', label: 'Search & Geofence' },
+              { id: 'helpbot', label: 'Helpbot Q&A' },
+              { id: 'operations', label: 'Operations & Switches' },
+            ]}
+          />
 
           <MasterControlConsole
             controlledSubTab={hubsBrandSubView}
@@ -3433,27 +3407,15 @@ export default function AdminWorkspace({
       {/* PEOPLE & GOVERNANCE: SUBSCRIBERS & REFERRALS (v15b) */}
       {activeTab === 'subscribers' && isSuperAdminExclusive && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { id: 'subscribers', label: 'Subscribers & Overrides' },
-                { id: 'referrals', label: 'Referrals & Fees' },
-              ] as const
-            ).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => setSubscribersSubView(sub.id)}
-                className={`inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
-                  subscribersSubView === sub.id
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                }`}
-              >
-                {sub.label}
-              </button>
-            ))}
-          </div>
+          <ScrollableTabRail
+            ariaLabel="Subscribers and referrals views"
+            activeId={subscribersSubView}
+            onSelect={setSubscribersSubView}
+            items={[
+              { id: 'subscribers', label: 'Subscribers & Overrides' },
+              { id: 'referrals', label: 'Referrals & Fees' },
+            ]}
+          />
 
           {subscribersSubView === 'subscribers' ? (
             <SubscribersManager onNotice={setAdminNotice} />

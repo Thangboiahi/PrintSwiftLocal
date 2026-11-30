@@ -366,7 +366,7 @@ export function CommandCenterOverview({
                   aria-pressed={active}
                   className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[var(--ps-accent)] text-white shadow-sm'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-sm'
                       : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                   }`}
                 >

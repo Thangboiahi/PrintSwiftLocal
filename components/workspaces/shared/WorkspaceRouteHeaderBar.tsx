@@ -1,10 +1,12 @@
 'use client';
 
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
   Building2,
+  Check,
+  ChevronDown,
   Megaphone,
   Shield,
   ShieldCheck,
@@ -30,42 +32,50 @@ const HAT_META: Record<
   CanonicalWorkspaceHat,
   {
     label: string;
+    shortLabel: string;
     href: string;
     icon: typeof Store;
   }
 > = {
   owner: {
     label: 'My Businesses',
+    shortLabel: 'My Businesses',
     href: '/workspace/owner',
     icon: Store,
   },
   staff: {
     label: 'Staff Desk',
+    shortLabel: 'Staff Desk',
     href: '/workspace/staff',
     icon: Users,
   },
   advertiser: {
     label: 'Advertiser Desk',
+    shortLabel: 'Advertiser',
     href: '/workspace/advertiser',
     icon: Megaphone,
   },
   driver: {
     label: 'Driver Console',
+    shortLabel: 'Driver',
     href: '/workspace/driver',
     icon: Truck,
   },
   mediator: {
     label: 'Dispatch Mediator',
+    shortLabel: 'Mediator',
     href: '/workspace/mediator',
     icon: ShieldCheck,
   },
   hub_manager: {
     label: 'Hub Manager',
+    shortLabel: 'Hub Manager',
     href: '/workspace/hub',
     icon: Building2,
   },
   master_control: {
-    label: 'Master Control',
+    label: 'Superadmin',
+    shortLabel: 'Superadmin',
     href: '/admin',
     icon: Shield,
   },
@@ -88,6 +98,9 @@ export function WorkspaceRouteHeaderBar({
   focusListingId,
 }: WorkspaceRouteHeaderBarProps) {
   const { user } = useAuth();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+
   const orderedHats = DISPLAY_ORDER.filter(
     (hat) => authorizedHats.includes(hat) || hat === activeHat
   );
@@ -113,6 +126,14 @@ export function WorkspaceRouteHeaderBar({
     master_control: liveBadges.workspaceHatCounts.masterControl,
   };
 
+  const getCountForHat = (hatKey: CanonicalWorkspaceHat): number => {
+    const liveVal = liveHatCounts[hatKey];
+    const propVal = hatCounts[hatKey];
+    if (typeof liveVal === 'number' && liveVal > 0) return liveVal;
+    if (typeof propVal === 'number' && propVal > 0) return propVal;
+    return 0;
+  };
+
   const authorizedGuideRoles: RoleGuideId[] = Array.from(
     new Set<RoleGuideId>([
       'visitor',
@@ -121,6 +142,29 @@ export function WorkspaceRouteHeaderBar({
       ),
     ])
   );
+
+  const closeMenu = useCallback(() => setMobileMenuOpen(false), []);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        closeMenu();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeMenu();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileMenuOpen, closeMenu]);
 
   const handleExploreClick = () => {
     triggerUnmountOverlaysToMap();
@@ -133,31 +177,120 @@ export function WorkspaceRouteHeaderBar({
     }
   };
 
+  const activeMeta = HAT_META[activeHat];
+  const ActiveHatIcon = activeMeta.icon;
+  const activeCount = getCountForHat(activeHat);
+
   return (
     <div
       data-testid="workspace-hat-shell"
       data-active-hat={activeHat}
       className="sticky top-[var(--header-visible-height,56px)] z-[40] border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md transition-[top] duration-300 ease-out"
     >
-      <div className="mx-auto w-full max-w-7xl min-w-0 px-3 sm:px-5 py-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+      <div className="mx-auto w-full max-w-7xl min-w-0 px-3 sm:px-5 py-2 flex items-center justify-between gap-2">
+        {/* MOBILE / TABLET (< lg): Compact Single Dropdown Workspace Switcher */}
+        <div ref={dropdownRef} className="relative lg:hidden min-w-0">
+          <button
+            type="button"
+            data-testid="workspace-mobile-switcher-btn"
+            aria-haspopup="menu"
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            className="inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] shadow-2xs transition hover:border-[var(--ps-accent)] cursor-pointer"
+          >
+            <ActiveHatIcon
+              className="h-4 w-4 shrink-0 text-[var(--ps-accent)]"
+              aria-hidden="true"
+            />
+            <span className="truncate">
+              <span className="font-semibold text-[var(--ps-text-muted)]">
+                Workspace:{' '}
+              </span>
+              <span>{activeMeta.label}</span>
+            </span>
+            {activeCount > 0 && (
+              <span className="shrink-0 rounded-full bg-[var(--ps-accent)] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[var(--ps-accent-fg)] tabular-nums">
+                {activeCount}
+              </span>
+            )}
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-[var(--ps-text-muted)] transition-transform ${
+                mobileMenuOpen ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {mobileMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Switch workspace"
+              data-testid="workspace-mobile-switcher-menu"
+              className="absolute left-0 top-full z-[95] mt-1.5 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1.5 shadow-2xl"
+            >
+              <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                Authorized Workspaces ({orderedHats.length})
+              </div>
+              <div className="space-y-0.5">
+                {orderedHats.map((hatKey) => {
+                  const meta = HAT_META[hatKey];
+                  const Icon = meta.icon;
+                  const isSelected = activeHat === hatKey;
+                  const count = getCountForHat(hatKey);
+                  return (
+                    <Link
+                      key={hatKey}
+                      href={meta.href}
+                      role="menuitem"
+                      aria-current={isSelected ? 'page' : undefined}
+                      data-testid={`workspace-hat-mobile-item-${hatKey}`}
+                      onClick={closeMenu}
+                      className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                          : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                      }`}
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-2.5">
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{meta.label}</span>
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1.5">
+                        {count > 0 && (
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-extrabold tabular-nums ${
+                              isSelected
+                                ? 'bg-[var(--ps-accent-fg)]/18 text-[var(--ps-accent-fg)]'
+                                : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        )}
+                        {isSelected && (
+                          <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        )}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* DESKTOP (lg+): Horizontal Workspace Pill Strip */}
         <nav
           aria-label="Operational workspace hats"
           data-testid="workspace-hat-switcher-bar"
           data-tour="workspace-hat-switcher"
-          className="flex items-center gap-1.5 shrink-0"
+          className="hidden lg:flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0"
         >
           {orderedHats.map((hatKey) => {
             const meta = HAT_META[hatKey];
             const Icon = meta.icon;
             const isSelected = activeHat === hatKey;
-            const liveVal = liveHatCounts[hatKey];
-            const propVal = hatCounts[hatKey];
-            const count =
-              typeof liveVal === 'number' && liveVal > 0
-                ? liveVal
-                : typeof propVal === 'number' && propVal > 0
-                  ? propVal
-                  : 0;
+            const count = getCountForHat(hatKey);
 
             return (
               <Link
@@ -177,7 +310,7 @@ export function WorkspaceRouteHeaderBar({
                   <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
                       isSelected
-                        ? 'bg-white/20 text-[var(--ps-accent-fg)]'
+                        ? 'bg-[var(--ps-accent-fg)]/18 text-[var(--ps-accent-fg)]'
                         : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
                     }`}
                   >

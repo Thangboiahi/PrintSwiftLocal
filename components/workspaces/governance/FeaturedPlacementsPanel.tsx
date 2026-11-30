@@ -14,15 +14,18 @@ import {
 import {
   Calendar,
   CheckCircle2,
+  Edit3,
   Loader2,
   MessageCircle,
   Phone,
   Plus,
   RefreshCw,
   Save,
+  Search,
   Sparkles,
   Trash2,
   Undo2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -30,17 +33,16 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
-import {
-  ResponsiveTableScroll,
-  WorkspaceTableToolbar,
-} from '@/components/ui/ResponsiveTableWrapper';
+import { FormModal } from '@/components/ui/FormModal';
 import {
   DragHandleButton,
   MobileOrderButtons,
   SortablePreviewItem,
   useTouchSafeSensors,
 } from '@/components/ui/SortablePreview';
+import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
@@ -86,6 +88,17 @@ interface SearchableEntityOption {
   subtitle: string;
 }
 
+interface SlotModalDraft {
+  id?: string;
+  hubId?: string;
+  entityKey: string;
+  entityTitle?: string;
+  slotSection: string;
+  badgeLabel: string;
+  expiryDays: string;
+  isActive: boolean;
+}
+
 export interface FeaturedPlacementsPanelProps {
   scopeHubId?: string | null;
   scopeHubName?: string;
@@ -124,6 +137,13 @@ function normalizeSectionPriorities(rows: FeaturedSlotRow[]): FeaturedSlotRow[] 
   return normalized;
 }
 
+function computeRemainingDays(expiresAt: string | null): string {
+  if (!expiresAt) return '0';
+  const diffMs = Date.parse(expiresAt) - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return '0';
+  return String(Math.max(1, Math.ceil(diffMs / 86400000)));
+}
+
 export function FeaturedPlacementsPanel({
   scopeHubId = null,
   scopeHubName = 'All Hubs',
@@ -131,8 +151,20 @@ export function FeaturedPlacementsPanel({
 }: FeaturedPlacementsPanelProps) {
   const { user } = useAuth();
   const { setStatus } = useAppStatus();
+  const toastNotice = useToastNotice();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const sensors = useTouchSafeSensors();
+
+  const emitToast = useCallback(
+    (type: 'success' | 'error', text: string) => {
+      if (onNotice) {
+        onNotice({ type, text });
+      } else {
+        toastNotice({ type, text });
+      }
+    },
+    [onNotice, toastNotice]
+  );
 
   const [subTab, setSubTab] = useState<'slots' | 'requests'>('slots');
   const [activeSectionFilter, setActiveSectionFilter] = useState<string>('all');
@@ -145,15 +177,17 @@ export function FeaturedPlacementsPanel({
   >([]);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Quick Add Slot form state (sequence is managed via Drag & Drop, never hardcoded priority numbers)
-  const [selectedEntityKey, setSelectedEntityKey] = useState('');
-  const [slotSection, setSlotSection] = useState('featured_places');
-  const [badgeLabel, setBadgeLabel] = useState('Featured');
-  const [expiryDays, setExpiryDays] = useState('15');
-  const [addTouched, setAddTouched] = useState<Record<string, boolean>>({});
-  const [addSubmitted, setAddSubmitted] = useState(false);
+  // Modal Add / Edit State (zero inline creation form)
+  const [modalOpen, setModalOpen] = useState(false);
+  const [initialModalDraft, setInitialModalDraft] = useState<SlotModalDraft | null>(
+    null
+  );
+  const [modalDraft, setModalDraft] = useState<SlotModalDraft | null>(null);
+  const [modalTouched, setModalTouched] = useState<Record<string, boolean>>({});
+  const [modalSubmitted, setModalSubmitted] = useState(false);
   const [isSavingSlot, setIsSavingSlot] = useState(false);
   const [isSavingOrder, setIsSavingOrder] = useState(false);
+  const [busySlotId, setBusySlotId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -289,24 +323,78 @@ export function FeaturedPlacementsPanel({
     [searchableEntities]
   );
 
-  // Field-level & submit-time validation for Quick Add
-  const addValidationErrors = useMemo(() => {
+  // Open Create / Edit Modals
+  const openCreateModal = () => {
+    const initial: SlotModalDraft = {
+      entityKey: '',
+      slotSection:
+        activeSectionFilter !== 'all' ? activeSectionFilter : 'featured_places',
+      badgeLabel: 'Featured',
+      expiryDays: '15',
+      isActive: true,
+    };
+    setInitialModalDraft(initial);
+    setModalDraft(initial);
+    setModalTouched({});
+    setModalSubmitted(false);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (slot: FeaturedSlotRow) => {
+    const initial: SlotModalDraft = {
+      id: slot.id,
+      hubId: slot.hub_id,
+      entityKey: `${slot.entity_type}:${slot.entity_id}`,
+      entityTitle: slot.entityTitle,
+      slotSection: slot.slot_section,
+      badgeLabel: slot.badge_label || 'Featured',
+      expiryDays: computeRemainingDays(slot.expires_at),
+      isActive: slot.is_active,
+    };
+    setInitialModalDraft(initial);
+    setModalDraft(initial);
+    setModalTouched({});
+    setModalSubmitted(false);
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    setModalDraft(null);
+    setInitialModalDraft(null);
+    setModalTouched({});
+    setModalSubmitted(false);
+  };
+
+  const modalValidationErrors = useMemo(() => {
     const errs: Record<string, string> = {};
-    if (!selectedEntityKey) {
+    if (!modalDraft) return errs;
+    if (!modalDraft.id && !modalDraft.entityKey) {
       errs.entity = 'Select an active listing, product, or vehicle.';
     }
-    const trimmedBadge = badgeLabel.trim();
+    const trimmedBadge = modalDraft.badgeLabel.trim();
     if (trimmedBadge.length > 28) {
       errs.badge = 'Badge label must be 28 characters or fewer.';
     }
-    if (expiryDays.trim() !== '') {
-      const daysNum = Number(expiryDays);
+    if (modalDraft.expiryDays.trim() !== '') {
+      const daysNum = Number(modalDraft.expiryDays);
       if (!Number.isInteger(daysNum) || daysNum < 0 || daysNum > 365) {
         errs.expiryDays = 'Duration must be a whole number between 0 and 365.';
       }
     }
     return errs;
-  }, [badgeLabel, expiryDays, selectedEntityKey]);
+  }, [modalDraft]);
+
+  const isModalDirty = useMemo(() => {
+    if (!modalDraft || !initialModalDraft) return false;
+    return JSON.stringify(modalDraft) !== JSON.stringify(initialModalDraft);
+  }, [modalDraft, initialModalDraft]);
+
+  const markModalTouched = (field: string) =>
+    setModalTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+
+  const showModalFieldError = (field: string) =>
+    Boolean((modalTouched[field] || modalSubmitted) && modalValidationErrors[field]);
 
   const pendingOrderChanges = useMemo(() => {
     const dbById = new Map(slots.map((s) => [s.id, s]));
@@ -347,7 +435,12 @@ export function FeaturedPlacementsPanel({
   );
 
   const handleMoveCard = useCallback(
-    (sectionKey: string, sectionRows: FeaturedSlotRow[], index: number, delta: -1 | 1) => {
+    (
+      sectionKey: string,
+      sectionRows: FeaturedSlotRow[],
+      index: number,
+      delta: -1 | 1
+    ) => {
       const targetIndex = index + delta;
       if (targetIndex < 0 || targetIndex >= sectionRows.length) return;
       const reordered = arrayMove(sectionRows, index, targetIndex);
@@ -392,112 +485,161 @@ export function FeaturedPlacementsPanel({
 
       const results = await Promise.all(
         changedRows.map((row) =>
-          supabase
-            .from('featured_slots')
-            .update({ priority: row.priority })
-            .eq('id', row.id)
+          guardWrite(
+            supabase
+              .from('featured_slots')
+              .update({ priority: row.priority })
+              .eq('id', row.id)
+              .select(),
+            'Featured slots'
+          )
         )
       );
       const firstError = results.find((r) => r.error)?.error;
       if (firstError) throw new Error(firstError.message);
 
       setStatus('success', 'Featured display sequence saved.');
-      onNotice?.({
-        type: 'success',
-        text: `Updated display sequence for ${changedRows.length} featured slot${changedRows.length === 1 ? '' : 's'}.`,
-      });
+      emitToast(
+        'success',
+        `Updated display sequence for ${changedRows.length} featured slot${changedRows.length === 1 ? '' : 's'}.`
+      );
       await loadData();
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Failed to save featured sequence.';
       setStatus('error', msg);
-      onNotice?.({ type: 'error', text: msg });
+      emitToast('error', msg);
     } finally {
       setIsSavingOrder(false);
     }
   };
 
-  const handleAddSlot = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    setAddSubmitted(true);
-    if (Object.keys(addValidationErrors).length > 0) {
-      return;
-    }
-
-    const picked = searchableEntities.find(
-      (item) => `${item.entityType}:${item.id}` === selectedEntityKey
-    );
-    if (!picked) {
-      onNotice?.({ type: 'error', text: 'Select an entity to feature first.' });
-      return;
-    }
-    const targetHubId = scopeHubId || picked.hubId;
-    if (!targetHubId) {
-      onNotice?.({ type: 'error', text: 'Target hub is required.' });
-      return;
-    }
-
-    const existingSectionRows = draftSlots.filter(
-      (s) => s.slot_section === slotSection
-    );
-    const nextPriority =
-      existingSectionRows.length > 0
-        ? Math.max(...existingSectionRows.map((s) => s.priority)) + 10
-        : 10;
-
-    const ok = await confirm({
-      title: `Feature "${picked.title}" on Homepage?`,
-      description: `Publishes "${picked.title}" into ${formatSectionLabel(slotSection)}. You can drag cards below to adjust display position anytime.`,
-      impactSummary: [
-        `Entity: ${picked.title} (${picked.entityType})`,
-        `Section: ${formatSectionLabel(slotSection)}`,
-        `Duration: ${expiryDays && Number(expiryDays) > 0 ? `${expiryDays} days` : 'Permanent until removed'}`,
-      ],
-      confirmLabel: 'Publish Featured Slot',
-      variant: 'info',
-    });
-    if (!ok) return;
-
+  const handleSubmitSlotModal = async () => {
+    if (!modalDraft) return;
     setIsSavingSlot(true);
-    setStatus('saving', 'Publishing featured slot…');
+    setStatus('saving', modalDraft.id ? 'Updating featured slot…' : 'Publishing featured slot…');
     try {
-      const daysNum = Number.parseInt(expiryDays, 10);
+      const daysNum = Number.parseInt(modalDraft.expiryDays, 10);
       const expiresAt =
         Number.isFinite(daysNum) && daysNum > 0
           ? new Date(Date.now() + daysNum * 86400000).toISOString()
           : null;
 
-      const { error } = await guardWrite(supabase.from('featured_slots').upsert(
-        {
-          hub_id: targetHubId,
-          slot_section: slotSection,
-          entity_type: picked.entityType,
-          entity_id: picked.id,
-          priority: nextPriority,
-          badge_label: badgeLabel.trim() || 'Featured',
-          starts_at: new Date().toISOString(),
-          expires_at: expiresAt,
-          is_active: true,
-          set_by: user?.id || null,
-        },
-        { onConflict: 'hub_id,slot_section,entity_type,entity_id' }
-      ).select(), 'Featured slots');
-      if (error) throw new Error(error.message);
-      setStatus('success', `Featured "${picked.title}" on homepage.`);
-      onNotice?.({
-        type: 'success',
-        text: `Featured "${picked.title}" in ${formatSectionLabel(slotSection)}.`,
-      });
-      setSelectedEntityKey('');
-      setAddTouched({});
-      setAddSubmitted(false);
+      if (modalDraft.id) {
+        const { error } = await guardWrite(
+          supabase
+            .from('featured_slots')
+            .update({
+              slot_section: modalDraft.slotSection,
+              badge_label: modalDraft.badgeLabel.trim() || 'Featured',
+              expires_at: expiresAt,
+              is_active: modalDraft.isActive,
+            })
+            .eq('id', modalDraft.id)
+            .select(),
+          'Featured slots'
+        );
+        if (error) throw new Error(error.message);
+        setStatus('success', 'Featured slot updated.');
+        emitToast(
+          'success',
+          `Updated featured slot "${modalDraft.entityTitle || 'Item'}" in ${formatSectionLabel(modalDraft.slotSection)}.`
+        );
+      } else {
+        const picked = searchableEntities.find(
+          (item) => `${item.entityType}:${item.id}` === modalDraft.entityKey
+        );
+        if (!picked) {
+          throw new Error('Select an entity to feature first.');
+        }
+        const targetHubId = scopeHubId || picked.hubId;
+        if (!targetHubId) {
+          throw new Error('Target hub is required.');
+        }
+
+        const existingSectionRows = draftSlots.filter(
+          (s) => s.slot_section === modalDraft.slotSection
+        );
+        const nextPriority =
+          existingSectionRows.length > 0
+            ? Math.max(...existingSectionRows.map((s) => s.priority)) + 10
+            : 10;
+
+        const { error } = await guardWrite(
+          supabase
+            .from('featured_slots')
+            .upsert(
+              {
+                hub_id: targetHubId,
+                slot_section: modalDraft.slotSection,
+                entity_type: picked.entityType,
+                entity_id: picked.id,
+                priority: nextPriority,
+                badge_label: modalDraft.badgeLabel.trim() || 'Featured',
+                starts_at: new Date().toISOString(),
+                expires_at: expiresAt,
+                is_active: modalDraft.isActive,
+                set_by: user?.id || null,
+              },
+              { onConflict: 'hub_id,slot_section,entity_type,entity_id' }
+            )
+            .select(),
+          'Featured slots'
+        );
+        if (error) throw new Error(error.message);
+        setStatus('success', `Featured "${picked.title}" on homepage.`);
+        emitToast(
+          'success',
+          `Featured "${picked.title}" in ${formatSectionLabel(modalDraft.slotSection)}.`
+        );
+      }
+
+      closeModal();
       await loadData();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save slot.';
       setStatus('error', msg);
-      onNotice?.({ type: 'error', text: msg });
+      emitToast('error', msg);
     } finally {
       setIsSavingSlot(false);
+    }
+  };
+
+  const handleToggleSlotActive = async (slot: FeaturedSlotRow) => {
+    const nextActive = !slot.is_active;
+    setBusySlotId(slot.id);
+    setDraftSlots((prev) =>
+      prev.map((s) => (s.id === slot.id ? { ...s, is_active: nextActive } : s))
+    );
+    try {
+      const { error } = await guardWrite(
+        supabase
+          .from('featured_slots')
+          .update({ is_active: nextActive })
+          .eq('id', slot.id)
+          .select(),
+        'Featured slots'
+      );
+      if (error) throw new Error(error.message);
+      setSlots((prev) =>
+        prev.map((s) => (s.id === slot.id ? { ...s, is_active: nextActive } : s))
+      );
+      emitToast(
+        'success',
+        nextActive
+          ? `Activated "${slot.entityTitle}" featured slot.`
+          : `Paused "${slot.entityTitle}" featured slot.`
+      );
+    } catch (err) {
+      setDraftSlots((prev) =>
+        prev.map((s) => (s.id === slot.id ? { ...s, is_active: slot.is_active } : s))
+      );
+      emitToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to update slot status.'
+      );
+    } finally {
+      setBusySlotId(null);
     }
   };
 
@@ -511,17 +653,23 @@ export function FeaturedPlacementsPanel({
     });
     if (!ok) return;
     setStatus('saving', 'Removing featured slot…');
-    const { error } = await guardWrite(supabase
-      .from('featured_slots')
-      .delete()
-      .eq('id', slot.id).select(), 'Featured slots');
-    if (error) {
-      setStatus('error', error.message);
-      onNotice?.({ type: 'error', text: error.message });
-      return;
+    setBusySlotId(slot.id);
+    try {
+      const { error } = await guardWrite(
+        supabase.from('featured_slots').delete().eq('id', slot.id).select(),
+        'Featured slots'
+      );
+      if (error) throw new Error(error.message);
+      setStatus('success', 'Featured slot removed.');
+      emitToast('success', `Removed "${slot.entityTitle}" from featured slots.`);
+      await loadData();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to remove slot.';
+      setStatus('error', msg);
+      emitToast('error', msg);
+    } finally {
+      setBusySlotId(null);
     }
-    setStatus('success', 'Featured slot removed.');
-    await loadData();
   };
 
   const handleApproveRequest = async (reqRow: FeaturedRequestRow) => {
@@ -552,53 +700,66 @@ export function FeaturedPlacementsPanel({
           ? Math.max(...existingSectionRows.map((s) => s.priority)) + 10
           : 10;
 
-      const { error: slotErr } = await guardWrite(supabase.from('featured_slots').upsert(
-        {
-          hub_id: reqRow.hub_id,
-          slot_section: reqRow.slot_section,
-          entity_type: reqRow.entity_type,
-          entity_id: reqRow.entity_id,
-          priority: nextPriority,
-          badge_label: 'Featured',
-          starts_at: new Date().toISOString(),
-          expires_at: expiresAt,
-          is_active: true,
-          set_by: user?.id || null,
-        },
-        { onConflict: 'hub_id,slot_section,entity_type,entity_id' }
-      ).select(), 'Featured slots');
+      const { error: slotErr } = await guardWrite(
+        supabase
+          .from('featured_slots')
+          .upsert(
+            {
+              hub_id: reqRow.hub_id,
+              slot_section: reqRow.slot_section,
+              entity_type: reqRow.entity_type,
+              entity_id: reqRow.entity_id,
+              priority: nextPriority,
+              badge_label: 'Featured',
+              starts_at: new Date().toISOString(),
+              expires_at: expiresAt,
+              is_active: true,
+              set_by: user?.id || null,
+            },
+            { onConflict: 'hub_id,slot_section,entity_type,entity_id' }
+          )
+          .select(),
+        'Featured slots'
+      );
       if (slotErr) throw new Error(slotErr.message);
 
-      await guardWrite(supabase
-        .from('featured_requests')
-        .update({
-          status: 'approved',
-          reviewer_id: user?.id || null,
-          reviewer_notes: `Approved & featured for ${reqRow.duration_days} days.`,
-        })
-        .eq('id', reqRow.id).select(), 'Featured requests');
+      const { error: reqErr } = await guardWrite(
+        supabase
+          .from('featured_requests')
+          .update({
+            status: 'approved',
+            reviewer_id: user?.id || null,
+            reviewer_notes: `Approved & featured for ${reqRow.duration_days} days.`,
+          })
+          .eq('id', reqRow.id)
+          .select(),
+        'Featured requests'
+      );
+      if (reqErr) throw new Error(reqErr.message);
 
-      // v21a (P0-19): SECURITY DEFINER RPC — direct inserts were blocked by RLS for Hub Managers
       await supabase.rpc('emit_notification', {
         p_user_id: reqRow.requester_id,
         p_title: 'Homepage Featured Placement Live!',
         p_message: `Your featured request (${reqRow.request_code}) for "${reqRow.entityTitle}" is now live for ${reqRow.duration_days} days.`,
         p_type: 'featured_approved',
         p_action_url: '/',
-        p_metadata: { featured_request_id: reqRow.id, request_code: reqRow.request_code },
+        p_metadata: {
+          featured_request_id: reqRow.id,
+          request_code: reqRow.request_code,
+        },
       });
 
       setStatus('success', `${reqRow.request_code} approved & live!`);
-      onNotice?.({
-        type: 'success',
-        text: `${reqRow.request_code} approved & featured on homepage.`,
-      });
+      emitToast(
+        'success',
+        `${reqRow.request_code} approved & featured on homepage.`
+      );
       await loadData();
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Failed to approve request.';
       setStatus('error', msg);
-      onNotice?.({ type: 'error', text: msg });
+      emitToast('error', msg);
     }
   };
 
@@ -619,22 +780,30 @@ export function FeaturedPlacementsPanel({
         p_message: `Your featured request (${reqRow.request_code}) for "${reqRow.entityTitle}" was not approved at this time. Contact your local Hub Manager for details.`,
         p_type: 'featured_rejected',
         p_action_url: '/workspace',
-        p_metadata: { featured_request_id: reqRow.id, request_code: reqRow.request_code },
+        p_metadata: {
+          featured_request_id: reqRow.id,
+          request_code: reqRow.request_code,
+        },
       });
 
-      const { error } = await guardWrite(supabase
-        .from('featured_requests')
-        .delete()
-        .eq('id', reqRow.id).select(), 'Featured requests');
+      const { error } = await guardWrite(
+        supabase
+          .from('featured_requests')
+          .delete()
+          .eq('id', reqRow.id)
+          .select(),
+        'Featured requests'
+      );
       if (error) throw new Error(error.message);
 
       setStatus('success', `${reqRow.request_code} rejected & deleted.`);
+      emitToast('success', `${reqRow.request_code} rejected & removed.`);
       await loadData();
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Failed to reject request.';
       setStatus('error', msg);
-      onNotice?.({ type: 'error', text: msg });
+      emitToast('error', msg);
     }
   };
 
@@ -687,526 +856,715 @@ export function FeaturedPlacementsPanel({
     (r) => r.status === 'submitted' || r.status === 'under_review'
   ).length;
 
+  const pickedPreviewEntity = useMemo(() => {
+    if (!modalDraft) return null;
+    return (
+      searchableEntities.find(
+        (e) => `${e.entityType}:${e.id}` === modalDraft.entityKey
+      ) || null
+    );
+  }, [modalDraft, searchableEntities]);
+
   return (
     <div
       data-testid="featured-placements-panel"
       className="space-y-4 pb-20 text-xs text-[var(--ps-text)]"
     >
-      {/* Header + Sub-Tab Switcher */}
-      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
-            <Sparkles className="h-4 w-4" />
+      {confirmDialog}
+
+      {/* Header + Sub-Tab Rail + Primary Add CTA */}
+      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3.5 shadow-2xs">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-[var(--ps-text)] truncate">
+                Featured Slots ({scopeHubName})
+              </h3>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Drag preview cards to arrange spotlight sequence, toggle visibility, and review merchant requests.
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h3 className="text-sm font-extrabold text-[var(--ps-text)] truncate">
-              Homepage Featured Placements ({scopeHubName})
-            </h3>
-            <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Drag live preview cards to control homepage spotlight sequence &amp;
-              review merchant &ldquo;Get Featured&rdquo; requests.
-            </p>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Reload</span>
+            </button>
+            <button
+              type="button"
+              data-testid="add-featured-slot-btn"
+              onClick={openCreateModal}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add Featured Slot</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSubTab('slots')}
-            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-              subTab === 'slots'
-                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-            }`}
-          >
-            Active Slots ({slots.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('requests')}
-            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-              subTab === 'requests'
-                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-            }`}
-          >
-            <span>Incoming Requests</span>
-            {pendingReqCount > 0 && (
-              <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
-                {pendingReqCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            aria-label="Refresh featured placements"
-            className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
-            />
-          </button>
-        </div>
+        <ScrollableTabRail
+          ariaLabel="Featured placements views"
+          activeId={subTab}
+          onSelect={setSubTab}
+          items={[
+            {
+              id: 'slots',
+              label: 'Live Featured Slots',
+              badge: draftSlots.length,
+            },
+            {
+              id: 'requests',
+              label: 'Merchant Requests',
+              badge: pendingReqCount > 0 ? `${pendingReqCount} new` : requests.length,
+            },
+          ]}
+        />
       </div>
 
-      {subTab === 'slots' ? (
+      {/* LIVE FEATURED SLOTS TAB */}
+      {subTab === 'slots' && (
         <div className="space-y-4">
-          {/* Quick Add Featured Slot */}
-          <form
-            onSubmit={(e) => void handleAddSlot(e)}
-            noValidate
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-                <Plus className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                <span>Add Entity to Homepage Featured Slots</span>
+          {/* Search + Section Filter Rail */}
+          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-3">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search featured listings, products, vehicles, or badges…"
+                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-9 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
-              <span className="text-[11px] text-[var(--ps-text-muted)]">
-                New slots append to the end — drag cards below to reorder.
+              <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                Showing {totalFilteredSlots} slot{totalFilteredSlots === 1 ? '' : 's'}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-start">
-              <div className="lg:col-span-4 space-y-1">
-                <CustomSelectModal
-                  label="Select Listing / Product / Vehicle"
-                  options={entitySelectOptions}
-                  value={selectedEntityKey}
-                  onChange={(val) => {
-                    setSelectedEntityKey(val);
-                    setAddTouched((prev) => ({ ...prev, entity: true }));
-                  }}
-                  placeholder="Pick active entity..."
-                />
-                {(addTouched.entity || addSubmitted) &&
-                  addValidationErrors.entity && (
-                    <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                      {addValidationErrors.entity}
-                    </p>
-                  )}
-              </div>
+            <ScrollableTabRail
+              ariaLabel="Featured slot sections"
+              variant="subtle"
+              activeId={activeSectionFilter}
+              onSelect={setActiveSectionFilter}
+              items={[
+                { id: 'all', label: 'All Sections', badge: draftSlots.length },
+                ...SECTION_OPTIONS.map((opt) => ({
+                  id: opt.value,
+                  label: opt.label,
+                  badge: draftSlots.filter((s) => s.slot_section === opt.value)
+                    .length,
+                })),
+              ]}
+            />
+          </div>
 
-              <div className="lg:col-span-3">
-                <CustomSelectModal
-                  label="Homepage Section"
-                  options={SECTION_OPTIONS}
-                  value={slotSection}
-                  onChange={setSlotSection}
-                  placeholder="Section"
-                />
-              </div>
-
-              <div className="lg:col-span-2 space-y-1">
-                <input
-                  type="text"
-                  value={badgeLabel}
-                  onChange={(e) => {
-                    setBadgeLabel(e.target.value);
-                    setAddTouched((prev) => ({ ...prev, badge: true }));
-                  }}
-                  onBlur={() =>
-                    setAddTouched((prev) => ({ ...prev, badge: true }))
-                  }
-                  placeholder="Badge (e.g. Featured)"
-                  aria-label="Featured badge label"
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-                />
-                {(addTouched.badge || addSubmitted) &&
-                  addValidationErrors.badge && (
-                    <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                      {addValidationErrors.badge}
-                    </p>
-                  )}
-              </div>
-
-              <div className="lg:col-span-3 flex items-start gap-2">
-                <div className="w-24 shrink-0 space-y-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={365}
-                    value={expiryDays}
-                    onChange={(e) => {
-                      setExpiryDays(e.target.value);
-                      setAddTouched((prev) => ({ ...prev, expiryDays: true }));
-                    }}
-                    onBlur={() =>
-                      setAddTouched((prev) => ({ ...prev, expiryDays: true }))
-                    }
-                    title="Days until auto-expiry (0 = Permanent)"
-                    placeholder="Days (0=∞)"
-                    aria-label="Duration in days"
-                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-mono text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-                  />
-                  {(addTouched.expiryDays || addSubmitted) &&
-                    addValidationErrors.expiryDays && (
-                      <p className="text-[10px] font-medium text-rose-600 dark:text-rose-400">
-                        {addValidationErrors.expiryDays}
-                      </p>
-                    )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isSavingSlot}
-                  className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  {isSavingSlot ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Plus className="w-3.5 h-3.5" />
-                  )}
-                  <span>Add Slot</span>
-                </button>
-              </div>
+          {loading ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-36 rounded-2xl dd-shimmer" />
+              ))}
             </div>
-          </form>
-
-          {/* Draggable Live Preview Cards */}
-          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap gap-1.5">
+          ) : groupedSections.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2.5">
+              <p className="text-xs font-semibold text-[var(--ps-text-muted)]">
+                {isFiltering
+                  ? 'No featured slots match your search.'
+                  : 'No active homepage featured slots yet.'}
+              </p>
+              {!isFiltering && (
                 <button
                   type="button"
-                  onClick={() => setActiveSectionFilter('all')}
-                  className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold border transition-colors cursor-pointer ${
-                    activeSectionFilter === 'all'
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
+                  onClick={openCreateModal}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                 >
-                  All Sections ({draftSlots.length})
+                  <Plus className="h-4 w-4" />
+                  <span>Add First Featured Slot</span>
                 </button>
-                {SECTION_OPTIONS.map((opt) => {
-                  const count = draftSlots.filter(
-                    (s) => s.slot_section === opt.value
-                  ).length;
-                  const active = activeSectionFilter === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setActiveSectionFilter(opt.value)}
-                      className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold border transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                      }`}
-                    >
-                      {opt.label} ({count})
-                    </button>
-                  );
-                })}
-              </div>
+              )}
             </div>
-
-            <WorkspaceTableToolbar
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              searchPlaceholder="Search featured cards..."
-              filteredCount={totalFilteredSlots}
-              totalCount={draftSlots.length}
-            />
-
-            {isFiltering && (
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Clear the search filter to drag and reorder featured cards.
-              </p>
-            )}
-
-            {loading ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {[1, 2, 3].map((n) => (
-                  <div
-                    key={n}
-                    className="h-32 rounded-2xl border border-[var(--ps-border)] dd-shimmer"
-                  />
-                ))}
-              </div>
-            ) : groupedSections.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] py-10 text-center text-[var(--ps-text-muted)]">
-                No active featured slots yet. Add one above or approve an
-                incoming request.
-              </div>
-            ) : (
-              <div className="space-y-5">
-                {groupedSections.map((group) => (
-                  <div key={group.sectionKey} className="space-y-2.5">
-                    <div className="flex items-center justify-between border-b border-[var(--ps-border)] pb-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
+          ) : (
+            <div className="space-y-4">
+              {groupedSections.map((group) => (
+                <section
+                  key={group.sectionKey}
+                  className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-sm font-bold text-[var(--ps-text)]">
                         {group.label}
                       </h4>
-                      <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
-                        {group.rows.length} card
-                        {group.rows.length === 1 ? '' : 's'}
+                      <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
+                        {group.rows.length}
                       </span>
                     </div>
+                  </div>
 
-                    {group.rows.length === 0 ? (
-                      <p className="py-4 text-center text-[11px] text-[var(--ps-text-muted)]">
-                        No featured cards in {group.label}.
-                      </p>
-                    ) : (
-                      <DndContext
-                        sensors={sensors}
-                        collisionDetection={closestCenter}
-                        onDragEnd={(event) =>
-                          handleSectionDragEnd(
-                            group.sectionKey,
-                            group.rows,
-                            event
-                          )
-                        }
+                  {group.rows.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
+                      No featured items in {group.label} yet.
+                    </div>
+                  ) : (
+                    <DndContext
+                      sensors={sensors}
+                      collisionDetection={closestCenter}
+                      onDragEnd={(event) =>
+                        handleSectionDragEnd(group.sectionKey, group.rows, event)
+                      }
+                    >
+                      <SortableContext
+                        items={group.rows.map((r) => r.id)}
+                        strategy={rectSortingStrategy}
                       >
-                        <SortableContext
-                          items={group.rows.map((r) => r.id)}
-                          strategy={rectSortingStrategy}
-                        >
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                            {group.rows.map((slot, idx) => (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          {group.rows.map((slot, idx) => {
+                            const isExpired =
+                              Boolean(slot.expires_at) &&
+                              Date.parse(slot.expires_at!) <= Date.now();
+                            const isBusy = busySlotId === slot.id;
+                            return (
                               <SortablePreviewItem
                                 key={slot.id}
                                 id={slot.id}
-                                dragLabel={`Drag to reorder ${slot.entityTitle || 'featured slot'}`}
                                 disabled={isFiltering}
+                                dragLabel={`Reorder ${slot.entityTitle || 'slot'}`}
                               >
-                                {({ dragHandleProps, isDragging }) => (
+                                {({ dragHandleProps }) => (
                                   <div
-                                    className={`flex flex-col justify-between rounded-2xl border bg-[var(--ps-bg)] p-3.5 transition-shadow ${
-                                      isDragging
-                                        ? 'border-[var(--ps-accent)] shadow-lg'
-                                        : 'border-[var(--ps-border)]'
+                                    className={`flex h-full flex-col justify-between gap-3 rounded-2xl border p-3.5 transition-colors ${
+                                      slot.is_active && !isExpired
+                                        ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+                                        : 'border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)]/55 opacity-70'
                                     }`}
                                   >
-                                    <div className="flex items-start justify-between gap-2">
-                                      <div className="flex items-start gap-2 min-w-0">
-                                        {!isFiltering && (
-                                          <DragHandleButton
-                                            handleProps={dragHandleProps}
-                                          />
-                                        )}
-                                        <div className="min-w-0 pt-0.5">
-                                          <div className="flex flex-wrap items-center gap-1.5">
-                                            <span className="inline-flex items-center rounded-md bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-mono font-bold text-[var(--ps-text)]">
-                                              #{idx + 1}
-                                            </span>
-                                            <span className="inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                                              {slot.badge_label}
-                                            </span>
-                                          </div>
-                                          <p className="mt-1.5 text-sm font-bold text-[var(--ps-text)] truncate">
-                                            {slot.entityTitle}
-                                          </p>
-                                          <p className="text-[11px] uppercase tracking-wide text-[var(--ps-text-muted)]">
-                                            {slot.entity_type}
-                                          </p>
+                                    <div className="space-y-2">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          {!isFiltering && (
+                                            <DragHandleButton
+                                              handleProps={dragHandleProps}
+                                              compact
+                                            />
+                                          )}
+                                          <span className="inline-flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-lg bg-[var(--ps-accent)]/12 px-1.5 font-mono text-[11px] font-extrabold text-[var(--ps-accent)]">
+                                            #{idx + 1}
+                                          </span>
+                                          <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300 truncate">
+                                            {slot.badge_label || 'Featured'}
+                                          </span>
                                         </div>
+                                        <span
+                                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                            isExpired
+                                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                              : slot.is_active
+                                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                                : 'border border-[var(--ps-border)] text-[var(--ps-text-muted)]'
+                                          }`}
+                                        >
+                                          {isExpired
+                                            ? 'Expired'
+                                            : slot.is_active
+                                              ? 'Active'
+                                              : 'Paused'}
+                                        </span>
                                       </div>
 
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void handleRemoveSlot(slot)
-                                        }
-                                        aria-label={`Remove ${slot.entityTitle}`}
-                                        className="min-h-[44px] min-w-[44px] shrink-0 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center hover:bg-rose-500/20 cursor-pointer"
-                                      >
-                                        <Trash2 className="w-4 h-4" />
-                                      </button>
+                                      <div className="min-w-0">
+                                        <p className="text-sm font-bold text-[var(--ps-text)] truncate">
+                                          {slot.entityTitle || slot.entity_id}
+                                        </p>
+                                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-[var(--ps-text-muted)]">
+                                          <span className="capitalize rounded bg-[var(--ps-surface)] px-1.5 py-0.5 font-semibold border border-[var(--ps-border)]">
+                                            {slot.entity_type}
+                                          </span>
+                                          <span className="inline-flex items-center gap-1">
+                                            <Calendar className="h-3 w-3" aria-hidden="true" />
+                                            {slot.expires_at
+                                              ? `Ends ${new Date(
+                                                  slot.expires_at
+                                                ).toLocaleDateString('en-IN')}`
+                                              : 'Permanent'}
+                                          </span>
+                                        </div>
+                                      </div>
                                     </div>
 
-                                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2.5">
-                                      <span className="inline-flex items-center gap-1 text-[11px] text-[var(--ps-text-muted)]">
-                                        <Calendar className="h-3.5 w-3.5 shrink-0" />
-                                        <span>
-                                          {slot.expires_at
-                                            ? `Ends ${new Date(slot.expires_at).toLocaleDateString('en-IN')}`
-                                            : 'Permanent'}
-                                        </span>
-                                      </span>
-                                      {!isFiltering && (
-                                        <MobileOrderButtons
-                                          canMoveUp={idx > 0}
-                                          canMoveDown={idx < group.rows.length - 1}
-                                          itemLabel={slot.entityTitle || 'featured slot'}
-                                          onMoveUp={() =>
-                                            handleMoveCard(
-                                              group.sectionKey,
-                                              group.rows,
-                                              idx,
-                                              -1
-                                            )
-                                          }
-                                          onMoveDown={() =>
-                                            handleMoveCard(
-                                              group.sectionKey,
-                                              group.rows,
-                                              idx,
-                                              1
-                                            )
-                                          }
-                                        />
-                                      )}
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--ps-border)]/70 pt-2.5">
+                                      <div className="flex items-center gap-1.5">
+                                        {!isFiltering && (
+                                          <MobileOrderButtons
+                                            canMoveUp={idx > 0}
+                                            canMoveDown={idx < group.rows.length - 1}
+                                            onMoveUp={() =>
+                                              handleMoveCard(
+                                                group.sectionKey,
+                                                group.rows,
+                                                idx,
+                                                -1
+                                              )
+                                            }
+                                            onMoveDown={() =>
+                                              handleMoveCard(
+                                                group.sectionKey,
+                                                group.rows,
+                                                idx,
+                                                1
+                                              )
+                                            }
+                                            itemLabel={slot.entityTitle || 'slot'}
+                                          />
+                                        )}
+                                        <button
+                                          type="button"
+                                          role="switch"
+                                          aria-checked={slot.is_active}
+                                          disabled={isBusy}
+                                          onClick={() => void handleToggleSlotActive(slot)}
+                                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition cursor-pointer ${
+                                            slot.is_active
+                                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                          }`}
+                                        >
+                                          <span
+                                            className={`h-2 w-2 rounded-full ${
+                                              slot.is_active
+                                                ? 'bg-emerald-500'
+                                                : 'bg-slate-400'
+                                            }`}
+                                          />
+                                          <span>{slot.is_active ? 'On' : 'Off'}</span>
+                                        </button>
+                                      </div>
+
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditModal(slot)}
+                                          aria-label={`Edit ${slot.entityTitle || 'slot'}`}
+                                          className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                        >
+                                          <Edit3 className="h-4 w-4" aria-hidden="true" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => void handleRemoveSlot(slot)}
+                                          aria-label={`Remove ${slot.entityTitle || 'slot'}`}
+                                          className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-rose-500/50 hover:text-rose-600 cursor-pointer"
+                                        >
+                                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                        </button>
+                                      </div>
                                     </div>
                                   </div>
                                 )}
                               </SortablePreviewItem>
-                            ))}
-                          </div>
-                        </SortableContext>
-                      </DndContext>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Sticky Batched Order Save Bar */}
-          {pendingOrderChanges.length > 0 && (
-            <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-4 py-3 shadow-lg">
-              <div className="text-xs font-semibold text-[var(--ps-text)]">
-                {pendingOrderChanges.length} featured card
-                {pendingOrderChanges.length === 1 ? '' : 's'} reordered —
-                unsaved sequence changes
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDraftSlots(slots)}
-                  disabled={isSavingOrder}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer disabled:opacity-50"
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                  <span>Discard</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSaveOrder()}
-                  disabled={isSavingOrder}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-90 cursor-pointer disabled:opacity-50"
-                >
-                  {isSavingOrder ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
+                            );
+                          })}
+                        </div>
+                      </SortableContext>
+                    </DndContext>
                   )}
-                  <span>Save Order</span>
-                </button>
-              </div>
+                </section>
+              ))}
             </div>
           )}
         </div>
-      ) : (
-        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
-          <ResponsiveTableScroll minWidthClass="min-w-[700px]">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[var(--ps-border)] text-[10px] uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  <th className="py-2 pr-3">Code &amp; Entity</th>
-                  <th className="py-2 px-3">Section &amp; Duration</th>
-                  <th className="py-2 px-3">Contact</th>
-                  <th className="py-2 px-3">Status</th>
-                  <th className="py-2 pl-3 text-right">Decision</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--ps-border)]/70">
-                {requests.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className="py-6 text-center text-[var(--ps-text-muted)]"
-                    >
-                      No incoming &ldquo;Get Featured&rdquo; requests right now.
-                    </td>
-                  </tr>
-                ) : (
-                  requests.map((r) => (
-                    <tr key={r.id}>
-                      <td className="py-2.5 pr-3">
-                        <div className="font-bold text-[var(--ps-text)]">
-                          {r.entityTitle}
-                        </div>
-                        <div className="font-mono text-[10px] text-[var(--ps-text-muted)]">
-                          {r.request_code}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="capitalize font-semibold">
-                          {formatSectionLabel(r.slot_section)}
-                        </div>
-                        <div className="text-[10px] text-[var(--ps-text-muted)]">
-                          {r.duration_days}d · ₹
-                          {Number(r.quoted_fee_inr || 0).toLocaleString('en-IN')}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-1.5">
-                          <a
-                            href={`tel:${r.contact_phone.replace(/[^+\d]/g, '')}`}
-                            className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] inline-flex items-center gap-1.5 text-[11px] font-semibold hover:border-[var(--ps-accent)]"
-                          >
-                            <Phone className="w-3.5 h-3.5 text-sky-500" />
-                            <span>Call</span>
-                          </a>
-                          <a
-                            href={buildWhatsAppUrl(
-                              r.contact_phone,
-                              `Hi! Regarding your DD oodle Featured Request (${r.request_code}) for "${r.entityTitle}" (${r.duration_days} days, ₹${r.quoted_fee_inr}).`
-                            )}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[44px] px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5 text-[11px] font-semibold"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>WhatsApp</span>
-                          </a>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3">
+      )}
+
+      {/* MERCHANT FEATURED REQUESTS TAB */}
+      {subTab === 'requests' && (
+        <div className="space-y-3">
+          {loading ? (
+            <div className="space-y-2.5" aria-busy="true">
+              {[1, 2].map((i) => (
+                <div key={i} className="h-28 rounded-2xl dd-shimmer" />
+              ))}
+            </div>
+          ) : requests.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center text-xs text-[var(--ps-text-muted)]">
+              No merchant &ldquo;Get Featured&rdquo; requests submitted yet.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {requests.map((reqRow) => {
+                const isPending =
+                  reqRow.status === 'submitted' || reqRow.status === 'under_review';
+                return (
+                  <div
+                    key={reqRow.id}
+                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
+                  >
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-md bg-[var(--ps-bg)] border border-[var(--ps-border)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text)]">
+                          {reqRow.request_code}
+                        </span>
+                        <span className="rounded-md bg-[var(--ps-accent)]/12 px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]">
+                          {formatSectionLabel(reqRow.slot_section)}
+                        </span>
                         <span
                           className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            r.status === 'approved'
+                            reqRow.status === 'approved'
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : reqRow.status === 'rejected'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                           }`}
                         >
-                          {r.status}
+                          {reqRow.status.replace(/_/g, ' ')}
                         </span>
-                      </td>
-                      <td className="py-2.5 pl-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {r.status !== 'approved' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleApproveRequest(r)}
-                              className="min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white font-bold inline-flex items-center gap-1.5 hover:bg-emerald-700 cursor-pointer"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Approve &amp; Feature</span>
-                            </button>
+                      </div>
+
+                      <p className="text-sm font-bold text-[var(--ps-text)] truncate">
+                        {reqRow.entityTitle || reqRow.entity_id}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--ps-text-muted)]">
+                        <span>{reqRow.duration_days} Days</span>
+                        <span className="font-bold text-[var(--ps-text)]">
+                          ₹{Number(reqRow.quoted_fee_inr || 0).toLocaleString('en-IN')}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          {reqRow.preferred_contact === 'whatsapp' ? (
+                            <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                          ) : (
+                            <Phone className="h-3.5 w-3.5" />
                           )}
+                          {reqRow.contact_phone}
+                        </span>
+                      </div>
+
+                      {reqRow.notes && (
+                        <p className="text-[11px] text-[var(--ps-text-muted)]">
+                          Note: {reqRow.notes}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {reqRow.contact_phone && (
+                        <a
+                          href={buildWhatsAppUrl(
+                            reqRow.contact_phone,
+                            `Hi! Following up on your DD oodle featured placement request ${reqRow.request_code} for "${reqRow.entityTitle}".`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                          <span>WhatsApp</span>
+                        </a>
+                      )}
+                      {isPending && (
+                        <>
                           <button
                             type="button"
-                            onClick={() => void handleRejectDeleteRequest(r)}
-                            className="min-h-[44px] px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold inline-flex items-center gap-1.5 hover:bg-rose-500/20 cursor-pointer"
+                            onClick={() => void handleApproveRequest(reqRow)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-500 cursor-pointer"
                           >
-                            <XCircle className="w-3.5 h-3.5" />
-                            <span>Reject &amp; Delete</span>
+                            <CheckCircle2 className="h-4 w-4" />
+                            <span>Approve &amp; Feature</span>
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </ResponsiveTableScroll>
+                          <button
+                            type="button"
+                            onClick={() => void handleRejectDeleteRequest(reqRow)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                          >
+                            <XCircle className="h-4 w-4" />
+                            <span>Reject</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
-      {confirmDialog}
+
+      {/* STICKY SEQUENCE SAVE BAR */}
+      {pendingOrderChanges.length > 0 && (
+        <div
+          role="region"
+          aria-label="Unsaved featured slot sequence changes"
+          className="fixed bottom-4 left-4 right-4 z-[80] mx-auto max-w-3xl rounded-2xl border border-[var(--ps-accent)]/45 bg-[var(--ps-surface)]/95 p-3 shadow-2xl backdrop-blur-md sm:px-4"
+        >
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[var(--ps-text)]">
+                Unsaved Featured Order ({pendingOrderChanges.length})
+              </p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Save Sequence to publish your drag-and-drop spotlight order live.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isSavingOrder}
+                onClick={() => setDraftSlots(slots)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span>Discard</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSavingOrder}
+                onClick={() => void handleSaveOrder()}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingOrder ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                <span>Save Sequence</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT FEATURED SLOT MODAL (useModalLock-protected via FormModal) */}
+      {modalOpen && modalDraft && (
+        <FormModal
+          isOpen={modalOpen}
+          title={modalDraft.id ? 'Edit Featured Slot' : 'Add Featured Slot'}
+          subtitle="Pin an active listing, marketplace product, or vehicle into a homepage spotlight section."
+          hints={[
+            'Drag cards in the grid after publishing to fine-tune spotlight display position.',
+            'Leave duration at 0 (or blank) for a permanent featured placement until manually removed.',
+          ]}
+          isDirty={isModalDirty}
+          isValid={Object.keys(modalValidationErrors).length === 0}
+          validationSummary={Object.values(modalValidationErrors)}
+          onSubmitAttempt={() => setModalSubmitted(true)}
+          submitLabel={modalDraft.id ? 'Save Slot Changes' : 'Publish Featured Slot'}
+          confirmSubmitTitle={
+            modalDraft.id
+              ? `Update "${modalDraft.entityTitle || 'Featured Slot'}"?`
+              : `Feature "${pickedPreviewEntity?.title || 'Selected Entity'}" on Homepage?`
+          }
+          confirmSubmitDescription="Writes to public.featured_slots and updates the homepage spotlight immediately."
+          successToastMessage={false}
+          isSubmitting={isSavingSlot}
+          onSubmit={handleSubmitSlotModal}
+          onClose={closeModal}
+        >
+          <div className="space-y-4">
+            {/* Live Spotlight Preview */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-1.5">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                Spotlight Card Preview
+              </span>
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300">
+                      {modalDraft.badgeLabel.trim() || 'Featured'}
+                    </span>
+                    <span className="text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+                      {formatSectionLabel(modalDraft.slotSection)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm font-bold text-[var(--ps-text)] truncate">
+                    {modalDraft.id
+                      ? modalDraft.entityTitle || 'Featured Item'
+                      : pickedPreviewEntity?.title || 'Select an entity below…'}
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                    modalDraft.isActive
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'border border-[var(--ps-border)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {modalDraft.isActive ? 'Active' : 'Paused'}
+                </span>
+              </div>
+            </div>
+
+            {/* Entity Selector */}
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                Listing / Product / Vehicle *
+              </label>
+              {modalDraft.id ? (
+                <div className="flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] opacity-80">
+                  {modalDraft.entityTitle || modalDraft.entityKey}
+                </div>
+              ) : (
+                <>
+                  <CustomSelectModal
+                    label="Select Entity to Feature"
+                    hideLabel
+                    value={modalDraft.entityKey}
+                    onChange={(val) => {
+                      markModalTouched('entity');
+                      setModalDraft({ ...modalDraft, entityKey: val });
+                    }}
+                    options={entitySelectOptions}
+                    placeholder={
+                      entitySelectOptions.length === 0
+                        ? 'No active listings, products, or vehicles available'
+                        : 'Choose active listing, product, or vehicle…'
+                    }
+                  />
+                  {showModalFieldError('entity') && (
+                    <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                      {modalValidationErrors.entity}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Section + Badge */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  Homepage Section *
+                </label>
+                <CustomSelectModal
+                  label="Homepage Spotlight Section"
+                  hideLabel
+                  value={modalDraft.slotSection}
+                  onChange={(val) =>
+                    setModalDraft({ ...modalDraft, slotSection: val })
+                  }
+                  options={SECTION_OPTIONS}
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  Badge Label
+                </label>
+                <input
+                  type="text"
+                  maxLength={28}
+                  value={modalDraft.badgeLabel}
+                  onBlur={() => markModalTouched('badge')}
+                  onChange={(e) => {
+                    markModalTouched('badge');
+                    setModalDraft({ ...modalDraft, badgeLabel: e.target.value });
+                  }}
+                  placeholder="Featured"
+                  className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:outline-none ${
+                    showModalFieldError('badge')
+                      ? 'border-rose-500'
+                      : 'border-[var(--ps-border)] focus:border-[var(--ps-accent)]'
+                  }`}
+                />
+                {showModalFieldError('badge') && (
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                    {modalValidationErrors.badge}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Duration Window + Presets */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                Duration Window (Days — 0 = Permanent)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={modalDraft.expiryDays}
+                  onBlur={() => markModalTouched('expiryDays')}
+                  onChange={(e) => {
+                    markModalTouched('expiryDays');
+                    setModalDraft({ ...modalDraft, expiryDays: e.target.value });
+                  }}
+                  className={`min-h-[44px] w-28 rounded-xl border bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] focus:outline-none ${
+                    showModalFieldError('expiryDays')
+                      ? 'border-rose-500'
+                      : 'border-[var(--ps-border)] focus:border-[var(--ps-accent)]'
+                  }`}
+                />
+                {[
+                  { label: '7d', val: '7' },
+                  { label: '15d', val: '15' },
+                  { label: '30d', val: '30' },
+                  { label: 'Permanent', val: '0' },
+                ].map((preset) => (
+                  <button
+                    key={preset.val}
+                    type="button"
+                    onClick={() => {
+                      markModalTouched('expiryDays');
+                      setModalDraft({ ...modalDraft, expiryDays: preset.val });
+                    }}
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition cursor-pointer ${
+                      modalDraft.expiryDays === preset.val
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              {showModalFieldError('expiryDays') && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                  {modalValidationErrors.expiryDays}
+                </p>
+              )}
+            </div>
+
+            {/* Active Toggle */}
+            <label className="flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={modalDraft.isActive}
+                onChange={(e) =>
+                  setModalDraft({ ...modalDraft, isActive: e.target.checked })
+                }
+                className="h-4 w-4 rounded accent-[var(--ps-accent)]"
+              />
+              <span>Active on live homepage</span>
+            </label>
+          </div>
+        </FormModal>
+      )}
     </div>
   );
 }

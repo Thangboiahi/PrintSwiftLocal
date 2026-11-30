@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -90,10 +90,15 @@ import {
 } from '@/components/workspaces/superadmin/HomepageBuilderModals';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 
 type BuilderTab = 'shortcuts' | 'featured' | 'localities' | 'pnd_rates';
 
+export type HomepageBuilderMode = 'homepage_only' | 'fleet_rates_only' | 'all';
+
 interface HomepageBuilderProps {
+  mode?: HomepageBuilderMode;
   onNotice?: (notice: { type: 'success' | 'error'; text: string } | null) => void;
 }
 
@@ -176,11 +181,25 @@ function BuilderPreviewSkeleton({ tab }: { tab: BuilderTab }) {
 // =============================================================================
 // MAIN COMPONENT
 // =============================================================================
-export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
+export function HomepageBuilder({
+  mode = 'all',
+  onNotice,
+}: HomepageBuilderProps) {
   const { confirm, dialog } = useConfirmDialogState();
   const sensors = useTouchSafeSensors();
+  const shortcutCanvasRef = useRef<HTMLDivElement | null>(null);
 
-  const [activeTab, setActiveTab] = useState<BuilderTab>('shortcuts');
+  const [activeTab, setActiveTab] = useState<BuilderTab>(
+    mode === 'fleet_rates_only' ? 'pnd_rates' : 'shortcuts'
+  );
+
+  useEffect(() => {
+    if (mode === 'fleet_rates_only' && activeTab !== 'pnd_rates') {
+      queueMicrotask(() => setActiveTab('pnd_rates'));
+    } else if (mode === 'homepage_only' && activeTab === 'pnd_rates') {
+      queueMicrotask(() => setActiveTab('shortcuts'));
+    }
+  }, [mode, activeTab]);
 
   // Persisted DB state
   const [dbContainers, setDbContainers] = useState<HomepageContainerRecord[]>([]);
@@ -1328,9 +1347,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
         if (error) throw error;
         emitNotice('success', `Updated container tab "${payload.title}".`);
       } else {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('homepage_containers')
-          .insert(payload);
+          .insert(payload)
+          .select(), 'Homepage containers');
         if (error) throw error;
         emitNotice('success', `Created container tab "${payload.title}".`);
       }
@@ -1482,7 +1502,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
         if (error) throw error;
         emitNotice('success', `Updated "${draft.title.trim()}" on live homepage.`);
       } else {
-        const { error } = await supabase.from('homepage_items').insert(payload);
+        const { error } = await guardWrite(
+          supabase.from('homepage_items').insert(payload).select(),
+          'Homepage items'
+        );
         if (error) throw error;
         emitNotice('success', `Added "${draft.title.trim()}" to homepage.`);
       }
@@ -1578,7 +1601,8 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       const { error: delErr } = await supabase
         .from('homepage_items')
         .delete()
-        .eq('section', section);
+        .eq('section', section)
+        .select();
       if (delErr) throw delErr;
 
       const rows = defaults.map((d) => {
@@ -1602,9 +1626,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
         };
       });
 
-      const { error: insErr } = await supabase
-        .from('homepage_items')
-        .insert(rows);
+      const { error: insErr } = await guardWrite(
+        supabase.from('homepage_items').insert(rows).select(),
+        'Homepage items'
+      );
       if (insErr) throw insErr;
 
       emitNotice('success', `Restored ${label} and revalidated homepage.`);
@@ -1733,9 +1758,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
         if (error) throw error;
         emitNotice('success', `Updated locality "${payload.name}".`);
       } else {
-        const { error } = await supabase
+        const { error } = await guardWrite(supabase
           .from('popular_localities')
-          .insert(payload);
+          .insert(payload)
+          .select(), 'Popular localities');
         if (error) throw error;
         emitNotice('success', `Added popular locality "${payload.name}".`);
       }
@@ -1995,15 +2021,21 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       <div className="flex flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <LayoutGrid className="h-4 w-4 text-[var(--ps-accent)]" />
+            {mode === 'fleet_rates_only' ? (
+              <Truck className="h-4 w-4 text-[var(--ps-accent)]" />
+            ) : (
+              <LayoutGrid className="h-4 w-4 text-[var(--ps-accent)]" />
+            )}
             <h2 className="text-base font-bold text-[var(--ps-text)]">
-              Homepage Visual Builder
+              {mode === 'fleet_rates_only'
+                ? 'Pick N Drop Fleet Rates'
+                : 'Homepage Sections & Layout'}
             </h2>
           </div>
           <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-            Preview-first canvas. Drag <span className="font-mono">⠿</span> handles
-            to arrange sequence, click Edit for modal controls, then batch-save order
-            changes to <span className="font-mono">/</span>.
+            {mode === 'fleet_rates_only'
+              ? 'Manage 5-tier Pick N Drop base fares, per-km rates, payload caps, and homepage display order.'
+              : 'Preview-first canvas. Drag handles to arrange sequence, click Edit for modal controls, then batch-save order changes to /.'}
           </p>
         </div>
 
@@ -2029,7 +2061,7 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
       </div>
 
       {/* Migration Notice if v15d SQL hasn't run yet */}
-      {containersTableMissing && (
+      {mode !== 'fleet_rates_only' && containersTableMissing && (
         <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
           <strong>Previewing default container tabs:</strong> Run{' '}
           <span className="font-mono">
@@ -2040,65 +2072,46 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
         </div>
       )}
 
-
-      {/* 4 Responsive Builder Tabs (44px+ touch targets, horizontal scroll on mobile) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--ps-border)] pb-3 no-scrollbar">
-        {(
-          [
-            {
-              id: 'shortcuts' as const,
-              label: 'Containers & Shortcuts',
-              icon: FolderKanban,
-              count: shortcutItems.length + quickJumpItems.length,
-            },
-            {
-              id: 'featured' as const,
-              label: 'Banners & Featured',
-              icon: Star,
-              count: bannerItems.length + orderedPinnedListings.length,
-            },
-            {
-              id: 'localities' as const,
-              label: 'Popular Localities',
-              icon: MapPin,
-              count: sortedLocalities.length,
-            },
-            {
-              id: 'pnd_rates' as const,
-              label: 'Pick N Drop Rates',
-              icon: Truck,
-              count: vehicleRates.length,
-            },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => void handleSwitchBuilderTab(tab.id)}
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                active
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)]/50 hover:text-[var(--ps-text)]'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{tab.label}</span>
-              <span
-                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                  active
-                    ? 'bg-white/20 text-white'
-                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                }`}
-              >
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Single-Row Horizontally Scrollable Builder Tabs */}
+      {mode !== 'fleet_rates_only' && (
+        <div className="border-b border-[var(--ps-border)] pb-3">
+          <ScrollableTabRail<BuilderTab>
+            ariaLabel="Homepage builder sections"
+            activeId={activeTab}
+            onSelect={(tabId) => void handleSwitchBuilderTab(tabId)}
+            items={[
+              {
+                id: 'shortcuts',
+                label: 'Containers & Shortcuts',
+                icon: FolderKanban,
+                badge: shortcutItems.length + quickJumpItems.length,
+              },
+              {
+                id: 'featured',
+                label: 'Spotlight & Pinned',
+                icon: Star,
+                badge: bannerItems.length + orderedPinnedListings.length,
+              },
+              ...(mode === 'all'
+                ? ([
+                    {
+                      id: 'localities',
+                      label: 'Popular Localities',
+                      icon: MapPin,
+                      badge: sortedLocalities.length,
+                    },
+                    {
+                      id: 'pnd_rates',
+                      label: 'Pick N Drop Rates',
+                      icon: Truck,
+                      badge: vehicleRates.length,
+                    },
+                  ] as const)
+                : []),
+            ]}
+          />
+        </div>
+      )}
 
       {/* Loading Skeleton or Active Workspace Tab */}
       {isLoadingTab ? (
@@ -2184,36 +2197,62 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
                                         {container.title}
                                       </p>
                                       <p className="text-[10.5px] font-mono text-[var(--ps-text-muted)] truncate">
-                                        {container.slug} · {itemCount} cards
+                                        {container.section_group === 'quick_jump'
+                                          ? 'Quick Jump'
+                                          : 'Shortcut Grid'}{' '}
+                                        · {itemCount} {itemCount === 1 ? 'item' : 'items'}
                                       </p>
                                     </div>
                                   </div>
-                                  {!container.is_enabled && (
-                                    <span className="rounded-md border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                                      Hidden
-                                    </span>
-                                  )}
+                                  <span
+                                    className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                      container.is_enabled
+                                        ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                        : 'border border-[var(--ps-border)] text-[var(--ps-text-muted)]'
+                                    }`}
+                                  >
+                                    {container.is_enabled ? 'Active' : 'Hidden'}
+                                  </span>
                                 </div>
 
-                                <div className="flex items-center justify-between gap-1.5 border-t border-[var(--ps-border)]/70 pt-2">
-                                  <MobileOrderButtons
-                                    canMoveUp={idx > 0}
-                                    canMoveDown={idx < shortcutContainers.length - 1}
-                                    onMoveUp={() =>
-                                      moveContainerByStep(container.id, -1)
-                                    }
-                                    onMoveDown={() =>
-                                      moveContainerByStep(container.id, 1)
-                                    }
-                                    itemLabel={container.title}
-                                  />
+                                <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--ps-border)]/70 pt-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <MobileOrderButtons
+                                      canMoveUp={idx > 0}
+                                      canMoveDown={idx < shortcutContainers.length - 1}
+                                      onMoveUp={() =>
+                                        moveContainerByStep(container.id, -1)
+                                      }
+                                      onMoveDown={() =>
+                                        moveContainerByStep(container.id, 1)
+                                      }
+                                      itemLabel={container.title}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setMobileContainerFilter(container.id);
+                                        setCollapsedZones((prev) => ({
+                                          ...prev,
+                                          [container.id]: false,
+                                        }));
+                                        shortcutCanvasRef.current?.scrollIntoView({
+                                          behavior: 'smooth',
+                                          block: 'start',
+                                        });
+                                      }}
+                                      className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                    >
+                                      <span>Manage Items</span>
+                                    </button>
+                                  </div>
                                   <div className="flex items-center gap-1">
                                     <button
                                       type="button"
                                       onClick={() =>
                                         void handleToggleContainer(container)
                                       }
-                                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] cursor-pointer"
+                                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] cursor-pointer"
                                       title={
                                         container.is_enabled
                                           ? 'Hide tab'
@@ -2236,7 +2275,7 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
                                       onClick={() =>
                                         openEditContainerModal(container)
                                       }
-                                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
                                       title="Edit container"
                                       aria-label={`Edit ${container.title}`}
                                     >
@@ -2248,7 +2287,7 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
                                         void handleDeleteContainer(container)
                                       }
                                       disabled={container.slug === 'all-services'}
-                                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-rose-500/50 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
+                                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-rose-500/50 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
                                       title={
                                         container.slug === 'all-services'
                                           ? 'Default overview tab cannot be deleted'
@@ -2271,7 +2310,10 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
               </div>
 
               {/* 1B. Shortcut Cards Grouped Live Preview Canvas (Cross-Container DnD) */}
-              <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3.5">
+              <div
+                ref={shortcutCanvasRef}
+                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3.5"
+              >
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h3 className="text-sm font-bold text-[var(--ps-text)]">
@@ -2535,35 +2577,25 @@ export function HomepageBuilder({ onNotice }: HomepageBuilderProps) {
 
                                                 {/* Mobile-Friendly Move-To-Tab + Action Buttons */}
                                                 <div className="space-y-1.5 border-t border-[var(--ps-border)]/70 pt-2">
-                                                  <select
-                                                    aria-label={`Move ${item.title} to container tab`}
-                                                    value={
-                                                      container
-                                                        ? container.id
-                                                        : ''
-                                                    }
-                                                    onChange={(e) =>
+                                                  <CustomSelectModal
+                                                    label={`Move "${item.title}" to Container Tab`}
+                                                    hideLabel
+                                                    value={container ? container.id : ''}
+                                                    onChange={(nextVal) =>
                                                       moveShortcutCardToContainer(
                                                         item.id,
-                                                        e.target.value || null
+                                                        nextVal || null
                                                       )
                                                     }
-                                                    className="min-h-[36px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-semibold text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
-                                                  >
-                                                    <option value="">
-                                                      Move to tab...
-                                                    </option>
-                                                    {shortcutContainers.map(
-                                                      (c) => (
-                                                        <option
-                                                          key={c.id}
-                                                          value={c.id}
-                                                        >
-                                                          Tab: {c.title}
-                                                        </option>
-                                                      )
-                                                    )}
-                                                  </select>
+                                                    placeholder="Move to tab…"
+                                                    options={[
+                                                      { value: '', label: 'Unassigned (Auto)' },
+                                                      ...shortcutContainers.map((c) => ({
+                                                        value: c.id,
+                                                        label: `Tab: ${c.title}`,
+                                                      })),
+                                                    ]}
+                                                  />
 
                                                   <div className="flex items-center justify-between gap-1">
                                                     <MobileOrderButtons

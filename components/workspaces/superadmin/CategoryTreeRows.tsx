@@ -20,12 +20,11 @@ import {
   ChevronRight,
   CornerDownRight,
   Edit3,
-  Eye,
-  EyeOff,
   FolderPlus,
   Loader2,
   Lock,
   Plus,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import { getIconByKey } from '@/lib/icons/registry';
@@ -67,6 +66,54 @@ export function renderRegistryIcon(
     style,
     'aria-hidden': true,
   });
+}
+
+function CategoryActiveSwitch({
+  checked,
+  disabled,
+  loading,
+  onToggle,
+  label,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  loading?: boolean;
+  onToggle: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      title={checked ? 'Active — click to hide' : 'Inactive — click to activate'}
+      disabled={disabled || loading}
+      onClick={onToggle}
+      className={`inline-flex h-11 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-45 ${
+        checked
+          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+          : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+      }`}
+    >
+      {loading ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+      ) : (
+        <span
+          className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
+            checked ? 'bg-emerald-600' : 'bg-[var(--ps-border)]'
+          }`}
+        >
+          <span
+            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+              checked ? 'translate-x-4' : 'translate-x-0.5'
+            }`}
+          />
+        </span>
+      )}
+      <span className="hidden xl:inline">{checked ? 'Active' : 'Off'}</span>
+    </button>
+  );
 }
 
 export function slugifyCategory(input: string): string {
@@ -227,6 +274,8 @@ function L3SortableRow({
   total,
   inheritedIconKey,
   inheritedAccentColor,
+  fieldCount = 0,
+  onOpenFields,
   onMoveUp,
   onMoveDown,
   onOpenMoveModal,
@@ -240,6 +289,8 @@ function L3SortableRow({
   total: number;
   inheritedIconKey: string;
   inheritedAccentColor: string;
+  fieldCount?: number;
+  onOpenFields?: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onOpenMoveModal: () => void;
@@ -285,6 +336,11 @@ function L3SortableRow({
               <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
                 L3
               </span>
+              {fieldCount > 0 && (
+                <span className="rounded bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--ps-accent)]">
+                  {fieldCount} field{fieldCount === 1 ? '' : 's'}
+                </span>
+              )}
               {!item.is_active && (
                 <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                   Hidden
@@ -296,7 +352,13 @@ function L3SortableRow({
               {item.description ? ` · ${item.description}` : ''}
             </p>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex flex-wrap items-center gap-1 shrink-0">
+            <CategoryActiveSwitch
+              checked={item.is_active}
+              loading={isBusy}
+              onToggle={onToggleActive}
+              label={`Toggle ${item.display_name} active`}
+            />
             <MobileOrderButtons
               canMoveUp={index > 0}
               canMoveDown={index < total - 1}
@@ -304,6 +366,23 @@ function L3SortableRow({
               onMoveDown={onMoveDown}
               itemLabel={item.display_name}
             />
+            {onOpenFields && (
+              <button
+                type="button"
+                onClick={onOpenFields}
+                disabled={isBusy}
+                title={`Manage dynamic fields for ${item.display_name}`}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer disabled:opacity-40"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Fields</span>
+                {fieldCount > 0 && (
+                  <span className="rounded bg-[var(--ps-surface-alt)] px-1 text-[10px] font-bold tabular-nums text-[var(--ps-text-muted)]">
+                    {fieldCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenMoveModal}
@@ -323,26 +402,6 @@ function L3SortableRow({
               className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer disabled:opacity-40"
             >
               <Edit3 className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onToggleActive}
-              disabled={isBusy}
-              title={item.is_active ? 'Hide sub-category' : 'Show sub-category'}
-              aria-label={
-                item.is_active
-                  ? `Hide ${item.display_name}`
-                  : `Show ${item.display_name}`
-              }
-              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer disabled:opacity-40"
-            >
-              {isBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : item.is_active ? (
-                <Eye className="h-4 w-4" />
-              ) : (
-                <EyeOff className="h-4 w-4" />
-              )}
             </button>
             <button
               type="button"
@@ -371,6 +430,8 @@ function L2SortableCard({
   isExpanded,
   onToggleExpand,
   activeDragNode,
+  getFieldCount,
+  onOpenFields,
   onMoveUp,
   onMoveDown,
   onMoveL3,
@@ -390,6 +451,8 @@ function L2SortableCard({
   isExpanded: boolean;
   onToggleExpand: () => void;
   activeDragNode: CategoryRecord | null;
+  getFieldCount?: (node: CategoryRecord) => number;
+  onOpenFields?: (node: CategoryRecord) => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onMoveL3: (l3Id: string, direction: 'up' | 'down') => void;
@@ -403,6 +466,7 @@ function L2SortableCard({
   const effectiveIcon = l2.icon_key || rootIconKey;
   const effectiveColor = l2.accent_color || rootAccentColor;
   const isBusy = busyId === l2.id;
+  const l2FieldCount = getFieldCount ? getFieldCount(l2) : 0;
 
   const showDropTarget = Boolean(
     activeDragNode &&
@@ -462,6 +526,9 @@ function L2SortableCard({
                 <span className="rounded bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--ps-text-muted)] border border-[var(--ps-border)]">
                   {l3Children.length} sub
                 </span>
+                <span className="rounded bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--ps-accent)]">
+                  {l2FieldCount} field{l2FieldCount === 1 ? '' : 's'}
+                </span>
                 {!l2.is_active && (
                   <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                     Hidden
@@ -475,6 +542,12 @@ function L2SortableCard({
             </div>
 
             <div className="flex flex-wrap items-center gap-1 shrink-0">
+              <CategoryActiveSwitch
+                checked={l2.is_active}
+                loading={isBusy}
+                onToggle={() => onToggleActive(l2)}
+                label={`Toggle ${l2.display_name} active`}
+              />
               <MobileOrderButtons
                 canMoveUp={index > 0}
                 canMoveDown={index < total - 1}
@@ -482,14 +555,26 @@ function L2SortableCard({
                 onMoveDown={onMoveDown}
                 itemLabel={l2.display_name}
               />
+              {onOpenFields && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFields(l2)}
+                  disabled={isBusy}
+                  title={`Manage dynamic fields for ${l2.display_name}`}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Fields</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onAddL3}
                 disabled={isBusy}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Add L3</span>
+                <span>Sub</span>
               </button>
               <button
                 type="button"
@@ -510,26 +595,6 @@ function L2SortableCard({
                 className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer disabled:opacity-40"
               >
                 <Edit3 className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleActive(l2)}
-                disabled={isBusy}
-                title={l2.is_active ? 'Hide category' : 'Show category'}
-                aria-label={
-                  l2.is_active
-                    ? `Hide ${l2.display_name}`
-                    : `Show ${l2.display_name}`
-                }
-                className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer disabled:opacity-40"
-              >
-                {isBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : l2.is_active ? (
-                  <Eye className="h-4 w-4" />
-                ) : (
-                  <EyeOff className="h-4 w-4" />
-                )}
               </button>
               <button
                 type="button"
@@ -561,7 +626,7 @@ function L2SortableCard({
                     className="inline-flex min-h-[36px] items-center gap-1 font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Add Level-3</span>
+                    <span>Add Sub</span>
                   </button>
                 </div>
               ) : (
@@ -577,6 +642,8 @@ function L2SortableCard({
                       total={l3Children.length}
                       inheritedIconKey={effectiveIcon}
                       inheritedAccentColor={effectiveColor}
+                      fieldCount={getFieldCount ? getFieldCount(l3) : 0}
+                      onOpenFields={onOpenFields ? () => onOpenFields(l3) : undefined}
                       onMoveUp={() => onMoveL3(l3.id, 'up')}
                       onMoveDown={() => onMoveL3(l3.id, 'down')}
                       onOpenMoveModal={() => onOpenMoveModal(l3)}
@@ -604,6 +671,8 @@ export interface RootSortableCardProps {
   total: number;
   isExpanded: boolean;
   expandedL2Ids: Set<string>;
+  getFieldCount?: (node: CategoryRecord) => number;
+  onOpenFields?: (node: CategoryRecord) => void;
   onToggleExpandRoot: () => void;
   onToggleExpandL2: (l2Id: string) => void;
   onMoveRootUp: () => void;
@@ -628,6 +697,8 @@ export function RootSortableCard({
   total,
   isExpanded,
   expandedL2Ids,
+  getFieldCount,
+  onOpenFields,
   onToggleExpandRoot,
   onToggleExpandL2,
   onMoveRootUp,
@@ -647,6 +718,7 @@ export function RootSortableCard({
   const [activeInnerNodeId, setActiveInnerNodeId] = useState<string | null>(
     null
   );
+  const rootFieldCount = getFieldCount ? getFieldCount(root) : 0;
 
   const l3Total = useMemo(
     () =>
@@ -732,13 +804,19 @@ export function RootSortableCard({
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <h3 className="truncate text-sm font-bold text-[var(--ps-text)]">
                   {root.display_name}
                 </h3>
+                <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                  L1
+                </span>
                 <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
                   <Lock className="h-3 w-3" />
-                  <span>System Root (Locked Structure)</span>
+                  <span>System Root</span>
+                </span>
+                <span className="rounded-md bg-[var(--ps-accent)]/12 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--ps-accent)]">
+                  {rootFieldCount} field{rootFieldCount === 1 ? '' : 's'}
                 </span>
                 {!root.is_active && (
                   <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
@@ -748,12 +826,12 @@ export function RootSortableCard({
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--ps-text-muted)]">
                 <span className="font-mono text-[11px]">
-                  root_key:{' '}
-                  <strong className="text-[var(--ps-text)]">
-                    {root.root_key}
-                  </strong>
+                  /{root.slug}
+                  {root.root_key && root.root_key !== root.slug
+                    ? ` · root: ${root.root_key}`
+                    : ''}
                 </span>
-                <span className="tabular-nums">
+                <span className="tabular-nums font-medium">
                   {l2Nodes.length} L2 · {l3Total} L3
                 </span>
                 {root.description && (
@@ -763,6 +841,12 @@ export function RootSortableCard({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <CategoryActiveSwitch
+                checked={root.is_active}
+                loading={isBusy}
+                onToggle={() => onToggleActive(root)}
+                label={`Toggle ${root.display_name} active`}
+              />
               <MobileOrderButtons
                 canMoveUp={index > 0}
                 canMoveDown={index < total - 1}
@@ -770,6 +854,18 @@ export function RootSortableCard({
                 onMoveDown={onMoveRootDown}
                 itemLabel={root.display_name}
               />
+              {onOpenFields && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFields(root)}
+                  disabled={isBusy}
+                  title={`Manage dynamic fields for ${root.display_name}`}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Fields</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onAddL2}
@@ -777,7 +873,7 @@ export function RootSortableCard({
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity cursor-pointer"
               >
                 <FolderPlus className="h-4 w-4" />
-                <span>Add Level-2</span>
+                <span>+ Sub</span>
               </button>
               <button
                 type="button"
@@ -788,26 +884,6 @@ export function RootSortableCard({
                 className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
               >
                 <Edit3 className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleActive(root)}
-                disabled={isBusy}
-                title={root.is_active ? 'Hide root in UI' : 'Show root in UI'}
-                aria-label={
-                  root.is_active
-                    ? `Hide ${root.display_name}`
-                    : `Show ${root.display_name}`
-                }
-                className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
-              >
-                {isBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : root.is_active ? (
-                  <Eye className="h-4 w-4" />
-                ) : (
-                  <EyeOff className="h-4 w-4" />
-                )}
               </button>
               <button
                 type="button"
@@ -885,6 +961,8 @@ export function RootSortableCard({
                           activeDragNode={
                             activeInnerHasChildren ? null : activeInnerNode
                           }
+                          getFieldCount={getFieldCount}
+                          onOpenFields={onOpenFields}
                           onMoveUp={() => onMoveL2(l2.id, 'up')}
                           onMoveDown={() => onMoveL2(l2.id, 'down')}
                           onMoveL3={onMoveL3}

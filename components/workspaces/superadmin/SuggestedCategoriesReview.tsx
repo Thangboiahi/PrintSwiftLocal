@@ -2,21 +2,24 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   CheckCircle2,
   Clock,
   GitMerge,
-  Pencil,
+  Loader2,
   RefreshCw,
   Search,
   Sparkles,
+  Trash2,
   User,
   XCircle,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 import { normalizeIconKey } from '@/lib/icons/registry';
+import { toast } from '@/components/ui/ToastProvider';
 import { FormModal } from '@/components/ui/FormModal';
 import { IconPicker } from '@/components/ui/IconPicker';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { notifyAppConfigUpdated } from '@/components/providers/AppConfigProvider';
 import {
@@ -25,14 +28,17 @@ import {
   type CategoryRecord,
 } from '@/components/workspaces/superadmin/CategoryTreeRows';
 
-export type CategoryReviewStatus =
-  | 'official'
-  | 'pending_review'
+export type SuggestionSourceTable = 'categories' | 'category_suggestions';
+
+export type UnifiedSuggestionStatus =
+  | 'pending'
+  | 'approved'
   | 'merged'
   | 'rejected';
 
-export interface SuggestedCategoryRow {
+export interface UnifiedSuggestionRow {
   id: string;
+  source: SuggestionSourceTable;
   entity_type: CategoryEntityType;
   root_key: string;
   parent_id: string | null;
@@ -41,18 +47,15 @@ export interface SuggestedCategoryRow {
   display_name: string;
   icon_key: string;
   accent_color: string;
-  is_active: boolean;
-  review_status: CategoryReviewStatus;
+  status: UnifiedSuggestionStatus;
   suggested_by: string | null;
   merged_into_category_id: string | null;
   review_notes: string | null;
   created_at: string | null;
 }
 
-interface EditRelinkDraft {
-  id: string;
-  entity_type: CategoryEntityType;
-  root_key: string;
+interface ApproveCreateDraft {
+  row: UnifiedSuggestionRow;
   display_name: string;
   slug: string;
   icon_key: string;
@@ -68,6 +71,7 @@ interface SuggestedCategoriesReviewProps {
     type: 'success' | 'error' | 'info';
     text: string;
   }) => void;
+  onPendingCountChange?: (count: number) => void;
 }
 
 const SLUG_REGEX = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
@@ -82,18 +86,27 @@ const ACCENT_PRESETS = [
   '#0891B2',
 ];
 
+const ENTITY_TYPE_LABELS: Record<CategoryEntityType, string> = {
+  listing: 'Directory',
+  product: 'Marketplace',
+  bulletin: 'Bulletin',
+  vehicle: 'Fleet',
+};
+
 export function SuggestedCategoriesReview({
   officialCategories,
   onResolved,
-  onNotice,
+  onNotice: _onNotice,
+  onPendingCountChange,
 }: SuggestedCategoriesReviewProps) {
+  void _onNotice;
   const { confirm, dialog } = useConfirmDialogState();
 
   const [statusFilter, setStatusFilter] = useState<
-    'pending_review' | 'merged' | 'rejected'
-  >('pending_review');
+    'pending' | 'approved' | 'rejected' | 'all'
+  >('pending');
   const [searchQuery, setSearchQuery] = useState('');
-  const [rows, setRows] = useState<SuggestedCategoryRow[]>([]);
+  const [rows, setRows] = useState<UnifiedSuggestionRow[]>([]);
   const [suggesterMap, setSuggesterMap] = useState<Map<string, string>>(
     new Map()
   );
@@ -103,31 +116,31 @@ export function SuggestedCategoriesReview({
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  // Edit & Relink modal state
-  const [editDraft, setEditDraft] = useState<EditRelinkDraft | null>(null);
-  const [editTouched, setEditTouched] = useState<Record<string, boolean>>({});
-  const [editSubmitted, setEditSubmitted] = useState(false);
-  const [editSaving, setEditSaving] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
+  // Approve & Create modal state
+  const [approveDraft, setApproveDraft] = useState<ApproveCreateDraft | null>(
+    null
+  );
+  const [approveTouched, setApproveTouched] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [approveSubmitted, setApproveSubmitted] = useState(false);
+  const [approveSaving, setApproveSaving] = useState(false);
 
-  // Merge Into Existing modal state
-  const [mergeSource, setMergeSource] = useState<SuggestedCategoryRow | null>(
+  // Merge Into Existing modal state (for categories-table v17a suggestions)
+  const [mergeSource, setMergeSource] = useState<UnifiedSuggestionRow | null>(
     null
   );
   const [mergeSearch, setMergeSearch] = useState('');
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [mergeNotes, setMergeNotes] = useState('');
-  const [mergeSubmitted, setMergeSubmitted] = useState(false);
   const [mergeSaving, setMergeSaving] = useState(false);
-  const [mergeError, setMergeError] = useState<string | null>(null);
 
   // Reject modal state
-  const [rejectSource, setRejectSource] = useState<SuggestedCategoryRow | null>(
+  const [rejectSource, setRejectSource] = useState<UnifiedSuggestionRow | null>(
     null
   );
   const [rejectNotes, setRejectNotes] = useState('');
   const [rejectSaving, setRejectSaving] = useState(false);
-  const [rejectError, setRejectError] = useState<string | null>(null);
 
   const officialById = useMemo(
     () => new Map(officialCategories.map((c) => [c.id, c])),
@@ -141,25 +154,44 @@ export function SuggestedCategoriesReview({
     }
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('categories')
-        .select(
-          'id, entity_type, root_key, parent_id, depth, slug, display_name, icon_key, accent_color, is_active, review_status, suggested_by, merged_into_category_id, review_notes, created_at'
-        )
-        .in('review_status', ['pending_review', 'merged', 'rejected'])
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      const list: SuggestedCategoryRow[] = ((data || []) as Array<Record<string, unknown>>)
-        .filter((r) =>
-          ['listing', 'product', 'bulletin', 'vehicle'].includes(
-            String(r.entity_type || '')
+      const [v17aRes, legacyTableRes] = await Promise.all([
+        supabase
+          .from('categories')
+          .select(
+            'id, entity_type, root_key, parent_id, depth, slug, display_name, icon_key, accent_color, review_status, suggested_by, merged_into_category_id, review_notes, created_at'
           )
-        )
-        .map((r) => ({
+          .in('review_status', ['pending_review', 'merged', 'rejected'])
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('category_suggestions')
+          .select(
+            'id, entity_type, parent_category_id, suggested_name, normalized_name, submitted_by, status, promoted_category_id, created_at'
+          )
+          .order('created_at', { ascending: false }),
+      ]);
+
+      if (v17aRes.error) throw new Error(v17aRes.error.message);
+
+      const combined: UnifiedSuggestionRow[] = [];
+
+      // 1. v17a suggestions stored in public.categories
+      for (const r of (v17aRes.data || []) as Array<Record<string, unknown>>) {
+        const entityType = String(r.entity_type || '');
+        if (!['listing', 'product', 'bulletin', 'vehicle'].includes(entityType)) {
+          continue;
+        }
+        const rawStatus = String(r.review_status || 'pending_review');
+        const status: UnifiedSuggestionStatus =
+          rawStatus === 'merged'
+            ? 'merged'
+            : rawStatus === 'rejected'
+              ? 'rejected'
+              : 'pending';
+
+        combined.push({
           id: String(r.id),
-          entity_type: String(r.entity_type) as CategoryEntityType,
+          source: 'categories',
+          entity_type: entityType as CategoryEntityType,
           root_key: String(r.root_key || ''),
           parent_id: r.parent_id ? String(r.parent_id) : null,
           depth: Number(r.depth ?? 2),
@@ -173,11 +205,8 @@ export function SuggestedCategoriesReview({
           accent_color:
             typeof r.accent_color === 'string' && r.accent_color.trim()
               ? r.accent_color.trim()
-              : '#D97706',
-          is_active: Boolean(r.is_active ?? false),
-          review_status: String(
-            r.review_status || 'pending_review'
-          ) as CategoryReviewStatus,
+              : '#2563EB',
+          status,
           suggested_by: r.suggested_by ? String(r.suggested_by) : null,
           merged_into_category_id: r.merged_into_category_id
             ? String(r.merged_into_category_id)
@@ -185,15 +214,73 @@ export function SuggestedCategoriesReview({
           review_notes:
             typeof r.review_notes === 'string' ? r.review_notes : null,
           created_at: r.created_at ? String(r.created_at) : null,
-        }));
+        });
+      }
 
-      setRows(list);
+      // 2. Suggestions submitted via /api/categories/suggest into public.category_suggestions
+      if (!legacyTableRes.error && Array.isArray(legacyTableRes.data)) {
+        for (const r of legacyTableRes.data as Array<Record<string, unknown>>) {
+          const entityType = String(r.entity_type || 'listing');
+          if (
+            !['listing', 'product', 'bulletin', 'vehicle'].includes(entityType)
+          ) {
+            continue;
+          }
+          const parentId = r.parent_category_id
+            ? String(r.parent_category_id)
+            : null;
+          const parentNode = parentId ? officialById.get(parentId) : null;
+          const rawStatus = String(r.status || 'pending');
+          const status: UnifiedSuggestionStatus =
+            rawStatus === 'promoted'
+              ? 'approved'
+              : rawStatus === 'rejected'
+                ? 'rejected'
+                : 'pending';
+          const name = String(r.suggested_name || r.normalized_name || '').trim();
+          combined.push({
+            id: String(r.id),
+            source: 'category_suggestions',
+            entity_type: entityType as CategoryEntityType,
+            root_key: parentNode?.root_key || (entityType === 'listing' ? 'general' : entityType),
+            parent_id: parentId,
+            depth: parentNode ? Math.min(3, parentNode.depth + 1) : 2,
+            slug: slugifyCategory(name) || 'new-category',
+            display_name: name,
+            icon_key: parentNode?.icon_key || 'tag',
+            accent_color: parentNode?.accent_color || '#2563EB',
+            status,
+            suggested_by: r.submitted_by ? String(r.submitted_by) : null,
+            merged_into_category_id: r.promoted_category_id
+              ? String(r.promoted_category_id)
+              : null,
+            review_notes: null,
+            created_at: r.created_at ? String(r.created_at) : null,
+          });
+        }
+      }
 
-      // Resolve suggester profiles & live listing impact counts in parallel
+      combined.sort((a, b) => {
+        const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+        const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+        return tb - ta;
+      });
+
+      setRows(combined);
+      const pendingCount = combined.filter((r) => r.status === 'pending').length;
+      onPendingCountChange?.(pendingCount);
+
+      // Resolve suggester profiles & listing counts in parallel
       const userIds = Array.from(
-        new Set(list.map((r) => r.suggested_by).filter((id): id is string => Boolean(id)))
+        new Set(
+          combined
+            .map((r) => r.suggested_by)
+            .filter((id): id is string => Boolean(id))
+        )
       );
-      const catIds = list.map((r) => r.id);
+      const v17aIds = combined
+        .filter((r) => r.source === 'categories')
+        .map((r) => r.id);
 
       const [profilesRes, listingsRes] = await Promise.all([
         userIds.length > 0
@@ -202,11 +289,11 @@ export function SuggestedCategoriesReview({
               .select('id, full_name, email')
               .in('id', userIds)
           : Promise.resolve({ data: null }),
-        catIds.length > 0
+        v17aIds.length > 0
           ? supabase
               .from('listings')
               .select('category_id')
-              .in('category_id', catIds)
+              .in('category_id', v17aIds)
           : Promise.resolve({ data: null }),
       ]);
 
@@ -232,17 +319,15 @@ export function SuggestedCategoriesReview({
       }
       setListingCountMap(nextCounts);
     } catch (err) {
-      onNotice?.({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? `Failed to load suggested categories: ${err.message}`
-            : 'Failed to load suggested categories.',
-      });
+      toast.error(
+        err instanceof Error
+          ? `Failed to load category suggestions: ${err.message}`
+          : 'Failed to load category suggestions.'
+      );
     } finally {
       setLoading(false);
     }
-  }, [onNotice]);
+  }, [officialById, onPendingCountChange]);
 
   useEffect(() => {
     let active = true;
@@ -254,22 +339,31 @@ export function SuggestedCategoriesReview({
     };
   }, [fetchSuggestions]);
 
-  const countsByStatus = useMemo(() => {
+  const counts = useMemo(() => {
     let pending = 0;
-    let merged = 0;
+    let approved = 0;
     let rejected = 0;
     for (const r of rows) {
-      if (r.review_status === 'pending_review') pending += 1;
-      else if (r.review_status === 'merged') merged += 1;
-      else if (r.review_status === 'rejected') rejected += 1;
+      if (r.status === 'pending') pending += 1;
+      else if (r.status === 'approved' || r.status === 'merged') approved += 1;
+      else if (r.status === 'rejected') rejected += 1;
     }
-    return { pending, merged, rejected };
+    return { pending, approved, rejected, all: rows.length };
   }, [rows]);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rows.filter((r) => {
-      if (r.review_status !== statusFilter) return false;
+      if (statusFilter === 'pending' && r.status !== 'pending') return false;
+      if (
+        statusFilter === 'approved' &&
+        r.status !== 'approved' &&
+        r.status !== 'merged'
+      ) {
+        return false;
+      }
+      if (statusFilter === 'rejected' && r.status !== 'rejected') return false;
+
       if (!q) return true;
       const parentName = r.parent_id
         ? officialById.get(r.parent_id)?.display_name || ''
@@ -288,10 +382,10 @@ export function SuggestedCategoriesReview({
   }, [officialById, rows, searchQuery, statusFilter, suggesterMap]);
 
   const buildParentBreadcrumb = useCallback(
-    (row: SuggestedCategoryRow): string => {
-      if (!row.parent_id) return row.root_key || 'Root';
+    (row: UnifiedSuggestionRow): string => {
+      if (!row.parent_id) return row.root_key || ENTITY_TYPE_LABELS[row.entity_type];
       const parent = officialById.get(row.parent_id);
-      if (!parent) return row.root_key || 'Root';
+      if (!parent) return row.root_key || ENTITY_TYPE_LABELS[row.entity_type];
       if (parent.parent_id) {
         const grandParent = officialById.get(parent.parent_id);
         if (grandParent) {
@@ -303,152 +397,182 @@ export function SuggestedCategoriesReview({
     [officialById]
   );
 
-  // 1. Approve & Publish directly
-  const handleQuickApprove = async (row: SuggestedCategoryRow) => {
-    const refCount = listingCountMap.get(row.id) || 0;
-    const ok = await confirm({
-      title: `Approve & Publish "${row.display_name}"?`,
-      description: `Promotes "/${row.slug}" to an official Level-${row.depth} category under ${buildParentBreadcrumb(row)} and makes it visible across Explore & Listing forms.`,
-      impactSummary: [
-        `Root: ${row.root_key}`,
-        `Parent: ${buildParentBreadcrumb(row)}`,
-        `${refCount} referencing listing${refCount === 1 ? '' : 's'} will remain linked`,
-      ],
-      confirmLabel: 'Approve & Publish',
-      variant: 'info',
-    });
-    if (!ok) return;
+  // 1. Open Approve & Create pre-filled modal
+  const openApproveCreateModal = (row: UnifiedSuggestionRow) => {
+    const fallbackParent =
+      row.parent_id ||
+      officialCategories.find(
+        (c) =>
+          c.entity_type === row.entity_type &&
+          c.depth === 1 &&
+          (!row.root_key || c.root_key === row.root_key)
+      )?.id ||
+      officialCategories.find(
+        (c) => c.entity_type === row.entity_type && c.depth === 1
+      )?.id ||
+      '';
 
-    setBusyId(row.id);
-    try {
-      const { error } = await supabase.rpc('review_suggested_category', {
-        p_category_id: row.id,
-        p_action: 'approve',
-      });
-      if (error) throw new Error(error.message);
-
-      notifyAppConfigUpdated();
-      onNotice?.({
-        type: 'success',
-        text: `Approved & published "${row.display_name}" as an official category.`,
-      });
-      await Promise.all([fetchSuggestions(), onResolved()]);
-    } catch (err) {
-      onNotice?.({
-        type: 'error',
-        text:
-          err instanceof Error ? err.message : 'Failed to approve category.',
-      });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  // 2. Edit & Relink modal
-  const openEditRelinkModal = (row: SuggestedCategoryRow) => {
-    setEditDraft({
-      id: row.id,
-      entity_type: row.entity_type,
-      root_key: row.root_key,
+    setApproveDraft({
+      row,
       display_name: row.display_name,
-      slug: row.slug,
-      icon_key: row.icon_key,
-      accent_color: row.accent_color,
-      parent_id: row.parent_id || '',
+      slug: row.slug || slugifyCategory(row.display_name),
+      icon_key: row.icon_key || 'tag',
+      accent_color: row.accent_color || '#2563EB',
+      parent_id: fallbackParent,
       review_notes: row.review_notes || '',
     });
-    setEditTouched({});
-    setEditSubmitted(false);
-    setEditError(null);
+    setApproveTouched({});
+    setApproveSubmitted(false);
   };
 
-  const editParentOptions = useMemo(() => {
-    if (!editDraft) return [];
+  const approveParentSelectOptions = useMemo(() => {
+    if (!approveDraft) return [];
+    const { row } = approveDraft;
     return officialCategories
-      .filter(
-        (c) =>
-          c.entity_type === editDraft.entity_type &&
-          c.root_key === editDraft.root_key &&
-          c.is_active &&
-          (c.depth === 1 || c.depth === 2)
-      )
+      .filter((c) => {
+        if (c.entity_type !== row.entity_type) return false;
+        if (c.depth !== 1 && c.depth !== 2) return false;
+        if (row.source === 'categories' && row.root_key && c.root_key !== row.root_key) {
+          return false;
+        }
+        return true;
+      })
       .sort(
         (a, b) =>
+          a.root_key.localeCompare(b.root_key) ||
           a.depth - b.depth ||
           a.sort_order - b.sort_order ||
           a.display_name.localeCompare(b.display_name)
-      );
-  }, [editDraft, officialCategories]);
+      )
+      .map((opt) => ({
+        value: opt.id,
+        label:
+          opt.depth === 1
+            ? `[L1] ${opt.display_name}`
+            : `↳ [L2] ${opt.display_name}`,
+        description:
+          opt.depth === 1
+            ? `Creates Level-2 under ${opt.root_key}`
+            : `Creates Level-3 under ${opt.root_key}`,
+      }));
+  }, [approveDraft, officialCategories]);
 
-  const editValidationErrors = useMemo(() => {
+  const approveErrors = useMemo(() => {
     const errs: Record<string, string> = {};
-    if (!editDraft) return errs;
-    const trimmedName = editDraft.display_name.trim();
-    const trimmedSlug = editDraft.slug.trim().toLowerCase();
-    if (trimmedName.length < 2) {
-      errs.display_name = 'Display label must be at least 2 characters.';
-    } else if (trimmedName.length > 60) {
-      errs.display_name = 'Display label must be 60 characters or fewer.';
+    if (!approveDraft) return errs;
+    const cleanName = approveDraft.display_name.trim();
+    const cleanSlug = approveDraft.slug.trim().toLowerCase();
+    if (cleanName.length < 2) {
+      errs.display_name = 'Category name must be at least 2 characters.';
+    } else if (cleanName.length > 60) {
+      errs.display_name = 'Category name must be 60 characters or fewer.';
     }
-    if (!trimmedSlug || !SLUG_REGEX.test(trimmedSlug)) {
-      errs.slug =
-        'Slug must use lowercase letters, numbers, hyphens, or underscores.';
+    if (!cleanSlug || !SLUG_REGEX.test(cleanSlug)) {
+      errs.slug = 'Use lowercase letters, numbers, hyphens, or underscores.';
     }
-    if (!HEX_REGEX.test(editDraft.accent_color.trim())) {
+    if (!HEX_REGEX.test(approveDraft.accent_color.trim())) {
       errs.accent_color = 'Use a valid 6-digit hex color (e.g. #2563EB).';
     }
-    if (!editDraft.parent_id) {
-      errs.parent_id = 'Select a parent category within the same root.';
+    if (!approveDraft.parent_id) {
+      errs.parent_id = 'Select a parent category.';
     }
     return errs;
-  }, [editDraft]);
+  }, [approveDraft]);
 
-  const handleSaveEditRelink = async () => {
-    if (!editDraft) return;
-    setEditSubmitted(true);
-    if (Object.keys(editValidationErrors).length > 0) return;
+  const handleConfirmApproveCreate = async () => {
+    if (!approveDraft) return;
+    setApproveSubmitted(true);
+    if (Object.keys(approveErrors).length > 0) return;
 
-    setEditSaving(true);
-    setEditError(null);
+    setApproveSaving(true);
     try {
-      const { error } = await supabase.rpc('review_suggested_category', {
-        p_category_id: editDraft.id,
-        p_action: 'approve',
-        p_display_name: editDraft.display_name.trim(),
-        p_slug: editDraft.slug.trim().toLowerCase(),
-        p_icon_key: editDraft.icon_key,
-        p_accent_color: editDraft.accent_color.trim(),
-        p_parent_id: editDraft.parent_id,
-        p_review_notes: editDraft.review_notes.trim() || null,
-      });
-      if (error) throw new Error(error.message);
+      const { row } = approveDraft;
+      const cleanName = approveDraft.display_name.trim();
+      const cleanSlug = approveDraft.slug.trim().toLowerCase();
+      const cleanIcon = normalizeIconKey(approveDraft.icon_key);
+      const cleanColor = approveDraft.accent_color.trim();
+      const parentNode = officialById.get(approveDraft.parent_id);
+
+      if (row.source === 'categories') {
+        const { error } = await supabase.rpc('review_suggested_category', {
+          p_category_id: row.id,
+          p_action: 'approve',
+          p_display_name: cleanName,
+          p_slug: cleanSlug,
+          p_icon_key: cleanIcon,
+          p_accent_color: cleanColor,
+          p_parent_id: approveDraft.parent_id,
+          p_review_notes: approveDraft.review_notes.trim() || null,
+        });
+        if (error) throw new Error(error.message);
+      } else {
+        // Atomic create in `categories` + mark `category_suggestions` promoted
+        const nextDepth = parentNode ? Math.min(3, parentNode.depth + 1) : 2;
+        const nextRootKey = parentNode?.root_key || row.root_key || 'general';
+
+        const insertRes = await guardWrite(
+          supabase
+            .from('categories')
+            .insert({
+              entity_type: row.entity_type,
+              root_key: nextRootKey,
+              parent_id: approveDraft.parent_id,
+              depth: nextDepth,
+              is_system_root: false,
+              slug: cleanSlug,
+              display_name: cleanName,
+              icon: cleanIcon,
+              icon_key: cleanIcon,
+              color_hex: cleanColor,
+              accent_color: cleanColor,
+              sort_order: 50,
+              is_active: true,
+              review_status: 'official',
+            })
+            .select('id'),
+          `Create category "${cleanName}"`
+        );
+        if (insertRes.error) throw insertRes.error;
+        const created = Array.isArray(insertRes.data)
+          ? insertRes.data[0]
+          : insertRes.data;
+        const newCategoryId = created?.id ? String((created as { id: string }).id) : null;
+
+        const promoteRes = await guardWrite(
+          supabase
+            .from('category_suggestions')
+            .update({
+              status: 'promoted',
+              promoted_category_id: newCategoryId,
+            })
+            .eq('id', row.id)
+            .select('id'),
+          `Mark suggestion "${cleanName}" approved`
+        );
+        if (promoteRes.error) throw promoteRes.error;
+      }
 
       notifyAppConfigUpdated();
-      onNotice?.({
-        type: 'success',
-        text: `Revised & published "${editDraft.display_name.trim()}".`,
-      });
-      setEditDraft(null);
+      toast.success(`Approved & created official category "${cleanName}".`);
+      setApproveDraft(null);
       await Promise.all([fetchSuggestions(), onResolved()]);
     } catch (err) {
-      setEditError(
+      toast.error(
         err instanceof Error
           ? err.message
-          : 'Failed to revise & publish category.'
+          : 'Failed to approve & create category.'
       );
     } finally {
-      setEditSaving(false);
+      setApproveSaving(false);
     }
   };
 
-  // 3. Merge Into Existing modal
-  const openMergeModal = (row: SuggestedCategoryRow) => {
+  // 2. Merge Into Existing Official Category (v17a categories rows)
+  const openMergeModal = (row: UnifiedSuggestionRow) => {
     setMergeSource(row);
     setMergeSearch('');
     setMergeTargetId('');
     setMergeNotes('');
-    setMergeSubmitted(false);
-    setMergeError(null);
   };
 
   const mergeCandidates = useMemo(() => {
@@ -482,15 +606,11 @@ export function SuggestedCategoriesReview({
   }, [mergeSearch, mergeSource, officialCategories]);
 
   const handleConfirmMerge = async () => {
-    if (!mergeSource) return;
-    setMergeSubmitted(true);
-    if (!mergeTargetId) return;
-
+    if (!mergeSource || !mergeTargetId) return;
     const targetNode = officialById.get(mergeTargetId);
     const refCount = listingCountMap.get(mergeSource.id) || 0;
 
     setMergeSaving(true);
-    setMergeError(null);
     try {
       const { error } = await supabase.rpc('merge_suggested_category', {
         p_source_id: mergeSource.id,
@@ -500,14 +620,13 @@ export function SuggestedCategoriesReview({
       if (error) throw new Error(error.message);
 
       notifyAppConfigUpdated();
-      onNotice?.({
-        type: 'success',
-        text: `Merged "${mergeSource.display_name}" into "${targetNode?.display_name || 'official category'}" (${refCount} listing${refCount === 1 ? '' : 's'} reassigned).`,
-      });
+      toast.success(
+        `Merged "${mergeSource.display_name}" into "${targetNode?.display_name || 'official category'}" (${refCount} listing${refCount === 1 ? '' : 's'} reassigned).`
+      );
       setMergeSource(null);
       await Promise.all([fetchSuggestions(), onResolved()]);
     } catch (err) {
-      setMergeError(
+      toast.error(
         err instanceof Error ? err.message : 'Failed to merge category.'
       );
     } finally {
@@ -515,38 +634,76 @@ export function SuggestedCategoriesReview({
     }
   };
 
-  // 4. Reject modal
-  const openRejectModal = (row: SuggestedCategoryRow) => {
+  // 3. Reject modal
+  const openRejectModal = (row: UnifiedSuggestionRow) => {
     setRejectSource(row);
     setRejectNotes('');
-    setRejectError(null);
   };
 
   const handleConfirmReject = async () => {
     if (!rejectSource) return;
     setRejectSaving(true);
-    setRejectError(null);
     try {
-      const { error } = await supabase.rpc('review_suggested_category', {
-        p_category_id: rejectSource.id,
-        p_action: 'reject',
-        p_review_notes: rejectNotes.trim() || null,
-      });
-      if (error) throw new Error(error.message);
+      if (rejectSource.source === 'categories') {
+        const { error } = await supabase.rpc('review_suggested_category', {
+          p_category_id: rejectSource.id,
+          p_action: 'reject',
+          p_review_notes: rejectNotes.trim() || null,
+        });
+        if (error) throw new Error(error.message);
+      } else {
+        const { error } = await guardWrite(
+          supabase
+            .from('category_suggestions')
+            .update({ status: 'rejected' })
+            .eq('id', rejectSource.id)
+            .select('id'),
+          `Reject "${rejectSource.display_name}"`
+        );
+        if (error) throw error;
+      }
 
       notifyAppConfigUpdated();
-      onNotice?.({
-        type: 'info',
-        text: `Rejected "${rejectSource.display_name}". Referencing listings safely reverted to parent category.`,
-      });
+      toast.info(`Rejected suggestion "${rejectSource.display_name}".`);
       setRejectSource(null);
       await Promise.all([fetchSuggestions(), onResolved()]);
     } catch (err) {
-      setRejectError(
-        err instanceof Error ? err.message : 'Failed to reject category.'
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to reject suggestion.'
       );
     } finally {
       setRejectSaving(false);
+    }
+  };
+
+  // 4. Delete suggestion via ConfirmDialog
+  const handleDeleteSuggestion = async (row: UnifiedSuggestionRow) => {
+    const ok = await confirm({
+      title: `Delete suggestion "${row.display_name}"?`,
+      description: `Permanently removes this suggestion record from ${row.source === 'categories' ? 'categories' : 'category_suggestions'}.`,
+      confirmLabel: 'Delete Suggestion',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setBusyId(row.id);
+    try {
+      const table = row.source === 'categories' ? 'categories' : 'category_suggestions';
+      const { error } = await guardWrite(
+        supabase.from(table).delete().eq('id', row.id).select('id'),
+        `Delete "${row.display_name}"`
+      );
+      if (error) throw error;
+
+      toast.success(`Deleted suggestion "${row.display_name}".`);
+      await Promise.all([fetchSuggestions(), onResolved()]);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to delete suggestion.'
+      );
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -554,80 +711,55 @@ export function SuggestedCategoriesReview({
     <div data-testid="suggested-categories-review" className="space-y-4">
       {dialog}
 
-      {/* Filter Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              {
-                id: 'pending_review',
-                label: 'Pending Review',
-                count: countsByStatus.pending,
-              },
-              {
-                id: 'merged',
-                label: 'Merged',
-                count: countsByStatus.merged,
-              },
-              {
-                id: 'rejected',
-                label: 'Rejected',
-                count: countsByStatus.rejected,
-              },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                    active
-                      ? 'bg-[var(--ps-accent-fg)]/20 text-[var(--ps-accent-fg)]'
-                      : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-                  }`}
-                >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+      {/* Top Bar: Status Filter Dropdown + Search + Refresh */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="w-full sm:w-52">
+            <CustomSelectModal
+              label="Suggestion status filter"
+              hideLabel
+              value={statusFilter}
+              onChange={(v) =>
+                setStatusFilter(v as 'pending' | 'approved' | 'rejected' | 'all')
+              }
+              options={[
+                { value: 'pending', label: `Pending (${counts.pending})` },
+                {
+                  value: 'approved',
+                  label: `Approved / Merged (${counts.approved})`,
+                },
+                { value: 'rejected', label: `Rejected (${counts.rejected})` },
+                { value: 'all', label: `All Suggestions (${counts.all})` },
+              ]}
+            />
+          </div>
 
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 sm:w-64">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter suggestions..."
+              placeholder="Search suggested name, parent, or requester..."
               aria-label="Filter suggested categories"
               className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => void fetchSuggestions()}
-            disabled={loading}
-            aria-label="Refresh suggested categories"
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void fetchSuggestions()}
+          disabled={loading}
+          aria-label="Refresh suggested categories"
+          className="inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 self-start sm:self-auto rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <span>Refresh</span>
+        </button>
       </div>
 
-      {/* Review List */}
+      {/* Preview-First Suggestion Cards */}
       {loading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((n) => (
@@ -641,12 +773,12 @@ export function SuggestedCategoriesReview({
         <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] py-12 px-4 text-center">
           <Sparkles className="mx-auto h-7 w-7 text-[var(--ps-text-muted)] mb-2" />
           <p className="text-sm font-bold text-[var(--ps-text)]">
-            No {statusFilter.replace('_', ' ')} category suggestions
+            No {statusFilter === 'all' ? '' : `${statusFilter} `}category suggestions
           </p>
           <p className="mt-1 text-xs text-[var(--ps-text-muted)] max-w-md mx-auto">
-            {statusFilter === 'pending_review'
-              ? 'When listing owners suggest a new leaf category outside the official taxonomy, it appears here for approval, revision, merging, or rejection.'
-              : 'Past resolved suggestions appear here for reference.'}
+            {statusFilter === 'pending'
+              ? 'When business owners or users suggest a new sub-category, it arrives here for review, creation, merging, or rejection.'
+              : 'Resolved category suggestions appear here for audit reference.'}
           </p>
         </div>
       ) : (
@@ -655,20 +787,20 @@ export function SuggestedCategoriesReview({
             const refCount = listingCountMap.get(row.id) || 0;
             const suggesterLabel = row.suggested_by
               ? suggesterMap.get(row.suggested_by) || row.suggested_by.slice(0, 8)
-              : 'Unknown user';
-            const mergedTarget = row.merged_into_category_id
+              : 'Community user';
+            const linkedOfficial = row.merged_into_category_id
               ? officialById.get(row.merged_into_category_id)
               : null;
             const isBusy = busyId === row.id;
 
             return (
               <div
-                key={row.id}
+                key={`${row.source}:${row.id}`}
                 data-testid={`suggested-category-card-${row.id}`}
                 className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
               >
                 <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-bold text-[var(--ps-text)]">
                       {row.display_name}
                     </span>
@@ -676,29 +808,33 @@ export function SuggestedCategoriesReview({
                       /{row.slug}
                     </span>
                     <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
-                      Level-{row.depth}
+                      {ENTITY_TYPE_LABELS[row.entity_type]} · L{row.depth}
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                        row.review_status === 'pending_review'
+                        row.status === 'pending'
                           ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                          : row.review_status === 'merged'
-                            ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : row.status === 'approved'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : row.status === 'merged'
+                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                       }`}
                     >
                       <Clock className="h-3 w-3" />
                       <span>
-                        {row.review_status === 'pending_review'
-                          ? 'Pending Review'
-                          : row.review_status === 'merged'
-                            ? 'Merged'
-                            : 'Rejected'}
+                        {row.status === 'pending'
+                          ? 'Pending'
+                          : row.status === 'approved'
+                            ? 'Approved'
+                            : row.status === 'merged'
+                              ? 'Merged'
+                              : 'Rejected'}
                       </span>
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--ps-text-muted)]">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--ps-text-muted)]">
                     <span>
                       Parent:{' '}
                       <strong className="text-[var(--ps-text)]">
@@ -708,15 +844,17 @@ export function SuggestedCategoriesReview({
                     <span>·</span>
                     <span className="inline-flex items-center gap-1">
                       <User className="h-3 w-3" />
-                      <span>Suggested by {suggesterLabel}</span>
+                      <span>{suggesterLabel}</span>
                     </span>
-                    <span>·</span>
-                    <span>
-                      <strong className="text-[var(--ps-text)]">
-                        {refCount}
-                      </strong>{' '}
-                      referencing listing{refCount === 1 ? '' : 's'}
-                    </span>
+                    {refCount > 0 && (
+                      <>
+                        <span>·</span>
+                        <span>
+                          <strong className="text-[var(--ps-text)]">{refCount}</strong>{' '}
+                          listing{refCount === 1 ? '' : 's'}
+                        </span>
+                      </>
+                    )}
                     {row.created_at && (
                       <>
                         <span>·</span>
@@ -727,11 +865,10 @@ export function SuggestedCategoriesReview({
                     )}
                   </div>
 
-                  {mergedTarget && (
+                  {linkedOfficial && (
                     <p className="text-[11px] text-sky-700 dark:text-sky-300">
-                      Merged into official category:{' '}
-                      <strong>{mergedTarget.display_name}</strong> (/
-                      {mergedTarget.slug})
+                      {row.status === 'merged' ? 'Merged into' : 'Created as'}:{' '}
+                      <strong>{linkedOfficial.display_name}</strong> (/{linkedOfficial.slug})
                     </p>
                   )}
 
@@ -742,100 +879,105 @@ export function SuggestedCategoriesReview({
                   )}
                 </div>
 
-                {row.review_status === 'pending_review' && (
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleQuickApprove(row)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>Approve &amp; Publish</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => openEditRelinkModal(row)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      <span>Edit &amp; Relink</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => openMergeModal(row)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 disabled:opacity-50 cursor-pointer"
-                    >
-                      <GitMerge className="h-3.5 w-3.5" />
-                      <span>Merge</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => openRejectModal(row)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      <span>Reject</span>
-                    </button>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {row.status === 'pending' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openApproveCreateModal(row)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Approve &amp; Create</span>
+                      </button>
+
+                      {row.source === 'categories' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openMergeModal(row)}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 disabled:opacity-50 cursor-pointer"
+                        >
+                          <GitMerge className="h-3.5 w-3.5" />
+                          <span>Merge</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openRejectModal(row)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>Reject</span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleDeleteSuggestion(row)}
+                    aria-label={`Delete suggestion ${row.display_name}`}
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-rose-500/60 hover:text-rose-600 disabled:opacity-40 cursor-pointer"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
               </div>
             );
           })}
         </div>
       )}
 
-      {/* Edit & Relink Modal */}
+      {/* Pre-Filled Approve & Create Category Modal */}
       <FormModal
-        isOpen={Boolean(editDraft)}
-        onClose={() => !editSaving && setEditDraft(null)}
-        title="Edit, Relink & Publish Category"
-        subtitle="Revise label, slug, icon, or re-parent within the same immutable System Root before publishing."
+        isOpen={Boolean(approveDraft)}
+        onClose={() => !approveSaving && setApproveDraft(null)}
+        title="Approve & Create Official Category"
+        subtitle="Review display name, slug, parent category, icon, and accent color before publishing to live taxonomy."
         maxWidthClassName="max-w-lg"
-        submitLabel="Review & Publish Official"
-        isDirty={Boolean(editDraft)}
-        isSubmitting={editSaving}
-        isValid={Object.keys(editValidationErrors).length === 0}
-        validationSummary={Object.values(editValidationErrors)}
-        onSubmitAttempt={() => setEditSubmitted(true)}
+        submitLabel="Approve & Publish Category"
+        isDirty={Boolean(approveDraft)}
+        isSubmitting={approveSaving}
+        isValid={Object.keys(approveErrors).length === 0}
+        validationSummary={Object.values(approveErrors)}
+        onSubmitAttempt={() => setApproveSubmitted(true)}
         confirmSubmitTitle={
-          editDraft
-            ? `Publish "${editDraft.display_name.trim() || editDraft.slug}" as Official Category?`
+          approveDraft
+            ? `Create official category "${approveDraft.display_name.trim() || approveDraft.slug}"?`
             : undefined
         }
-        confirmSubmitDescription="Promotes this suggested category to official active status, updates referencing listings, and writes an entry to public.audit_logs."
+        confirmSubmitDescription="Creates or promotes this category to live official status and marks the suggestion approved atomically."
         confirmSubmitImpact={
-          editDraft
+          approveDraft
             ? [
-                `Root: ${editDraft.root_key}`,
-                `Slug: /${editDraft.slug.trim().toLowerCase()}`,
+                `Vertical: ${ENTITY_TYPE_LABELS[approveDraft.row.entity_type]}`,
+                `Slug: /${approveDraft.slug.trim().toLowerCase()}`,
               ]
             : undefined
         }
         confirmSubmitVariant="info"
-        onSubmit={handleSaveEditRelink}
+        onSubmit={handleConfirmApproveCreate}
       >
-        {editDraft && (
+        {approveDraft && (
           <div className="space-y-4">
-            {editError && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {editError}
-              </div>
-            )}
-
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-[var(--ps-text)]">
-                Display Label *
+                Category Name *
               </label>
               <input
                 type="text"
-                value={editDraft.display_name}
+                value={approveDraft.display_name}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setEditDraft((prev) =>
+                  setApproveDraft((prev) =>
                     prev
                       ? {
                           ...prev,
@@ -844,18 +986,18 @@ export function SuggestedCategoriesReview({
                         }
                       : prev
                   );
-                  setEditTouched((prev) => ({ ...prev, display_name: true }));
+                  setApproveTouched((prev) => ({ ...prev, display_name: true }));
                 }}
                 onBlur={() =>
-                  setEditTouched((prev) => ({ ...prev, display_name: true }))
+                  setApproveTouched((prev) => ({ ...prev, display_name: true }))
                 }
                 maxLength={60}
                 className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-sm text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
               />
-              {(editTouched.display_name || editSubmitted) &&
-                editValidationErrors.display_name && (
+              {(approveTouched.display_name || approveSubmitted) &&
+                approveErrors.display_name && (
                   <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                    {editValidationErrors.display_name}
+                    {approveErrors.display_name}
                   </p>
                 )}
             </div>
@@ -866,53 +1008,47 @@ export function SuggestedCategoriesReview({
               </label>
               <input
                 type="text"
-                value={editDraft.slug}
+                value={approveDraft.slug}
                 onChange={(e) => {
-                  setEditDraft((prev) =>
+                  setApproveDraft((prev) =>
                     prev ? { ...prev, slug: e.target.value.toLowerCase() } : prev
                   );
-                  setEditTouched((prev) => ({ ...prev, slug: true }));
+                  setApproveTouched((prev) => ({ ...prev, slug: true }));
                 }}
                 onBlur={() =>
-                  setEditTouched((prev) => ({ ...prev, slug: true }))
+                  setApproveTouched((prev) => ({ ...prev, slug: true }))
                 }
                 className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
               />
-              {(editTouched.slug || editSubmitted) &&
-                editValidationErrors.slug && (
+              {(approveTouched.slug || approveSubmitted) &&
+                approveErrors.slug && (
                   <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                    {editValidationErrors.slug}
+                    {approveErrors.slug}
                   </p>
                 )}
             </div>
 
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-[var(--ps-text)]">
-                Parent Category (Within &ldquo;{editDraft.root_key}&rdquo;) *
+                Parent Category *
               </label>
-              <select
-                value={editDraft.parent_id}
-                onChange={(e) => {
-                  setEditDraft((prev) =>
-                    prev ? { ...prev, parent_id: e.target.value } : prev
+              <CustomSelectModal
+                label="Parent Category"
+                hideLabel
+                value={approveDraft.parent_id}
+                onChange={(nextParentId) => {
+                  setApproveDraft((prev) =>
+                    prev ? { ...prev, parent_id: nextParentId } : prev
                   );
-                  setEditTouched((prev) => ({ ...prev, parent_id: true }));
+                  setApproveTouched((prev) => ({ ...prev, parent_id: true }));
                 }}
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-              >
-                <option value="">Select parent…</option>
-                {editParentOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.depth === 1
-                      ? `${opt.display_name} (L1 Root → becomes L2)`
-                      : `↳ ${opt.display_name} (L2 → becomes L3)`}
-                  </option>
-                ))}
-              </select>
-              {(editTouched.parent_id || editSubmitted) &&
-                editValidationErrors.parent_id && (
+                options={approveParentSelectOptions}
+                placeholder="Select parent category..."
+              />
+              {(approveTouched.parent_id || approveSubmitted) &&
+                approveErrors.parent_id && (
                   <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                    {editValidationErrors.parent_id}
+                    {approveErrors.parent_id}
                   </p>
                 )}
             </div>
@@ -923,9 +1059,9 @@ export function SuggestedCategoriesReview({
                   Icon
                 </label>
                 <IconPicker
-                  value={editDraft.icon_key}
+                  value={approveDraft.icon_key}
                   onChange={(nextIcon) =>
-                    setEditDraft((prev) =>
+                    setApproveDraft((prev) =>
                       prev ? { ...prev, icon_key: nextIcon } : prev
                     )
                   }
@@ -939,12 +1075,15 @@ export function SuggestedCategoriesReview({
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
-                    value={editDraft.accent_color}
+                    value={approveDraft.accent_color}
                     onChange={(e) => {
-                      setEditDraft((prev) =>
+                      setApproveDraft((prev) =>
                         prev ? { ...prev, accent_color: e.target.value } : prev
                       );
-                      setEditTouched((prev) => ({ ...prev, accent_color: true }));
+                      setApproveTouched((prev) => ({
+                        ...prev,
+                        accent_color: true,
+                      }));
                     }}
                     className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)]"
                   />
@@ -955,7 +1094,7 @@ export function SuggestedCategoriesReview({
                         type="button"
                         aria-label={`Select color ${hex}`}
                         onClick={() =>
-                          setEditDraft((prev) =>
+                          setApproveDraft((prev) =>
                             prev ? { ...prev, accent_color: hex } : prev
                           )
                         }
@@ -965,10 +1104,10 @@ export function SuggestedCategoriesReview({
                     ))}
                   </div>
                 </div>
-                {(editTouched.accent_color || editSubmitted) &&
-                  editValidationErrors.accent_color && (
+                {(approveTouched.accent_color || approveSubmitted) &&
+                  approveErrors.accent_color && (
                     <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                      {editValidationErrors.accent_color}
+                      {approveErrors.accent_color}
                     </p>
                   )}
               </div>
@@ -976,13 +1115,13 @@ export function SuggestedCategoriesReview({
 
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-[var(--ps-text)]">
-                Review Notes (Optional)
+                Review Note (Optional)
               </label>
               <textarea
                 rows={2}
-                value={editDraft.review_notes}
+                value={approveDraft.review_notes}
                 onChange={(e) =>
-                  setEditDraft((prev) =>
+                  setApproveDraft((prev) =>
                     prev ? { ...prev, review_notes: e.target.value } : prev
                   )
                 }
@@ -1010,32 +1149,17 @@ export function SuggestedCategoriesReview({
             ? []
             : ['Select an official target category to merge into.']
         }
-        onSubmitAttempt={() => setMergeSubmitted(true)}
         confirmSubmitTitle={
           mergeSource
             ? `Merge "${mergeSource.display_name}" into "${officialById.get(mergeTargetId)?.display_name || 'Target'}"?`
             : undefined
         }
-        confirmSubmitDescription="Atomically reassigns all referencing listings and archives the suggested category. Recorded in public.audit_logs."
-        confirmSubmitImpact={
-          mergeSource
-            ? [
-                `${listingCountMap.get(mergeSource.id) || 0} referencing listing${(listingCountMap.get(mergeSource.id) || 0) === 1 ? '' : 's'} will be reassigned`,
-                `Target: ${officialById.get(mergeTargetId)?.display_name || 'Selected official category'}`,
-              ]
-            : undefined
-        }
+        confirmSubmitDescription="Atomically reassigns all referencing listings and archives the suggested category."
         confirmSubmitVariant="warning"
         onSubmit={handleConfirmMerge}
       >
         {mergeSource && (
           <div className="space-y-4">
-            {mergeError && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {mergeError}
-              </div>
-            )}
-
             <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-900 dark:text-sky-200">
               <p className="font-bold">Live Reassignment Impact</p>
               <p className="mt-0.5">
@@ -1043,7 +1167,7 @@ export function SuggestedCategoriesReview({
                 listing
                 {(listingCountMap.get(mergeSource.id) || 0) === 1 ? '' : 's'}{' '}
                 currently linked to &ldquo;{mergeSource.display_name}&rdquo;
-                will automatically move to your chosen target category.
+                will move to your chosen target category.
               </p>
             </div>
 
@@ -1089,8 +1213,7 @@ export function SuggestedCategoriesReview({
                             {cand.display_name}
                           </p>
                           <p className="text-[10px] text-[var(--ps-text-muted)] truncate">
-                            {parentName ? `${parentName} › ` : ''}/{cand.slug} ·
-                            Root: {cand.root_key}
+                            {parentName ? `${parentName} › ` : ''}/{cand.slug} · Root: {cand.root_key}
                           </p>
                         </div>
                         <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] shrink-0">
@@ -1101,22 +1224,17 @@ export function SuggestedCategoriesReview({
                   })
                 )}
               </div>
-              {mergeSubmitted && !mergeTargetId && (
-                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                  Select an official target category to merge into.
-                </p>
-              )}
             </div>
 
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-[var(--ps-text)]">
-                Merge Reason Note (Optional)
+                Merge Notes (Optional)
               </label>
               <textarea
                 rows={2}
                 value={mergeNotes}
                 onChange={(e) => setMergeNotes(e.target.value)}
-                placeholder="e.g. Duplicate of existing official category"
+                placeholder="Reason for consolidating into this target category..."
                 className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
               />
             </div>
@@ -1129,57 +1247,26 @@ export function SuggestedCategoriesReview({
         isOpen={Boolean(rejectSource)}
         onClose={() => !rejectSaving && setRejectSource(null)}
         title={`Reject "${rejectSource?.display_name || ''}"?`}
-        subtitle="Marks this suggested category as rejected and hides it from the taxonomy."
+        subtitle="Marks this category suggestion rejected and safely preserves any existing listings."
         maxWidthClassName="max-w-md"
-        submitLabel="Review & Reject"
+        submitLabel="Reject Suggestion"
         isDirty={Boolean(rejectNotes.trim())}
         isSubmitting={rejectSaving}
-        isValid
-        confirmSubmitTitle={
-          rejectSource
-            ? `Confirm Rejection of "${rejectSource.display_name}"?`
-            : undefined
-        }
-        confirmSubmitDescription="Marks the suggestion rejected and safely moves any referencing listings back to the official parent category."
-        confirmSubmitImpact={
-          rejectSource
-            ? [
-                `${listingCountMap.get(rejectSource.id) || 0} referencing listing${(listingCountMap.get(rejectSource.id) || 0) === 1 ? '' : 's'} revert to ${buildParentBreadcrumb(rejectSource)}`,
-              ]
-            : undefined
-        }
+        isValid={true}
         confirmSubmitVariant="danger"
         onSubmit={handleConfirmReject}
       >
         {rejectSource && (
-          <div className="space-y-4">
-            {rejectError && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {rejectError}
-              </div>
-            )}
-
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-              <p>
-                <strong>{listingCountMap.get(rejectSource.id) || 0}</strong>{' '}
-                referencing listing
-                {(listingCountMap.get(rejectSource.id) || 0) === 1 ? '' : 's'}{' '}
-                will safely revert to the official parent category (
-                <strong>{buildParentBreadcrumb(rejectSource)}</strong>). No
-                listings will be deleted.
-              </p>
-            </div>
-
+          <div className="space-y-3">
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-[var(--ps-text)]">
-                Rejection Reason (Recorded in Audit Log)
+                Rejection Reason (Optional)
               </label>
               <textarea
                 rows={3}
                 value={rejectNotes}
                 onChange={(e) => setRejectNotes(e.target.value)}
-                placeholder="Optional explanation for audit trail..."
+                placeholder="e.g. Already covered under an existing L2 category..."
                 className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
               />
             </div>
@@ -1189,5 +1276,3 @@ export function SuggestedCategoriesReview({
     </div>
   );
 }
-
-export default SuggestedCategoriesReview;

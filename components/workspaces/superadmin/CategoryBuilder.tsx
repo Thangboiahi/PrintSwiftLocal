@@ -13,10 +13,10 @@ import {
 } from '@dnd-kit/sortable';
 import {
   AlertTriangle,
-  ArrowLeftRight,
   Layers,
   Loader2,
   Lock,
+  Plus,
   RefreshCw,
   Save,
   Search,
@@ -34,8 +34,10 @@ import {
 } from '@/lib/taxonomy/categories';
 import { IconPicker } from '@/components/ui/IconPicker';
 import { FormModal } from '@/components/ui/FormModal';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { useTouchSafeSensors } from '@/components/ui/SortablePreview';
+import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { notifyAppConfigUpdated } from '@/components/providers/AppConfigProvider';
 import {
   CategoryBuilderSkeleton,
@@ -47,6 +49,7 @@ import {
 } from '@/components/workspaces/superadmin/CategoryTreeRows';
 import { SuggestedCategoriesReview } from '@/components/workspaces/superadmin/SuggestedCategoriesReview';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import { toast } from '@/components/ui/ToastProvider';
 
 export type { CategoryEntityType, CategoryRecord };
 
@@ -86,6 +89,12 @@ interface CategoryBuilderProps {
     type: 'success' | 'error' | 'info';
     text: string;
   }) => void;
+  /** Hide the internal Suggested Categories tab when embedded in TaxonomyAndFieldsConsole */
+  hideSuggestionsTab?: boolean;
+  getFieldCount?: (node: CategoryRecord) => number;
+  onOpenFields?: (node: CategoryRecord) => void;
+  onCategoriesLoaded?: (categories: CategoryRecord[]) => void;
+  onPendingSuggestionsCountChange?: (count: number) => void;
 }
 
 const ENTITY_TYPE_TABS: Array<{
@@ -170,7 +179,15 @@ function validateCategoryDraft(
   return errors;
 }
 
-export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
+export function CategoryBuilder({
+  onNotice: _onNotice,
+  hideSuggestionsTab = false,
+  getFieldCount,
+  onOpenFields,
+  onCategoriesLoaded,
+  onPendingSuggestionsCountChange,
+}: CategoryBuilderProps) {
+  void _onNotice;
   const rootSensors = useTouchSafeSensors();
   const { confirm, dialog } = useConfirmDialogState();
 
@@ -179,6 +196,9 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
   );
   const [entityTab, setEntityTab] = useState<CategoryEntityType>('listing');
   const [searchQuery, setSearchQuery] = useState('');
+  const [levelFilter, setLevelFilter] = useState<'all' | '1' | '2' | '3'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [verticalFilter, setVerticalFilter] = useState<string>('all');
   const [dbCategories, setDbCategories] = useState<CategoryRecord[]>([]);
   const [draftCategories, setDraftCategories] = useState<CategoryRecord[]>([]);
   const [pendingSuggestionsCount, setPendingSuggestionsCount] = useState(0);
@@ -206,6 +226,61 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
 
   const [moveModal, setMoveModal] = useState<MoveModalState | null>(null);
 
+  const notify = useCallback(
+    (payload: { type: 'success' | 'error' | 'info'; text: string }) => {
+      if (payload.type === 'success') toast.success(payload.text);
+      else if (payload.type === 'error') toast.error(payload.text);
+      else toast.info(payload.text);
+    },
+    []
+  );
+
+  /**
+   * Best-effort sync of L1 root changes to legacy `app_categories` so
+   * `/explore`, `/marketplace`, `/bookings`, `/civic`, and legacy filters stay aligned.
+   */
+  const syncLegacyAppCategory = useCallback(
+    async (cat: {
+      entity_type: CategoryEntityType;
+      slug: string;
+      display_name: string;
+      icon_key: string;
+      accent_color: string;
+      sort_order: number;
+      is_active: boolean;
+      depth: 1 | 2 | 3;
+    }) => {
+      if (cat.depth !== 1 || cat.entity_type === 'vehicle') return;
+      const appModule =
+        cat.entity_type === 'product'
+          ? 'marketplace'
+          : cat.entity_type === 'bulletin'
+            ? 'bulletin'
+            : 'explore';
+      try {
+        await supabase
+          .from('app_categories')
+          .upsert(
+            {
+              slug: cat.slug,
+              module: appModule,
+              display_name: cat.display_name,
+              icon: cat.icon_key || 'tag',
+              color_hex: cat.accent_color || '#2563EB',
+              sort_order: cat.sort_order,
+              is_active: cat.is_active,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'slug' }
+          )
+          .select('slug');
+      } catch {
+        // Non-fatal: `categories` is the canonical source of truth
+      }
+    },
+    []
+  );
+
   const fetchCategories = useCallback(async () => {
     if (!isSupabaseConfigured()) {
       setLoading(false);
@@ -231,6 +306,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
         (r) => String(r.review_status || 'official') === 'pending_review'
       ).length;
       setPendingSuggestionsCount(pendingCount);
+      onPendingSuggestionsCountChange?.(pendingCount);
 
       const mapped: CategoryRecord[] = rawList
         .filter(
@@ -290,6 +366,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       const normalized = normalizeTreeRecords(mapped);
       setDbCategories(normalized);
       setDraftCategories(normalized);
+      onCategoriesLoaded?.(normalized);
 
       setExpandedRootIds((prev) => {
         if (prev.size > 0) return prev;
@@ -300,7 +377,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
         return new Set(firstRoots);
       });
     } catch (err) {
-      onNotice?.({
+      notify({
         type: 'error',
         text:
           err instanceof Error
@@ -310,7 +387,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
     } finally {
       setLoading(false);
     }
-  }, [onNotice]);
+  }, [notify, onCategoriesLoaded, onPendingSuggestionsCountChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -373,21 +450,49 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
 
   const filteredTaxonomy = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) {
+    const hasFilter =
+      Boolean(q) ||
+      levelFilter !== 'all' ||
+      statusFilter !== 'all' ||
+      verticalFilter !== 'all';
+
+    if (!hasFilter) {
       return taxonomyIndex;
     }
 
+    const matchesStatus = (c: CategoryRecord) => {
+      if (statusFilter === 'active') return c.is_active;
+      if (statusFilter === 'inactive') return !c.is_active;
+      return true;
+    };
+
+    const matchesLevel = (c: CategoryRecord) => {
+      if (levelFilter === 'all') return true;
+      return String(c.depth) === levelFilter;
+    };
+
+    const matchesText = (c: CategoryRecord) => {
+      if (!q) return true;
+      return (
+        c.display_name.toLowerCase().includes(q) ||
+        c.slug.toLowerCase().includes(q) ||
+        c.root_key.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q)
+      );
+    };
+
     const matchesNode = (c: CategoryRecord) =>
-      c.display_name.toLowerCase().includes(q) ||
-      c.slug.toLowerCase().includes(q) ||
-      c.root_key.toLowerCase().includes(q) ||
-      c.description.toLowerCase().includes(q);
+      matchesStatus(c) && matchesLevel(c) && matchesText(c);
 
     const nextL2ByRoot = new Map<string, CategoryRecord[]>();
     const nextL3ByL2 = new Map<string, CategoryRecord[]>();
     const visibleRoots: CategoryRecord[] = [];
 
     for (const root of taxonomyIndex.roots) {
+      if (verticalFilter !== 'all' && root.root_key !== verticalFilter) {
+        continue;
+      }
+
       const rootMatches = matchesNode(root);
       const allL2s = taxonomyIndex.l2ByRootId.get(root.id) || [];
       const matchingL2s: CategoryRecord[] = [];
@@ -396,11 +501,23 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
         const l2Matches = matchesNode(l2);
         const allL3s = taxonomyIndex.l3ByL2Id.get(l2.id) || [];
         const matchingL3s =
-          rootMatches || l2Matches
-            ? allL3s
-            : allL3s.filter((l3) => matchesNode(l3));
+          levelFilter === '1'
+            ? []
+            : levelFilter === '2'
+              ? []
+              : allL3s.filter((l3) => {
+                  if (!matchesStatus(l3)) return false;
+                  if (q) {
+                    return matchesText(l3) || matchesText(l2) || matchesText(root);
+                  }
+                  return true;
+                });
 
-        if (rootMatches || l2Matches || matchingL3s.length > 0) {
+        if (levelFilter === '1') {
+          continue;
+        }
+
+        if (l2Matches || matchingL3s.length > 0 || (q && rootMatches && matchesStatus(l2))) {
           matchingL2s.push(l2);
           nextL3ByL2.set(l2.id, matchingL3s);
         }
@@ -417,7 +534,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       l2ByRootId: nextL2ByRoot,
       l3ByL2Id: nextL3ByL2,
     };
-  }, [searchQuery, taxonomyIndex]);
+  }, [levelFilter, searchQuery, statusFilter, taxonomyIndex, verticalFilter]);
 
   const stats = useMemo(() => {
     const l1 = entityCategories.filter((c) => c.depth === 1).length;
@@ -485,7 +602,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
 
         const hasChildren = prev.some((c) => c.parent_id === moving.id);
         if (targetParent.depth === 2 && hasChildren) {
-          onNotice?.({
+          notify({
             type: 'error',
             text: `Cannot demote "${moving.display_name}" to Level-3 while it still has Level-3 sub-categories. Move its children first.`,
           });
@@ -515,7 +632,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
 
       setExpandedL2Ids((prev) => new Set([...prev, newParentId]));
     },
-    [onNotice]
+    [notify]
   );
 
   const handleRootDragEnd = useCallback(
@@ -549,7 +666,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       if (overRaw === `promote-to-l2:${root.id}`) {
         if (activeNode.depth === 3) {
           reparentWithinRoot(activeNode.id, root.id);
-          onNotice?.({
+          notify({
             type: 'info',
             text: `Staged promotion of "${activeNode.display_name}" to Level-2 under ${root.display_name}. Save Order & Structure to persist.`,
           });
@@ -569,7 +686,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
           return;
         }
         reparentWithinRoot(activeNode.id, targetL2.id);
-        onNotice?.({
+        notify({
           type: 'info',
           text: `Staged move of "${activeNode.display_name}" under "${targetL2.display_name}". Save Order & Structure to persist.`,
         });
@@ -615,7 +732,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       applySiblingReorder,
       draftCategories,
       entityTab,
-      onNotice,
+      notify,
       reparentWithinRoot,
     ]
   );
@@ -669,16 +786,20 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
             `Failed updating "${item.display_name}": ${error.message}`
           );
         }
+
+        if (item.depth === 1) {
+          await syncLegacyAppCategory(item);
+        }
       }
 
-      onNotice?.({
+      notify({
         type: 'success',
         text: `Saved ${pendingDiff.count} category order & structure change${pendingDiff.count === 1 ? '' : 's'}.`,
       });
       notifyAppConfigUpdated();
       await fetchCategories();
     } catch (err) {
-      onNotice?.({
+      notify({
         type: 'error',
         text:
           err instanceof Error
@@ -688,7 +809,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
     } finally {
       setSavingOrder(false);
     }
-  }, [fetchCategories, onNotice, pendingDiff]);
+  }, [fetchCategories, notify, pendingDiff, syncLegacyAppCategory]);
 
   const fetchReferenceCounts = useCallback(
     async (category: CategoryRecord): Promise<CategoryReferenceCounts> => {
@@ -788,7 +909,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
   const openCreateModal = useCallback(
     (parentNode: CategoryRecord) => {
       if (parentNode.depth >= 3) {
-        onNotice?.({
+        notify({
           type: 'error',
           text: 'Maximum taxonomy depth is 3 levels (Root → Level-2 → Level-3).',
         });
@@ -825,8 +946,23 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       setModalError(null);
       setModalOpen(true);
     },
-    [draftCategories, onNotice]
+    [draftCategories, notify]
   );
+
+  const openTopBarAddCategoryModal = useCallback(() => {
+    const defaultParent =
+      (verticalFilter !== 'all'
+        ? taxonomyIndex.roots.find((r) => r.root_key === verticalFilter)
+        : null) || taxonomyIndex.roots[0];
+    if (!defaultParent) {
+      notify({
+        type: 'error',
+        text: 'No Level-1 System Root exists for this scope yet.',
+      });
+      return;
+    }
+    openCreateModal(defaultParent);
+  }, [notify, openCreateModal, taxonomyIndex.roots, verticalFilter]);
 
   const openEditModal = useCallback(
     (category: CategoryRecord) => {
@@ -929,7 +1065,17 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
           }
 
           if (error) throw error;
-          onNotice?.({
+          await syncLegacyAppCategory({
+            entity_type: draft.entity_type,
+            slug: draft.slug.trim().toLowerCase(),
+            display_name: cleanName,
+            icon_key: cleanIcon,
+            accent_color: cleanColor,
+            sort_order: draft.sort_order,
+            is_active: draft.is_active,
+            depth: draft.depth,
+          });
+          notify({
             type: 'success',
             text: `Updated "${cleanName}" successfully.`,
           });
@@ -951,9 +1097,10 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
             is_active: draft.is_active,
           };
 
-          let { error } = await supabase
-            .from('categories')
-            .insert(insertPayload);
+          let { error } = await guardWrite(
+            supabase.from('categories').insert(insertPayload).select('id'),
+            `Create "${cleanName}"`
+          );
 
           if (
             error &&
@@ -963,9 +1110,10 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
             delete insertPayload.description;
             delete insertPayload.is_system_root;
             insertPayload.depth = Math.max(0, draft.depth - 1);
-            const retry = await supabase
-              .from('categories')
-              .insert(insertPayload);
+            const retry = await guardWrite(
+              supabase.from('categories').insert(insertPayload).select('id'),
+              `Create "${cleanName}"`
+            );
             error = retry.error;
           }
 
@@ -976,7 +1124,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
             setExpandedL2Ids((prev) => new Set([...prev, draft.parent_id!]));
           }
 
-          onNotice?.({
+          notify({
             type: 'success',
             text: `Created Level-${draft.depth} category "${cleanName}".`,
           });
@@ -987,16 +1135,17 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
         notifyAppConfigUpdated();
         await fetchCategories();
       } catch (err) {
-        setModalError(
+        const msg =
           err instanceof Error
             ? err.message
-            : 'Unable to save category. Check permissions and try again.'
-        );
+            : 'Unable to save category. Check permissions and try again.';
+        setModalError(msg);
+        notify({ type: 'error', text: msg });
       } finally {
         setSavingModal(false);
       }
     },
-    [draft, draftCategories, fetchCategories, onNotice]
+    [draft, draftCategories, fetchCategories, notify, syncLegacyAppCategory]
   );
 
   const handleToggleActive = useCallback(
@@ -1010,14 +1159,15 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
           .eq('id', category.id).select(), 'Categories');
         if (error) throw error;
 
-        onNotice?.({
+        await syncLegacyAppCategory({ ...category, is_active: nextActive });
+        notify({
           type: 'success',
-          text: `${category.display_name} is now ${nextActive ? 'visible' : 'hidden'}.`,
+          text: `${category.display_name} is now ${nextActive ? 'active' : 'hidden'}.`,
         });
         notifyAppConfigUpdated();
         await fetchCategories();
       } catch (err) {
-        onNotice?.({
+        notify({
           type: 'error',
           text:
             err instanceof Error
@@ -1028,13 +1178,13 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
         setBusyId(null);
       }
     },
-    [fetchCategories, onNotice]
+    [fetchCategories, notify, syncLegacyAppCategory]
   );
 
   const handleDeleteCategory = useCallback(
     async (category: CategoryRecord) => {
       if (category.is_system_root || category.depth === 1) {
-        onNotice?.({
+        notify({
           type: 'error',
           text: 'Level-1 System Roots cannot be deleted.',
         });
@@ -1045,7 +1195,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       try {
         const counts = await fetchReferenceCounts(category);
         if (counts.childCount > 0) {
-          onNotice?.({
+          notify({
             type: 'error',
             text: `Cannot delete "${category.display_name}" while it has ${counts.childCount} Level-3 sub-categor${counts.childCount === 1 ? 'y' : 'ies'}. Move or delete its children first.`,
           });
@@ -1087,14 +1237,14 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
           .eq('id', category.id).select(), 'Categories');
         if (error) throw error;
 
-        onNotice?.({
+        notify({
           type: 'success',
           text: `Deleted "${category.display_name}".`,
         });
         notifyAppConfigUpdated();
         await fetchCategories();
       } catch (err) {
-        onNotice?.({
+        notify({
           type: 'error',
           text:
             err instanceof Error ? err.message : 'Failed to delete category.',
@@ -1108,7 +1258,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       fetchCategories,
       fetchReferenceCounts,
       handleToggleActive,
-      onNotice,
+      notify,
     ]
   );
 
@@ -1150,17 +1300,57 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       return;
     }
     reparentWithinRoot(moveModal.category.id, moveModal.targetParentId);
-    onNotice?.({
+    notify({
       type: 'info',
       text: `Staged move for "${moveModal.category.display_name}". Click Save Order & Structure to persist.`,
     });
     setMoveModal(null);
-  }, [moveModal, onNotice, reparentWithinRoot]);
+  }, [moveModal, notify, reparentWithinRoot]);
 
   const activeParentNode = useMemo(() => {
     if (!draft?.parent_id) return null;
     return draftCategories.find((c) => c.id === draft.parent_id) ?? null;
   }, [draft, draftCategories]);
+
+  const createParentOptions = useMemo(() => {
+    if (!draft || draft.id) return [];
+    return draftCategories
+      .filter(
+        (c) =>
+          c.entity_type === draft.entity_type &&
+          (c.depth === 1 || c.depth === 2)
+      )
+      .sort(
+        (a, b) =>
+          a.root_key.localeCompare(b.root_key) ||
+          a.depth - b.depth ||
+          a.sort_order - b.sort_order ||
+          a.display_name.localeCompare(b.display_name)
+      )
+      .map((c) => ({
+        value: c.id,
+        label:
+          c.depth === 1
+            ? `[L1] ${c.display_name}`
+            : `↳ [L2] ${c.display_name}`,
+        description:
+          c.depth === 1
+            ? `Creates Level-2 under ${c.root_key}`
+            : `Creates Level-3 under ${c.root_key}`,
+      }));
+  }, [draft, draftCategories]);
+
+  const verticalFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All Verticals' },
+      ...taxonomyIndex.roots.map((r) => ({
+        value: r.root_key,
+        label: r.display_name,
+        description: `/${r.slug}`,
+      })),
+    ],
+    [taxonomyIndex.roots]
+  );
 
   return (
     <div className="space-y-5 pb-24">
@@ -1170,8 +1360,8 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-bold tracking-tight text-[var(--ps-text)]">
-              3-Level Category Taxonomy Builder
+            <h2 className="text-base font-bold tracking-tight text-[var(--ps-text)]">
+              Categories (L1–L3)
             </h2>
             <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ps-text-muted)]">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -1182,93 +1372,74 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
           </div>
           <p className="mt-1 text-xs text-[var(--ps-text-muted)] max-w-2xl">
             Level-1 System Roots anchor listing forms, detail layouts, and
-            payment policies. Add, edit, or reorder Level-2 &amp; Level-3
-            sub-categories freely within each root.
+            payment policies. Add, reorder, or attach custom fields across
+            L1–L3 categories with automatic legacy sync.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void fetchCategories()}
-          disabled={loading}
-          className="inline-flex min-h-[44px] items-center gap-1.5 self-start rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-          />
-          <span>Refresh</span>
-        </button>
-      </div>
-
-      {/* Entity Type Tabs + Suggested Categories Review Queue */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--ps-border)] pb-3">
-        {ENTITY_TYPE_TABS.map((tab) => {
-          const isActive =
-            activeViewMode === 'tree' && entityTab === tab.id;
-          const count = draftCategories.filter(
-            (c) => c.entity_type === tab.id
-          ).length;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveViewMode('tree');
-                setEntityTab(tab.id);
-              }}
-              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                isActive
-                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span
-                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                  isActive
-                    ? 'bg-[var(--ps-accent-fg)]/20 text-[var(--ps-accent-fg)]'
-                    : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-                }`}
-              >
-                {count}
-              </span>
-            </button>
-          );
-        })}
-
-        <button
-          type="button"
-          data-testid="category-builder-suggested-tab"
-          onClick={() => setActiveViewMode('suggestions')}
-          className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition-colors cursor-pointer sm:ml-auto ${
-            activeViewMode === 'suggestions'
-              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-              : pendingSuggestionsCount > 0
-                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/15'
-                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-          }`}
-        >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          <span>Suggested Categories</span>
-          <span
-            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-              activeViewMode === 'suggestions'
-                ? 'bg-[var(--ps-accent-fg)]/20 text-[var(--ps-accent-fg)]'
-                : pendingSuggestionsCount > 0
-                  ? 'bg-amber-500 text-white'
-                  : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-            }`}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void fetchCategories()}
+            disabled={loading}
+            aria-label="Refresh categories"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] transition-colors cursor-pointer disabled:opacity-50"
           >
-            {pendingSuggestionsCount}
-          </span>
-        </button>
+            <RefreshCw
+              className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={openTopBarAddCategoryModal}
+            disabled={loading || taxonomyIndex.roots.length === 0}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Category</span>
+          </button>
+        </div>
       </div>
 
-      {activeViewMode === 'suggestions' ? (
+      {/* Single-Row Horizontally Scrollable Scope Rail */}
+      <ScrollableTabRail
+        ariaLabel="Category vertical scopes"
+        variant="subtle"
+        activeId={activeViewMode === 'suggestions' && !hideSuggestionsTab ? 'suggestions' : entityTab}
+        onSelect={(id) => {
+          if (id === 'suggestions') {
+            setActiveViewMode('suggestions');
+          } else {
+            setActiveViewMode('tree');
+            setEntityTab(id as CategoryEntityType);
+            setVerticalFilter('all');
+          }
+        }}
+        items={[
+          ...ENTITY_TYPE_TABS.map((tab) => ({
+            id: tab.id,
+            label: tab.label,
+            badge: draftCategories.filter((c) => c.entity_type === tab.id).length,
+          })),
+          ...(!hideSuggestionsTab
+            ? [
+                {
+                  id: 'suggestions',
+                  label: 'Suggested Categories',
+                  icon: Sparkles,
+                  badge: pendingSuggestionsCount > 0 ? pendingSuggestionsCount : undefined,
+                  testId: 'category-builder-suggested-tab',
+                },
+              ]
+            : []),
+        ]}
+      />
+
+      {activeViewMode === 'suggestions' && !hideSuggestionsTab ? (
         <SuggestedCategoriesReview
           officialCategories={dbCategories}
           onResolved={fetchCategories}
-          onNotice={onNotice}
+          onNotice={notify}
         />
       ) : (
         <>
@@ -1309,20 +1480,64 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
         </div>
       </div>
 
-      {/* Filter & Tree Expand Controls */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-md">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter by root_key, label, or slug..."
-            aria-label="Filter categories"
-            className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-10 pr-3.5 text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
-          />
+      {/* Filter Bar & Tree Expand Controls */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
+          <div className="relative sm:col-span-2 lg:min-w-[220px] lg:flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, slug, or root..."
+              aria-label="Filter categories"
+              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-10 pr-3.5 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
+            />
+          </div>
+
+          <div className="lg:w-36">
+            <CustomSelectModal
+              label="Level filter"
+              hideLabel
+              value={levelFilter}
+              onChange={(v) => setLevelFilter(v as 'all' | '1' | '2' | '3')}
+              options={[
+                { value: 'all', label: 'All Levels' },
+                { value: '1', label: 'L1 Roots' },
+                { value: '2', label: 'L2 Categories' },
+                { value: '3', label: 'L3 Leaves' },
+              ]}
+            />
+          </div>
+
+          <div className="lg:w-36">
+            <CustomSelectModal
+              label="Status filter"
+              hideLabel
+              value={statusFilter}
+              onChange={(v) => setStatusFilter(v as 'all' | 'active' | 'inactive')}
+              options={[
+                { value: 'all', label: 'All Status' },
+                { value: 'active', label: 'Active Only' },
+                { value: 'inactive', label: 'Inactive Only' },
+              ]}
+            />
+          </div>
+
+          {taxonomyIndex.roots.length > 1 && (
+            <div className="sm:col-span-2 lg:w-48">
+              <CustomSelectModal
+                label="Vertical filter"
+                hideLabel
+                value={verticalFilter}
+                onChange={setVerticalFilter}
+                options={verticalFilterOptions}
+              />
+            </div>
+          )}
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -1336,7 +1551,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
           >
             <Layers className="h-3.5 w-3.5" />
-            <span>Expand All</span>
+            <span>Expand</span>
           </button>
           <button
             type="button"
@@ -1346,7 +1561,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
             }}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
           >
-            <span>Collapse All</span>
+            <span>Collapse</span>
           </button>
         </div>
       </div>
@@ -1360,8 +1575,8 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
             No matching categories found.
           </p>
           <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-            {searchQuery.trim()
-              ? 'Try clearing your search filter.'
+            {searchQuery.trim() || levelFilter !== 'all' || statusFilter !== 'all' || verticalFilter !== 'all'
+              ? 'Try clearing one of your active search or dropdown filters.'
               : 'Run the v16b SQL migration to seed the 11 locked Level-1 System Roots.'}
           </p>
         </div>
@@ -1377,8 +1592,13 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
           >
             <div className="space-y-3.5">
               {filteredTaxonomy.roots.map((root, rootIdx) => {
+                const autoExpandTree =
+                  Boolean(searchQuery.trim()) ||
+                  levelFilter === '2' ||
+                  levelFilter === '3' ||
+                  statusFilter !== 'all';
                 const isRootExpanded =
-                  Boolean(searchQuery.trim()) || expandedRootIds.has(root.id);
+                  autoExpandTree || expandedRootIds.has(root.id);
                 return (
                   <RootSortableCard
                     key={root.id}
@@ -1389,7 +1609,7 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
                     total={filteredTaxonomy.roots.length}
                     isExpanded={isRootExpanded}
                     expandedL2Ids={
-                      searchQuery.trim()
+                      autoExpandTree
                         ? new Set(
                             (filteredTaxonomy.l2ByRootId.get(root.id) || []).map(
                               (l2) => l2.id
@@ -1397,6 +1617,8 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
                           )
                         : expandedL2Ids
                     }
+                    getFieldCount={getFieldCount}
+                    onOpenFields={onOpenFields}
                     onToggleExpandRoot={() =>
                       setExpandedRootIds((prev) => {
                         const next = new Set(prev);
@@ -1516,6 +1738,44 @@ export function CategoryBuilder({ onNotice }: CategoryBuilderProps) {
                     pages, and payment policies never break.
                   </p>
                 </div>
+              </div>
+            )}
+
+            {!draft.id && createParentOptions.length > 0 && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[var(--ps-text)]">
+                  Parent Category <span className="text-rose-500">*</span>
+                </label>
+                <CustomSelectModal
+                  label="Parent Category"
+                  hideLabel
+                  value={draft.parent_id || ''}
+                  onChange={(nextParentId) => {
+                    const parentNode = draftCategories.find((c) => c.id === nextParentId);
+                    if (!parentNode || parentNode.depth >= 3) return;
+                    const siblings = draftCategories.filter(
+                      (c) => c.parent_id === parentNode.id
+                    );
+                    const nextSort =
+                      siblings.length > 0
+                        ? Math.max(...siblings.map((s) => s.sort_order)) + 10
+                        : 10;
+                    setDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            parent_id: parentNode.id,
+                            root_key: parentNode.root_key,
+                            depth: (parentNode.depth + 1) as 2 | 3,
+                            sort_order: nextSort,
+                            accent_color: prev.accent_color || parentNode.accent_color,
+                          }
+                        : prev
+                    );
+                  }}
+                  options={createParentOptions}
+                  placeholder="Choose parent category..."
+                />
               </div>
             )}
 

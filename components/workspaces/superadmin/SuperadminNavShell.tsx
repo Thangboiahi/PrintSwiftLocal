@@ -9,6 +9,7 @@ import {
   PanelLeftOpen,
 } from 'lucide-react';
 import { WorkspaceHelpButton } from '@/components/guides/WorkspaceHelpDrawer';
+import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 
 export interface SuperadminNavItem {
@@ -341,97 +342,56 @@ export function SuperadminNavShell({
       {/* MOBILE (< md): Dual Horizontally Scrollable Tab Strips (Row 1: Main Groups, Row 2: Nested Child Tabs) */}
       <div
         data-testid="superadmin-mobile-dual-tabs"
-        className="md:hidden sticky top-0 z-30 -mx-4 mb-4 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2 text-[var(--ps-text)] max-w-[calc(100%+2rem)] overflow-x-clip"
+        className="md:hidden sticky top-0 z-30 -mx-4 mb-4 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2 text-[var(--ps-text)] max-w-[calc(100%+2rem)] overflow-x-clip space-y-1.5"
       >
-        {/* Row 1: Primary 5 Groups */}
-        <div
-          role="tablist"
-          aria-label="Superadmin console sections"
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1.5"
-        >
-          {visibleGroups.map((group) => {
-            const GroupIcon = group.icon;
-            const isGroupActive = activeContext.group?.id === group.id;
+        {/* Row 1: Primary Groups */}
+        <ScrollableTabRail
+          ariaLabel="Superadmin console sections"
+          variant="solid"
+          activeId={activeContext.group?.id || ''}
+          onSelect={(groupId) => {
+            const targetGroup = visibleGroups.find((g) => g.id === groupId);
+            if (targetGroup && targetGroup.id !== activeContext.group?.id && targetGroup.items[0]) {
+              handleSelectItem(targetGroup.items[0].id);
+            }
+          }}
+          items={visibleGroups.map((group) => {
             const totalBadge = sumGroupBadge(group);
-            return (
-              <button
-                key={group.id}
-                type="button"
-                role="tab"
-                aria-selected={isGroupActive}
-                onClick={() => {
-                  if (!isGroupActive && group.items[0]) {
-                    handleSelectItem(group.items[0].id);
-                  }
-                }}
-                className={`inline-flex shrink-0 min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  isGroupActive
-                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)]'
-                }`}
-              >
-                <GroupIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{group.label}</span>
-                {totalBadge > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                      isGroupActive
-                        ? 'bg-[var(--ps-accent-fg)]/18 text-[var(--ps-accent-fg)]'
-                        : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                    }`}
-                  >
-                    {totalBadge}
-                  </span>
-                )}
-              </button>
-            );
+            return {
+              id: group.id,
+              label: group.label,
+              icon: group.icon,
+              badge: totalBadge > 0 ? totalBadge : undefined,
+            };
           })}
-          <WorkspaceHelpButton
-            roleId="super_admin"
-            label="Guide"
-            testId="superadmin-mobile-help-btn"
-          />
-        </div>
+          trailingSlot={
+            <WorkspaceHelpButton
+              roleId="super_admin"
+              label="Guide"
+              testId="superadmin-mobile-help-btn"
+            />
+          }
+        />
 
         {/* Row 2: Nested Child Tabs for the Active Group */}
         {activeContext.group && activeContext.group.items.length > 0 && (
-          <div
-            role="tablist"
-            aria-label={`${activeContext.group.label} subsections`}
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[var(--ps-border)] pt-1.5"
-          >
-            {activeContext.group.items.map((item) => {
-              const ItemIcon = item.icon;
-              const isItemActive = item.id === activeId;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isItemActive}
-                  aria-current={isItemActive ? 'page' : undefined}
-                  onClick={() => handleSelectItem(item.id)}
-                  className={`inline-flex shrink-0 min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    isItemActive
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                      : 'border-transparent text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  <ItemIcon
-                    className="h-3.5 w-3.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{item.shortLabel || item.label}</span>
-                  {item.badge !== undefined &&
-                    item.badge !== '' &&
-                    item.badge !== 0 && (
-                      <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text-muted)]">
-                        {item.badge}
-                      </span>
-                    )}
-                </button>
-              );
-            })}
+          <div className="border-t border-[var(--ps-border)] pt-1.5">
+            <ScrollableTabRail
+              ariaLabel={`${activeContext.group.label} subsections`}
+              variant="subtle"
+              activeId={activeId}
+              onSelect={(itemId) => handleSelectItem(itemId)}
+              items={activeContext.group.items.map((item) => ({
+                id: item.id,
+                label: item.shortLabel || item.label,
+                icon: item.icon,
+                badge:
+                  item.badge !== undefined && item.badge !== '' && item.badge !== 0
+                    ? item.badge
+                    : undefined,
+                ariaCurrent: 'page',
+              }))}
+            />
           </div>
         )}
       </div>

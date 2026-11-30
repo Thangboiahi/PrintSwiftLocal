@@ -2,9 +2,20 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  DndContext,
+  closestCenter,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import {
   BarChart3,
   CalendarClock,
-  Eye,
+  Edit3,
+  ExternalLink,
   Globe,
   ImagePlus,
   Loader2,
@@ -12,8 +23,9 @@ import {
   MousePointerClick,
   Plus,
   RefreshCw,
-  Save,
+  Search,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,13 +34,17 @@ import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
+import { FormModal } from '@/components/ui/FormModal';
 import {
-  ResponsiveTableScroll,
-  WorkspaceTableToolbar,
-} from '@/components/ui/ResponsiveTableWrapper';
+  DragHandleButton,
+  MobileOrderButtons,
+  SortablePreviewItem,
+  useTouchSafeSensors,
+} from '@/components/ui/SortablePreview';
 import { discardUploadedTempPaths } from '@/components/workspaces/shared/QuickImageUploadField';
 import { useHub } from '@/components/providers/AppConfigProvider';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import type {
   AppAnnouncementRecord,
   AppAnnouncementType,
@@ -42,9 +58,67 @@ import { uploadImage } from '@/lib/supabase/storage';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
+type UnifiedTypeFilter =
+  | 'all'
+  | 'announcement_offer'
+  | 'festive_strip'
+  | 'promo_banner';
+
+type ScheduleStatusFilter =
+  | 'all'
+  | 'Live Now'
+  | 'Scheduled'
+  | 'Expired'
+  | 'Inactive';
+
+type ModalRecordKind = 'announcement' | 'banner';
+
+interface UnifiedModalDraft {
+  id?: string;
+  kind: ModalRecordKind;
+  // Announcement fields
+  annType: AppAnnouncementType;
+  badgeLabel: string;
+  message: string;
+  promoCode: string;
+  ctaLabel: string;
+  ctaUrl: string;
+  priority: string;
+  isDismissible: boolean;
+  // Banner fields
+  title: string;
+  subtitle: string;
+  imageUrl: string;
+  placement: AppBannerPlacement;
+  themeStyle: AppBannerThemeStyle;
+  sponsorName: string;
+  sortOrder: string;
+  // Shared fields
+  isActive: boolean;
+  isGlobal: boolean;
+  targetHubIds: string[];
+  startsAt: string;
+  expiresAt: string;
+}
+
+const UNIFIED_TYPE_FILTER_OPTIONS: CustomSelectOption[] = [
+  { value: 'all', label: 'All Types', description: 'Announcements, festive strips & promo banners' },
+  { value: 'announcement_offer', label: 'Top Announcement / Offer', description: 'Header offers, notices, info & alerts' },
+  { value: 'festive_strip', label: 'Festive Strip', description: 'Warm celebratory header ribbons' },
+  { value: 'promo_banner', label: 'Promo Banner', description: 'Visual spotlight banners across pages' },
+];
+
+const STATUS_FILTER_OPTIONS: CustomSelectOption[] = [
+  { value: 'all', label: 'All Statuses' },
+  { value: 'Live Now', label: 'Live Now' },
+  { value: 'Scheduled', label: 'Scheduled' },
+  { value: 'Expired', label: 'Expired' },
+  { value: 'Inactive', label: 'Inactive' },
+];
+
 const ANNOUNCEMENT_TYPE_OPTIONS: CustomSelectOption[] = [
   { value: 'offer', label: 'Offer', description: 'Theme-primary promotional tint' },
-  { value: 'festive', label: 'Festive', description: 'Warm amber & gold shimmer' },
+  { value: 'festive', label: 'Festive Strip', description: 'Warm amber & gold shimmer' },
   { value: 'announcement', label: 'Announcement', description: 'District-wide notice' },
   { value: 'info', label: 'Info', description: 'Clean architectural slate' },
   { value: 'alert', label: 'Alert', description: 'High-visibility urgent red' },
@@ -59,8 +133,8 @@ const PLACEMENT_OPTIONS: CustomSelectOption[] = [
 ];
 
 const THEME_STYLE_OPTIONS: CustomSelectOption[] = [
-  { value: 'clean', label: 'Clean', description: 'Crisp white / dark slate card' },
-  { value: 'primary', label: 'Primary', description: '3-tier theme primary gradient' },
+  { value: 'clean', label: 'Clean', description: 'Crisp surface card with accent CTA' },
+  { value: 'primary', label: 'Primary', description: 'High-contrast accent banner' },
   { value: 'festive', label: 'Festive', description: 'Warm amber & gold celebration' },
   { value: 'dark', label: 'Dark', description: 'High-contrast deep slate card' },
 ];
@@ -82,6 +156,18 @@ function fromDatetimeLocalToIso(localValue: string): string | null {
   return date.toISOString();
 }
 
+function formatShortDate(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function formatCtr(impressions: number, clicks: number): string {
   if (!impressions || impressions <= 0) return '0.0%';
   return `${((clicks / impressions) * 100).toFixed(1)}%`;
@@ -91,29 +177,82 @@ function getScheduleStatus(
   isActive: boolean,
   startsAt?: string | null,
   expiresAt?: string | null
-): { label: string; tone: string } {
+): { label: Exclude<ScheduleStatusFilter, 'all'>; tone: string } {
   if (!isActive) {
     return {
       label: 'Inactive',
-      tone: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
+      tone: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
     };
   }
   const now = Date.now();
   if (startsAt && Date.parse(startsAt) > now) {
     return {
       label: 'Scheduled',
-      tone: 'bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300',
+      tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
     };
   }
   if (expiresAt && Date.parse(expiresAt) <= now) {
     return {
       label: 'Expired',
-      tone: 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300',
+      tone: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
     };
   }
   return {
     label: 'Live Now',
-    tone: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300',
+    tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  };
+}
+
+function getAnnouncementStripStyle(type: AppAnnouncementType): string {
+  if (type === 'festive') {
+    return 'border-amber-500/35 bg-amber-500/12 text-amber-950 dark:text-amber-100';
+  }
+  if (type === 'alert') {
+    return 'border-rose-500/35 bg-rose-500/12 text-rose-950 dark:text-rose-100';
+  }
+  if (type === 'offer') {
+    return 'border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-text)]';
+  }
+  return 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]';
+}
+
+function getBannerPreviewStyle(theme: AppBannerThemeStyle): string {
+  if (theme === 'festive') {
+    return 'border-amber-500/35 bg-amber-500/12 text-amber-950 dark:text-amber-100';
+  }
+  if (theme === 'dark') {
+    return 'border-slate-700 bg-slate-900 text-white';
+  }
+  if (theme === 'primary') {
+    return 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]';
+  }
+  return 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]';
+}
+
+function buildEmptyDraft(kind: ModalRecordKind = 'announcement'): UnifiedModalDraft {
+  const nowLocal = toDatetimeLocalValue(new Date().toISOString());
+  return {
+    kind,
+    annType: 'offer',
+    badgeLabel: kind === 'announcement' ? 'Festive Offer' : 'Sponsored',
+    message: '',
+    promoCode: '',
+    ctaLabel: kind === 'banner' ? 'Learn More' : '',
+    ctaUrl: kind === 'banner' ? '/explore' : '',
+    priority: '10',
+    isDismissible: true,
+    title: '',
+    subtitle: '',
+    imageUrl: '',
+    placement: 'landing_top',
+    themeStyle: 'clean',
+    sponsorName: '',
+    sortOrder: '10',
+    isActive: true,
+    isGlobal: true,
+    targetHubIds: [],
+    startsAt: nowLocal,
+    expiresAt: '',
   };
 }
 
@@ -124,113 +263,38 @@ export function BannersOffersTab({
   const { user } = useAuth();
   const { hubs } = useHub();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
-  const [newBanTempPaths, setNewBanTempPaths] = useState<string[]>([]);
+  const toastNotice = useToastNotice();
+  const sensors = useTouchSafeSensors();
+
+  const emitToast = useCallback(
+    (type: 'success' | 'error' | 'info', text: string) => {
+      if (onNotify) {
+        onNotify({ type, text });
+      } else {
+        toastNotice({ type, text });
+      }
+    },
+    [onNotify, toastNotice]
+  );
+
   const [announcements, setAnnouncements] = useState<AppAnnouncementRecord[]>([]);
   const [banners, setBanners] = useState<AppBannerRecord[]>([]);
-
-  // Search & Filter State for Announcements and Banners
-  const [annSearch, setAnnSearch] = useState('');
-  const [annStatusFilter, setAnnStatusFilter] = useState<'all' | 'Live Now' | 'Scheduled' | 'Expired' | 'Inactive'>('all');
-  const [annTypeFilter, setAnnTypeFilter] = useState<'all' | AppAnnouncementType>('all');
-  const [banSearch, setBanSearch] = useState('');
-  const [banStatusFilter, setBanStatusFilter] = useState<'all' | 'Live Now' | 'Scheduled' | 'Expired' | 'Inactive'>('all');
-  const [banPlacementFilter, setBanPlacementFilter] = useState<'all' | AppBannerPlacement>('all');
-  const [banHubFilter, setBanHubFilter] = useState<string>('all');
-
-  const filteredAnnouncements = useMemo(() => {
-    const q = annSearch.trim().toLowerCase();
-    return announcements.filter((ann) => {
-      if (annTypeFilter !== 'all' && ann.type !== annTypeFilter) return false;
-      if (annStatusFilter !== 'all') {
-        const st = getScheduleStatus(ann.is_active, ann.starts_at, ann.expires_at).label;
-        if (st !== annStatusFilter) return false;
-      }
-      if (!q) return true;
-      return (
-        ann.message.toLowerCase().includes(q) ||
-        (ann.cta_label || '').toLowerCase().includes(q) ||
-        (ann.cta_url || '').toLowerCase().includes(q) ||
-        ann.type.toLowerCase().includes(q)
-      );
-    });
-  }, [announcements, annSearch, annStatusFilter, annTypeFilter]);
-
-  const filteredBanners = useMemo(() => {
-    const q = banSearch.trim().toLowerCase();
-    return banners.filter((banner) => {
-      if (banPlacementFilter !== 'all' && banner.placement !== banPlacementFilter) return false;
-      if (banStatusFilter !== 'all') {
-        const st = getScheduleStatus(banner.is_active, banner.starts_at, banner.expires_at).label;
-        if (st !== banStatusFilter) return false;
-      }
-      if (banHubFilter !== 'all') {
-        if (banHubFilter === 'global' && !banner.is_global) return false;
-        if (
-          banHubFilter !== 'global' &&
-          !(banner.target_hub_ids || []).includes(banHubFilter)
-        ) {
-          return false;
-        }
-      }
-      if (!q) return true;
-      return (
-        banner.title.toLowerCase().includes(q) ||
-        (banner.subtitle || '').toLowerCase().includes(q) ||
-        (banner.cta_label || '').toLowerCase().includes(q) ||
-        banner.placement.toLowerCase().includes(q)
-      );
-    });
-  }, [banners, banSearch, banStatusFilter, banPlacementFilter, banHubFilter]);
-
-  const hasActiveAnnFilters =
-    annSearch.trim() !== '' || annStatusFilter !== 'all' || annTypeFilter !== 'all';
-  const hasActiveBanFilters =
-    banSearch.trim() !== '' ||
-    banStatusFilter !== 'all' ||
-    banPlacementFilter !== 'all' ||
-    banHubFilter !== 'all';
   const [isLoading, setIsLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  // New Announcement form state
-  const [newAnnType, setNewAnnType] = useState<AppAnnouncementType>('offer');
-  const [newAnnBadge, setNewAnnBadge] = useState('Festive Offer');
-  const [newAnnMessage, setNewAnnMessage] = useState('');
-  const [newAnnPromo, setNewAnnPromo] = useState('');
-  const [newAnnCtaLabel, setNewAnnCtaLabel] = useState('');
-  const [newAnnCtaUrl, setNewAnnCtaUrl] = useState('');
-  const [newAnnStartsAt, setNewAnnStartsAt] = useState('');
-  const [newAnnExpiresAt, setNewAnnExpiresAt] = useState('');
-  const [newAnnPriority, setNewAnnPriority] = useState('10');
-  const [newAnnDismissible, setNewAnnDismissible] = useState(true);
-  const [newAnnIsGlobal, setNewAnnIsGlobal] = useState(true);
-  const [newAnnHubIds, setNewAnnHubIds] = useState<string[]>([]);
+  // Unified Filter & Search Bar State
+  const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<UnifiedTypeFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>('all');
 
-  // New Banner form state
-  const [newBanTitle, setNewBanTitle] = useState('');
-  const [newBanSubtitle, setNewBanSubtitle] = useState('');
-  const [newBanBadge, setNewBanBadge] = useState('Sponsored');
-  const [newBanImageUrl, setNewBanImageUrl] = useState('');
-  const [newBanCtaLabel, setNewBanCtaLabel] = useState('Learn More');
-  const [newBanTargetUrl, setNewBanTargetUrl] = useState('/explore');
-  const [newBanPromo, setNewBanPromo] = useState('');
-  const [newBanPlacement, setNewBanPlacement] =
-    useState<AppBannerPlacement>('landing_top');
-  const [newBanTheme, setNewBanTheme] = useState<AppBannerThemeStyle>('clean');
-  const [newBanSponsor, setNewBanSponsor] = useState('');
-  const [newBanStartsAt, setNewBanStartsAt] = useState('');
-  const [newBanExpiresAt, setNewBanExpiresAt] = useState('');
-  const [newBanSortOrder, setNewBanSortOrder] = useState('10');
-  const [newBanIsGlobal, setNewBanIsGlobal] = useState(true);
-  const [newBanHubIds, setNewBanHubIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    queueMicrotask(() => {
-      const nowLocal = toDatetimeLocalValue(new Date().toISOString());
-      setNewAnnStartsAt((prev) => prev || nowLocal);
-      setNewBanStartsAt((prev) => prev || nowLocal);
-    });
-  }, []);
+  // Add / Edit Modal State
+  const [modalOpen, setModalOpen] = useState(false);
+  const [initialDraft, setInitialDraft] = useState<UnifiedModalDraft | null>(null);
+  const [draft, setDraft] = useState<UnifiedModalDraft | null>(null);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [isSavingModal, setIsSavingModal] = useState(false);
+  const [tempUploadPaths, setTempUploadPaths] = useState<string[]>([]);
 
   const loadAll = useCallback(async () => {
     setIsLoading(true);
@@ -313,1587 +377,1809 @@ export function BannersOffersTab({
     });
   }, [loadAll]);
 
-  // Upload image helper for new or existing banner
-  const handleBannerImageUpload = async (
-    file: File,
-    targetBannerId?: string
-  ) => {
-    const key = targetBannerId ? `img:${targetBannerId}` : 'img:new';
-    setBusyKey(key);
+  // Filtered lists
+  const filteredAnnouncements = useMemo(() => {
+    if (typeFilter === 'promo_banner') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return announcements.filter((ann) => {
+      if (typeFilter === 'festive_strip' && ann.type !== 'festive') return false;
+      if (typeFilter === 'announcement_offer' && ann.type === 'festive') return false;
+      if (statusFilter !== 'all') {
+        const st = getScheduleStatus(ann.is_active, ann.starts_at, ann.expires_at).label;
+        if (st !== statusFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        ann.message.toLowerCase().includes(q) ||
+        (ann.badge_label || '').toLowerCase().includes(q) ||
+        (ann.promo_code || '').toLowerCase().includes(q) ||
+        (ann.cta_label || '').toLowerCase().includes(q) ||
+        (ann.cta_url || '').toLowerCase().includes(q) ||
+        ann.type.toLowerCase().includes(q)
+      );
+    });
+  }, [announcements, searchQuery, typeFilter, statusFilter]);
+
+  const filteredBanners = useMemo(() => {
+    if (typeFilter === 'announcement_offer' || typeFilter === 'festive_strip') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return banners.filter((banner) => {
+      if (statusFilter !== 'all') {
+        const st = getScheduleStatus(
+          banner.is_active,
+          banner.starts_at,
+          banner.expires_at
+        ).label;
+        if (st !== statusFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        banner.title.toLowerCase().includes(q) ||
+        (banner.subtitle || '').toLowerCase().includes(q) ||
+        (banner.badge_text || '').toLowerCase().includes(q) ||
+        (banner.promo_code || '').toLowerCase().includes(q) ||
+        (banner.sponsor_name || '').toLowerCase().includes(q) ||
+        banner.placement.toLowerCase().includes(q)
+      );
+    });
+  }, [banners, searchQuery, typeFilter, statusFilter]);
+
+  const isFiltered =
+    searchQuery.trim() !== '' || typeFilter !== 'all' || statusFilter !== 'all';
+
+  // Open Create / Edit Modals
+  const openCreateModal = (defaultKind?: ModalRecordKind) => {
+    const resolvedKind: ModalRecordKind =
+      defaultKind ?? (typeFilter === 'promo_banner' ? 'banner' : 'announcement');
+    const next = buildEmptyDraft(resolvedKind);
+    if (resolvedKind === 'announcement' && typeFilter === 'festive_strip') {
+      next.annType = 'festive';
+      next.badgeLabel = 'Festive Special';
+    }
+    const maxAnnPriority = announcements.reduce((m, a) => Math.max(m, a.priority), 0);
+    const maxBanOrder = banners.reduce((m, b) => Math.max(m, b.sort_order), 0);
+    next.priority = String(maxAnnPriority + 10);
+    next.sortOrder = String(maxBanOrder + 10);
+    setInitialDraft(next);
+    setDraft(next);
+    setTouched({});
+    setSubmitAttempted(false);
+    setTempUploadPaths([]);
+    setModalOpen(true);
+  };
+
+  const openEditAnnouncementModal = (ann: AppAnnouncementRecord) => {
+    const next: UnifiedModalDraft = {
+      id: ann.id,
+      kind: 'announcement',
+      annType: ann.type,
+      badgeLabel: ann.badge_label || '',
+      message: ann.message,
+      promoCode: ann.promo_code || '',
+      ctaLabel: ann.cta_label || '',
+      ctaUrl: ann.cta_url || '',
+      priority: String(ann.priority ?? 0),
+      isDismissible: ann.is_dismissible,
+      title: '',
+      subtitle: '',
+      imageUrl: '',
+      placement: 'landing_top',
+      themeStyle: 'clean',
+      sponsorName: '',
+      sortOrder: '10',
+      isActive: ann.is_active,
+      isGlobal: ann.is_global ?? true,
+      targetHubIds: [...(ann.target_hub_ids || [])],
+      startsAt: toDatetimeLocalValue(ann.starts_at),
+      expiresAt: toDatetimeLocalValue(ann.expires_at),
+    };
+    setInitialDraft(next);
+    setDraft(next);
+    setTouched({});
+    setSubmitAttempted(false);
+    setTempUploadPaths([]);
+    setModalOpen(true);
+  };
+
+  const openEditBannerModal = (banner: AppBannerRecord) => {
+    const next: UnifiedModalDraft = {
+      id: banner.id,
+      kind: 'banner',
+      annType: 'offer',
+      badgeLabel: banner.badge_text || '',
+      message: '',
+      promoCode: banner.promo_code || '',
+      ctaLabel: banner.cta_label || 'Learn More',
+      ctaUrl: banner.target_url || '/explore',
+      priority: '10',
+      isDismissible: true,
+      title: banner.title,
+      subtitle: banner.subtitle || '',
+      imageUrl: banner.image_url || '',
+      placement: banner.placement,
+      themeStyle: banner.theme_style,
+      sponsorName: banner.sponsor_name || '',
+      sortOrder: String(banner.sort_order ?? 0),
+      isActive: banner.is_active,
+      isGlobal: banner.is_global ?? true,
+      targetHubIds: [...(banner.target_hub_ids || [])],
+      startsAt: toDatetimeLocalValue(banner.starts_at),
+      expiresAt: toDatetimeLocalValue(banner.expires_at),
+    };
+    setInitialDraft(next);
+    setDraft(next);
+    setTouched({});
+    setSubmitAttempted(false);
+    setTempUploadPaths([]);
+    setModalOpen(true);
+  };
+
+  const handleCloseModal = () => {
+    if (tempUploadPaths.length > 0) {
+      void discardUploadedTempPaths(tempUploadPaths);
+      setTempUploadPaths([]);
+    }
+    setModalOpen(false);
+    setDraft(null);
+    setInitialDraft(null);
+    setTouched({});
+    setSubmitAttempted(false);
+  };
+
+  // Validation
+  const validationErrors = useMemo(() => {
+    const errs: Record<string, string> = {};
+    if (!draft) return errs;
+    if (draft.kind === 'announcement') {
+      if (!draft.message.trim()) {
+        errs.message = 'Announcement message text is required.';
+      }
+    } else {
+      if (!draft.title.trim()) {
+        errs.title = 'Banner headline title is required.';
+      }
+      if (!draft.ctaUrl.trim()) {
+        errs.ctaUrl = 'Target URL is required (e.g. /explore).';
+      }
+    }
+    if (draft.startsAt && draft.expiresAt) {
+      const startMs = Date.parse(draft.startsAt);
+      const endMs = Date.parse(draft.expiresAt);
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs) {
+        errs.expiresAt = 'Expiry time must be after start time.';
+      }
+    }
+    if (!draft.isGlobal && draft.targetHubIds.length === 0) {
+      errs.hubs = 'Select at least one hub or switch to All Hubs (Global).';
+    }
+    return errs;
+  }, [draft]);
+
+  const isDirty = useMemo(() => {
+    if (!draft || !initialDraft) return false;
+    return JSON.stringify(draft) !== JSON.stringify(initialDraft);
+  }, [draft, initialDraft]);
+
+  const markTouched = (field: string) =>
+    setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+
+  const showFieldError = (field: string) =>
+    Boolean((touched[field] || submitAttempted) && validationErrors[field]);
+
+  // Image upload inside modal for Promo Banner
+  const handleBannerImageUpload = async (file: File) => {
+    if (!draft) return;
+    setBusyKey('modal:img');
     setAppStatus('saving', 'Uploading banner image...');
     try {
       const uploaded = await uploadImage(file, {
         folder: 'banners',
-        entityId: targetBannerId || `banner-${Date.now()}`,
+        entityId: draft.id || `banner-${Date.now()}`,
       });
-      if (targetBannerId) {
-        setBanners((prev) =>
-          prev.map((b) =>
-            b.id === targetBannerId ? { ...b, image_url: uploaded.publicUrl } : b
-          )
-        );
-      } else {
-        setNewBanImageUrl(uploaded.publicUrl);
-        if (uploaded.path) {
-          setNewBanTempPaths((prev) => [...prev, uploaded.path]);
-        }
+      setDraft((prev) => (prev ? { ...prev, imageUrl: uploaded.publicUrl } : prev));
+      if (uploaded.path) {
+        setTempUploadPaths((prev) => [...prev, uploaded.path]);
       }
       setAppStatus('success', 'Banner image uploaded.');
-      onNotify?.({
-        type: 'success',
-        text: targetBannerId
-          ? 'Banner image uploaded — click Save to publish.'
-          : 'Banner image ready.',
-      });
+      emitToast('success', 'Banner image ready.');
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Failed to upload banner image.';
       setAppStatus('error', msg);
-      onNotify?.({ type: 'error', text: msg });
+      emitToast('error', msg);
     } finally {
       setBusyKey(null);
     }
   };
 
-  // --- ANNOUNCEMENTS CRUD ---
-  const handleCreateAnnouncement = async () => {
-    if (!newAnnMessage.trim()) {
-      onNotify?.({
-        type: 'error',
-        text: 'Announcement message text is required.',
-      });
-      return;
-    }
-    const ok = await confirm({
-      title: 'Publish App-Wide Announcement?',
-      description: `Publish "${newAnnMessage.trim()}" (${newAnnType}) across ${
-        newAnnIsGlobal ? 'all hubs' : `${newAnnHubIds.length} selected hub(s)`
-      }?`,
-      confirmLabel: 'Publish Announcement',
-    });
-    if (!ok) return;
-    setBusyKey('create:ann');
-    setAppStatus('saving', 'Creating announcement row...');
+  // Save Modal (Create or Update with guardWrite + .select())
+  const handleSubmitModal = async () => {
+    if (!draft) return;
+    setIsSavingModal(true);
+    setAppStatus('saving', draft.id ? 'Saving changes...' : 'Publishing...');
     try {
-      const { error } = await supabase.from('app_announcements').insert({
-        type: newAnnType,
-        badge_label: newAnnBadge.trim() || null,
-        message: newAnnMessage.trim(),
-        promo_code: newAnnPromo.trim().toUpperCase() || null,
-        cta_label: newAnnCtaLabel.trim() || null,
-        cta_url: newAnnCtaUrl.trim() || null,
-        starts_at: fromDatetimeLocalToIso(newAnnStartsAt),
-        expires_at: fromDatetimeLocalToIso(newAnnExpiresAt),
-        priority: Number(newAnnPriority) || 0,
-        is_dismissible: newAnnDismissible,
-        is_global: newAnnIsGlobal,
-        target_hub_ids: newAnnIsGlobal ? [] : newAnnHubIds,
-        is_active: true,
-        created_by: user?.id ?? null,
-      });
+      if (draft.kind === 'announcement') {
+        const payload = {
+          type: draft.annType,
+          badge_label: draft.badgeLabel.trim() || null,
+          message: draft.message.trim(),
+          promo_code: draft.promoCode.trim().toUpperCase() || null,
+          cta_label: draft.ctaLabel.trim() || null,
+          cta_url: draft.ctaUrl.trim() || null,
+          starts_at: fromDatetimeLocalToIso(draft.startsAt),
+          expires_at: fromDatetimeLocalToIso(draft.expiresAt),
+          priority: Number(draft.priority) || 0,
+          is_dismissible: draft.isDismissible,
+          is_global: draft.isGlobal,
+          target_hub_ids: draft.isGlobal ? [] : draft.targetHubIds,
+          is_active: draft.isActive,
+        };
 
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
+        const { error } = draft.id
+          ? await guardWrite(
+              supabase
+                .from('app_announcements')
+                .update(payload)
+                .eq('id', draft.id)
+                .select(),
+              'App announcements'
+            )
+          : await guardWrite(
+              supabase
+                .from('app_announcements')
+                .insert({ ...payload, created_by: user?.id ?? null })
+                .select(),
+              'App announcements'
+            );
+
+        if (error) throw new Error(error.message);
+
+        setAppStatus('success', draft.id ? 'Announcement updated.' : 'Announcement published.');
+        emitToast(
+          'success',
+          draft.id
+            ? 'Announcement strip updated.'
+            : 'App-wide announcement strip published.'
+        );
+      } else {
+        const payload = {
+          title: draft.title.trim(),
+          subtitle: draft.subtitle.trim() || null,
+          badge_text: draft.badgeLabel.trim() || null,
+          image_url: draft.imageUrl.trim() || null,
+          cta_label: draft.ctaLabel.trim() || 'Learn More',
+          target_url: draft.ctaUrl.trim(),
+          promo_code: draft.promoCode.trim().toUpperCase() || null,
+          placement: draft.placement,
+          theme_style: draft.themeStyle,
+          sponsor_name: draft.sponsorName.trim() || null,
+          starts_at: fromDatetimeLocalToIso(draft.startsAt),
+          expires_at: fromDatetimeLocalToIso(draft.expiresAt),
+          sort_order: Number(draft.sortOrder) || 0,
+          is_global: draft.isGlobal,
+          target_hub_ids: draft.isGlobal ? [] : draft.targetHubIds,
+          is_active: draft.isActive,
+        };
+
+        const { error } = draft.id
+          ? await guardWrite(
+              supabase
+                .from('app_banners')
+                .update(payload)
+                .eq('id', draft.id)
+                .select(),
+              'App banners'
+            )
+          : await guardWrite(
+              supabase
+                .from('app_banners')
+                .insert({ ...payload, created_by: user?.id ?? null })
+                .select(),
+              'App banners'
+            );
+
+        if (error) throw new Error(error.message);
+
+        setTempUploadPaths([]);
+        setAppStatus('success', draft.id ? 'Banner updated.' : 'Banner published.');
+        emitToast(
+          'success',
+          draft.id
+            ? `Updated promo banner "${payload.title}".`
+            : `Published promo banner "${payload.title}".`
+        );
       }
 
-      setNewAnnMessage('');
-      setNewAnnPromo('');
-      setNewAnnCtaLabel('');
-      setNewAnnCtaUrl('');
-      setNewAnnExpiresAt('');
-      setNewAnnIsGlobal(true);
-      setNewAnnHubIds([]);
-      setAppStatus('success', 'Announcement published.');
-      onNotify?.({
-        type: 'success',
-        text: 'App-wide announcement row created.',
-      });
+      setModalOpen(false);
+      setDraft(null);
+      setInitialDraft(null);
       await loadAll();
       await refreshGlobalConfig();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to save changes.';
+      setAppStatus('error', msg);
+      emitToast('error', msg);
     } finally {
-      setBusyKey(null);
+      setIsSavingModal(false);
     }
   };
 
-  const handleSaveAnnouncement = async (ann: AppAnnouncementRecord) => {
-    if (!ann.message.trim()) {
-      onNotify?.({ type: 'error', text: 'Message cannot be empty.' });
-      return;
-    }
-    const ok = await confirm({
-      title: 'Save Announcement Changes?',
-      description: `Update announcement "${ann.message.trim()}"?`,
-      confirmLabel: 'Save Announcement',
-    });
-    if (!ok) return;
-    setBusyKey(`save:ann:${ann.id}`);
-    setAppStatus('saving', 'Updating announcement...');
+  // Quick Active Toggle (Announcements)
+  const handleToggleAnnouncementActive = async (ann: AppAnnouncementRecord) => {
+    const nextActive = !ann.is_active;
+    setBusyKey(`toggle:ann:${ann.id}`);
+    setAnnouncements((prev) =>
+      prev.map((item) => (item.id === ann.id ? { ...item, is_active: nextActive } : item))
+    );
     try {
-      const { error } = await guardWrite(supabase
-        .from('app_announcements')
-        .update({
-          type: ann.type,
-          badge_label: ann.badge_label?.trim() || null,
-          message: ann.message.trim(),
-          promo_code: ann.promo_code?.trim().toUpperCase() || null,
-          cta_label: ann.cta_label?.trim() || null,
-          cta_url: ann.cta_url?.trim() || null,
-          starts_at: ann.starts_at,
-          expires_at: ann.expires_at,
-          priority: Number(ann.priority) || 0,
-          is_dismissible: ann.is_dismissible,
-          is_global: ann.is_global ?? true,
-          target_hub_ids: ann.target_hub_ids ?? [],
-          is_active: ann.is_active,
-        })
-        .eq('id', ann.id).select(), 'App announcements');
-
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
-      }
-
-      setAppStatus('success', 'Announcement updated.');
-      onNotify?.({ type: 'success', text: 'Announcement row saved.' });
+      const { error } = await guardWrite(
+        supabase
+          .from('app_announcements')
+          .update({ is_active: nextActive })
+          .eq('id', ann.id)
+          .select(),
+        'App announcements'
+      );
+      if (error) throw new Error(error.message);
+      emitToast(
+        'success',
+        nextActive ? 'Announcement activated.' : 'Announcement paused.'
+      );
       await refreshGlobalConfig();
+    } catch (err) {
+      setAnnouncements((prev) =>
+        prev.map((item) => (item.id === ann.id ? { ...item, is_active: ann.is_active } : item))
+      );
+      emitToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to toggle announcement.'
+      );
     } finally {
       setBusyKey(null);
     }
   };
 
-  const handleDeleteAnnouncement = async (id: string) => {
+  // Quick Active Toggle (Banners)
+  const handleToggleBannerActive = async (banner: AppBannerRecord) => {
+    const nextActive = !banner.is_active;
+    setBusyKey(`toggle:ban:${banner.id}`);
+    setBanners((prev) =>
+      prev.map((item) => (item.id === banner.id ? { ...item, is_active: nextActive } : item))
+    );
+    try {
+      const { error } = await guardWrite(
+        supabase
+          .from('app_banners')
+          .update({ is_active: nextActive })
+          .eq('id', banner.id)
+          .select(),
+        'App banners'
+      );
+      if (error) throw new Error(error.message);
+      emitToast(
+        'success',
+        nextActive
+          ? `Activated banner "${banner.title}".`
+          : `Paused banner "${banner.title}".`
+      );
+      await refreshGlobalConfig();
+    } catch (err) {
+      setBanners((prev) =>
+        prev.map((item) =>
+          item.id === banner.id ? { ...item, is_active: banner.is_active } : item
+        )
+      );
+      emitToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to toggle banner.'
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  // Delete Handlers
+  const handleDeleteAnnouncement = async (ann: AppAnnouncementRecord) => {
     const ok = await confirm({
-      title: 'Delete Announcement?',
-      description: 'Remove this announcement permanently from the rotating header strip?',
+      title: 'Delete Announcement Strip?',
+      description: `Permanently delete "${ann.message.slice(0, 72)}" from the rotating app-wide strip?`,
       confirmLabel: 'Delete Announcement',
       variant: 'danger',
     });
     if (!ok) return;
-    setBusyKey(`del:ann:${id}`);
-    setAppStatus('saving', 'Deleting announcement...');
+    setBusyKey(`del:ann:${ann.id}`);
     try {
-      const { error } = await guardWrite(supabase
-        .from('app_announcements')
-        .delete()
-        .eq('id', id).select(), 'App announcements');
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
-      }
-      setAnnouncements((prev) => prev.filter((item) => item.id !== id));
-      setAppStatus('success', 'Announcement deleted.');
-      onNotify?.({ type: 'info', text: 'Announcement row removed.' });
+      const { error } = await guardWrite(
+        supabase
+          .from('app_announcements')
+          .delete()
+          .eq('id', ann.id)
+          .select(),
+        'App announcements'
+      );
+      if (error) throw new Error(error.message);
+      setAnnouncements((prev) => prev.filter((item) => item.id !== ann.id));
+      emitToast('success', 'Announcement deleted.');
       await refreshGlobalConfig();
+    } catch (err) {
+      emitToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to delete announcement.'
+      );
     } finally {
       setBusyKey(null);
     }
   };
 
-  // --- BANNERS CRUD ---
-  const handleCreateBanner = async () => {
-    if (!newBanTitle.trim() || !newBanTargetUrl.trim()) {
-      onNotify?.({
-        type: 'error',
-        text: 'Banner title and target URL are required.',
-      });
-      return;
-    }
+  const handleDeleteBanner = async (banner: AppBannerRecord) => {
     const ok = await confirm({
-      title: 'Publish Promotional Ad Banner?',
-      description: `Publish "${newBanTitle.trim()}" to placement "${newBanPlacement}"?`,
-      confirmLabel: 'Publish Banner',
-    });
-    if (!ok) return;
-    setBusyKey('create:ban');
-    setAppStatus('saving', 'Creating ad banner...');
-    try {
-      const { error } = await supabase.from('app_banners').insert({
-        title: newBanTitle.trim(),
-        subtitle: newBanSubtitle.trim() || null,
-        badge_text: newBanBadge.trim() || null,
-        image_url: newBanImageUrl.trim() || null,
-        cta_label: newBanCtaLabel.trim() || 'Learn More',
-        target_url: newBanTargetUrl.trim(),
-        promo_code: newBanPromo.trim().toUpperCase() || null,
-        placement: newBanPlacement,
-        theme_style: newBanTheme,
-        sponsor_name: newBanSponsor.trim() || null,
-        starts_at: fromDatetimeLocalToIso(newBanStartsAt),
-        expires_at: fromDatetimeLocalToIso(newBanExpiresAt),
-        sort_order: Number(newBanSortOrder) || 0,
-        is_global: newBanIsGlobal,
-        target_hub_ids: newBanIsGlobal ? [] : newBanHubIds,
-        is_active: true,
-        created_by: user?.id ?? null,
-      });
-
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
-      }
-
-      setNewBanTitle('');
-      setNewBanSubtitle('');
-      setNewBanImageUrl('');
-      setNewBanTempPaths([]);
-      setNewBanPromo('');
-      setNewBanSponsor('');
-      setNewBanExpiresAt('');
-      setNewBanIsGlobal(true);
-      setNewBanHubIds([]);
-      setAppStatus('success', 'Ad banner published.');
-      onNotify?.({ type: 'success', text: 'Promotional banner created.' });
-      await loadAll();
-      await refreshGlobalConfig();
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleSaveBanner = async (banner: AppBannerRecord) => {
-    if (!banner.title.trim() || !banner.target_url.trim()) {
-      onNotify?.({
-        type: 'error',
-        text: 'Banner title and target URL cannot be empty.',
-      });
-      return;
-    }
-    const ok = await confirm({
-      title: 'Save Banner Changes?',
-      description: `Update banner "${banner.title.trim()}"?`,
-      confirmLabel: 'Save Banner',
-    });
-    if (!ok) return;
-    setBusyKey(`save:ban:${banner.id}`);
-    setAppStatus('saving', 'Saving banner...');
-    try {
-      const { error } = await guardWrite(supabase
-        .from('app_banners')
-        .update({
-          title: banner.title.trim(),
-          subtitle: banner.subtitle?.trim() || null,
-          badge_text: banner.badge_text?.trim() || null,
-          image_url: banner.image_url?.trim() || null,
-          cta_label: banner.cta_label?.trim() || 'Learn More',
-          target_url: banner.target_url.trim(),
-          promo_code: banner.promo_code?.trim().toUpperCase() || null,
-          placement: banner.placement,
-          theme_style: banner.theme_style,
-          sponsor_name: banner.sponsor_name?.trim() || null,
-          starts_at: banner.starts_at,
-          expires_at: banner.expires_at,
-          sort_order: Number(banner.sort_order) || 0,
-          is_global: banner.is_global ?? true,
-          target_hub_ids: banner.target_hub_ids ?? [],
-          is_active: banner.is_active,
-        })
-        .eq('id', banner.id).select(), 'App banners');
-
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
-      }
-
-      setAppStatus('success', 'Banner saved.');
-      onNotify?.({ type: 'success', text: `Banner "${banner.title}" updated.` });
-      await refreshGlobalConfig();
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleDeleteBanner = async (id: string) => {
-    const ok = await confirm({
-      title: 'Delete Promotional Banner?',
-      description: 'Remove this banner permanently from live placements?',
+      title: `Delete "${banner.title}"?`,
+      description: 'This removes the promotional banner immediately across all targeted hubs.',
       confirmLabel: 'Delete Banner',
       variant: 'danger',
     });
     if (!ok) return;
-    setBusyKey(`del:ban:${id}`);
-    setAppStatus('saving', 'Deleting banner...');
+    setBusyKey(`del:ban:${banner.id}`);
     try {
-      const { error } = await guardWrite(supabase
-        .from('app_banners')
-        .delete()
-        .eq('id', id).select(), 'App banners');
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
-      }
-      setBanners((prev) => prev.filter((item) => item.id !== id));
-      setAppStatus('success', 'Banner deleted.');
-      onNotify?.({ type: 'info', text: 'Banner removed.' });
+      const { error } = await guardWrite(
+        supabase.from('app_banners').delete().eq('id', banner.id).select(),
+        'App banners'
+      );
+      if (error) throw new Error(error.message);
+      setBanners((prev) => prev.filter((item) => item.id !== banner.id));
+      emitToast('success', `Deleted banner "${banner.title}".`);
       await refreshGlobalConfig();
+    } catch (err) {
+      emitToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to delete banner.'
+      );
     } finally {
       setBusyKey(null);
     }
   };
 
+  // Drag & Drop + Touch Order Reordering (Announcements — higher priority = shown first)
+  const persistAnnouncementOrder = async (nextOrdered: AppAnnouncementRecord[]) => {
+    const prevSnapshot = announcements;
+    const total = nextOrdered.length;
+    const withPriorities = nextOrdered.map((item, idx) => ({
+      ...item,
+      priority: (total - idx) * 10,
+    }));
+    setAnnouncements(withPriorities);
+    setBusyKey('reorder:ann');
+    try {
+      const changed = withPriorities.filter((item) => {
+        const orig = prevSnapshot.find((o) => o.id === item.id);
+        return orig && orig.priority !== item.priority;
+      });
+      if (changed.length === 0) return;
+      const results = await Promise.all(
+        changed.map((item) =>
+          guardWrite(
+            supabase
+              .from('app_announcements')
+              .update({ priority: item.priority })
+              .eq('id', item.id)
+              .select(),
+            'App announcements'
+          )
+        )
+      );
+      const firstErr = results.find((r) => r.error)?.error;
+      if (firstErr) throw new Error(firstErr.message);
+      emitToast('success', 'Updated announcement priority order.');
+      await refreshGlobalConfig();
+    } catch (err) {
+      setAnnouncements(prevSnapshot);
+      emitToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to save announcement order.'
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAnnouncementDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = announcements.findIndex((a) => a.id === String(active.id));
+    const newIndex = announcements.findIndex((a) => a.id === String(over.id));
+    if (oldIndex < 0 || newIndex < 0) return;
+    void persistAnnouncementOrder(arrayMove(announcements, oldIndex, newIndex));
+  };
+
+  const moveAnnouncementByStep = (id: string, delta: -1 | 1) => {
+    const idx = announcements.findIndex((a) => a.id === id);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= announcements.length) return;
+    void persistAnnouncementOrder(arrayMove(announcements, idx, targetIdx));
+  };
+
+  // Drag & Drop + Touch Order Reordering (Banners — lower sort_order = shown first)
+  const persistBannerOrder = async (nextOrdered: AppBannerRecord[]) => {
+    const prevSnapshot = banners;
+    const withOrders = nextOrdered.map((item, idx) => ({
+      ...item,
+      sort_order: (idx + 1) * 10,
+    }));
+    setBanners(withOrders);
+    setBusyKey('reorder:ban');
+    try {
+      const changed = withOrders.filter((item) => {
+        const orig = prevSnapshot.find((o) => o.id === item.id);
+        return orig && orig.sort_order !== item.sort_order;
+      });
+      if (changed.length === 0) return;
+      const results = await Promise.all(
+        changed.map((item) =>
+          guardWrite(
+            supabase
+              .from('app_banners')
+              .update({ sort_order: item.sort_order })
+              .eq('id', item.id)
+              .select(),
+            'App banners'
+          )
+        )
+      );
+      const firstErr = results.find((r) => r.error)?.error;
+      if (firstErr) throw new Error(firstErr.message);
+      emitToast('success', 'Updated promotional banner display order.');
+      await refreshGlobalConfig();
+    } catch (err) {
+      setBanners(prevSnapshot);
+      emitToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to save banner order.'
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleBannerDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = banners.findIndex((b) => b.id === String(active.id));
+    const newIndex = banners.findIndex((b) => b.id === String(over.id));
+    if (oldIndex < 0 || newIndex < 0) return;
+    void persistBannerOrder(arrayMove(banners, oldIndex, newIndex));
+  };
+
+  const moveBannerByStep = (id: string, delta: -1 | 1) => {
+    const idx = banners.findIndex((b) => b.id === id);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= banners.length) return;
+    void persistBannerOrder(arrayMove(banners, idx, targetIdx));
+  };
+
+  const totalCount = announcements.length + banners.length;
+  const visibleCount = filteredAnnouncements.length + filteredBanners.length;
+
+  const showAnnouncementsSection = typeFilter !== 'promo_banner';
+  const showBannersSection =
+    typeFilter !== 'announcement_offer' && typeFilter !== 'festive_strip';
+
   return (
-    <div className="space-y-5">
-      {/* =================================================================== */}
-      {/* SECTION 1: APP-WIDE ANNOUNCEMENT / FESTIVE / OFFER ROW MANAGER      */}
-      {/* =================================================================== */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
-              <Sparkles className="h-4 w-4 text-amber-500" />
-              App-Wide Announcement, Festive & Offer Row ({announcements.length})
-            </h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Top global strip rotating every 6 seconds when multiple active
-              scheduled items exist. Renders zero space when empty.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
-            />
-            Reload
-          </button>
-        </div>
+    <div
+      data-testid="announcements-banners-desk"
+      className="space-y-5 text-xs text-[var(--ps-text)]"
+    >
+      {confirmDialog}
 
-        {/* Create new announcement */}
-        <div className="mb-4 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-950/50">
-          <p className="mb-2 text-[11px] font-bold text-slate-700 dark:text-slate-200">
-            Schedule New App-Wide Row Item
-          </p>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <CustomSelectModal
-              label="Announcement Type"
-              options={ANNOUNCEMENT_TYPE_OPTIONS}
-              value={newAnnType}
-              onChange={(v) => setNewAnnType(v as AppAnnouncementType)}
-            />
-            <input
-              type="text"
-              value={newAnnBadge}
-              onChange={(e) => setNewAnnBadge(e.target.value)}
-              placeholder="Badge (e.g. Kut Festival, 20% OFF)"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="text"
-              value={newAnnPromo}
-              onChange={(e) => setNewAnnPromo(e.target.value.toUpperCase())}
-              placeholder="Promo Code (optional)"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs uppercase dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="number"
-              value={newAnnPriority}
-              onChange={(e) => setNewAnnPriority(e.target.value)}
-              placeholder="Priority (higher first)"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-          </div>
-
-          <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <input
-              type="text"
-              value={newAnnMessage}
-              onChange={(e) => setNewAnnMessage(e.target.value)}
-              placeholder="Main announcement / festive / offer message *"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium sm:col-span-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="text"
-              value={newAnnCtaLabel}
-              onChange={(e) => setNewAnnCtaLabel(e.target.value)}
-              placeholder="CTA Label (e.g. Book Now)"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="text"
-              value={newAnnCtaUrl}
-              onChange={(e) => setNewAnnCtaUrl(e.target.value)}
-              placeholder="CTA URL (/explore or https://...)"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-          </div>
-
-          <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="space-y-0.5">
-                <span className="flex items-center gap-1 text-[10px] font-semibold text-slate-500">
-                  <CalendarClock className="h-3 w-3" />
-                  Starts At
-                </span>
-                <input
-                  type="datetime-local"
-                  value={newAnnStartsAt}
-                  onChange={(e) => setNewAnnStartsAt(e.target.value)}
-                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </label>
-              <label className="space-y-0.5">
-                <span className="text-[10px] font-semibold text-slate-500">
-                  Expires At (optional)
-                </span>
-                <input
-                  type="datetime-local"
-                  value={newAnnExpiresAt}
-                  onChange={(e) => setNewAnnExpiresAt(e.target.value)}
-                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => setNewAnnDismissible((v) => !v)}
-                className={`h-8 rounded-md px-2.5 text-[11px] font-semibold ${
-                  newAnnDismissible
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                Dismissible: {newAnnDismissible ? 'Yes' : 'Locked'}
-              </button>
+      {/* Unified Top Bar: Title + Count + Type Filter + Search + Reload + Add CTA */}
+      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3.5 shadow-2xs">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
+              <Megaphone className="h-4 w-4" aria-hidden="true" />
             </div>
-
-            {/* Hub Scope Selector */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="flex items-center gap-1 text-[10px] font-semibold uppercase text-slate-500">
-                <Globe className="h-3 w-3" />
-                Target:
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewAnnIsGlobal(!newAnnIsGlobal);
-                  if (!newAnnIsGlobal) setNewAnnHubIds([]);
-                }}
-                className={`h-7 rounded px-2 text-[10px] font-semibold transition ${
-                  newAnnIsGlobal
-                    ? 'bg-sky-600 text-white'
-                    : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                }`}
-              >
-                Global (All Hubs)
-              </button>
-
-              {!newAnnIsGlobal &&
-                hubs.map((hub) => {
-                  const checked = newAnnHubIds.includes(hub.id);
-                  return (
-                    <button
-                      key={hub.id}
-                      type="button"
-                      onClick={() =>
-                        setNewAnnHubIds((prev) =>
-                          checked ? prev.filter((id) => id !== hub.id) : [...prev, hub.id]
-                        )
-                      }
-                      className={`h-7 rounded px-2 text-[10px] font-semibold transition ${
-                        checked
-                          ? 'bg-emerald-600 text-white'
-                          : 'border border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
-                      }`}
-                    >
-                      {hub.name}
-                    </button>
-                  );
-                })}
-            </div>
-
-            <button
-              type="button"
-              disabled={busyKey === 'create:ann'}
-              onClick={() => void handleCreateAnnouncement()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
-            >
-              {busyKey === 'create:ann' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" />
-              )}
-              Add Row Item
-            </button>
-          </div>
-        </div>
-
-        {/* Existing announcements */}
-        {announcements.length > 0 && (
-          <div className="mb-3">
-            <WorkspaceTableToolbar
-              searchQuery={annSearch}
-              onSearchChange={setAnnSearch}
-              searchPlaceholder="Search announcements, CTA…"
-              filteredCount={filteredAnnouncements.length}
-              totalCount={announcements.length}
-              countLabel="announcements"
-              hasActiveFilters={hasActiveAnnFilters}
-              onResetFilters={() => {
-                setAnnSearch('');
-                setAnnStatusFilter('all');
-                setAnnTypeFilter('all');
-              }}
-            >
-              <div className="flex flex-wrap items-center gap-1">
-                {(['all', 'Live Now', 'Scheduled', 'Inactive'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setAnnStatusFilter(st)}
-                    className={`inline-flex h-8 items-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                      annStatusFilter === st
-                        ? 'bg-slate-900 text-white dark:bg-sky-600'
-                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                    }`}
-                  >
-                    {st === 'all' ? 'All Status' : st}
-                  </button>
-                ))}
-                {(['all', 'offer', 'festive', 'announcement', 'alert'] as const).map((tp) => (
-                  <button
-                    key={tp}
-                    type="button"
-                    onClick={() => setAnnTypeFilter(tp)}
-                    className={`inline-flex h-8 items-center rounded-lg px-2 text-[11px] font-semibold capitalize transition-colors ${
-                      annTypeFilter === tp
-                        ? 'bg-sky-600 text-white'
-                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                    }`}
-                  >
-                    {tp === 'all' ? 'All Types' : tp}
-                  </button>
-                ))}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-[var(--ps-text)]">
+                  Announcements &amp; Banners
+                </h2>
+                <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--ps-text-muted)] tabular-nums">
+                  {isFiltered ? `${visibleCount} / ${totalCount}` : totalCount}
+                </span>
               </div>
-            </WorkspaceTableToolbar>
+              <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                Unified desk for top rotating announcement strips, festive ribbons, and scheduled promo banners.
+              </p>
+            </div>
           </div>
-        )}
 
-        {isLoading && announcements.length === 0 ? (
-          <div className="flex items-center justify-center py-6 text-xs text-slate-400">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Loading announcements...
-          </div>
-        ) : announcements.length === 0 ? (
-          <p className="py-4 text-center text-xs text-slate-400">
-            No announcements scheduled. Top global bar stays completely hidden.
-          </p>
-        ) : filteredAnnouncements.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 py-6 text-center text-xs text-slate-500 space-y-2">
-            <p>No announcements match your search or filters.</p>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setAnnSearch('');
-                setAnnStatusFilter('all');
-                setAnnTypeFilter('all');
-              }}
-              className="inline-flex h-7 items-center rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              onClick={() => void loadAll()}
+              disabled={isLoading}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-50 cursor-pointer"
             >
-              Reset Filters
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Reload</span>
+            </button>
+            <button
+              type="button"
+              data-testid="add-announcement-banner-btn"
+              onClick={() => openCreateModal()}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add Announcement / Banner</span>
             </button>
           </div>
-        ) : (
-          <ResponsiveTableScroll
-            minWidthClass="min-w-[640px]"
-            wrapperClassName="border-none bg-transparent shadow-none"
-            swipeHintLabel="Swipe ↔ to edit announcement fields"
-          >
-          <div className="space-y-2.5">
-            {filteredAnnouncements.map((ann) => {
-              const status = getScheduleStatus(
-                ann.is_active,
-                ann.starts_at,
-                ann.expires_at
-              );
-              const saving = busyKey === `save:ann:${ann.id}`;
-              const deleting = busyKey === `del:ann:${ann.id}`;
-              return (
-                <div
-                  key={ann.id}
-                  className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50"
-                >
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${status.tone}`}
-                      >
-                        {status.label}
-                      </span>
-                      <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        {ann.type}
-                      </span>
-                      <span className="text-[10px] text-slate-500">
-                        Priority: {ann.priority}
-                      </span>
-                    </div>
+        </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAnnouncements((prev) =>
-                            prev.map((item) =>
-                              item.id === ann.id
-                                ? {
-                                    ...item,
-                                    is_dismissible: !item.is_dismissible,
-                                  }
-                                : item
-                            )
-                          )
-                        }
-                        className="h-7 rounded-md border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                      >
-                        {ann.is_dismissible ? 'Dismissible' : 'Pinned'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAnnouncements((prev) =>
-                            prev.map((item) =>
-                              item.id === ann.id
-                                ? { ...item, is_active: !item.is_active }
-                                : item
-                            )
-                          )
-                        }
-                        className={`h-7 rounded-md px-2 text-[10px] font-semibold ${
-                          ann.is_active
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                        }`}
-                      >
-                        {ann.is_active ? 'Active' : 'Paused'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void handleSaveAnnouncement(ann)}
-                        className="inline-flex h-7 items-center gap-1 rounded-md bg-slate-900 px-2.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-sky-600"
-                      >
-                        {saving ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Save className="h-3 w-3" />
-                        )}
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deleting}
-                        onClick={() => void handleDeleteAnnouncement(ann.id)}
-                        aria-label="Delete announcement"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:bg-slate-900 dark:text-rose-400"
-                      >
-                        {deleting ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3 w-3" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    <CustomSelectModal
-                      label="Type"
-                      options={ANNOUNCEMENT_TYPE_OPTIONS}
-                      value={ann.type}
-                      onChange={(v) =>
-                        setAnnouncements((prev) =>
-                          prev.map((item) =>
-                            item.id === ann.id
-                              ? { ...item, type: v as AppAnnouncementType }
-                              : item
-                          )
-                        )
-                      }
-                    />
-                    <input
-                      type="text"
-                      value={ann.badge_label ?? ''}
-                      onChange={(e) =>
-                        setAnnouncements((prev) =>
-                          prev.map((item) =>
-                            item.id === ann.id
-                              ? { ...item, badge_label: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Badge Label"
-                      className="h-9 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={ann.promo_code ?? ''}
-                      onChange={(e) =>
-                        setAnnouncements((prev) =>
-                          prev.map((item) =>
-                            item.id === ann.id
-                              ? {
-                                  ...item,
-                                  promo_code: e.target.value.toUpperCase(),
-                                }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Promo Code"
-                      className="h-9 rounded-md border border-slate-200 bg-white px-2 font-mono text-xs uppercase dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="number"
-                      value={ann.priority}
-                      onChange={(e) =>
-                        setAnnouncements((prev) =>
-                          prev.map((item) =>
-                            item.id === ann.id
-                              ? {
-                                  ...item,
-                                  priority: Number(e.target.value) || 0,
-                                }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Priority"
-                      className="h-9 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    <input
-                      type="text"
-                      value={ann.message}
-                      onChange={(e) =>
-                        setAnnouncements((prev) =>
-                          prev.map((item) =>
-                            item.id === ann.id
-                              ? { ...item, message: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium sm:col-span-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={ann.cta_label ?? ''}
-                      onChange={(e) =>
-                        setAnnouncements((prev) =>
-                          prev.map((item) =>
-                            item.id === ann.id
-                              ? { ...item, cta_label: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="CTA Label"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={ann.cta_url ?? ''}
-                      onChange={(e) =>
-                        setAnnouncements((prev) =>
-                          prev.map((item) =>
-                            item.id === ann.id
-                              ? { ...item, cta_url: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="CTA URL"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <label className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                      <span>Starts:</span>
-                      <input
-                        type="datetime-local"
-                        value={toDatetimeLocalValue(ann.starts_at)}
-                        onChange={(e) =>
-                          setAnnouncements((prev) =>
-                            prev.map((item) =>
-                              item.id === ann.id
-                                ? {
-                                    ...item,
-                                    starts_at: fromDatetimeLocalToIso(
-                                      e.target.value
-                                    ),
-                                  }
-                                : item
-                            )
-                          )
-                        }
-                        className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                      />
-                    </label>
-                    <label className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                      <span>Expires:</span>
-                      <input
-                        type="datetime-local"
-                        value={toDatetimeLocalValue(ann.expires_at)}
-                        onChange={(e) =>
-                          setAnnouncements((prev) =>
-                            prev.map((item) =>
-                              item.id === ann.id
-                                ? {
-                                    ...item,
-                                    expires_at: fromDatetimeLocalToIso(
-                                      e.target.value
-                                    ),
-                                  }
-                                : item
-                            )
-                          )
-                        }
-                        className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                      />
-                    </label>
-                  </div>
-                </div>
-              );
-            })}
+        {/* Search + Unified Type Filter + Status Filter */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+          <div className="relative sm:col-span-5">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search headline, message, promo code, CTA…"
+              className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-9 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
-          </ResponsiveTableScroll>
-        )}
+
+          <div className="sm:col-span-4">
+            <CustomSelectModal
+              label="Filter by Type"
+              hideLabel
+              value={typeFilter}
+              onChange={(val) => setTypeFilter(val as UnifiedTypeFilter)}
+              options={UNIFIED_TYPE_FILTER_OPTIONS}
+              placeholder="All Types"
+            />
+          </div>
+
+          <div className="sm:col-span-3">
+            <CustomSelectModal
+              label="Filter by Status"
+              hideLabel
+              value={statusFilter}
+              onChange={(val) => setStatusFilter(val as ScheduleStatusFilter)}
+              options={STATUS_FILTER_OPTIONS}
+              placeholder="All Statuses"
+            />
+          </div>
+        </div>
       </div>
 
-      {/* =================================================================== */}
-      {/* SECTION 2: ADVERTISEMENT & PROMO BANNERS MANAGER                    */}
-      {/* =================================================================== */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-3">
-          <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
-            <Megaphone className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-            Advertisement & Promo Banners ({banners.length})
-          </h3>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Placement-targeted sponsor & promotional cards with live impression
-            / click telemetry and zero layout shift when inactive.
-          </p>
+      {/* Loading Skeletons */}
+      {isLoading ? (
+        <div className="space-y-3" aria-busy="true">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-28 rounded-2xl dd-shimmer" />
+          ))}
         </div>
+      ) : (
+        <div className="space-y-5">
+          {/* SECTION 1: TOP ANNOUNCEMENTS & FESTIVE STRIPS */}
+          {showAnnouncementsSection && (
+            <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--ps-text)] flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+                    <span>
+                      Top Announcements &amp; Festive Strips ({filteredAnnouncements.length})
+                    </span>
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                    Drag cards to set rotating priority order. Higher rows appear first above the storefront header.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openCreateModal('announcement')}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>New Strip</span>
+                </button>
+              </div>
 
-        {/* Create new banner */}
-        <div className="mb-4 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-950/50">
-          <p className="mb-2 text-[11px] font-bold text-slate-700 dark:text-slate-200">
-            Create Scheduled Banner
-          </p>
-
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <input
-              type="text"
-              value={newBanTitle}
-              onChange={(e) => setNewBanTitle(e.target.value)}
-              placeholder="Banner Title *"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold sm:col-span-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <CustomSelectModal
-              label="Banner Placement"
-              options={PLACEMENT_OPTIONS}
-              value={newBanPlacement}
-              onChange={(v) => setNewBanPlacement(v as AppBannerPlacement)}
-            />
-            <CustomSelectModal
-              label="Theme Style"
-              options={THEME_STYLE_OPTIONS}
-              value={newBanTheme}
-              onChange={(v) => setNewBanTheme(v as AppBannerThemeStyle)}
-            />
-          </div>
-
-          <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <input
-              type="text"
-              value={newBanSubtitle}
-              onChange={(e) => setNewBanSubtitle(e.target.value)}
-              placeholder="Subtitle / offer details"
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="text"
-              value={newBanBadge}
-              onChange={(e) => setNewBanBadge(e.target.value)}
-              placeholder="Badge (e.g. Sponsored)"
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="text"
-              value={newBanSponsor}
-              onChange={(e) => setNewBanSponsor(e.target.value)}
-              placeholder="Sponsor Name (optional)"
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-          </div>
-
-          <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <input
-              type="text"
-              value={newBanTargetUrl}
-              onChange={(e) => setNewBanTargetUrl(e.target.value)}
-              placeholder="Target URL (/marketplace or https://...) *"
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="text"
-              value={newBanCtaLabel}
-              onChange={(e) => setNewBanCtaLabel(e.target.value)}
-              placeholder="CTA Button Label"
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="text"
-              value={newBanPromo}
-              onChange={(e) => setNewBanPromo(e.target.value.toUpperCase())}
-              placeholder="Promo Code (optional)"
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs uppercase dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <input
-              type="number"
-              value={newBanSortOrder}
-              onChange={(e) => setNewBanSortOrder(e.target.value)}
-              placeholder="Sort Order"
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-          </div>
-
-          <div className="mt-2.5 flex flex-wrap items-end justify-between gap-2">
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="space-y-0.5">
-                <span className="text-[10px] font-semibold text-slate-500">
-                  Starts At
-                </span>
-                <input
-                  type="datetime-local"
-                  value={newBanStartsAt}
-                  onChange={(e) => setNewBanStartsAt(e.target.value)}
-                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </label>
-              <label className="space-y-0.5">
-                <span className="text-[10px] font-semibold text-slate-500">
-                  Expires At (optional)
-                </span>
-                <input
-                  type="datetime-local"
-                  value={newBanExpiresAt}
-                  onChange={(e) => setNewBanExpiresAt(e.target.value)}
-                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </label>
-
-              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
-                {busyKey === 'img:new' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ImagePlus className="h-3.5 w-3.5 text-sky-600" />
-                )}
-                <span>{newBanImageUrl ? 'Replace Image' : 'Upload Image'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void handleBannerImageUpload(file);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-
-              {newBanImageUrl && (
-                <div className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={newBanImageUrl}
-                    alt="Banner preview"
-                    referrerPolicy="no-referrer"
-                    className="h-6 w-10 rounded object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (newBanTempPaths.length > 0) {
-                        void discardUploadedTempPaths(newBanTempPaths);
-                        setNewBanTempPaths([]);
-                      }
-                      setNewBanImageUrl('');
-                    }}
-                    aria-label="Remove image"
-                    className="text-slate-400 hover:text-rose-500"
+              {filteredAnnouncements.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-6 text-center space-y-2">
+                  <p className="text-xs font-semibold text-[var(--ps-text-muted)]">
+                    {isFiltered
+                      ? 'No announcement strips match the active filters.'
+                      : 'No top announcement strips scheduled yet.'}
+                  </p>
+                  {!isFiltered && (
+                    <button
+                      type="button"
+                      onClick={() => openCreateModal('announcement')}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Create First Announcement Strip</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={handleAnnouncementDragEnd}
+                >
+                  <SortableContext
+                    items={filteredAnnouncements.map((a) => a.id)}
+                    strategy={verticalListSortingStrategy}
                   >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
+                    <div className="space-y-2.5">
+                      {filteredAnnouncements.map((ann, idx) => {
+                        const sched = getScheduleStatus(
+                          ann.is_active,
+                          ann.starts_at,
+                          ann.expires_at
+                        );
+                        const isBusy =
+                          busyKey === `toggle:ann:${ann.id}` ||
+                          busyKey === `del:ann:${ann.id}`;
 
-            {(newBanImageUrl || newBanTitle.trim()) && (
-              <div className="w-full pt-2">
-                <div className="mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  <span>Live Banner Preview (Fixed Height)</span>
-                  <span>Placement: {newBanPlacement}</span>
-                </div>
-                <div className="relative h-32 sm:h-36 w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-900 text-white shadow-sm dark:border-slate-700">
-                  {newBanImageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={newBanImageUrl}
-                      alt={newBanTitle || 'Live Banner Preview'}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover opacity-80"
-                    />
-                  ) : null}
-                  <div className="absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-950/50 to-transparent p-3.5 flex flex-col justify-between">
-                    <div className="flex items-center gap-1.5">
-                      {newBanBadge && (
-                        <span className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-extrabold uppercase text-slate-950">
-                          {newBanBadge}
-                        </span>
-                      )}
-                      {newBanPromo && (
-                        <span className="rounded border border-white/30 bg-white/10 px-2 py-0.5 font-mono text-[10px] font-bold">
-                          CODE: {newBanPromo}
-                        </span>
-                      )}
+                        return (
+                          <SortablePreviewItem
+                            key={ann.id}
+                            id={ann.id}
+                            disabled={isFiltered}
+                            dragLabel={`Reorder announcement ${ann.badge_label || ann.message}`}
+                          >
+                            {({ dragHandleProps }) => (
+                              <div
+                                className={`rounded-2xl border p-3.5 transition-colors space-y-2.5 ${
+                                  ann.is_active
+                                    ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+                                    : 'border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)]/55 opacity-70'
+                                }`}
+                              >
+                                {/* Card Top Row */}
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                                    {!isFiltered && (
+                                      <DragHandleButton
+                                        handleProps={dragHandleProps}
+                                        compact
+                                      />
+                                    )}
+                                    <div className="min-w-0 flex-1 space-y-1.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="rounded-md bg-[var(--ps-accent)]/12 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--ps-accent)]">
+                                          {ann.type === 'festive'
+                                            ? 'Festive Strip'
+                                            : ann.type}
+                                        </span>
+                                        <span
+                                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${sched.tone}`}
+                                        >
+                                          {sched.label}
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                                          <Globe className="h-3 w-3" aria-hidden="true" />
+                                          {ann.is_global
+                                            ? 'All Hubs'
+                                            : `${ann.target_hub_ids?.length || 0} Hub(s)`}
+                                        </span>
+                                        {(ann.starts_at || ann.expires_at) && (
+                                          <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ps-text-muted)]">
+                                            <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                                            {ann.starts_at
+                                              ? formatShortDate(ann.starts_at)
+                                              : 'Immediate'}
+                                            {' → '}
+                                            {ann.expires_at
+                                              ? formatShortDate(ann.expires_at)
+                                              : 'No expiry'}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {/* Live Strip Preview */}
+                                      <div
+                                        className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs ${getAnnouncementStripStyle(ann.type)}`}
+                                      >
+                                        {ann.badge_label && (
+                                          <span className="rounded-md bg-[var(--ps-accent)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent-fg)]">
+                                            {ann.badge_label}
+                                          </span>
+                                        )}
+                                        <span className="font-semibold break-words">
+                                          {ann.message}
+                                        </span>
+                                        {ann.promo_code && (
+                                          <span className="inline-flex items-center gap-1 rounded-md border border-dashed border-current/40 px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                                            <Tag className="h-2.5 w-2.5" aria-hidden="true" />
+                                            {ann.promo_code}
+                                          </span>
+                                        )}
+                                        {ann.cta_label && (
+                                          <span className="inline-flex items-center gap-1 underline font-bold text-[11px]">
+                                            {ann.cta_label}
+                                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Card Footer Actions */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2">
+                                  <div className="flex items-center gap-2">
+                                    {!isFiltered && (
+                                      <MobileOrderButtons
+                                        canMoveUp={idx > 0}
+                                        canMoveDown={idx < filteredAnnouncements.length - 1}
+                                        onMoveUp={() => moveAnnouncementByStep(ann.id, -1)}
+                                        onMoveDown={() => moveAnnouncementByStep(ann.id, 1)}
+                                        itemLabel={ann.badge_label || 'Announcement'}
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={ann.is_active}
+                                      disabled={isBusy}
+                                      onClick={() => void handleToggleAnnouncementActive(ann)}
+                                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-[11px] font-bold transition cursor-pointer ${
+                                        ann.is_active
+                                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`inline-block h-2.5 w-2.5 rounded-full ${
+                                          ann.is_active ? 'bg-emerald-500' : 'bg-slate-400'
+                                        }`}
+                                      />
+                                      <span>{ann.is_active ? 'Active' : 'Paused'}</span>
+                                    </button>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditAnnouncementModal(ann)}
+                                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleDeleteAnnouncement(ann)}
+                                      aria-label="Delete announcement"
+                                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-rose-500/50 hover:text-rose-600 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                          </SortablePreviewItem>
+                        );
+                      })}
                     </div>
-                    <div>
-                      <p className="text-sm font-extrabold line-clamp-1">
-                        {newBanTitle || 'Banner Headline Preview'}
+                  </SortableContext>
+                </DndContext>
+              )}
+            </section>
+          )}
+
+          {/* SECTION 2: PROMOTIONAL BANNERS */}
+          {showBannersSection && (
+            <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--ps-text)] flex items-center gap-2">
+                    <BarChart3 className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+                    <span>Promotional Banners ({filteredBanners.length})</span>
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                    Drag cards to control banner sequence across landing, explore, marketplace, and bulletin placements.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openCreateModal('banner')}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>New Banner</span>
+                </button>
+              </div>
+
+              {filteredBanners.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-6 text-center space-y-2">
+                  <p className="text-xs font-semibold text-[var(--ps-text-muted)]">
+                    {isFiltered
+                      ? 'No promotional banners match the active filters.'
+                      : 'No promotional banners scheduled yet.'}
+                  </p>
+                  {!isFiltered && (
+                    <button
+                      type="button"
+                      onClick={() => openCreateModal('banner')}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Create First Promo Banner</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={handleBannerDragEnd}
+                >
+                  <SortableContext
+                    items={filteredBanners.map((b) => b.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <div className="space-y-2.5">
+                      {filteredBanners.map((banner, idx) => {
+                        const sched = getScheduleStatus(
+                          banner.is_active,
+                          banner.starts_at,
+                          banner.expires_at
+                        );
+                        const placementLabel =
+                          PLACEMENT_OPTIONS.find((p) => p.value === banner.placement)
+                            ?.label || banner.placement;
+                        const isBusy =
+                          busyKey === `toggle:ban:${banner.id}` ||
+                          busyKey === `del:ban:${banner.id}`;
+
+                        return (
+                          <SortablePreviewItem
+                            key={banner.id}
+                            id={banner.id}
+                            disabled={isFiltered}
+                            dragLabel={`Reorder banner ${banner.title}`}
+                          >
+                            {({ dragHandleProps }) => (
+                              <div
+                                className={`rounded-2xl border p-3.5 transition-colors space-y-2.5 ${
+                                  banner.is_active
+                                    ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+                                    : 'border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)]/55 opacity-70'
+                                }`}
+                              >
+                                <div className="flex items-start gap-2.5">
+                                  {!isFiltered && (
+                                    <DragHandleButton
+                                      handleProps={dragHandleProps}
+                                      compact
+                                    />
+                                  )}
+                                  <div className="min-w-0 flex-1 space-y-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="rounded-md bg-[var(--ps-accent)]/12 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--ps-accent)]">
+                                        {placementLabel}
+                                      </span>
+                                      <span
+                                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${sched.tone}`}
+                                      >
+                                        {sched.label}
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                                        <Globe className="h-3 w-3" aria-hidden="true" />
+                                        {banner.is_global
+                                          ? 'All Hubs'
+                                          : `${banner.target_hub_ids?.length || 0} Hub(s)`}
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ps-text-muted)]">
+                                        <MousePointerClick className="h-3 w-3" aria-hidden="true" />
+                                        {banner.impressions_count} views · {banner.clicks_count} clicks ({formatCtr(banner.impressions_count, banner.clicks_count)})
+                                      </span>
+                                    </div>
+
+                                    {/* Live Banner Preview */}
+                                    <div
+                                      className={`flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between ${getBannerPreviewStyle(banner.theme_style)}`}
+                                    >
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        {banner.image_url && (
+                                          // eslint-disable-next-line @next/next/no-img-element
+                                          <img
+                                            src={banner.image_url}
+                                            alt={banner.title}
+                                            className="h-12 w-16 shrink-0 rounded-lg object-cover border border-black/10"
+                                          />
+                                        )}
+                                        <div className="min-w-0">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            {banner.badge_text && (
+                                              <span className="rounded-md bg-black/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase">
+                                                {banner.badge_text}
+                                              </span>
+                                            )}
+                                            {banner.promo_code && (
+                                              <span className="rounded-md border border-dashed border-current/40 px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                                                {banner.promo_code}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <p className="mt-0.5 text-sm font-bold leading-snug truncate">
+                                            {banner.title}
+                                          </p>
+                                          {banner.subtitle && (
+                                            <p className="text-[11px] opacity-85 line-clamp-1">
+                                              {banner.subtitle}
+                                            </p>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-current/25 px-2.5 py-1.5 text-[11px] font-bold">
+                                        <span>{banner.cta_label || 'Learn More'}</span>
+                                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                      </span>
+                                    </div>
+
+                                    {(banner.starts_at || banner.expires_at || banner.sponsor_name) && (
+                                      <div className="flex flex-wrap items-center gap-3 text-[10.5px] text-[var(--ps-text-muted)]">
+                                        {(banner.starts_at || banner.expires_at) && (
+                                          <span className="inline-flex items-center gap-1">
+                                            <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                                            {banner.starts_at
+                                              ? formatShortDate(banner.starts_at)
+                                              : 'Immediate'}
+                                            {' → '}
+                                            {banner.expires_at
+                                              ? formatShortDate(banner.expires_at)
+                                              : 'No expiry'}
+                                          </span>
+                                        )}
+                                        {banner.sponsor_name && (
+                                          <span>Sponsor: {banner.sponsor_name}</span>
+                                        )}
+                                        <span className="font-mono truncate">
+                                          Target: {banner.target_url}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Card Footer Actions */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2">
+                                  <div className="flex items-center gap-2">
+                                    {!isFiltered && (
+                                      <MobileOrderButtons
+                                        canMoveUp={idx > 0}
+                                        canMoveDown={idx < filteredBanners.length - 1}
+                                        onMoveUp={() => moveBannerByStep(banner.id, -1)}
+                                        onMoveDown={() => moveBannerByStep(banner.id, 1)}
+                                        itemLabel={banner.title}
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={banner.is_active}
+                                      disabled={isBusy}
+                                      onClick={() => void handleToggleBannerActive(banner)}
+                                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-[11px] font-bold transition cursor-pointer ${
+                                        banner.is_active
+                                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`inline-block h-2.5 w-2.5 rounded-full ${
+                                          banner.is_active ? 'bg-emerald-500' : 'bg-slate-400'
+                                        }`}
+                                      />
+                                      <span>{banner.is_active ? 'Active' : 'Paused'}</span>
+                                    </button>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditBannerModal(banner)}
+                                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleDeleteBanner(banner)}
+                                      aria-label={`Delete ${banner.title}`}
+                                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-rose-500/50 hover:text-rose-600 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                          </SortablePreviewItem>
+                        );
+                      })}
+                    </div>
+                  </SortableContext>
+                </DndContext>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* UNIFIED ADD / EDIT MODAL (useModalLock-protected via FormModal + Live Mini Preview) */}
+      {modalOpen && draft && (
+        <FormModal
+          isOpen={modalOpen}
+          title={
+            draft.id
+              ? draft.kind === 'announcement'
+                ? 'Edit Announcement Strip'
+                : 'Edit Promotional Banner'
+              : 'New Announcement or Promo Banner'
+          }
+          subtitle="Preview updates live below as you configure copy, promo code, CTA link, schedule, and hub targeting."
+          hints={[
+            'Use Announcement / Offer Row for slim rotating ribbons at the very top of the app.',
+            'Use Promo Banner for rich image/headline banners placed on Landing, Explore, Marketplace, or Bulletin.',
+          ]}
+          isDirty={isDirty}
+          isValid={Object.keys(validationErrors).length === 0}
+          validationSummary={Object.values(validationErrors)}
+          onSubmitAttempt={() => setSubmitAttempted(true)}
+          submitLabel={
+            draft.id
+              ? 'Save Changes'
+              : draft.kind === 'announcement'
+                ? 'Publish Strip'
+                : 'Publish Banner'
+          }
+          confirmSubmitTitle={
+            draft.id
+              ? 'Save Announcement / Banner Changes?'
+              : `Publish ${draft.kind === 'announcement' ? 'Announcement Strip' : 'Promo Banner'}?`
+          }
+          confirmSubmitDescription="Writes directly to Supabase and refreshes the live app configuration across targeted hubs."
+          successToastMessage={false}
+          isSubmitting={isSavingModal}
+          maxWidthClassName="max-w-2xl"
+          onSubmit={handleSubmitModal}
+          onClose={handleCloseModal}
+        >
+          <div className="space-y-4">
+            {/* LIVE MINI PREVIEW (Mobile-accurate) */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Live Mobile Preview
+                </span>
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                  {draft.kind === 'announcement'
+                    ? `Top Strip · ${draft.annType}`
+                    : `Banner · ${
+                        PLACEMENT_OPTIONS.find((p) => p.value === draft.placement)
+                          ?.label || draft.placement
+                      }`}
+                </span>
+              </div>
+
+              {draft.kind === 'announcement' ? (
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs ${getAnnouncementStripStyle(draft.annType)}`}
+                >
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    {draft.badgeLabel.trim() && (
+                      <span className="rounded-md bg-[var(--ps-accent)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent-fg)]">
+                        {draft.badgeLabel.trim()}
+                      </span>
+                    )}
+                    <span className="font-semibold">
+                      {draft.message.trim() || 'Your announcement message appears here…'}
+                    </span>
+                    {draft.promoCode.trim() && (
+                      <span className="rounded-md border border-dashed border-current/45 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase">
+                        {draft.promoCode.trim().toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  {draft.ctaLabel.trim() && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold underline shrink-0">
+                      {draft.ctaLabel.trim()}
+                      <ExternalLink className="h-3 w-3" />
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className={`flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between ${getBannerPreviewStyle(draft.themeStyle)}`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {draft.imageUrl.trim() && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={draft.imageUrl.trim()}
+                        alt="Banner preview"
+                        className="h-12 w-16 shrink-0 rounded-lg object-cover border border-black/15"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {draft.badgeLabel.trim() && (
+                          <span className="rounded-md bg-black/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase">
+                            {draft.badgeLabel.trim()}
+                          </span>
+                        )}
+                        {draft.promoCode.trim() && (
+                          <span className="rounded-md border border-dashed border-current/45 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase">
+                            {draft.promoCode.trim().toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-sm font-bold leading-snug">
+                        {draft.title.trim() || 'Your promotional banner headline…'}
                       </p>
-                      {newBanSubtitle && (
-                        <p className="text-xs text-slate-200 line-clamp-1">
-                          {newBanSubtitle}
+                      {draft.subtitle.trim() && (
+                        <p className="text-[11px] opacity-85 line-clamp-2">
+                          {draft.subtitle.trim()}
                         </p>
                       )}
                     </div>
                   </div>
+                  <span className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-current/30 px-3 py-1.5 text-[11px] font-bold">
+                    {draft.ctaLabel.trim() || 'Learn More'}
+                    <ExternalLink className="h-3 w-3" />
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Record Type Selector (Announcement Row vs Promo Banner) */}
+            {!draft.id && (
+              <div>
+                <span className="mb-1.5 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  Format Type
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'announcement',
+                        label: 'Announcement / Offer Row',
+                        desc: 'Slim rotating top strip',
+                      },
+                      {
+                        id: 'banner',
+                        label: 'Promo Banner',
+                        desc: 'Visual spotlight card',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = draft.kind === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  kind: opt.id,
+                                  ctaLabel:
+                                    opt.id === 'banner' && !prev.ctaLabel
+                                      ? 'Learn More'
+                                      : prev.ctaLabel,
+                                  ctaUrl:
+                                    opt.id === 'banner' && !prev.ctaUrl
+                                      ? '/explore'
+                                      : prev.ctaUrl,
+                                }
+                              : prev
+                          )
+                        }
+                        className={`min-h-[48px] rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                          active
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold">{opt.label}</div>
+                        <div
+                          className={`text-[10.5px] ${
+                            active ? 'opacity-85' : 'text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          {opt.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* Hub Scope Selector */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="flex items-center gap-1 text-[10px] font-semibold uppercase text-slate-500">
-                <Globe className="h-3 w-3" />
-                Target:
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewBanIsGlobal(!newBanIsGlobal);
-                  if (!newBanIsGlobal) setNewBanHubIds([]);
-                }}
-                className={`h-7 rounded px-2 text-[10px] font-semibold transition ${
-                  newBanIsGlobal
-                    ? 'bg-sky-600 text-white'
-                    : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                }`}
-              >
-                Global (All Hubs)
-              </button>
-
-              {!newBanIsGlobal &&
-                hubs.map((hub) => {
-                  const checked = newBanHubIds.includes(hub.id);
-                  return (
-                    <button
-                      key={hub.id}
-                      type="button"
-                      onClick={() =>
-                        setNewBanHubIds((prev) =>
-                          checked ? prev.filter((id) => id !== hub.id) : [...prev, hub.id]
-                        )
-                      }
-                      className={`h-7 rounded px-2 text-[10px] font-semibold transition ${
-                        checked
-                          ? 'bg-emerald-600 text-white'
-                          : 'border border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
-                      }`}
-                    >
-                      {hub.name}
-                    </button>
-                  );
-                })}
-            </div>
-
-            <button
-              type="button"
-              disabled={busyKey === 'create:ban'}
-              onClick={() => void handleCreateBanner()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
-            >
-              {busyKey === 'create:ban' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" />
-              )}
-              Publish Banner
-            </button>
-          </div>
-        </div>
-
-        {/* Existing banners */}
-        {banners.length > 0 && (
-          <div className="mb-3">
-            <WorkspaceTableToolbar
-              searchQuery={banSearch}
-              onSearchChange={setBanSearch}
-              searchPlaceholder="Search banners by title, slot, CTA…"
-              filteredCount={filteredBanners.length}
-              totalCount={banners.length}
-              countLabel="banners"
-              hasActiveFilters={hasActiveBanFilters}
-              onResetFilters={() => {
-                setBanSearch('');
-                setBanStatusFilter('all');
-                setBanPlacementFilter('all');
-                setBanHubFilter('all');
-              }}
-            >
-              <div className="flex flex-wrap items-center gap-1">
-                {(['all', 'Live Now', 'Scheduled', 'Inactive'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setBanStatusFilter(st)}
-                    className={`inline-flex h-8 items-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                      banStatusFilter === st
-                        ? 'bg-slate-900 text-white dark:bg-sky-600'
-                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                    }`}
-                  >
-                    {st === 'all' ? 'All Status' : st}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setBanHubFilter(banHubFilter === 'global' ? 'all' : 'global')}
-                  className={`inline-flex h-8 items-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                    banHubFilter === 'global'
-                      ? 'bg-sky-600 text-white'
-                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                  }`}
-                >
-                  Global Only
-                </button>
-                {hubs.map((h) => (
-                  <button
-                    key={h.id}
-                    type="button"
-                    onClick={() => setBanHubFilter(banHubFilter === h.id ? 'all' : h.id)}
-                    className={`inline-flex h-8 items-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                      banHubFilter === h.id
-                        ? 'bg-sky-600 text-white'
-                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                    }`}
-                  >
-                    {h.name}
-                  </button>
-                ))}
-              </div>
-            </WorkspaceTableToolbar>
-          </div>
-        )}
-
-        {isLoading && banners.length === 0 ? (
-          <div className="flex items-center justify-center py-6 text-xs text-slate-400">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Loading banners...
-          </div>
-        ) : banners.length === 0 ? (
-          <p className="py-4 text-center text-xs text-slate-400">
-            No promotional banners created yet. All banner slots render nothing.
-          </p>
-        ) : filteredBanners.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 py-6 text-center text-xs text-slate-500 space-y-2">
-            <p>No promotional banners match your search or filters.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setBanSearch('');
-                setBanStatusFilter('all');
-                setBanPlacementFilter('all');
-                setBanHubFilter('all');
-              }}
-              className="inline-flex h-7 items-center rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            >
-              Reset Filters
-            </button>
-          </div>
-        ) : (
-          <ResponsiveTableScroll
-            minWidthClass="min-w-[680px]"
-            wrapperClassName="border-none bg-transparent shadow-none"
-            swipeHintLabel="Swipe ↔ to edit banner slots & analytics"
-          >
-          <div className="space-y-3">
-            {filteredBanners.map((banner) => {
-              const status = getScheduleStatus(
-                banner.is_active,
-                banner.starts_at,
-                banner.expires_at
-              );
-              const saving = busyKey === `save:ban:${banner.id}`;
-              const deleting = busyKey === `del:ban:${banner.id}`;
-              const uploading = busyKey === `img:${banner.id}`;
-              return (
-                <div
-                  key={banner.id}
-                  className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50"
-                >
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${status.tone}`}
-                      >
-                        {status.label}
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        <Eye className="h-3 w-3" />
-                        {banner.impressions_count.toLocaleString()}
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 dark:bg-sky-950/70 dark:text-sky-300">
-                        <MousePointerClick className="h-3 w-3" />
-                        {banner.clicks_count.toLocaleString()}
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-800 dark:bg-violet-950/70 dark:text-violet-300">
-                        <BarChart3 className="h-3 w-3" />
-                        CTR {formatCtr(banner.impressions_count, banner.clicks_count)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBanners((prev) =>
-                            prev.map((item) =>
-                              item.id === banner.id
-                                ? { ...item, is_active: !item.is_active }
-                                : item
-                            )
-                          )
-                        }
-                        className={`h-7 rounded-md px-2 text-[10px] font-semibold ${
-                          banner.is_active
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                        }`}
-                      >
-                        {banner.is_active ? 'Active' : 'Paused'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void handleSaveBanner(banner)}
-                        className="inline-flex h-7 items-center gap-1 rounded-md bg-slate-900 px-2.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-sky-600"
-                      >
-                        {saving ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Save className="h-3 w-3" />
-                        )}
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deleting}
-                        onClick={() => void handleDeleteBanner(banner.id)}
-                        aria-label="Delete banner"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:bg-slate-900 dark:text-rose-400"
-                      >
-                        {deleting ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3 w-3" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    <input
-                      type="text"
-                      value={banner.title}
-                      onChange={(e) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? { ...item, title: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Banner Title"
-                      className="h-9 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold sm:col-span-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
+            {/* Kind-Specific Core Fields */}
+            {draft.kind === 'announcement' ? (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Strip Style
+                    </label>
                     <CustomSelectModal
-                      label="Placement"
-                      options={PLACEMENT_OPTIONS}
-                      value={banner.placement}
-                      onChange={(v) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? { ...item, placement: v as AppBannerPlacement }
-                              : item
-                          )
-                        )
+                      label="Announcement Strip Style"
+                      hideLabel
+                      value={draft.annType}
+                      onChange={(val) =>
+                        setDraft({ ...draft, annType: val as AppAnnouncementType })
                       }
-                    />
-                    <CustomSelectModal
-                      label="Theme"
-                      options={THEME_STYLE_OPTIONS}
-                      value={banner.theme_style}
-                      onChange={(v) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? {
-                                  ...item,
-                                  theme_style: v as AppBannerThemeStyle,
-                                }
-                              : item
-                          )
-                        )
-                      }
+                      options={ANNOUNCEMENT_TYPE_OPTIONS}
                     />
                   </div>
-
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Badge Label
+                    </label>
                     <input
                       type="text"
-                      value={banner.subtitle ?? ''}
+                      value={draft.badgeLabel}
                       onChange={(e) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? { ...item, subtitle: e.target.value }
-                              : item
-                          )
-                        )
+                        setDraft({ ...draft, badgeLabel: e.target.value })
                       }
-                      placeholder="Subtitle"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={banner.badge_text ?? ''}
-                      onChange={(e) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? { ...item, badge_text: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Badge Text"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={banner.sponsor_name ?? ''}
-                      onChange={(e) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? { ...item, sponsor_name: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Sponsor Name"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      placeholder="e.g. Festive Offer"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                     />
                   </div>
-
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Promo Code (optional)
+                    </label>
                     <input
                       type="text"
-                      value={banner.target_url}
+                      value={draft.promoCode}
                       onChange={(e) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? { ...item, target_url: e.target.value }
-                              : item
-                          )
-                        )
+                        setDraft({
+                          ...draft,
+                          promoCode: e.target.value.toUpperCase(),
+                        })
                       }
-                      placeholder="Target URL"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      placeholder="e.g. LAMKA20"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs uppercase text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                     />
-                    <input
-                      type="text"
-                      value={banner.cta_label ?? ''}
-                      onChange={(e) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? { ...item, cta_label: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="CTA Label"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={banner.promo_code ?? ''}
-                      onChange={(e) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? {
-                                  ...item,
-                                  promo_code: e.target.value.toUpperCase(),
-                                }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Promo Code"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 font-mono text-xs uppercase dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="number"
-                      value={banner.sort_order}
-                      onChange={(e) =>
-                        setBanners((prev) =>
-                          prev.map((item) =>
-                            item.id === banner.id
-                              ? {
-                                  ...item,
-                                  sort_order: Number(e.target.value) || 0,
-                                }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Sort Order"
-                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                        <span>Starts:</span>
-                        <input
-                          type="datetime-local"
-                          value={toDatetimeLocalValue(banner.starts_at)}
-                          onChange={(e) =>
-                            setBanners((prev) =>
-                              prev.map((item) =>
-                                item.id === banner.id
-                                  ? {
-                                      ...item,
-                                      starts_at: fromDatetimeLocalToIso(
-                                        e.target.value
-                                      ),
-                                    }
-                                  : item
-                              )
-                            )
-                          }
-                          className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                        />
-                      </label>
-                      <label className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                        <span>Expires:</span>
-                        <input
-                          type="datetime-local"
-                          value={toDatetimeLocalValue(banner.expires_at)}
-                          onChange={(e) =>
-                            setBanners((prev) =>
-                              prev.map((item) =>
-                                item.id === banner.id
-                                  ? {
-                                      ...item,
-                                      expires_at: fromDatetimeLocalToIso(
-                                        e.target.value
-                                      ),
-                                    }
-                                  : item
-                              )
-                            )
-                          }
-                          className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {banner.image_url && (
-                        <div className="flex items-center gap-1 rounded border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={banner.image_url}
-                            alt={banner.title}
-                            referrerPolicy="no-referrer"
-                            className="h-6 w-10 rounded object-cover"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBanners((prev) =>
-                                prev.map((item) =>
-                                  item.id === banner.id
-                                    ? { ...item, image_url: null }
-                                    : item
-                                )
-                              )
-                            }
-                            aria-label="Clear banner image"
-                            className="px-0.5 text-slate-400 hover:text-rose-500"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )}
-                      <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
-                        {uploading ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <ImagePlus className="h-3 w-3 text-sky-600" />
-                        )}
-                        <span>{banner.image_url ? 'Change Img' : 'Upload Img'}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) void handleBannerImageUpload(file, banner.id);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                    </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-          </ResponsiveTableScroll>
-        )}
-      </div>
 
-      {confirmDialog}
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                    Announcement Message *
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={draft.message}
+                    onBlur={() => markTouched('message')}
+                    onChange={(e) => {
+                      markTouched('message');
+                      setDraft({ ...draft, message: e.target.value });
+                    }}
+                    placeholder="Zero delivery fee on your first Pick N Drop dispatch in Churachandpur!"
+                    className={`w-full rounded-xl border bg-[var(--ps-bg)] px-3 py-2.5 text-xs text-[var(--ps-text)] focus:outline-none ${
+                      showFieldError('message')
+                        ? 'border-rose-500'
+                        : 'border-[var(--ps-border)] focus:border-[var(--ps-accent)]'
+                    }`}
+                  />
+                  {showFieldError('message') && (
+                    <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                      {validationErrors.message}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      CTA Label (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.ctaLabel}
+                      onChange={(e) =>
+                        setDraft({ ...draft, ctaLabel: e.target.value })
+                      }
+                      placeholder="e.g. Book Now"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      CTA URL (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.ctaUrl}
+                      onChange={(e) =>
+                        setDraft({ ...draft, ctaUrl: e.target.value })
+                      }
+                      placeholder="/pick-n-drop"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Priority (higher = first)
+                    </label>
+                    <input
+                      type="number"
+                      value={draft.priority}
+                      onChange={(e) =>
+                        setDraft({ ...draft, priority: e.target.value })
+                      }
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Headline Title *
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.title}
+                      onBlur={() => markTouched('title')}
+                      onChange={(e) => {
+                        markTouched('title');
+                        setDraft({ ...draft, title: e.target.value });
+                      }}
+                      placeholder="e.g. Kut Festival Handloom Showcase"
+                      className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:outline-none ${
+                        showFieldError('title')
+                          ? 'border-rose-500'
+                          : 'border-[var(--ps-border)] focus:border-[var(--ps-accent)]'
+                      }`}
+                    />
+                    {showFieldError('title') && (
+                      <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                        {validationErrors.title}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Badge Text
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.badgeLabel}
+                      onChange={(e) =>
+                        setDraft({ ...draft, badgeLabel: e.target.value })
+                      }
+                      placeholder="e.g. Sponsored, Festive"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                    Subtitle (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.subtitle}
+                    onChange={(e) =>
+                      setDraft({ ...draft, subtitle: e.target.value })
+                    }
+                    placeholder="Discover authentic local shops and seasonal offers across Lamka."
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Placement
+                    </label>
+                    <CustomSelectModal
+                      label="Banner Placement"
+                      hideLabel
+                      value={draft.placement}
+                      onChange={(val) =>
+                        setDraft({ ...draft, placement: val as AppBannerPlacement })
+                      }
+                      options={PLACEMENT_OPTIONS}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Theme Style
+                    </label>
+                    <CustomSelectModal
+                      label="Banner Theme Style"
+                      hideLabel
+                      value={draft.themeStyle}
+                      onChange={(val) =>
+                        setDraft({ ...draft, themeStyle: val as AppBannerThemeStyle })
+                      }
+                      options={THEME_STYLE_OPTIONS}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Promo Code (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.promoCode}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          promoCode: e.target.value.toUpperCase(),
+                        })
+                      }
+                      placeholder="e.g. KUT15"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs uppercase text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      CTA Label
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.ctaLabel}
+                      onChange={(e) =>
+                        setDraft({ ...draft, ctaLabel: e.target.value })
+                      }
+                      placeholder="Learn More"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Target URL *
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.ctaUrl}
+                      onBlur={() => markTouched('ctaUrl')}
+                      onChange={(e) => {
+                        markTouched('ctaUrl');
+                        setDraft({ ...draft, ctaUrl: e.target.value });
+                      }}
+                      placeholder="/explore"
+                      className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)] focus:outline-none ${
+                        showFieldError('ctaUrl')
+                          ? 'border-rose-500'
+                          : 'border-[var(--ps-border)] focus:border-[var(--ps-accent)]'
+                      }`}
+                    />
+                    {showFieldError('ctaUrl') && (
+                      <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                        {validationErrors.ctaUrl}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Sponsor Name (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.sponsorName}
+                      onChange={(e) =>
+                        setDraft({ ...draft, sponsorName: e.target.value })
+                      }
+                      placeholder="e.g. Lamka Traders"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Banner Image URL + Direct Upload */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                    Banner Image (optional)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="url"
+                      value={draft.imageUrl}
+                      onChange={(e) =>
+                        setDraft({ ...draft, imageUrl: e.target.value })
+                      }
+                      placeholder="https://... or upload an image"
+                      className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                    <label className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer">
+                      {busyKey === 'modal:img' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-4 w-4" />
+                      )}
+                      <span>Upload</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void handleBannerImageUpload(file);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Schedule Window */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  Starts At (optional)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={draft.startsAt}
+                  onChange={(e) =>
+                    setDraft({ ...draft, startsAt: e.target.value })
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  Expires At (optional)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={draft.expiresAt}
+                  onBlur={() => markTouched('expiresAt')}
+                  onChange={(e) => {
+                    markTouched('expiresAt');
+                    setDraft({ ...draft, expiresAt: e.target.value });
+                  }}
+                  className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:outline-none ${
+                    showFieldError('expiresAt')
+                      ? 'border-rose-500'
+                      : 'border-[var(--ps-border)] focus:border-[var(--ps-accent)]'
+                  }`}
+                />
+                {showFieldError('expiresAt') && (
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                    {validationErrors.expiresAt}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Hub Targeting */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[var(--ps-text)]">
+                  Hub Targeting
+                </span>
+                <label className="inline-flex min-h-[36px] items-center gap-2 text-xs font-semibold text-[var(--ps-text)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.isGlobal}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        isGlobal: e.target.checked,
+                        targetHubIds: e.target.checked ? [] : draft.targetHubIds,
+                      })
+                    }
+                    className="h-4 w-4 rounded accent-[var(--ps-accent)]"
+                  />
+                  <span>All Hubs (Global)</span>
+                </label>
+              </div>
+              {!draft.isGlobal && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {hubs.map((hub) => {
+                    const selected = draft.targetHubIds.includes(hub.id);
+                    return (
+                      <button
+                        key={hub.id}
+                        type="button"
+                        onClick={() => {
+                          markTouched('hubs');
+                          setDraft({
+                            ...draft,
+                            targetHubIds: selected
+                              ? draft.targetHubIds.filter((id) => id !== hub.id)
+                              : [...draft.targetHubIds, hub.id],
+                          });
+                        }}
+                        className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-semibold transition cursor-pointer ${
+                          selected
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        {hub.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {showFieldError('hubs') && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                  {validationErrors.hubs}
+                </p>
+              )}
+            </div>
+
+            {/* Active & Dismissible Toggles */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.isActive}
+                  onChange={(e) =>
+                    setDraft({ ...draft, isActive: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-[var(--ps-accent)]"
+                />
+                <span>Active on live storefront</span>
+              </label>
+
+              {draft.kind === 'announcement' && (
+                <label className="flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.isDismissible}
+                    onChange={(e) =>
+                      setDraft({ ...draft, isDismissible: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded accent-[var(--ps-accent)]"
+                  />
+                  <span>Allow users to dismiss strip</span>
+                </label>
+              )}
+            </div>
+          </div>
+        </FormModal>
+      )}
     </div>
   );
 }
+
+export default BannersOffersTab;
