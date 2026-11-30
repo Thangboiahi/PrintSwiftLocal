@@ -55,6 +55,7 @@ import {
   type PlanEntitlements,
 } from '@/lib/subscriptions/entitlements';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import { toast } from '@/components/ui/ToastProvider';
 import { ShopInventoryDefaultsCard } from '@/components/workspaces/superadmin/ShopInventoryDefaultsCard';
 import { useToastMessage } from '@/lib/hooks/useToastNotice';
 
@@ -1495,7 +1496,6 @@ export function SubscriptionPlansBuilder({
   const [draftPlans, setDraftPlans] = useState<SubscriptionPlanRecord[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [modalDraft, setModalDraft] = useState<PlanDraft | null>(null);
   const [modalSeq, setModalSeq] = useState(0);
@@ -1504,12 +1504,26 @@ export function SubscriptionPlansBuilder({
   const [deletingPlanId, setDeletingPlanId] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
 
+  const notify = useCallback(
+    (type: 'success' | 'error' | 'info', text: string) => {
+      if (onNotice) {
+        onNotice({ type, text });
+      } else if (type === 'success') {
+        toast.success(text);
+      } else if (type === 'error') {
+        toast.error(text);
+      } else {
+        toast.info(text);
+      }
+    },
+    [onNotice]
+  );
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
-    setErrorMsg(null);
     if (!isSupabaseConfigured()) {
       setIsLoading(false);
-      setErrorMsg('Supabase is not configured in this environment.');
+      notify('error', 'Supabase is not configured in this environment.');
       return;
     }
 
@@ -1645,13 +1659,14 @@ export function SubscriptionPlansBuilder({
         setCategories(catsRes.data as CategoryOption[]);
       }
     } catch (err) {
-      setErrorMsg(
+      notify(
+        'error',
         err instanceof Error ? err.message : 'Failed to load subscription plans.'
       );
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [notify]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -1754,28 +1769,31 @@ export function SubscriptionPlansBuilder({
     try {
       const results = await Promise.all(
         pendingOrderDiff.changed.map((row) =>
-          supabase
-            .from('subscription_plans')
-            .update({ sort_order: row.sort_order, display_order: row.sort_order })
-            .eq('id', row.id)
+          guardWrite(
+            supabase
+              .from('subscription_plans')
+              .update({ sort_order: row.sort_order, display_order: row.sort_order })
+              .eq('id', row.id)
+              .select('id'),
+            `Reorder plan ${row.id}`
+          )
         )
       );
       const firstErr = results.find((r) => r.error)?.error;
       if (firstErr) throw new Error(firstErr.message);
 
-      onNotice?.({
-        type: 'success',
-        text: `Saved display order for ${pendingOrderDiff.count} subscription plan${pendingOrderDiff.count === 1 ? '' : 's'}.`,
-      });
+      notify(
+        'success',
+        `Saved display order for ${pendingOrderDiff.count} subscription plan${pendingOrderDiff.count === 1 ? '' : 's'}.`
+      );
       await loadData();
     } catch (err) {
-      onNotice?.({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Failed to save subscription plan order.',
-      });
+      notify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'Failed to save subscription plan order.'
+      );
     } finally {
       setSavingOrder(false);
     }
@@ -1945,10 +1963,14 @@ export function SubscriptionPlansBuilder({
       }
 
       if (removedPriceIds.length > 0) {
-        const { error: delPriceErr } = await supabase
-          .from('subscription_plan_prices')
-          .delete()
-          .in('id', removedPriceIds);
+        const { error: delPriceErr } = await guardWrite(
+          supabase
+            .from('subscription_plan_prices')
+            .delete()
+            .in('id', removedPriceIds)
+            .select('id'),
+          'Subscription plan prices'
+        );
         if (delPriceErr) throw new Error(delPriceErr.message);
       }
 
@@ -1970,15 +1992,23 @@ export function SubscriptionPlansBuilder({
         };
 
         if (row.id) {
-          const { error: pUpdErr } = await guardWrite(supabase
-            .from('subscription_plan_prices')
-            .update(pricePayload)
-            .eq('id', row.id).select(), 'Subscription plan prices');
+          const { error: pUpdErr } = await guardWrite(
+            supabase
+              .from('subscription_plan_prices')
+              .update(pricePayload)
+              .eq('id', row.id)
+              .select('id'),
+            'Subscription plan prices'
+          );
           if (pUpdErr) throw new Error(pUpdErr.message);
         } else {
-          const { error: pInsErr } = await supabase
-            .from('subscription_plan_prices')
-            .insert(pricePayload);
+          const { error: pInsErr } = await guardWrite(
+            supabase
+              .from('subscription_plan_prices')
+              .insert(pricePayload)
+              .select('id'),
+            'Subscription plan prices'
+          );
           if (pInsErr) throw new Error(pInsErr.message);
         }
       }
@@ -2086,9 +2116,6 @@ export function SubscriptionPlansBuilder({
     >
       {dialog}
 
-      {/* v28b: fallback publish limit (L) for shop inventories — vault is 2 × L */}
-      <ShopInventoryDefaultsCard />
-
       {modalDraft && (
         <PlanEditorModal
           key={`plan-modal-${modalSeq}`}
@@ -2162,81 +2189,81 @@ export function SubscriptionPlansBuilder({
         </div>
       </div>
 
-      {errorMsg && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300">
-          {errorMsg}
-        </div>
-      )}
-
-      {/* Pinned Default Free Tier Card (Always Active, Cannot Delete/Archive) */}
-      {!isLoading && defaultFreePlan && (
-        <div
-          data-testid="pinned-default-free-plan-card"
-          className="rounded-2xl border-2 border-emerald-500/40 bg-[var(--ps-surface)] p-4 sm:p-5 space-y-3"
-        >
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                  <Sparkles className="h-3 w-3" />
-                  <span>Pinned Default Free Baseline</span>
-                </span>
-                <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                  {defaultFreePlan.title}
-                </h3>
-                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text)]">
-                  ₹0 / Forever
-                </span>
+      {/* Baseline Row: Pinned Default Free Tier Baseline + Default Shop Publish Limit (v29d) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {!isLoading && defaultFreePlan ? (
+          <div
+            data-testid="pinned-default-free-plan-card"
+            className="lg:col-span-8 flex flex-col justify-between rounded-2xl border-2 border-emerald-500/40 bg-[var(--ps-surface)] p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                    <Sparkles className="h-3 w-3" />
+                    <span>Pinned Default Free Baseline</span>
+                  </span>
+                  <h3 className="text-sm font-bold text-[var(--ps-text)]">
+                    {defaultFreePlan.title}
+                  </h3>
+                  <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text)]">
+                    ₹0 / Forever
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--ps-text-muted)]">
+                  {defaultFreePlan.info ||
+                    'Automatically inherited by all unsubscribed, expired, or suspended users so premium features soft-freeze cleanly without deleting data.'}
+                </p>
               </div>
-              <p className="text-xs text-[var(--ps-text-muted)]">
-                {defaultFreePlan.info ||
-                  'Automatically inherited by all unsubscribed, expired, or suspended users so premium features soft-freeze cleanly without deleting data.'}
-              </p>
+              <button
+                type="button"
+                onClick={() => openEditEditor(defaultFreePlan)}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>Edit Baseline Limits</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => openEditEditor(defaultFreePlan)}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              <span>Edit Baseline Limits</span>
-            </button>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--ps-text-muted)]">
-            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
-              Max Listings:{' '}
-              {defaultFreePlan.entitlements.max_listings === null
-                ? '∞'
-                : defaultFreePlan.entitlements.max_listings}
-            </span>
-            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
-              Marketplace Items:{' '}
-              {defaultFreePlan.entitlements.max_marketplace_items === null
-                ? '∞'
-                : defaultFreePlan.entitlements.max_marketplace_items}
-            </span>
-            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
-              Staff Quota:{' '}
-              {defaultFreePlan.entitlements.staffing.enabled
-                ? defaultFreePlan.entitlements.staffing.max_staff ??
-                  defaultFreePlan.entitlements.staffing.limit ??
-                  '∞'
-                : '0 (Off)'}
-            </span>
-            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
-              Online UPI:{' '}
-              {defaultFreePlan.entitlements.online_payment.enabled
-                ? 'Allowed'
-                : 'Manual Only'}
-            </span>
-            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
-              PnD Dispatch:{' '}
-              {defaultFreePlan.entitlements.pnd_dispatch.enabled ? 'On' : 'Off'}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--ps-text-muted)]">
+              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
+                Max Listings:{' '}
+                {defaultFreePlan.entitlements.max_listings === null
+                  ? '∞'
+                  : defaultFreePlan.entitlements.max_listings}
+              </span>
+              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
+                Marketplace Items:{' '}
+                {defaultFreePlan.entitlements.max_marketplace_items === null
+                  ? '∞'
+                  : defaultFreePlan.entitlements.max_marketplace_items}
+              </span>
+              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
+                Staff Quota:{' '}
+                {defaultFreePlan.entitlements.staffing.enabled
+                  ? defaultFreePlan.entitlements.staffing.max_staff ??
+                    defaultFreePlan.entitlements.staffing.limit ??
+                    '∞'
+                  : '0 (Off)'}
+              </span>
+              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
+                Online UPI:{' '}
+                {defaultFreePlan.entitlements.online_payment.enabled
+                  ? 'Allowed'
+                  : 'Manual Only'}
+              </span>
+              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
+                PnD Dispatch:{' '}
+                {defaultFreePlan.entitlements.pnd_dispatch.enabled ? 'On' : 'Off'}
+              </span>
+            </div>
           </div>
+        ) : null}
+
+        <div className={!isLoading && defaultFreePlan ? 'lg:col-span-4' : 'lg:col-span-12'}>
+          <ShopInventoryDefaultsCard />
         </div>
-      )}
+      </div>
 
       {/* Sortable Preview Cards */}
       {isLoading ? (

@@ -3,12 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  Activity,
   AlertTriangle,
   BadgePercent,
-  Building2,
   CheckCircle2,
-  CreditCard,
   Crown,
   Database,
   Download,
@@ -18,7 +15,6 @@ import {
   FolderTree,
   Gift,
   Globe,
-  IndianRupee,
   Landmark,
   Layers,
   LayoutGrid,
@@ -26,13 +22,9 @@ import {
   Lock,
   MapPin,
   Newspaper,
-  Plus,
   RefreshCw,
-  Save,
   Settings,
   Shield,
-  Sliders,
-  Trash2,
   Truck,
   Upload,
   UserCheck,
@@ -64,13 +56,6 @@ import {
   fetchListings,
   updateListing,
 } from '@/lib/supabase/listings';
-import {
-  deleteTranslationKeyGroup,
-  fetchAllTranslationEntries,
-  upsertTranslationKeyGroup,
-  type SupportedLocale,
-  type TranslationMatrixEntry,
-} from '@/lib/supabase/translations';
 import { exportListingsToCsv } from '@/lib/utils/export';
 import { parseListingsCsvFile } from '@/lib/utils/import';
 import {
@@ -100,8 +85,9 @@ import {
   ModerationControls,
 } from '@/components/shared/ModerationControls';
 import { MediatorDeskRedirectCard } from '@/components/workspaces/shared/MediatorDeskRedirectCard';
-import type { MasterControlSubTab } from '@/components/workspaces/MasterControlConsole';
 import type { TaxonomySubTab } from '@/components/workspaces/superadmin/TaxonomyAndFieldsConsole';
+import type { MonetizationSubTab } from '@/components/workspaces/superadmin/MonetizationAndBillingConsole';
+import type { SystemSupportSubTab } from '@/components/workspaces/superadmin/SystemAndSupportConsole';
 import { useAppConfig, useHub } from '@/components/providers/AppConfigProvider';
 import {
   SuperadminNavShell,
@@ -139,17 +125,10 @@ const CivicDirectoryManager = dynamic(
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
-const SuperAdminSystemAuditSection = dynamic(
+const SystemAndSupportConsole = dynamic(
   () =>
-    import('@/components/workspaces/SuperAdminPanel').then(
-      (m) => m.SuperAdminSystemAuditSection
-    ),
-  { ssr: false, loading: AdminSubTabSkeleton }
-);
-const AuditLogsViewer = dynamic(
-  () =>
-    import('@/components/workspaces/superadmin/AuditLogsViewer').then(
-      (m) => m.AuditLogsViewer
+    import('@/components/workspaces/superadmin/SystemAndSupportConsole').then(
+      (m) => m.SystemAndSupportConsole
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
@@ -181,31 +160,17 @@ const HubsAndLogisticsConsole = dynamic(
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
-const PaymentMethodsMatrix = dynamic(
+const MonetizationAndBillingConsole = dynamic(
   () =>
-    import('@/components/workspaces/superadmin/PaymentMethodsMatrix').then(
-      (m) => m.PaymentMethodsMatrix
-    ),
+    import(
+      '@/components/workspaces/superadmin/MonetizationAndBillingConsole'
+    ).then((m) => m.MonetizationAndBillingConsole),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
 const SubscribersManager = dynamic(
   () =>
     import('@/components/workspaces/superadmin/SubscribersManager').then(
       (m) => m.SubscribersManager
-    ),
-  { ssr: false, loading: AdminSubTabSkeleton }
-);
-const SubscriptionPlansBuilder = dynamic(
-  () =>
-    import('@/components/workspaces/superadmin/SubscriptionPlansBuilder').then(
-      (m) => m.SubscriptionPlansBuilder
-    ),
-  { ssr: false, loading: AdminSubTabSkeleton }
-);
-const PayPerMonetizationStudio = dynamic(
-  () =>
-    import('@/components/workspaces/superadmin/PayPerMonetizationStudio').then(
-      (m) => m.PayPerMonetizationStudio
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
@@ -226,15 +191,11 @@ type AdminTab =
   | 'homepage_builder'
   | 'hubs_logistics'
   | 'categories_icons'
-  | 'subscription_plans'
-  | 'pay_per_monetization'
-  | 'payment_methods'
-  | 'hubs_brand'
+  | 'monetization_billing'
+  | 'system_support'
   | 'users_roles'
   | 'subscribers'
-  | 'audit_logs'
-  | 'data_import_export'
-  | 'system_health';
+  | 'data_import_export';
 
 const ADMIN_ROLE_LABELS: Record<AdminRole, string> = {
   super_admin: 'Super Administrator',
@@ -690,571 +651,6 @@ function SuperAdminGovernanceSection({
   );
 }
 
-interface LocalizationManagerSectionProps {
-  canManageTranslations: boolean;
-  onNotice: (notice: {
-    type: 'success' | 'error' | 'info';
-    text: string;
-  }) => void;
-}
-
-function LocalizationManagerSection({
-  canManageTranslations,
-  onNotice,
-}: LocalizationManagerSectionProps) {
-  const [entries, setEntries] = useState<TranslationMatrixEntry[]>([]);
-  const [draftValues, setDraftValues] = useState<
-    Record<string, Record<SupportedLocale, string>>
-  >({});
-  const [dataSource, setDataSource] = useState<'supabase' | 'fallback'>(
-    'fallback'
-  );
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [savingRowId, setSavingRowId] = useState<string | null>(null);
-  const [deletingRowId, setDeletingRowId] = useState<string | null>(null);
-
-  const [newNamespace, setNewNamespace] = useState<string>('Settings');
-  const [newKey, setNewKey] = useState<string>('');
-  const [newEnValue, setNewEnValue] = useState<string>('');
-  const [newPaiteValue, setNewPaiteValue] = useState<string>('');
-  const [newMniValue, setNewMniValue] = useState<string>('');
-  const [isAddingKey, setIsAddingKey] = useState<boolean>(false);
-
-  const loadEntries = useCallback(async () => {
-    setIsLoading(true);
-    const result = await fetchAllTranslationEntries();
-    setEntries(result.entries);
-    setDataSource(result.source);
-    const initialDrafts: Record<string, Record<SupportedLocale, string>> = {};
-    for (const item of result.entries) {
-      initialDrafts[item.id] = {
-        en: item.values.en || '',
-        paite: item.values.paite || '',
-        mni: item.values.mni || '',
-      };
-    }
-    setDraftValues(initialDrafts);
-    setIsLoading(false);
-    if (result.error) {
-      onNotice({
-        type: 'info',
-        text: `Loaded static i18n fallback (${result.error}).`,
-      });
-    }
-  }, [onNotice]);
-
-  useEffect(() => {
-    let active = true;
-    fetchAllTranslationEntries()
-      .then((result) => {
-        if (!active) return;
-        setEntries(result.entries);
-        setDataSource(result.source);
-        const initialDrafts: Record<
-          string,
-          Record<SupportedLocale, string>
-        > = {};
-        for (const item of result.entries) {
-          initialDrafts[item.id] = {
-            en: item.values.en || '',
-            paite: item.values.paite || '',
-            mni: item.values.mni || '',
-          };
-        }
-        setDraftValues(initialDrafts);
-        setIsLoading(false);
-      })
-      .catch(() => {
-        if (!active) return;
-        setIsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleDraftChange = useCallback(
-    (rowId: string, locale: SupportedLocale, value: string) => {
-      setDraftValues((prev) => ({
-        ...prev,
-        [rowId]: {
-          en: prev[rowId]?.en ?? '',
-          paite: prev[rowId]?.paite ?? '',
-          mni: prev[rowId]?.mni ?? '',
-          [locale]: value,
-        },
-      }));
-    },
-    []
-  );
-
-  const handleSaveRow = useCallback(
-    async (entry: TranslationMatrixEntry) => {
-      if (!canManageTranslations) {
-        onNotice({
-          type: 'error',
-          text: 'RLS Restriction: Only Super Admins (role = super_admin) can update translations.',
-        });
-        return;
-      }
-
-      const values = draftValues[entry.id] || entry.values;
-      setSavingRowId(entry.id);
-      const res = await upsertTranslationKeyGroup({
-        namespace: entry.namespace,
-        key: entry.key,
-        values: {
-          en: values.en ?? '',
-          paite: values.paite ?? '',
-          mni: values.mni ?? '',
-        },
-      });
-      setSavingRowId(null);
-
-      if (res.ok) {
-        setEntries((prev) =>
-          prev.map((row) =>
-            row.id === entry.id
-              ? {
-                  ...row,
-                  values: { ...values },
-                  source: 'supabase',
-                  updatedAt: new Date().toISOString(),
-                }
-              : row
-          )
-        );
-        onNotice({
-          type: 'success',
-          text: `Saved over-the-air translations for "${entry.namespace}.${entry.key}" across English, Paite, and Meitei.`,
-        });
-      } else {
-        onNotice({
-          type: 'error',
-          text:
-            res.error ||
-            `Failed to persist "${entry.namespace}.${entry.key}" to Supabase translations.`,
-        });
-      }
-    },
-    [canManageTranslations, draftValues, onNotice]
-  );
-
-  const handleDeleteRow = useCallback(
-    async (entry: TranslationMatrixEntry) => {
-      if (!canManageTranslations) {
-        onNotice({
-          type: 'error',
-          text: 'RLS Restriction: Only Super Admins (role = super_admin) can delete translation keys.',
-        });
-        return;
-      }
-
-      setDeletingRowId(entry.id);
-      const res = await deleteTranslationKeyGroup(entry.namespace, entry.key);
-      setDeletingRowId(null);
-
-      if (res.ok) {
-        setEntries((prev) => prev.filter((row) => row.id !== entry.id));
-        onNotice({
-          type: 'info',
-          text: `Removed translation key "${entry.namespace}.${entry.key}" from Supabase.`,
-        });
-      } else {
-        onNotice({
-          type: 'error',
-          text:
-            res.error ||
-            `Failed to delete "${entry.namespace}.${entry.key}" from Supabase.`,
-        });
-      }
-    },
-    [canManageTranslations, onNotice]
-  );
-
-  const handleAddKey = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!canManageTranslations) {
-        onNotice({
-          type: 'error',
-          text: 'RLS Restriction: Only Super Admins (role = super_admin) can add new translation keys.',
-        });
-        return;
-      }
-
-      const ns = newNamespace.trim();
-      const k = newKey.trim();
-      if (!ns || !k) {
-        onNotice({
-          type: 'error',
-          text: 'Please provide both a Namespace and Key name.',
-        });
-        return;
-      }
-
-      const values: Record<SupportedLocale, string> = {
-        en: newEnValue.trim() || k,
-        paite: newPaiteValue.trim() || newEnValue.trim() || k,
-        mni: newMniValue.trim() || newEnValue.trim() || k,
-      };
-
-      setIsAddingKey(true);
-      const res = await upsertTranslationKeyGroup({
-        namespace: ns,
-        key: k,
-        values,
-      });
-      setIsAddingKey(false);
-
-      if (res.ok) {
-        const rowId = `${ns}::${k}`;
-        const nextEntry: TranslationMatrixEntry = {
-          id: rowId,
-          namespace: ns,
-          key: k,
-          values,
-          updatedAt: new Date().toISOString(),
-          source: 'supabase',
-        };
-        setEntries((prev) => {
-          const filtered = prev.filter((item) => item.id !== rowId);
-          return [nextEntry, ...filtered];
-        });
-        setDraftValues((prev) => ({
-          ...prev,
-          [rowId]: values,
-        }));
-        setNewKey('');
-        setNewEnValue('');
-        setNewPaiteValue('');
-        setNewMniValue('');
-        onNotice({
-          type: 'success',
-          text: `Added translation key "${ns}.${k}" over-the-air.`,
-        });
-      } else {
-        onNotice({
-          type: 'error',
-          text: res.error || `Failed to insert "${ns}.${k}" into Supabase.`,
-        });
-      }
-    },
-    [
-      canManageTranslations,
-      newEnValue,
-      newKey,
-      newMniValue,
-      newNamespace,
-      newPaiteValue,
-      onNotice,
-    ]
-  );
-
-  const translationColumns = useMemo<DataColumn<TranslationMatrixEntry>[]>(
-    () => [
-      {
-        id: 'key',
-        header: 'Namespace & Key',
-        accessor: (row) => `${row.namespace}.${row.key}`,
-        sortValue: (row) => `${row.namespace}.${row.key}`,
-        render: (row) => (
-          <div className="min-w-[160px]">
-            <span className="inline-block rounded bg-[var(--ps-surface-alt)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--ps-accent)]">
-              {row.namespace}
-            </span>
-            <div className="mt-1 font-mono text-xs font-bold text-[var(--ps-text)]">
-              {row.key}
-            </div>
-            <div className="mt-0.5 text-[10px] text-[var(--ps-text-muted)]">
-              Source: {row.source}
-            </div>
-          </div>
-        ),
-      },
-      {
-        id: 'en',
-        header: 'English (en)',
-        accessor: (row) => draftValues[row.id]?.en ?? row.values.en,
-        exportValue: (row) => draftValues[row.id]?.en ?? row.values.en,
-        render: (row) => (
-          <input
-            type="text"
-            aria-label={`English translation for ${row.namespace}.${row.key}`}
-            data-testid={`i18n-input-en-${row.namespace}-${row.key}`}
-            disabled={!canManageTranslations}
-            value={draftValues[row.id]?.en ?? row.values.en}
-            onChange={(e) => handleDraftChange(row.id, 'en', e.target.value)}
-            className="w-full min-w-[180px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 text-xs text-[var(--ps-text)] disabled:cursor-not-allowed disabled:opacity-55"
-          />
-        ),
-      },
-      {
-        id: 'paite',
-        header: 'Paite (paite)',
-        accessor: (row) => draftValues[row.id]?.paite ?? row.values.paite,
-        exportValue: (row) => draftValues[row.id]?.paite ?? row.values.paite,
-        render: (row) => (
-          <input
-            type="text"
-            aria-label={`Paite translation for ${row.namespace}.${row.key}`}
-            data-testid={`i18n-input-paite-${row.namespace}-${row.key}`}
-            disabled={!canManageTranslations}
-            value={draftValues[row.id]?.paite ?? row.values.paite}
-            onChange={(e) =>
-              handleDraftChange(row.id, 'paite', e.target.value)
-            }
-            className="w-full min-w-[180px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 text-xs text-[var(--ps-text)] disabled:cursor-not-allowed disabled:opacity-55"
-          />
-        ),
-      },
-      {
-        id: 'mni',
-        header: 'Meitei / Manipuri (mni)',
-        accessor: (row) => draftValues[row.id]?.mni ?? row.values.mni,
-        exportValue: (row) => draftValues[row.id]?.mni ?? row.values.mni,
-        render: (row) => (
-          <input
-            type="text"
-            aria-label={`Meitei translation for ${row.namespace}.${row.key}`}
-            data-testid={`i18n-input-mni-${row.namespace}-${row.key}`}
-            disabled={!canManageTranslations}
-            value={draftValues[row.id]?.mni ?? row.values.mni}
-            onChange={(e) => handleDraftChange(row.id, 'mni', e.target.value)}
-            className="w-full min-w-[180px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 text-xs text-[var(--ps-text)] disabled:cursor-not-allowed disabled:opacity-55"
-          />
-        ),
-      },
-      {
-        id: 'actions',
-        header: 'Actions',
-        accessor: (row) => row.id,
-        align: 'right',
-        render: (row) => {
-          const isSaving = savingRowId === row.id;
-          const isDeleting = deletingRowId === row.id;
-          return (
-            <div className="flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                data-testid={`i18n-save-btn-${row.namespace}-${row.key}`}
-                disabled={!canManageTranslations || isSaving || isDeleting}
-                onClick={() => void handleSaveRow(row)}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ps-accent-fg)] transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isSaving ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5" />
-                )}
-                <span>Save</span>
-              </button>
-              <button
-                type="button"
-                data-testid={`i18n-delete-btn-${row.namespace}-${row.key}`}
-                aria-label={`Delete ${row.namespace}.${row.key}`}
-                disabled={!canManageTranslations || isSaving || isDeleting}
-                onClick={() => void handleDeleteRow(row)}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-rose-300"
-              >
-                {isDeleting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Trash2 className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-          );
-        },
-      },
-    ],
-    [
-      canManageTranslations,
-      deletingRowId,
-      draftValues,
-      handleDeleteRow,
-      handleDraftChange,
-      handleSaveRow,
-      savingRowId,
-    ]
-  );
-
-  return (
-    <div
-      data-testid="localization-manager-section"
-      className="space-y-6"
-    >
-      {/* Header & Over-The-Air Status */}
-      <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-2xs">
-        <div className="flex flex-col justify-between gap-4 border-b border-[var(--ps-border)] pb-4 md:flex-row md:items-center">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-purple-500/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-purple-700 dark:text-purple-300">
-                Super Admin Over-The-Air i18n
-              </span>
-              <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                public.translations ({dataSource === 'supabase' ? 'Live Supabase' : 'Local Fallback'})
-              </span>
-            </div>
-            <h2 className="mt-1.5 text-lg font-bold text-[var(--ps-text)]">
-              Localization Manager — English, Paite &amp; Meitei
-            </h2>
-            <p className="text-xs text-[var(--ps-text-muted)]">
-              Edit UI copy or add new translation keys over the air without redeploying code. Changes persist directly to Supabase <code className="font-mono">public.translations</code> (Super Admin RLS enforced) with automatic local JSON fallback.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            data-testid="i18n-refresh-btn"
-            disabled={isLoading}
-            onClick={() => void loadEntries()}
-            className="inline-flex min-h-[40px] items-center gap-2 self-start rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)] disabled:opacity-55"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 text-[var(--ps-accent)] ${isLoading ? 'animate-spin' : ''}`}
-            />
-            <span>Sync from Supabase</span>
-          </button>
-        </div>
-
-        {/* Add New Translation Key Form */}
-        <form
-          onSubmit={(e) => void handleAddKey(e)}
-          className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-6 md:items-end"
-        >
-          <div>
-            <label
-              htmlFor="i18n-new-namespace"
-              className="block text-[11px] font-semibold text-[var(--ps-text-muted)]"
-            >
-              Namespace
-            </label>
-            <input
-              id="i18n-new-namespace"
-              data-testid="i18n-new-namespace"
-              type="text"
-              required
-              disabled={!canManageTranslations || isAddingKey}
-              value={newNamespace}
-              onChange={(e) => setNewNamespace(e.target.value)}
-              placeholder="e.g., Settings"
-              className="mt-1 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 font-mono text-xs text-[var(--ps-text)] disabled:opacity-55"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="i18n-new-key"
-              className="block text-[11px] font-semibold text-[var(--ps-text-muted)]"
-            >
-              Translation Key
-            </label>
-            <input
-              id="i18n-new-key"
-              data-testid="i18n-new-key"
-              type="text"
-              required
-              disabled={!canManageTranslations || isAddingKey}
-              value={newKey}
-              onChange={(e) => setNewKey(e.target.value)}
-              placeholder="e.g., welcomeBanner"
-              className="mt-1 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 font-mono text-xs text-[var(--ps-text)] disabled:opacity-55"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="i18n-new-en"
-              className="block text-[11px] font-semibold text-[var(--ps-text-muted)]"
-            >
-              English (en)
-            </label>
-            <input
-              id="i18n-new-en"
-              data-testid="i18n-new-en"
-              type="text"
-              required
-              disabled={!canManageTranslations || isAddingKey}
-              value={newEnValue}
-              onChange={(e) => setNewEnValue(e.target.value)}
-              placeholder="English string"
-              className="mt-1 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)] disabled:opacity-55"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="i18n-new-paite"
-              className="block text-[11px] font-semibold text-[var(--ps-text-muted)]"
-            >
-              Paite (paite)
-            </label>
-            <input
-              id="i18n-new-paite"
-              data-testid="i18n-new-paite"
-              type="text"
-              disabled={!canManageTranslations || isAddingKey}
-              value={newPaiteValue}
-              onChange={(e) => setNewPaiteValue(e.target.value)}
-              placeholder="Paite string"
-              className="mt-1 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)] disabled:opacity-55"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="i18n-new-mni"
-              className="block text-[11px] font-semibold text-[var(--ps-text-muted)]"
-            >
-              Meitei (mni)
-            </label>
-            <input
-              id="i18n-new-mni"
-              data-testid="i18n-new-mni"
-              type="text"
-              disabled={!canManageTranslations || isAddingKey}
-              value={newMniValue}
-              onChange={(e) => setNewMniValue(e.target.value)}
-              placeholder="Meitei string"
-              className="mt-1 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)] disabled:opacity-55"
-            />
-          </div>
-
-          <button
-            type="submit"
-            data-testid="i18n-add-key-btn"
-            disabled={!canManageTranslations || isAddingKey}
-            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--ps-accent-fg)] transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isAddingKey ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Plus className="h-3.5 w-3.5" />
-            )}
-            <span>Add Key</span>
-          </button>
-        </form>
-      </section>
-
-      <DataTable
-        title={`Over-The-Air Translation Dictionary (${entries.length})`}
-        subtitle="Edit any English, Paite, or Meitei string inline and click Save to push instant updates to Supabase."
-        data={entries}
-        columns={translationColumns}
-        rowKey={(row) => row.id}
-        searchPlaceholder="Search namespace, key, or translated text..."
-        exportFilename="printswift-i18n-translations"
-        emptyMessage={
-          isLoading
-            ? 'Loading translations from Supabase...'
-            : 'No translation entries found.'
-        }
-      />
-    </div>
-  );
-}
-
 export default function AdminWorkspace({
   onOpenListingOnMap,
   serverRole,
@@ -1379,12 +775,21 @@ export default function AdminWorkspace({
   const [homepageSubView, setHomepageSubView] = useState<
     'builder' | 'banners' | 'featured'
   >('builder');
-  const [plansSubView, setPlansSubView] = useState<'builder' | 'rates_promos'>(
-    'builder'
-  );
-  const [paymentMethodsSubView, setPaymentMethodsSubView] = useState<
-    'matrix' | 'gateway'
-  >('matrix');
+  const [monetizationSubView, setMonetizationSubView] =
+    useState<MonetizationSubTab>('plans');
+  const [monetizationSubTabNonce, setMonetizationSubTabNonce] = useState(0);
+  const [monetizationOpenGatewayDrawer, setMonetizationOpenGatewayDrawer] =
+    useState(false);
+  const [monetizationGatewayDrawerNonce, setMonetizationGatewayDrawerNonce] =
+    useState(0);
+  const [
+    monetizationOpenPayPerOrdersDrawer,
+    setMonetizationOpenPayPerOrdersDrawer,
+  ] = useState(false);
+  const [
+    monetizationPayPerOrdersDrawerNonce,
+    setMonetizationPayPerOrdersDrawerNonce,
+  ] = useState(0);
   const [subscribersSubView, setSubscribersSubView] = useState<
     'subscribers' | 'referrals'
   >('subscribers');
@@ -1393,11 +798,11 @@ export default function AdminWorkspace({
   >('hubs_localities');
   const [taxonomySubView, setTaxonomySubView] =
     useState<TaxonomySubTab>('categories');
-  const [hubsBrandSubView, setHubsBrandSubView] =
-    useState<MasterControlSubTab>('brand_legal');
-  const [systemSubView, setSystemSubView] = useState<
-    'health' | 'media' | 'localization' | 'geographic' | 'settings'
-  >('health');
+  const [systemSupportSubView, setSystemSupportSubView] =
+    useState<SystemSupportSubTab>('settings');
+  const [systemSupportSubTabNonce, setSystemSupportSubTabNonce] = useState(0);
+  const [systemOpenMediaDrawer, setSystemOpenMediaDrawer] = useState(false);
+  const [systemMediaDrawerNonce, setSystemMediaDrawerNonce] = useState(0);
   const setAdminNotice = useToastNotice();
 
   // Sync deep-link ?tab= query param on mount (preserves UniversalAppSearch shortcuts)
@@ -1409,8 +814,17 @@ export default function AdminWorkspace({
       .toLowerCase();
     if (!rawTab) return;
     queueMicrotask(() => {
-      if (rawTab === 'plans' || rawTab === 'rates_plans') {
-        setActiveTab('subscription_plans');
+      if (
+        rawTab === 'plans' ||
+        rawTab === 'rates_plans' ||
+        rawTab === 'subscription_plans' ||
+        rawTab === 'monetization' ||
+        rawTab === 'monetization_billing' ||
+        rawTab === 'billing'
+      ) {
+        setActiveTab('monetization_billing');
+        setMonetizationSubView('plans');
+        setMonetizationSubTabNonce((n) => n + 1);
       } else if (
         rawTab === 'custody' ||
         rawTab === 'escrow' ||
@@ -1420,12 +834,51 @@ export default function AdminWorkspace({
         setEscrowSubView(
           rawTab === 'payments_queue' ? 'payments_queue' : 'pick_n_drop'
         );
-      } else if (rawTab === 'media' || rawTab === 'system_audit') {
-        setActiveTab('system_health');
-        setSystemSubView(rawTab === 'media' ? 'media' : 'health');
-      } else if (rawTab === 'brand') {
-        setActiveTab('hubs_brand');
-        setHubsBrandSubView('brand_legal');
+      } else if (
+        rawTab === 'media' ||
+        rawTab === 'system_audit' ||
+        rawTab === 'system_health' ||
+        rawTab === 'health' ||
+        rawTab === 'diagnostics' ||
+        rawTab === 'audit' ||
+        rawTab === 'audit_logs'
+      ) {
+        setActiveTab('system_support');
+        setSystemSupportSubView('audit_health');
+        setSystemSupportSubTabNonce((n) => n + 1);
+        if (rawTab === 'media') {
+          setSystemOpenMediaDrawer(true);
+          setSystemMediaDrawerNonce((n) => n + 1);
+        }
+      } else if (
+        rawTab === 'brand' ||
+        rawTab === 'hubs_brand' ||
+        rawTab === 'settings' ||
+        rawTab === 'app_settings' ||
+        rawTab === 'platform_settings' ||
+        rawTab === 'operations' ||
+        rawTab === 'system' ||
+        rawTab === 'system_support'
+      ) {
+        setActiveTab('system_support');
+        setSystemSupportSubView('settings');
+        setSystemSupportSubTabNonce((n) => n + 1);
+      } else if (
+        rawTab === 'helpbot' ||
+        rawTab === 'faqs' ||
+        rawTab === 'helpbot_faqs'
+      ) {
+        setActiveTab('system_support');
+        setSystemSupportSubView('helpbot');
+        setSystemSupportSubTabNonce((n) => n + 1);
+      } else if (
+        rawTab === 'translations' ||
+        rawTab === 'localization' ||
+        rawTab === 'i18n'
+      ) {
+        setActiveTab('system_support');
+        setSystemSupportSubView('translations');
+        setSystemSupportSubTabNonce((n) => n + 1);
       } else if (
         rawTab === 'hubs' ||
         rawTab === 'hubs_logistics' ||
@@ -1449,8 +902,6 @@ export default function AdminWorkspace({
       ) {
         setActiveTab('hubs_logistics');
         setHubsLogisticsSubView('hub_fleet_rates');
-      } else if (rawTab === 'audit' || rawTab === 'audit_logs') {
-        setActiveTab('audit_logs');
       } else if (rawTab === 'users' || rawTab === 'users_roles') {
         setActiveTab('users_roles');
       } else if (
@@ -1473,10 +924,40 @@ export default function AdminWorkspace({
         setTaxonomySubView('suggestions');
       } else if (rawTab === 'homepage' || rawTab === 'homepage_builder') {
         setActiveTab('homepage_builder');
-      } else if (rawTab === 'payments' || rawTab === 'payment_methods') {
-        setActiveTab('payment_methods');
-      } else if (rawTab === 'pay_per' || rawTab === 'pay_per_monetization') {
-        setActiveTab('pay_per_monetization');
+      } else if (
+        rawTab === 'payments' ||
+        rawTab === 'payment_methods' ||
+        rawTab === 'payment_policies' ||
+        rawTab === 'gateway'
+      ) {
+        setActiveTab('monetization_billing');
+        setMonetizationSubView('payment_policies');
+        setMonetizationSubTabNonce((n) => n + 1);
+        if (rawTab === 'gateway') {
+          setMonetizationOpenGatewayDrawer(true);
+          setMonetizationGatewayDrawerNonce((n) => n + 1);
+        }
+      } else if (
+        rawTab === 'pay_per' ||
+        rawTab === 'pay_per_monetization' ||
+        rawTab === 'pay_per_slabs' ||
+        rawTab === 'pay_per_orders'
+      ) {
+        setActiveTab('monetization_billing');
+        setMonetizationSubView('pay_per');
+        setMonetizationSubTabNonce((n) => n + 1);
+        if (rawTab === 'pay_per_orders') {
+          setMonetizationOpenPayPerOrdersDrawer(true);
+          setMonetizationPayPerOrdersDrawerNonce((n) => n + 1);
+        }
+      } else if (
+        rawTab === 'promos' ||
+        rawTab === 'promo_codes' ||
+        rawTab === 'coupons'
+      ) {
+        setActiveTab('monetization_billing');
+        setMonetizationSubView('promo_codes');
+        setMonetizationSubTabNonce((n) => n + 1);
       }
     });
   }, []);
@@ -2566,8 +2047,14 @@ export default function AdminWorkspace({
               <button
                 type="button"
                 data-testid="admin-live-mode-status-chip"
-                onClick={() => setActiveTab('payment_methods')}
-                title="Open Payment Methods & Live Mode"
+                onClick={() => {
+                  setActiveTab('monetization_billing');
+                  setMonetizationSubView('payment_policies');
+                  setMonetizationSubTabNonce((n) => n + 1);
+                  setMonetizationOpenGatewayDrawer(true);
+                  setMonetizationGatewayDrawerNonce((n) => n + 1);
+                }}
+                title="Open Payment Policies & Gateway Keys"
                 className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -2821,33 +2308,19 @@ export default function AdminWorkspace({
                   badge: liveAdminBadges.adminBreakdown.categories,
                 },
                 {
-                  id: 'subscription_plans',
-                  label: 'Subscription Plans',
-                  shortLabel: 'Plans',
+                  id: 'monetization_billing',
+                  label: 'Monetization & Billing',
+                  shortLabel: 'Monetization & Billing',
                   icon: BadgePercent,
-                  hidden: !isSuperAdminExclusive,
-                },
-                {
-                  id: 'pay_per_monetization',
-                  label: 'Pay-Per Pricing & Orders',
-                  shortLabel: 'Pay-Per',
-                  icon: IndianRupee,
                   hidden: !isSuperAdminExclusive,
                   badge: liveAdminBadges.adminBreakdown.payPerOrders,
                 },
                 {
-                  id: 'payment_methods',
-                  label: 'Payment Methods',
-                  shortLabel: 'Payments',
-                  icon: CreditCard,
-                  hidden: !isSuperAdminExclusive,
-                },
-                {
-                  id: 'hubs_brand',
-                  label: 'Brand & Operations',
-                  shortLabel: 'Brand & Ops',
-                  icon: Building2,
-                  hidden: !isSuperAdminExclusive,
+                  id: 'system_support',
+                  label: 'System & Support',
+                  shortLabel: 'System & Support',
+                  icon: Settings,
+                  badge: liveAdminBadges.adminBreakdown.contactMessages,
                 },
               ],
             },
@@ -2869,31 +2342,18 @@ export default function AdminWorkspace({
                   icon: Gift,
                   hidden: !isSuperAdminExclusive,
                 },
-                {
-                  id: 'audit_logs',
-                  label: 'Audit Logs',
-                  shortLabel: 'Audit Logs',
-                  icon: Activity,
-                },
               ],
             },
             {
               id: 'system',
-              label: 'Data & System',
-              icon: Settings,
+              label: 'Data Tools',
+              icon: FileSpreadsheet,
               items: [
                 {
                   id: 'data_import_export',
                   label: 'CSV / Excel Import-Export',
                   shortLabel: 'CSV Data',
                   icon: FileSpreadsheet,
-                },
-                {
-                  id: 'system_health',
-                  label: 'System Health & QA',
-                  shortLabel: 'System',
-                  icon: Settings,
-                  badge: liveAdminBadges.adminBreakdown.contactMessages,
                 },
               ],
             },
@@ -2906,6 +2366,36 @@ export default function AdminWorkspace({
         <div className="space-y-6">
           <CommandCenterOverview
             onNavigate={(tab, subView) => {
+              if (tab === 'system_health' || tab === 'audit_logs') {
+                setActiveTab('system_support');
+                setSystemSupportSubView('audit_health');
+                setSystemSupportSubTabNonce((n) => n + 1);
+                return;
+              }
+              if (tab === 'hubs_brand') {
+                setActiveTab('system_support');
+                setSystemSupportSubView('settings');
+                setSystemSupportSubTabNonce((n) => n + 1);
+                return;
+              }
+              if (tab === 'subscription_plans') {
+                setActiveTab('monetization_billing');
+                setMonetizationSubView('plans');
+                setMonetizationSubTabNonce((n) => n + 1);
+                return;
+              }
+              if (tab === 'pay_per_monetization') {
+                setActiveTab('monetization_billing');
+                setMonetizationSubView('pay_per');
+                setMonetizationSubTabNonce((n) => n + 1);
+                return;
+              }
+              if (tab === 'payment_methods') {
+                setActiveTab('monetization_billing');
+                setMonetizationSubView('payment_policies');
+                setMonetizationSubTabNonce((n) => n + 1);
+                return;
+              }
               setActiveTab(tab as AdminTab);
               if (
                 tab === 'moderation_civic' &&
@@ -3186,25 +2676,7 @@ export default function AdminWorkspace({
         </div>
       )}
 
-      {/* SYSTEM HEALTH SUB-SWITCHER (Consolidated live Supabase health, media & localization — P2-06) */}
-      {activeTab === 'system_health' && (
-        <ScrollableTabRail
-          ariaLabel="System health sections"
-          activeId={systemSubView}
-          onSelect={setSystemSubView}
-          items={[
-            ...(isSuperAdminExclusive
-              ? ([
-                  { id: 'health', label: 'Production Mode & 48h POD Purge' },
-                  { id: 'media', label: 'Loose-Ends & Media' },
-                ] as const)
-              : ([] as const)),
-            { id: 'localization', label: 'Localization (EN/Paite/MNI)' },
-          ]}
-        />
-      )}
-
-      {/* PLATFORM BUILDERS: TAXONOMY & FIELDS (Unified L1-L3 Categories, Dynamic Fields & Suggestions — v29c) */}
+      {/* PLATFORM BUILDERS: TAB 3 — TAXONOMY & FIELDS (v29c) */}
       {activeTab === 'categories_icons' && (
         <div className="space-y-6">
           <TaxonomyAndFieldsConsole
@@ -3212,16 +2684,6 @@ export default function AdminWorkspace({
             onNotice={setAdminNotice}
           />
         </div>
-      )}
-
-      {/* LOCALIZATION MANAGER SUB-VIEW */}
-      {activeTab === 'system_health' && systemSubView === 'localization' && (
-        <LocalizationManagerSection
-          canManageTranslations={
-            canManageSettings || adminRoleDisplay === 'super_admin'
-          }
-          onNotice={setAdminNotice}
-        />
       )}
 
       {/* OPERATIONS: PARTNER APPLICATIONS & KYC */}
@@ -3337,42 +2799,21 @@ export default function AdminWorkspace({
         </div>
       )}
 
-      {/* PLATFORM BUILDERS: SUBSCRIPTION PLANS (Consolidated single canonical SubscriptionPlansBuilder — P2-06) */}
-      {activeTab === 'subscription_plans' && isSuperAdminExclusive && (
-        <div className="space-y-4">
-          <SubscriptionPlansBuilder onNotice={setAdminNotice} />
-        </div>
-      )}
-
-      {/* PLATFORM BUILDERS: PAY-PER MONETIZATION STUDIO (v17c) */}
-      {activeTab === 'pay_per_monetization' && isSuperAdminExclusive && (
-        <PayPerMonetizationStudio onNotice={setAdminNotice} />
-      )}
-
-      {/* PLATFORM BUILDERS: PAYMENT METHODS (v15b) */}
-      {activeTab === 'payment_methods' && isSuperAdminExclusive && (
-        <div className="space-y-4">
-          <ScrollableTabRail
-            ariaLabel="Payment methods views"
-            activeId={paymentMethodsSubView}
-            onSelect={setPaymentMethodsSubView}
-            items={[
-              { id: 'matrix', label: '3-Tier Payment Matrix' },
-              { id: 'gateway', label: 'Gateway & UPI Keys' },
-            ]}
-          />
-
-          {paymentMethodsSubView === 'matrix' ? (
-            <PaymentMethodsMatrix onNotice={setAdminNotice} />
-          ) : (
-            <MasterControlConsole
-              controlledSubTab="payments"
-              hideChrome={true}
-              serverVerifiedSuperAdmin={isSuperAdminExclusive}
-              onNotice={setAdminNotice}
-            />
-          )}
-        </div>
+      {/* PLATFORM BUILDERS: TAB 4 — MONETIZATION & BILLING (v29d) */}
+      {activeTab === 'monetization_billing' && isSuperAdminExclusive && (
+        <MonetizationAndBillingConsole
+          initialSubTab={monetizationSubView}
+          initialSubTabNonce={monetizationSubTabNonce}
+          initialOpenGatewayDrawer={monetizationOpenGatewayDrawer}
+          gatewayDrawerNonce={monetizationGatewayDrawerNonce}
+          initialOpenPayPerOrdersDrawer={monetizationOpenPayPerOrdersDrawer}
+          payPerOrdersDrawerNonce={monetizationPayPerOrdersDrawerNonce}
+          initialPendingPayPerOrders={
+            liveAdminBadges.adminBreakdown.payPerOrders
+          }
+          serverVerifiedSuperAdmin={isSuperAdminExclusive}
+          onNotice={setAdminNotice}
+        />
       )}
 
       {/* PLATFORM BUILDERS: TAB 2 — HUBS & LOGISTICS (v29b) */}
@@ -3380,28 +2821,31 @@ export default function AdminWorkspace({
         <HubsAndLogisticsConsole initialSubTab={hubsLogisticsSubView} />
       )}
 
-      {/* PLATFORM BUILDERS: BRAND & OPERATIONS (Remaining non-hub settings) */}
-      {activeTab === 'hubs_brand' && isSuperAdminExclusive && (
-        <div className="space-y-4">
-          <ScrollableTabRail
-            ariaLabel="Brand and operations sections"
-            activeId={hubsBrandSubView}
-            onSelect={setHubsBrandSubView}
-            items={[
-              { id: 'brand_legal', label: 'Brand, Office & Legal' },
-              { id: 'taxonomy', label: 'Search & Geofence' },
-              { id: 'helpbot', label: 'Helpbot Q&A' },
-              { id: 'operations', label: 'Operations & Switches' },
-            ]}
-          />
-
-          <MasterControlConsole
-            controlledSubTab={hubsBrandSubView}
-            hideChrome={true}
-            serverVerifiedSuperAdmin={isSuperAdminExclusive}
-            onNotice={setAdminNotice}
-          />
-        </div>
+      {/* PLATFORM BUILDERS: TAB 5 — SYSTEM & SUPPORT (v29e) */}
+      {activeTab === 'system_support' && (
+        <SystemAndSupportConsole
+          initialSubTab={systemSupportSubView}
+          initialSubTabNonce={systemSupportSubTabNonce}
+          initialOpenMediaDrawer={systemOpenMediaDrawer}
+          mediaDrawerNonce={systemMediaDrawerNonce}
+          isSuperAdminExclusive={isSuperAdminExclusive}
+          canManageTranslations={
+            canManageSettings || adminRoleDisplay === 'super_admin'
+          }
+          onJumpToMonetization={(target) => {
+            setActiveTab('monetization_billing');
+            if (target === 'payment_policies_gateway') {
+              setMonetizationSubView('payment_policies');
+              setMonetizationSubTabNonce((n) => n + 1);
+              setMonetizationOpenGatewayDrawer(true);
+              setMonetizationGatewayDrawerNonce((n) => n + 1);
+            } else {
+              setMonetizationSubView('plans');
+              setMonetizationSubTabNonce((n) => n + 1);
+            }
+          }}
+          onNotice={setAdminNotice}
+        />
       )}
 
       {/* PEOPLE & GOVERNANCE: SUBSCRIBERS & REFERRALS (v15b) */}
@@ -3427,13 +2871,6 @@ export default function AdminWorkspace({
               onNotice={setAdminNotice}
             />
           )}
-        </div>
-      )}
-
-      {/* PEOPLE & GOVERNANCE: LIVE IMMUTABLE AUDIT LOGS */}
-      {activeTab === 'audit_logs' && (
-        <div className="space-y-6">
-          <AuditLogsViewer />
         </div>
       )}
 
@@ -3634,23 +3071,6 @@ export default function AdminWorkspace({
         </section>
       )}
 
-      {/* DATA & SYSTEM: HEALTH & MEDIA SUB-VIEWS */}
-      {activeTab === 'system_health' &&
-        systemSubView === 'health' &&
-        isSuperAdminExclusive && (
-          <SuperAdminSystemAuditSection onNotice={setAdminNotice} />
-        )}
-
-      {activeTab === 'system_health' &&
-        systemSubView === 'media' &&
-        isSuperAdminExclusive && (
-          <MasterControlConsole
-            controlledSubTab="loose_ends_media"
-            hideChrome={true}
-            serverVerifiedSuperAdmin={isSuperAdminExclusive}
-            onNotice={setAdminNotice}
-          />
-        )}
       </SuperadminNavShell>
 
 
