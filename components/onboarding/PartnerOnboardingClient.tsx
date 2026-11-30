@@ -41,6 +41,7 @@ import {
   LocalityCombobox,
   type LocalitySelection,
 } from '@/components/ui/LocalityCombobox';
+import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
 import { useAuth } from '@/lib/auth';
@@ -333,6 +334,7 @@ export function PartnerOnboardingClient({
   const [preferredContact, setPreferredContact] = useState<'whatsapp' | 'phone'>('whatsapp');
   const [selectedHubId, setSelectedHubId] = useState<string>(activeHub?.id || '');
   const [selectedLocality, setSelectedLocality] = useState<LocalitySelection | null>(null);
+  const [suggestLocalityOpen, setSuggestLocalityOpen] = useState(false);
   const [referralCode, setReferralCode] = useState<string>(() => readPendingReferralCode() || '');
   const [applicantNotes, setApplicantNotes] = useState<string>('');
   const [feeAcknowledged, setFeeAcknowledged] = useState<boolean>(false);
@@ -1473,6 +1475,13 @@ export function PartnerOnboardingClient({
               allowCreate={true}
               placeholder={`Search locality in ${selectedHubRecord?.name || 'your hub'}…`}
             />
+            <button
+              type="button"
+              onClick={() => setSuggestLocalityOpen(true)}
+              className="inline-flex min-h-[36px] items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+            >
+              Can&apos;t find your locality? Suggest one
+            </button>
           </div>
         </div>
 
@@ -1895,6 +1904,11 @@ export function PartnerOnboardingClient({
         </div>
       )}
       {confirmSubmitDialogNode}
+      <SuggestLocalityModal
+        open={suggestLocalityOpen}
+        onClose={() => setSuggestLocalityOpen(false)}
+        defaultHubId={selectedHubRecord?.id || null}
+      />
     </div>
   );
 }

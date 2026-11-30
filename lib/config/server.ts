@@ -617,17 +617,13 @@ export async function fetchPublicAppConfig(
       .order('sort_order', { ascending: true }),
     supabase
       .from('app_announcements')
-      .select(
-        'id, type, badge_label, message, promo_code, cta_label, cta_url, starts_at, expires_at, priority, is_dismissible, is_active, target_hub_ids, is_global, created_at'
-      )
+      .select('*')
       .eq('is_active', true)
       .order('priority', { ascending: false })
       .order('created_at', { ascending: false }),
     supabase
       .from('app_banners')
-      .select(
-        'id, title, subtitle, badge_text, image_url, cta_label, target_url, promo_code, placement, theme_style, sponsor_name, starts_at, expires_at, sort_order, impressions_count, clicks_count, is_active, target_hub_ids, is_global, created_at'
-      )
+      .select('*')
       .eq('is_active', true)
       .order('sort_order', { ascending: true })
       .order('created_at', { ascending: false }),
@@ -1049,20 +1045,58 @@ export async function fetchPublicAppConfig(
     'announcement',
     'alert',
   ]);
+  const parseScope = (
+    rawScope: unknown,
+    isGlobal: unknown,
+    hubIds: unknown
+  ): 'all' | 'hubs' | 'categories' | 'listings' | 'products' => {
+    const s = String(rawScope || '').toLowerCase();
+    if (
+      s === 'hubs' ||
+      s === 'categories' ||
+      s === 'listings' ||
+      s === 'products'
+    ) {
+      return s;
+    }
+    if (isGlobal === false && Array.isArray(hubIds) && hubIds.length > 0) {
+      return 'hubs';
+    }
+    return 'all';
+  };
+  const toIdArr = (val: unknown): string[] =>
+    Array.isArray(val) ? val.map((id) => String(id)).filter(Boolean) : [];
+
   const announcements: AppAnnouncementRecord[] =
     !announcementsRes.error && Array.isArray(announcementsRes.data)
-      ? announcementsRes.data
-          .filter(
-            (row) =>
-              Boolean(row.is_active) &&
-              isWithinSchedule(
+      ? (announcementsRes.data as Array<Record<string, unknown>>)
+          .filter((row) => {
+            if (!Boolean(row.is_active)) return false;
+            if (
+              !isWithinSchedule(
                 row.starts_at ? String(row.starts_at) : null,
                 row.expires_at ? String(row.expires_at) : null
-              ) &&
-              matchesHubTargeting(row.is_global, row.target_hub_ids)
-          )
+              )
+            ) {
+              return false;
+            }
+            const scope = parseScope(
+              row.target_scope,
+              row.is_global,
+              row.target_hub_ids
+            );
+            if (scope === 'hubs') {
+              return matchesHubTargeting(false, row.target_hub_ids);
+            }
+            return true;
+          })
           .map((row) => {
             const rawType = String(row.type || 'info') as AppAnnouncementType;
+            const targetScope = parseScope(
+              row.target_scope,
+              row.is_global,
+              row.target_hub_ids
+            );
             return {
               id: String(row.id),
               type: VALID_ANN_TYPES.has(rawType) ? rawType : 'info',
@@ -1076,10 +1110,12 @@ export async function fetchPublicAppConfig(
               priority: Number(row.priority ?? 0),
               is_dismissible: Boolean(row.is_dismissible ?? true),
               is_active: Boolean(row.is_active ?? true),
-              target_hub_ids: Array.isArray(row.target_hub_ids)
-                ? row.target_hub_ids.map((id: unknown) => String(id))
-                : [],
-              is_global: Boolean(row.is_global ?? true),
+              target_scope: targetScope,
+              target_hub_ids: toIdArr(row.target_hub_ids),
+              target_category_ids: toIdArr(row.target_category_ids),
+              target_listing_ids: toIdArr(row.target_listing_ids),
+              target_product_ids: toIdArr(row.target_product_ids),
+              is_global: targetScope !== 'hubs',
               created_at: row.created_at ? String(row.created_at) : undefined,
             };
           })
@@ -1100,21 +1136,39 @@ export async function fetchPublicAppConfig(
   ]);
   const banners: AppBannerRecord[] =
     !bannersRes.error && Array.isArray(bannersRes.data)
-      ? bannersRes.data
-          .filter(
-            (row) =>
-              Boolean(row.is_active) &&
-              VALID_PLACEMENTS.has(String(row.placement) as AppBannerPlacement) &&
-              isWithinSchedule(
+      ? (bannersRes.data as Array<Record<string, unknown>>)
+          .filter((row) => {
+            if (!Boolean(row.is_active)) return false;
+            if (!VALID_PLACEMENTS.has(String(row.placement) as AppBannerPlacement)) {
+              return false;
+            }
+            if (
+              !isWithinSchedule(
                 row.starts_at ? String(row.starts_at) : null,
                 row.expires_at ? String(row.expires_at) : null
-              ) &&
-              matchesHubTargeting(row.is_global, row.target_hub_ids)
-          )
+              )
+            ) {
+              return false;
+            }
+            const scope = parseScope(
+              row.target_scope,
+              row.is_global,
+              row.target_hub_ids
+            );
+            if (scope === 'hubs') {
+              return matchesHubTargeting(false, row.target_hub_ids);
+            }
+            return true;
+          })
           .map((row) => {
             const rawTheme = String(
               row.theme_style || 'clean'
             ) as AppBannerThemeStyle;
+            const targetScope = parseScope(
+              row.target_scope,
+              row.is_global,
+              row.target_hub_ids
+            );
             return {
               id: String(row.id),
               title: String(row.title || ''),
@@ -1133,10 +1187,12 @@ export async function fetchPublicAppConfig(
               impressions_count: Number(row.impressions_count ?? 0),
               clicks_count: Number(row.clicks_count ?? 0),
               is_active: Boolean(row.is_active ?? true),
-              target_hub_ids: Array.isArray(row.target_hub_ids)
-                ? row.target_hub_ids.map((id: unknown) => String(id))
-                : [],
-              is_global: Boolean(row.is_global ?? true),
+              target_scope: targetScope,
+              target_hub_ids: toIdArr(row.target_hub_ids),
+              target_category_ids: toIdArr(row.target_category_ids),
+              target_listing_ids: toIdArr(row.target_listing_ids),
+              target_product_ids: toIdArr(row.target_product_ids),
+              is_global: targetScope !== 'hubs',
               created_at: row.created_at ? String(row.created_at) : undefined,
             };
           })

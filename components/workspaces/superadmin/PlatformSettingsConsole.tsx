@@ -49,7 +49,6 @@ import {
   normalizeLegalPages,
   normalizeOfficeAndContact,
   normalizeOperationsConfig,
-  type AnnouncementVariant,
   type AppIdentityConfig,
   type BrandLogoMode,
   type LegalPagesConfig,
@@ -70,6 +69,9 @@ export interface PlatformSettingsConsoleProps {
     text: string;
   }) => void;
   onJumpToMonetization?: (target: 'plans' | 'payment_policies_gateway') => void;
+  onJumpToAnnouncements?: () => void;
+  initialOpenFeatureFlags?: boolean;
+  featureFlagsNonce?: number;
 }
 
 type ModuleSwitchKey = keyof OperationsConfig['module_switches'];
@@ -185,6 +187,9 @@ function summarizeJsonValue(val: unknown): string {
 export function PlatformSettingsConsole({
   onNotice,
   onJumpToMonetization,
+  onJumpToAnnouncements,
+  initialOpenFeatureFlags = false,
+  featureFlagsNonce = 0,
 }: PlatformSettingsConsoleProps) {
   const { user } = useAuth();
   const {
@@ -193,6 +198,7 @@ export function PlatformSettingsConsole({
     legal,
     paymentConfig,
     operations,
+    announcements,
     refreshConfig,
   } = useAppConfig();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
@@ -369,6 +375,25 @@ export function PlatformSettingsConsole({
       prohibited: norm.prohibited_items,
     };
   }, [operations]);
+
+  // Live count of active announcements (from `app_announcements` single source of truth)
+  const activeAnnouncementsCount = useMemo(() => {
+    const nowMs = Date.now();
+    return (announcements || []).filter((a) => {
+      if (a.is_active === false) return false;
+      if (a.starts_at && Date.parse(a.starts_at) > nowMs) return false;
+      if (a.expires_at && Date.parse(a.expires_at) < nowMs) return false;
+      return true;
+    }).length;
+  }, [announcements]);
+
+  // Allow compact Superadmin top utility pill to deep-link directly into Modal 4 (Feature Flags & Production Lock)
+  useEffect(() => {
+    if (!initialOpenFeatureFlags) return;
+    setOpsDraft(normalizeOperationsConfig(operations));
+    setSwitchesModalOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOpenFeatureFlags, featureFlagsNonce]);
 
   const visibleRawPlatformRows = useMemo(() => {
     return rawPlatformRows.filter((row) => {
@@ -870,15 +895,31 @@ export function PlatformSettingsConsole({
             </div>
 
             <div className="flex flex-wrap gap-1.5 text-[11px]">
-              <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[var(--ps-text)]">
-                <Megaphone className="h-3 w-3 text-[var(--ps-accent)]" />
-                <span>
-                  Strip:{' '}
-                  <strong>
-                    {identity.announcement_bar.enabled ? 'Active' : 'Off'}
-                  </strong>
+              {onJumpToAnnouncements ? (
+                <button
+                  type="button"
+                  onClick={onJumpToAnnouncements}
+                  data-testid="brand-card-jump-announcements-btn"
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                >
+                  <Megaphone className="h-3 w-3 text-[var(--ps-accent)]" />
+                  <span>
+                    Announcements:{' '}
+                    <strong>
+                      {activeAnnouncementsCount}{' '}
+                      {activeAnnouncementsCount === 1 ? 'Active' : 'Active'}
+                    </strong>
+                  </span>
+                  <ArrowUpRight className="h-3 w-3 opacity-70" />
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[var(--ps-text)]">
+                  <Megaphone className="h-3 w-3 text-[var(--ps-accent)]" />
+                  <span>
+                    Announcements: <strong>{activeAnnouncementsCount} Active</strong>
+                  </span>
                 </span>
-              </span>
+              )}
               <Link
                 href="/legal/terms"
                 target="_blank"
@@ -1558,97 +1599,34 @@ export function PlatformSettingsConsole({
             )}
           </div>
 
-          {/* Announcement Strip */}
-          <div className="space-y-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5">
-            <div className="flex items-center justify-between gap-2">
+          {/* Authoritative Announcement Strip Cross-Link (Single Source of Truth: app_announcements) */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5">
+            <div className="min-w-0 space-y-0.5">
               <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
                 <Megaphone className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                Global Announcement Strip
+                Live Announcement Strip ({activeAnnouncementsCount} Active)
               </span>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Global header ticker slides are managed centrally in{' '}
+                <strong className="text-[var(--ps-text)]">
+                  Homepage &amp; Promos → Announcements &amp; Banners
+                </strong>{' '}
+                (<code className="font-mono">app_announcements</code>).
+              </p>
+            </div>
+            {onJumpToAnnouncements && (
               <button
                 type="button"
-                role="switch"
-                aria-checked={identityDraft.announcement_bar.enabled}
-                onClick={() =>
-                  setIdentityDraft((p) => ({
-                    ...p,
-                    announcement_bar: {
-                      ...p.announcement_bar,
-                      enabled: !p.announcement_bar.enabled,
-                    },
-                  }))
-                }
-                className={`min-h-[36px] rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
-                  identityDraft.announcement_bar.enabled
-                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                }`}
+                onClick={() => {
+                  setBrandModalOpen(false);
+                  onJumpToAnnouncements();
+                }}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
               >
-                {identityDraft.announcement_bar.enabled ? 'Enabled' : 'Disabled'}
+                <span>Manage Announcements</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
               </button>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <div className="sm:col-span-6">
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text-muted)]">
-                  Strip Copy
-                </label>
-                <input
-                  type="text"
-                  value={identityDraft.announcement_bar.text}
-                  onChange={(e) =>
-                    setIdentityDraft((p) => ({
-                      ...p,
-                      announcement_bar: {
-                        ...p.announcement_bar,
-                        text: e.target.value,
-                      },
-                    }))
-                  }
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
-                />
-              </div>
-              <div className="sm:col-span-3">
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text-muted)]">
-                  Link URL
-                </label>
-                <input
-                  type="text"
-                  value={identityDraft.announcement_bar.link_url}
-                  onChange={(e) =>
-                    setIdentityDraft((p) => ({
-                      ...p,
-                      announcement_bar: {
-                        ...p.announcement_bar,
-                        link_url: e.target.value,
-                      },
-                    }))
-                  }
-                  placeholder="/explore"
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
-                />
-              </div>
-              <div className="sm:col-span-3">
-                <CustomSelectModal
-                  label="Style"
-                  value={identityDraft.announcement_bar.variant}
-                  onChange={(val) =>
-                    setIdentityDraft((p) => ({
-                      ...p,
-                      announcement_bar: {
-                        ...p.announcement_bar,
-                        variant: val as AnnouncementVariant,
-                      },
-                    }))
-                  }
-                  options={[
-                    { value: 'info', label: 'Info (Theme)' },
-                    { value: 'success', label: 'Success (Green)' },
-                    { value: 'warning', label: 'Warning (Amber)' },
-                    { value: 'urgent', label: 'Urgent (Red)' },
-                  ]}
-                />
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </FormModal>
@@ -1829,22 +1807,69 @@ export function PlatformSettingsConsole({
         </div>
       </FormModal>
 
-      {/* MODAL 4: Module Kill Switches & Maintenance Notices */}
+      {/* MODAL 4: Module Kill Switches & Feature Flags */}
       <FormModal
         isOpen={switchesModalOpen}
         onClose={() => setSwitchesModalOpen(false)}
-        title="Module Kill Switches & Maintenance Mode"
-        subtitle="Pause any vertical during maintenance with a custom user-facing notice."
+        title="Feature Flags, Production Lock & Kill Switches"
+        subtitle="Lock out sample data in Production or pause any vertical during maintenance."
         isDirty={opsDirty}
         isValid={true}
-        confirmSubmitTitle="Save Module Kill Switches?"
-        confirmSubmitDescription="Changes to module availability and maintenance banners take effect immediately."
+        confirmSubmitTitle="Save Feature Flags & Kill Switches?"
+        confirmSubmitDescription="Changes to Production sample-data lock and module availability take effect immediately across public loaders."
         maxWidthClassName="max-w-2xl"
         onSubmit={handleSaveSwitches}
         isSubmitting={savingTarget === 'switches'}
-        submitLabel="Save All Switches"
+        submitLabel="Save Feature Flags"
       >
         <div className="space-y-3">
+          {/* Production Sample-Data Lock Toggle */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
+              opsDraft.hide_sample_data
+                ? 'border-emerald-500/40 bg-emerald-500/8'
+                : 'border-amber-500/40 bg-amber-500/8'
+            }`}
+          >
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
+                {opsDraft.hide_sample_data ? (
+                  <Rocket className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <EyeOff className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                )}
+                <span>Production Sample-Data Lock (hide_sample_data)</span>
+              </div>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                {opsDraft.hide_sample_data
+                  ? 'Locked ON: All [SAMPLE] records are strictly suppressed across public loaders, Explore, Marketplace, and Bulletin.'
+                  : 'Staging: [SAMPLE]-prefixed records remain visible if present in Supabase. Enable before public launch.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={opsDraft.hide_sample_data}
+              data-testid="modal-production-lock-switch"
+              onClick={() =>
+                setOpsDraft((prev) => ({
+                  ...prev,
+                  hide_sample_data: !prev.hide_sample_data,
+                }))
+              }
+              className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+                opsDraft.hide_sample_data
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'border border-amber-500/45 bg-[var(--ps-surface)] text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              <Power className="h-3.5 w-3.5" />
+              <span>
+                {opsDraft.hide_sample_data ? 'Production Locked' : 'Staging · Sample Allowed'}
+              </span>
+            </button>
+          </div>
+
           {MODULE_META.map((mod) => {
             const sw = opsDraft.module_switches[mod.key];
             return (

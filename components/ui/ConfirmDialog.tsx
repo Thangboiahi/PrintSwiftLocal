@@ -120,7 +120,7 @@ export function ConfirmDialog({
     <AnimatePresence>
       {isOpen && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[150] flex items-center justify-center p-4 overscroll-none"
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}
@@ -134,7 +134,8 @@ export function ConfirmDialog({
             onClick={() => {
               if (!loading) onCancel();
             }}
-            className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs"
+            onWheel={(e) => e.preventDefault()}
+            className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs touch-none"
           />
 
           <motion.div
@@ -142,10 +143,10 @@ export function ConfirmDialog({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+            className="relative z-10 flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
           >
             {/* Header */}
-            <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-5 py-4">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-5 py-4 shrink-0">
               <div className="flex min-w-0 items-start gap-3">
                 <div
                   className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${toneConfig.iconWrap}`}
@@ -183,7 +184,7 @@ export function ConfirmDialog({
 
             {/* Body: Caution & Impact Summary */}
             {(caution || impactList.length > 0) && (
-              <div className="space-y-3 px-5 py-4">
+              <div className="space-y-3 overflow-y-auto overscroll-contain px-5 py-4">
                 {caution && (
                   <div
                     className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${toneConfig.cautionBox}`}

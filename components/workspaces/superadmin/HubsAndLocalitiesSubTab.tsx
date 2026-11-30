@@ -2141,12 +2141,14 @@ export function HubsAndLocalitiesSubTab() {
           role="dialog"
           aria-modal="true"
           aria-label="Hub Managers"
-          className="fixed inset-0 z-[95] flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-[95] flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs touch-none overscroll-none sm:items-center sm:p-4"
           onClick={closeManagersModal}
+          onWheel={(e) => e.preventDefault()}
         >
           <div
-            className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl sm:rounded-2xl"
+            className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overscroll-contain sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--ps-border)] px-4 py-3">
               <div>
@@ -2167,7 +2169,7 @@ export function HubsAndLocalitiesSubTab() {
               </button>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
               {/* Assign New Manager */}
               <div className="space-y-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
                 <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
@@ -2311,12 +2313,14 @@ export function HubsAndLocalitiesSubTab() {
           role="dialog"
           aria-modal="true"
           aria-label="City Expansion Requests"
-          className="fixed inset-0 z-[95] flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-[95] flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs touch-none overscroll-none sm:items-center sm:p-4"
           onClick={closeRequestsModal}
+          onWheel={(e) => e.preventDefault()}
         >
           <div
-            className="flex max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl sm:rounded-2xl"
+            className="flex max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overscroll-contain sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--ps-border)] px-4 py-3">
               <div>
@@ -2336,7 +2340,7 @@ export function HubsAndLocalitiesSubTab() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 space-y-2 overflow-y-auto p-4">
+            <div className="flex-1 space-y-2 overflow-y-auto overscroll-contain p-4">
               {expansionRequests.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-[var(--ps-border)] py-8 text-center text-xs text-[var(--ps-text-muted)]">
                   No city expansion requests submitted yet.

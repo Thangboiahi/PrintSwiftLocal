@@ -15,6 +15,7 @@ let savedScrollY = 0;
 let saved: {
   htmlOverflow: string;
   htmlOverscroll: string;
+  htmlTouchAction: string;
   bodyOverflow: string;
   bodyOverscroll: string;
   bodyPosition: string;
@@ -23,6 +24,7 @@ let saved: {
   bodyRight: string;
   bodyWidth: string;
   bodyTouchAction: string;
+  bodyPaddingRight: string;
 } | null = null;
 
 function emitOverlayState(count: number) {
@@ -38,9 +40,14 @@ function applyLock() {
   const html = document.documentElement;
   const body = document.body;
   savedScrollY = window.scrollY || html.scrollTop || 0;
+  const scrollbarWidth = Math.max(0, window.innerWidth - html.clientWidth);
+  const computedBodyPaddingRight =
+    parseFloat(window.getComputedStyle(body).paddingRight || '0') || 0;
+
   saved = {
     htmlOverflow: html.style.overflow,
     htmlOverscroll: html.style.overscrollBehavior,
+    htmlTouchAction: html.style.touchAction,
     bodyOverflow: body.style.overflow,
     bodyOverscroll: body.style.overscrollBehavior,
     bodyPosition: body.style.position,
@@ -49,9 +56,11 @@ function applyLock() {
     bodyRight: body.style.right,
     bodyWidth: body.style.width,
     bodyTouchAction: body.style.touchAction,
+    bodyPaddingRight: body.style.paddingRight,
   };
   html.style.overflow = 'hidden';
   html.style.overscrollBehavior = 'none';
+  html.style.touchAction = 'none';
   body.style.overflow = 'hidden';
   body.style.overscrollBehavior = 'none';
   body.style.position = 'fixed';
@@ -60,6 +69,10 @@ function applyLock() {
   body.style.right = '0';
   body.style.width = '100%';
   body.style.touchAction = 'none';
+  if (scrollbarWidth > 0) {
+    body.style.paddingRight = `${computedBodyPaddingRight + scrollbarWidth}px`;
+    html.style.setProperty('--dd-scrollbar-comp', `${scrollbarWidth}px`);
+  }
   html.setAttribute('data-modal-open', 'true');
 }
 
@@ -69,6 +82,7 @@ function removeLock() {
   if (saved) {
     html.style.overflow = saved.htmlOverflow;
     html.style.overscrollBehavior = saved.htmlOverscroll;
+    html.style.touchAction = saved.htmlTouchAction;
     body.style.overflow = saved.bodyOverflow;
     body.style.overscrollBehavior = saved.bodyOverscroll;
     body.style.position = saved.bodyPosition;
@@ -77,8 +91,10 @@ function removeLock() {
     body.style.right = saved.bodyRight;
     body.style.width = saved.bodyWidth;
     body.style.touchAction = saved.bodyTouchAction;
+    body.style.paddingRight = saved.bodyPaddingRight;
   }
   saved = null;
+  html.style.removeProperty('--dd-scrollbar-comp');
   html.removeAttribute('data-modal-open');
   const y = savedScrollY;
   // Restore instantly (no smooth-scroll animation from html { scroll-behavior })

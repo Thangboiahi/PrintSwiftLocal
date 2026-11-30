@@ -20,8 +20,19 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { FormModal } from '@/components/ui/FormModal';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/ToastProvider';
+import {
+  TargetingScopeSelector,
+  TargetScopeBadge,
+} from '@/components/workspaces/superadmin/TargetingScopeSelector';
+import {
+  buildTargetingDbColumns,
+  extractTargetingDraft,
+  validateTargetingDraft,
+  type TargetScope,
+} from '@/lib/targeting/matchTargetScope';
 import type { PromoCodeRecord } from '@/lib/config/types';
 
 export interface PromoCodesManagerProps {
@@ -52,8 +63,11 @@ interface PromoDraft {
   max_uses: string;
   starts_at: string;
   expires_at: string;
-  is_global: boolean;
+  target_scope: TargetScope;
   target_hub_ids: string[];
+  target_category_ids: string[];
+  target_listing_ids: string[];
+  target_product_ids: string[];
   is_active: boolean;
 }
 
@@ -133,8 +147,11 @@ function createEmptyDraft(): PromoDraft {
     max_uses: '',
     starts_at: '',
     expires_at: '',
-    is_global: true,
+    target_scope: 'all',
     target_hub_ids: [],
+    target_category_ids: [],
+    target_listing_ids: [],
+    target_product_ids: [],
     is_active: true,
   };
 }
@@ -271,6 +288,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
   };
 
   const openEditModal = (promo: PromoCodeRecord) => {
+    const targeting = extractTargetingDraft(promo);
     const next: PromoDraft = {
       id: promo.id,
       code: promo.code,
@@ -289,10 +307,11 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
           : '',
       starts_at: toDatetimeLocalValue(promo.starts_at),
       expires_at: toDatetimeLocalValue(promo.expires_at),
-      is_global: promo.is_global !== false,
-      target_hub_ids: Array.isArray(promo.target_hub_ids)
-        ? [...promo.target_hub_ids]
-        : [],
+      target_scope: targeting.target_scope,
+      target_hub_ids: targeting.target_hub_ids,
+      target_category_ids: targeting.target_category_ids,
+      target_listing_ids: targeting.target_listing_ids,
+      target_product_ids: targeting.target_product_ids,
       is_active: promo.is_active !== false,
     };
     setDraft(next);
@@ -336,8 +355,15 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       }
     }
 
-    if (!draft.is_global && draft.target_hub_ids.length === 0) {
-      errs.target_hub_ids = 'Select at least one hub or mark promo as Global.';
+    const targetingError = validateTargetingDraft({
+      target_scope: draft.target_scope,
+      target_hub_ids: draft.target_hub_ids,
+      target_category_ids: draft.target_category_ids,
+      target_listing_ids: draft.target_listing_ids,
+      target_product_ids: draft.target_product_ids,
+    });
+    if (targetingError) {
+      errs.targeting = targetingError;
     }
     return errs;
   }, [draft, promos]);
@@ -405,6 +431,16 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
     if (draftErrorList.length > 0) return;
 
     const cleanCode = draft.code.trim().toUpperCase();
+    const targetingColumns = buildTargetingDbColumns(
+      {
+        target_scope: draft.target_scope,
+        target_hub_ids: draft.target_hub_ids,
+        target_category_ids: draft.target_category_ids,
+        target_listing_ids: draft.target_listing_ids,
+        target_product_ids: draft.target_product_ids,
+      },
+      { includeIsGlobal: true }
+    );
     const payload: Record<string, unknown> = {
       code: cleanCode,
       description: draft.description.trim() || null,
@@ -422,9 +458,15 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       starts_at:
         fromDatetimeLocalToIso(draft.starts_at) || new Date().toISOString(),
       expires_at: fromDatetimeLocalToIso(draft.expires_at),
-      is_global: draft.is_global,
-      target_hub_ids: draft.is_global ? [] : draft.target_hub_ids,
+      ...targetingColumns,
       is_active: draft.is_active,
+    };
+
+    const stripV30bColumns = (obj: Record<string, unknown>) => {
+      delete obj.target_scope;
+      delete obj.target_category_ids;
+      delete obj.target_listing_ids;
+      delete obj.target_product_ids;
     };
 
     setBusyKey(draft.id ? `save:${draft.id}` : 'save:new');
@@ -438,9 +480,17 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             .select('id'),
           `Update promo "${cleanCode}"`
         );
-        if (error && /(is_global|target_hub_ids)/i.test(error.message)) {
-          delete payload.is_global;
-          delete payload.target_hub_ids;
+        if (
+          error &&
+          /(target_scope|target_category_ids|target_listing_ids|target_product_ids|is_global|target_hub_ids)/i.test(
+            error.message
+          )
+        ) {
+          stripV30bColumns(payload);
+          if (/(is_global|target_hub_ids)/i.test(error.message)) {
+            delete payload.is_global;
+            delete payload.target_hub_ids;
+          }
           const retry = await guardWrite(
             supabase
               .from('promo_codes')
@@ -458,9 +508,17 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
           supabase.from('promo_codes').insert(payload).select('id'),
           `Create promo "${cleanCode}"`
         );
-        if (error && /(is_global|target_hub_ids)/i.test(error.message)) {
-          delete payload.is_global;
-          delete payload.target_hub_ids;
+        if (
+          error &&
+          /(target_scope|target_category_ids|target_listing_ids|target_product_ids|is_global|target_hub_ids)/i.test(
+            error.message
+          )
+        ) {
+          stripV30bColumns(payload);
+          if (/(is_global|target_hub_ids)/i.test(error.message)) {
+            delete payload.is_global;
+            delete payload.target_hub_ids;
+          }
           const retry = await guardWrite(
             supabase.from('promo_codes').insert(payload).select('id'),
             `Create promo "${cleanCode}"`
@@ -657,9 +715,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             const scopes = Array.isArray(promo.applies_to)
               ? promo.applies_to
               : [];
-            const hubCount = Array.isArray(promo.target_hub_ids)
-              ? promo.target_hub_ids.length
-              : 0;
+            const hubNameById = new Map(hubs.map((h) => [h.id, h.name]));
 
             return (
               <article
@@ -762,14 +818,10 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
                         {Number(promo.max_discount_inr).toLocaleString('en-IN')}
                       </span>
                     ) : null}
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-semibold text-[var(--ps-text-muted)]">
-                      <Globe className="h-3 w-3" />
-                      <span>
-                        {promo.is_global !== false
-                          ? 'All Hubs'
-                          : `${hubCount} Hub${hubCount === 1 ? '' : 's'}`}
-                      </span>
-                    </span>
+                    <TargetScopeBadge
+                      record={promo}
+                      lookups={{ hubNameById }}
+                    />
                   </div>
 
                   {/* Applicable Modules */}
@@ -1038,31 +1090,31 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
                 <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
                   Starts At (optional)
                 </label>
-                <input
-                  type="datetime-local"
+                <CustomDateTimeInput
+                  mode="datetime"
                   value={draft.starts_at}
-                  onChange={(e) =>
-                    setDraft((p) =>
-                      p ? { ...p, starts_at: e.target.value } : p
-                    )
+                  onChange={(nextVal) =>
+                    setDraft((p) => (p ? { ...p, starts_at: nextVal } : p))
                   }
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
+                  placeholder="Immediate"
+                  hideLabel
+                  label="Starts At"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
                   Expires At (optional)
                 </label>
-                <input
-                  type="datetime-local"
+                <CustomDateTimeInput
+                  mode="datetime"
                   value={draft.expires_at}
-                  onChange={(e) => {
-                    setDraft((p) =>
-                      p ? { ...p, expires_at: e.target.value } : p
-                    );
+                  onChange={(nextVal) => {
+                    setDraft((p) => (p ? { ...p, expires_at: nextVal } : p));
                     setTouched((t) => ({ ...t, expires_at: true }));
                   }}
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
+                  placeholder="No expiry"
+                  hideLabel
+                  label="Expires At"
                 />
                 {(touched.expires_at || submitAttempted) &&
                 draftErrors.expires_at ? (
@@ -1141,114 +1193,60 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
               ) : null}
             </div>
 
-            {/* Hub Scope & Active Switch */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.is_global}
-                onClick={() =>
-                  setDraft((p) =>
-                    p ? { ...p, is_global: !p.is_global } : p
-                  )
-                }
-                className="flex min-h-[52px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-left cursor-pointer"
-              >
-                <div>
-                  <div className="text-xs font-bold text-[var(--ps-text)]">
-                    All Hubs (Global)
-                  </div>
-                  <div className="text-[10px] text-[var(--ps-text-muted)]">
-                    Turn off to restrict to specific service hubs
-                  </div>
-                </div>
-                <span
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                    draft.is_global ? 'bg-emerald-600' : 'bg-[var(--ps-border)]'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                      draft.is_global ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </span>
-              </button>
+            {/* Entity-Level Targeting Scope */}
+            <TargetingScopeSelector
+              entityLabel="promo code"
+              testIdPrefix="promo-targeting"
+              value={{
+                target_scope: draft.target_scope,
+                target_hub_ids: draft.target_hub_ids,
+                target_category_ids: draft.target_category_ids,
+                target_listing_ids: draft.target_listing_ids,
+                target_product_ids: draft.target_product_ids,
+              }}
+              onChange={(nextTarget) => {
+                setDraft((p) => (p ? { ...p, ...nextTarget } : p));
+                setTouched((t) => ({ ...t, targeting: true }));
+              }}
+              error={
+                touched.targeting || submitAttempted
+                  ? draftErrors.targeting
+                  : undefined
+              }
+            />
 
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.is_active}
-                onClick={() =>
-                  setDraft((p) =>
-                    p ? { ...p, is_active: !p.is_active } : p
-                  )
-                }
-                className="flex min-h-[52px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-left cursor-pointer"
-              >
-                <div>
-                  <div className="text-xs font-bold text-[var(--ps-text)]">
-                    Active Promo
-                  </div>
-                  <div className="text-[10px] text-[var(--ps-text-muted)]">
-                    Accept redemptions during valid dates
-                  </div>
-                </div>
-                <span
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                    draft.is_active ? 'bg-emerald-600' : 'bg-[var(--ps-border)]'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                      draft.is_active ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </span>
-              </button>
-            </div>
-
-            {!draft.is_global && hubs.length > 0 ? (
-              <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3">
+            {/* Active Switch */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={draft.is_active}
+              onClick={() =>
+                setDraft((p) =>
+                  p ? { ...p, is_active: !p.is_active } : p
+                )
+              }
+              className="flex min-h-[52px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-left cursor-pointer"
+            >
+              <div>
                 <div className="text-xs font-bold text-[var(--ps-text)]">
-                  Target Service Hubs *
+                  Active Promo
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {hubs.map((hub) => {
-                    const selected = draft.target_hub_ids.includes(hub.id);
-                    return (
-                      <button
-                        key={hub.id}
-                        type="button"
-                        onClick={() => {
-                          setDraft((p) => {
-                            if (!p) return p;
-                            const next = selected
-                              ? p.target_hub_ids.filter((id) => id !== hub.id)
-                              : [...p.target_hub_ids, hub.id];
-                            return { ...p, target_hub_ids: next };
-                          });
-                          setTouched((t) => ({ ...t, target_hub_ids: true }));
-                        }}
-                        className={`inline-flex min-h-[38px] items-center rounded-xl border px-3 text-xs font-semibold transition cursor-pointer ${
-                          selected
-                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
-                        }`}
-                      >
-                        {hub.name}
-                      </button>
-                    );
-                  })}
+                <div className="text-[10px] text-[var(--ps-text-muted)]">
+                  Accept redemptions during valid dates &amp; matching targeting scope
                 </div>
-                {(touched.target_hub_ids || submitAttempted) &&
-                draftErrors.target_hub_ids ? (
-                  <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                    {draftErrors.target_hub_ids}
-                  </p>
-                ) : null}
               </div>
-            ) : null}
+              <span
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  draft.is_active ? 'bg-emerald-600' : 'bg-[var(--ps-border)]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                    draft.is_active ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </span>
+            </button>
           </div>
         ) : null}
       </FormModal>

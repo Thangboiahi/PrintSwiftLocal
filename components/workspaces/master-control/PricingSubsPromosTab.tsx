@@ -17,6 +17,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -1944,29 +1945,33 @@ export function PricingSubsPromosTab({
                 />
               </div>
 
-              <label className="space-y-1">
-                <span className="text-[10px] font-semibold text-slate-600 uppercase dark:text-slate-400">
-                  Starts At (Date & Time)
+              <div className="space-y-1">
+                <span className="block text-[10px] font-semibold uppercase text-[var(--ps-text-muted)]">
+                  Starts At (Date &amp; Time)
                 </span>
-                <input
-                  type="datetime-local"
+                <CustomDateTimeInput
+                  mode="datetime"
                   value={overrideStartsAt}
-                  onChange={(e) => setOverrideStartsAt(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  onChange={setOverrideStartsAt}
+                  placeholder="Immediate"
+                  hideLabel
+                  label="Starts At"
                 />
-              </label>
+              </div>
 
-              <label className="space-y-1">
-                <span className="text-[10px] font-semibold text-slate-600 uppercase dark:text-slate-400">
-                  Expires At (Date & Time)
+              <div className="space-y-1">
+                <span className="block text-[10px] font-semibold uppercase text-[var(--ps-text-muted)]">
+                  Expires At (Date &amp; Time)
                 </span>
-                <input
-                  type="datetime-local"
+                <CustomDateTimeInput
+                  mode="datetime"
                   value={overrideExpiresAt}
-                  onChange={(e) => setOverrideExpiresAt(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  onChange={setOverrideExpiresAt}
+                  placeholder="No expiry"
+                  hideLabel
+                  label="Expires At"
                 />
-              </label>
+              </div>
             </div>
 
             {/* Pass V4: Tri-State Super-Admin Feature & Quota Overrides */}
@@ -2198,11 +2203,13 @@ export function PricingSubsPromosTab({
               placeholder="Max uses (blank = ∞)"
               className="h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
-            <input
-              type="datetime-local"
+            <CustomDateTimeInput
+              mode="datetime"
               value={newPromoExpiresAt}
-              onChange={(e) => setNewPromoExpiresAt(e.target.value)}
-              className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              onChange={setNewPromoExpiresAt}
+              placeholder="Expires (optional)"
+              hideLabel
+              label="Promo Expires At"
             />
           </div>
 
@@ -2452,24 +2459,24 @@ export function PricingSubsPromosTab({
                         placeholder="Max uses"
                         className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
-                      <input
-                        type="datetime-local"
+                      <CustomDateTimeInput
+                        mode="datetime"
                         value={toDatetimeLocalValue(promo.expires_at)}
-                        onChange={(e) =>
+                        onChange={(nextVal) =>
                           setPromos((prev) =>
                             prev.map((p) =>
                               p.id === promo.id
                                 ? {
                                     ...p,
-                                    expires_at: fromDatetimeLocalToIso(
-                                      e.target.value
-                                    ),
+                                    expires_at: fromDatetimeLocalToIso(nextVal),
                                   }
                                 : p
                             )
                           )
                         }
-                        className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        placeholder="No expiry"
+                        hideLabel
+                        label="Promo Expires At"
                       />
                     </div>
 

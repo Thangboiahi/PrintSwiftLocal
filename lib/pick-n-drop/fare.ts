@@ -467,12 +467,12 @@ export async function resolveVehicleType(
         slug,
         name: String(data.name),
         icon: data.icon ? String(data.icon) : null,
-        base_fare_inr: Number(data.base_fare_inr),
-        per_km_rate_inr: Number(data.per_km_rate_inr),
-        wait_per_10min_inr: Number(data.wait_per_10min_inr),
-        free_wait_minutes: Number(data.free_wait_minutes),
-        two_way_multiplier: Number(data.two_way_multiplier || 1.75),
-        max_weight_kg: Number(data.max_weight_kg),
+        base_fare_inr: Number(data.base_fare_inr ?? 0),
+        per_km_rate_inr: Number(data.per_km_rate_inr ?? 0),
+        wait_per_10min_inr: Number(data.wait_per_10min_inr ?? 0),
+        free_wait_minutes: Number(data.free_wait_minutes ?? 15),
+        two_way_multiplier: Number(data.two_way_multiplier ?? 1.75),
+        max_weight_kg: Number(data.max_weight_kg ?? 0),
         max_dimensions: data.max_dimensions
           ? String(data.max_dimensions)
           : null,

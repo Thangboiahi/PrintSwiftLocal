@@ -995,14 +995,14 @@ export const ALLOWED_QUERY_KEYS_BY_ROUTE: Record<string, Set<string>> = {
     'hub',
   ]),
   marketplace: new Set(['q', 'category', 'shop', 'inStock', 'tab', 'hub']),
-  vehicles: new Set(['q', 'type', 'hub']),
-  bulletin: new Set(['category', 'compose', 'plans', 'hub']),
+  vehicles: new Set(['q', 'type', 'scope', 'hub']),
+  bulletin: new Set(['category', 'compose', 'plans', 'hub', 'q']),
   civic: new Set(['tab', 'category', 'open247', 'q']),
   pickNDrop: new Set(['serviceType', 'mode']),
   pick_n_drop: new Set(['serviceType', 'mode']),
   onboarding: new Set(['role', 'track', 'vertical', 'intent']),
   workspace: new Set(['hat', 'tab']),
-  bookings: new Set(['tab', 'type']),
+  bookings: new Set(['tab', 'type', 'q']),
   activity: new Set(['tab']),
   saved: new Set(['tab']),
   messages: new Set(['thread']),
@@ -1064,7 +1064,8 @@ export function validateHomepageItemDraft(
     accent_color: string;
     query_params: Record<string, string>;
   },
-  liveCategorySlugs?: string[]
+  liveCategorySlugs?: string[],
+  liveDynamicAttrNames?: string[]
 ): ValidationResult {
   const fieldErrors: Record<string, string> = {};
   const paramErrors: Record<string, string> = {};
@@ -1095,6 +1096,9 @@ export function validateHomepageItemDraft(
   const categorySlugSet = new Set(
     (liveCategorySlugs || []).map((s) => s.trim().toLowerCase()).filter(Boolean)
   );
+  const dynamicAttrSet = new Set(
+    (liveDynamicAttrNames || []).map((s) => s.trim().toLowerCase()).filter(Boolean)
+  );
 
   for (const [rawKey, rawVal] of Object.entries(draft.query_params || {})) {
     const key = rawKey.trim();
@@ -1109,7 +1113,7 @@ export function validateHomepageItemDraft(
       continue;
     }
     if (allowedKeys.size > 0 && !allowedKeys.has(key)) {
-      paramErrors[key] = `"${key}" is not a registered parameter for route "${routeKey}". Open Attribute Hints to copy valid keys.`;
+      paramErrors[key] = `"${key}" is not a registered parameter for route "${routeKey}". Remove it or pick a valid filter.`;
       continue;
     }
     if (!val) {
@@ -1122,9 +1126,13 @@ export function validateHomepageItemDraft(
     }
 
     if (key === 'vertical' && !REGISTERED_VERTICAL_VALUES.has(val)) {
-      paramErrors[key] = `Unknown vertical "${val}". Copy a valid vertical from Attribute Hints.`;
-    } else if (key === 'attr' && !REGISTERED_ATTR_VALUES.has(val)) {
-      paramErrors[key] = `Unknown attribute "${val}". Copy a valid attr key from Attribute Hints.`;
+      paramErrors[key] = `Unknown vertical "${val}". Pick a canonical vertical from the dropdown.`;
+    } else if (
+      key === 'attr' &&
+      !REGISTERED_ATTR_VALUES.has(val) &&
+      !dynamicAttrSet.has(val.toLowerCase())
+    ) {
+      paramErrors[key] = `Unknown attribute "${val}". Pick a verified attribute or active dynamic field.`;
     } else if (
       (key === 'sub' || key === 'category') &&
       categorySlugSet.size > 0 &&

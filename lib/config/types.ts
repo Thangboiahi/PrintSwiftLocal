@@ -217,7 +217,11 @@ export interface PromoCodeRecord {
   starts_at: string;
   expires_at: string | null;
   is_active: boolean;
+  target_scope?: 'all' | 'hubs' | 'categories' | 'listings' | 'products';
   target_hub_ids?: string[];
+  target_category_ids?: string[];
+  target_listing_ids?: string[];
+  target_product_ids?: string[];
   is_global?: boolean;
   created_at: string;
 }
@@ -242,7 +246,11 @@ export interface AppAnnouncementRecord {
   priority: number;
   is_dismissible: boolean;
   is_active: boolean;
+  target_scope?: 'all' | 'hubs' | 'categories' | 'listings' | 'products';
   target_hub_ids?: string[];
+  target_category_ids?: string[];
+  target_listing_ids?: string[];
+  target_product_ids?: string[];
   is_global?: boolean;
   created_by?: string | null;
   created_at?: string;
@@ -275,7 +283,11 @@ export interface AppBannerRecord {
   impressions_count: number;
   clicks_count: number;
   is_active: boolean;
+  target_scope?: 'all' | 'hubs' | 'categories' | 'listings' | 'products';
   target_hub_ids?: string[];
+  target_category_ids?: string[];
+  target_listing_ids?: string[];
+  target_product_ids?: string[];
   is_global?: boolean;
   created_by?: string | null;
   created_at?: string;

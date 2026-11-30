@@ -92,6 +92,14 @@ import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import type {
+  LiveDynamicFieldOptionItem,
+  LiveHubOptionItem,
+  LiveLocalityOptionItem,
+  LiveServiceModeOptionItem,
+  RouteParamLiveContext,
+} from '@/lib/navigation/routeParamRegistry';
+import { PND_SERVICE_MODE_KEYS, PND_SERVICE_MODE_LABELS, type PndServiceModeKey } from '@/lib/config/types';
 
 type BuilderTab = 'shortcuts' | 'featured' | 'localities' | 'pnd_rates';
 
@@ -210,6 +218,10 @@ export function HomepageBuilder({
   const [vehicleRates, setVehicleRates] = useState<VehicleTypeRateRow[]>([]);
   const [vehicleSortOrderMissing, setVehicleSortOrderMissing] = useState(false);
   const [liveCategories, setLiveCategories] = useState<LiveCategoryHintItem[]>([]);
+  const [liveHubs, setLiveHubs] = useState<LiveHubOptionItem[]>([]);
+  const [liveHubLocalities, setLiveHubLocalities] = useState<LiveLocalityOptionItem[]>([]);
+  const [liveServiceModes, setLiveServiceModes] = useState<LiveServiceModeOptionItem[]>([]);
+  const [liveDynamicFields, setLiveDynamicFields] = useState<LiveDynamicFieldOptionItem[]>([]);
 
   // Local draft order state (for batched drag-and-drop reordering)
   const [draftContainers, setDraftContainers] = useState<HomepageContainerRecord[]>([]);
@@ -568,14 +580,35 @@ export function HomepageBuilder({
   const loadLiveCategories = useCallback(async () => {
     if (!isSupabaseConfigured()) return;
     try {
-      const { data, error } = await supabase
-        .from('categories')
-        .select('*')
-        .eq('is_active', true)
-        .order('sort_order', { ascending: true })
-        .limit(250);
-      if (!error && Array.isArray(data)) {
-        const rows = data as Array<Record<string, unknown>>;
+      const [catRes, hubRes, hubLocRes, pndModeRes, dynRes] = await Promise.all([
+        supabase
+          .from('categories')
+          .select('*')
+          .eq('is_active', true)
+          .order('sort_order', { ascending: true })
+          .limit(250),
+        supabase
+          .from('service_hubs')
+          .select('id, slug, name, state, status')
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true }),
+        supabase
+          .from('hub_localities')
+          .select('slug, name, hub_id, is_active')
+          .order('name', { ascending: true })
+          .limit(300),
+        supabase
+          .from('pnd_service_modes')
+          .select('mode, label, is_enabled, sort_order')
+          .order('sort_order', { ascending: true }),
+        supabase
+          .from('dynamic_field_definitions')
+          .select('name, label, category, is_filterable, is_active, public_visible')
+          .limit(250),
+      ]);
+
+      if (!catRes.error && Array.isArray(catRes.data)) {
+        const rows = catRes.data as Array<Record<string, unknown>>;
         const byId = new Map<string, Record<string, unknown>>();
         for (const r of rows) {
           if (r.id) byId.set(String(r.id), r);
@@ -611,10 +644,91 @@ export function HomepageBuilder({
           })
         );
       }
+
+      const hubNameById = new Map<string, string>();
+      if (!hubRes.error && Array.isArray(hubRes.data)) {
+        const hubsMapped: LiveHubOptionItem[] = (hubRes.data as Array<Record<string, unknown>>)
+          .filter((r) => String(r.status || 'active') !== 'archived')
+          .map((r) => {
+            const id = String(r.id || '');
+            const name = String(r.name || '');
+            if (id && name) hubNameById.set(id, name);
+            return {
+              id,
+              slug: String(r.slug || ''),
+              name,
+              state: r.state ? String(r.state) : undefined,
+            };
+          })
+          .filter((h) => Boolean(h.slug));
+        setLiveHubs(hubsMapped);
+      }
+
+      if (!hubLocRes.error && Array.isArray(hubLocRes.data)) {
+        const locsMapped: LiveLocalityOptionItem[] = (
+          hubLocRes.data as Array<Record<string, unknown>>
+        )
+          .filter((r) => r.is_active !== false)
+          .map((r) => ({
+            slug: String(r.slug || '').trim(),
+            name: String(r.name || r.slug || '').trim(),
+            hubName: r.hub_id ? hubNameById.get(String(r.hub_id)) : undefined,
+          }))
+          .filter((l) => Boolean(l.slug));
+        setLiveHubLocalities(locsMapped);
+      }
+
+      if (!pndModeRes.error && Array.isArray(pndModeRes.data)) {
+        const modeRows = pndModeRes.data as Array<Record<string, unknown>>;
+        const byMode = new Map(modeRows.map((r) => [String(r.mode), r]));
+        setLiveServiceModes(
+          PND_SERVICE_MODE_KEYS.map((mode) => {
+            const row = byMode.get(mode);
+            return {
+              mode: mode as PndServiceModeKey,
+              label: row?.label ? String(row.label) : PND_SERVICE_MODE_LABELS[mode],
+              is_enabled: row ? row.is_enabled !== false : true,
+            };
+          })
+        );
+      }
+
+      if (!dynRes.error && Array.isArray(dynRes.data)) {
+        const fieldsMapped: LiveDynamicFieldOptionItem[] = (
+          dynRes.data as Array<Record<string, unknown>>
+        )
+          .filter((r) => r.is_active !== false && r.public_visible !== false && r.is_filterable !== false)
+          .map((r) => ({
+            name: String(r.name || '').trim(),
+            label: String(r.label || r.name || '').trim(),
+            category: r.category ? String(r.category) : undefined,
+            is_filterable: r.is_filterable !== false,
+          }))
+          .filter((f) => Boolean(f.name));
+        setLiveDynamicFields(fieldsMapped);
+      }
     } catch {
       // Non-blocking
     }
   }, []);
+
+  const routeParamLiveContext = useMemo<RouteParamLiveContext>(() => {
+    const mergedLocalities: LiveLocalityOptionItem[] = [...liveHubLocalities];
+    const seenLoc = new Set(mergedLocalities.map((l) => l.slug.toLowerCase()));
+    for (const pop of draftLocalities) {
+      const slug = pop.slug.trim();
+      if (!slug || seenLoc.has(slug.toLowerCase())) continue;
+      seenLoc.add(slug.toLowerCase());
+      mergedLocalities.push({ slug, name: pop.name || slug });
+    }
+    return {
+      categories: liveCategories,
+      hubs: liveHubs,
+      localities: mergedLocalities,
+      serviceModes: liveServiceModes,
+      dynamicFields: liveDynamicFields,
+    };
+  }, [liveCategories, liveHubs, liveHubLocalities, draftLocalities, liveServiceModes, liveDynamicFields]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -1977,6 +2091,7 @@ export function HomepageBuilder({
           initialDraft={itemModalDraft}
           containers={draftContainers}
           liveCategories={liveCategories}
+          liveContext={routeParamLiveContext}
           isSubmitting={savingModal}
           onSave={handleSaveItem}
           onClose={() => setItemModalDraft(null)}

@@ -14,6 +14,8 @@ import {
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { FormModal } from '@/components/ui/FormModal';
+import { CustomSelect } from '@/components/ui/CustomSelect';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   ENTITLEMENT_FEATURE_META,
   FREE_BASELINE_ENTITLEMENTS,
@@ -333,55 +335,60 @@ function SubscriberEditModal({
             <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]">
               Assigned Plan
             </label>
-            <select
+            <CustomSelect
               value={draftPlanId}
-              onChange={(e) => {
-                const nextId = e.target.value;
+              onChange={(nextId) => {
                 setDraftPlanId(nextId);
                 const nextPlan = plans.find((p) => p.id === nextId);
                 if (nextPlan && !draftHasOverrides) {
                   setDraftEffective(nextPlan.entitlements);
                 }
               }}
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
-            >
-              <option value="">Keep Current ({subscriber.plan_title})</option>
-              {plans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title} (₹{p.price_inr} / {p.duration_days}d)
-                </option>
-              ))}
-            </select>
+              options={[
+                {
+                  value: '',
+                  label: `Keep Current (${subscriber.plan_title})`,
+                },
+                ...plans.map((p) => ({
+                  value: p.id,
+                  label: p.title,
+                  badge: `₹${p.price_inr} / ${p.duration_days}d`,
+                })),
+              ]}
+              placeholder={`Keep Current (${subscriber.plan_title})`}
+              hideLabel
+              label="Assigned Plan"
+            />
           </div>
 
           <div>
             <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]">
               Status
             </label>
-            <select
+            <CustomSelect
               value={draftStatus}
-              onChange={(e) =>
-                setDraftStatus(e.target.value as SubscriptionStatus)
-              }
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
-            >
-              {EDITABLE_STATUSES.map((st) => (
-                <option key={st.value} value={st.value}>
-                  {st.label}
-                </option>
-              ))}
-            </select>
+              onChange={(next) => setDraftStatus(next as SubscriptionStatus)}
+              options={EDITABLE_STATUSES.map((st) => ({
+                value: st.value,
+                label: st.label,
+              }))}
+              placeholder="Select status"
+              hideLabel
+              label="Subscription Status"
+            />
           </div>
 
           <div>
             <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]">
               Valid Until (<code className="font-mono">ends_at</code>)
             </label>
-            <input
-              type="date"
+            <CustomDateTimeInput
+              mode="date"
               value={draftEndsDate}
-              onChange={(e) => setDraftEndsDate(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)]"
+              onChange={setDraftEndsDate}
+              placeholder="Select expiry date…"
+              hideLabel
+              label="Valid Until"
             />
           </div>
         </div>

@@ -413,7 +413,7 @@ export function AuditAndHealthSubTab({
           <AnimatePresence>
             {mediaDrawerOpen && (
               <div
-                className="fixed inset-0 z-[95] flex justify-end"
+                className="fixed inset-0 z-[95] flex justify-end overscroll-none"
                 role="dialog"
                 aria-modal="true"
                 aria-label="Media assets and custody hygiene"
@@ -425,14 +425,15 @@ export function AuditAndHealthSubTab({
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.16 }}
                   onClick={closeMediaDrawer}
-                  className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+                  onWheel={(e) => e.preventDefault()}
+                  className="fixed inset-0 bg-black/50 backdrop-blur-[2px] touch-none"
                 />
                 <motion.aside
                   initial={{ x: '100%' }}
                   animate={{ x: 0 }}
                   exit={{ x: '100%' }}
                   transition={{ type: 'spring', damping: 32, stiffness: 320 }}
-                  className="relative z-10 flex h-full w-full max-w-3xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+                  className="relative z-10 flex h-full w-full max-w-3xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overscroll-contain"
                 >
                   <div className="flex items-center justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3.5 sm:px-5">
                     <div className="min-w-0">
@@ -452,7 +453,7 @@ export function AuditAndHealthSubTab({
                       <X className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+                  <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
                     <LooseEndsAndMediaTab />
                   </div>
                 </motion.aside>

@@ -72,9 +72,12 @@ export interface SystemAndSupportConsoleProps {
   initialSubTabNonce?: number;
   initialOpenMediaDrawer?: boolean;
   mediaDrawerNonce?: number;
+  initialOpenFeatureFlags?: boolean;
+  featureFlagsNonce?: number;
   isSuperAdminExclusive?: boolean;
   canManageTranslations?: boolean;
   onJumpToMonetization?: (target: 'plans' | 'payment_policies_gateway') => void;
+  onJumpToAnnouncements?: () => void;
   onNotice?: (notice: {
     type: 'success' | 'error' | 'info';
     text: string;
@@ -95,9 +98,12 @@ export function SystemAndSupportConsole({
   initialSubTabNonce = 0,
   initialOpenMediaDrawer = false,
   mediaDrawerNonce = 0,
+  initialOpenFeatureFlags = false,
+  featureFlagsNonce = 0,
   isSuperAdminExclusive = true,
   canManageTranslations = true,
   onJumpToMonetization,
+  onJumpToAnnouncements,
   onNotice,
 }: SystemAndSupportConsoleProps) {
   const railItems = useMemo<ScrollableTabItem<SystemSupportSubTab>[]>(() => {
@@ -159,6 +165,9 @@ export function SystemAndSupportConsole({
         <PlatformSettingsConsole
           onNotice={onNotice}
           onJumpToMonetization={onJumpToMonetization}
+          onJumpToAnnouncements={onJumpToAnnouncements}
+          initialOpenFeatureFlags={initialOpenFeatureFlags}
+          featureFlagsNonce={featureFlagsNonce}
         />
       )}
 

@@ -688,9 +688,6 @@ export default function AdminWorkspace({
       : paymentConfig.payment_mode === 'razorpay_only'
         ? 'Razorpay Only'
         : 'Manual Only';
-  const productionModeChipLabel = operations.hide_sample_data
-    ? 'Live Production'
-    : 'Showing [SAMPLE]';
   const adminGreetingName =
     syncedFullName ||
     (authUser?.user_metadata?.full_name as string | undefined) ||
@@ -803,7 +800,34 @@ export default function AdminWorkspace({
   const [systemSupportSubTabNonce, setSystemSupportSubTabNonce] = useState(0);
   const [systemOpenMediaDrawer, setSystemOpenMediaDrawer] = useState(false);
   const [systemMediaDrawerNonce, setSystemMediaDrawerNonce] = useState(0);
+  const [systemOpenFeatureFlags, setSystemOpenFeatureFlags] = useState(false);
+  const [systemFeatureFlagsNonce, setSystemFeatureFlagsNonce] = useState(0);
+  const [roleScopePopoverOpen, setRoleScopePopoverOpen] = useState(false);
+  const rolePopoverRef = useRef<HTMLDivElement | null>(null);
   const setAdminNotice = useToastNotice();
+
+  useEffect(() => {
+    if (!roleScopePopoverOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (
+        rolePopoverRef.current &&
+        !rolePopoverRef.current.contains(e.target as Node)
+      ) {
+        setRoleScopePopoverOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRoleScopePopoverOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside, true);
+    document.addEventListener('touchstart', handleOutside, true);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside, true);
+      document.removeEventListener('touchstart', handleOutside, true);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [roleScopePopoverOpen]);
 
   // Sync deep-link ?tab= query param on mount (preserves UniversalAppSearch shortcuts)
   useEffect(() => {
@@ -2030,23 +2054,102 @@ export default function AdminWorkspace({
 
   return (
     <div className="w-full max-w-7xl mx-auto min-w-0 overflow-x-clip py-2">
-      {/* Compact Mobile-First Header */}
-      <div className="mb-4 sm:mb-6 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shadow-2xs">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-              Administrator Command Centre
-            </span>
+      {/* Hidden bulk CSV file input (triggered from Data Tools tab) */}
+      <input
+        ref={csvFileInputRef}
+        type="file"
+        accept=".csv,text/csv"
+        data-testid="admin-bulk-import-csv-input"
+        onChange={handleBulkImportCsvChange}
+        className="hidden"
+      />
+
+      {/* v30a Compact Direct-to-Controls Utility Bar */}
+      <div
+        data-testid="superadmin-compact-utility-bar"
+        className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1.5"
+      >
+        {/* Left: Subtle Shield Role/Capabilities Popover Trigger */}
+        <div ref={rolePopoverRef} className="relative flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            data-testid="admin-role-scope-trigger"
+            aria-expanded={roleScopePopoverOpen}
+            aria-haspopup="dialog"
+            onClick={() => setRoleScopePopoverOpen((prev) => !prev)}
+            title="View role scope & least-privilege permissions"
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+              activeRolePermissions.length === 0
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+            }`}
+          >
+            <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
             <span
               data-testid="admin-workspace-role-badge"
-              className="inline-flex items-center gap-1 rounded-full border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-purple-700 dark:text-purple-300"
+              className="truncate uppercase tracking-wider text-[10px] font-bold"
             >
-              Role: {adminRoleDisplay.replace(/_/g, ' ')}
+              {adminRoleDisplay.replace(/_/g, ' ')}
             </span>
-            {isSuperAdminExclusive ? (
+            <span className="hidden sm:inline text-[var(--ps-text-muted)] font-normal">
+              · {adminGreetingName}
+            </span>
+          </button>
+
+          {roleScopePopoverOpen && (
+            <div
+              role="dialog"
+              aria-label="Role capabilities summary"
+              data-testid="admin-role-scope-popover"
+              className="absolute left-0 top-full z-40 mt-2 w-[min(90vw,24rem)] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 text-xs text-[var(--ps-text)] shadow-xl space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-bold text-[var(--ps-text)]">
+                    Least-Privilege Role Scope ({currentUser.adminRole || 'super_admin'})
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                    {currentUser.adminRole
+                      ? ADMIN_ROLE_DESCRIPTIONS[currentUser.adminRole]
+                      : ADMIN_ROLE_DESCRIPTIONS.super_admin}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRoleScopePopoverOpen(false)}
+                  aria-label="Close role scope summary"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 border-t border-[var(--ps-border)] pt-2.5">
+                {activeRolePermissions.length === 0 ? (
+                  <span className="rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                    Strictly Read-Only Mode
+                  </span>
+                ) : (
+                  activeRolePermissions.map((perm) => (
+                    <span
+                      key={perm}
+                      className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                    >
+                      ✓ {perm.replace(/_/g, ' ')}
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Two Compact Live System Status Pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isSuperAdminExclusive ? (
+            <>
               <button
                 type="button"
-                data-testid="admin-live-mode-status-chip"
+                data-testid="admin-payment-mode-pill"
                 onClick={() => {
                   setActiveTab('monetization_billing');
                   setMonetizationSubView('payment_policies');
@@ -2054,132 +2157,60 @@ export default function AdminWorkspace({
                   setMonetizationOpenGatewayDrawer(true);
                   setMonetizationGatewayDrawerNonce((n) => n + 1);
                 }}
-                title="Open Payment Policies & Gateway Keys"
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+                title="Open Monetization & Billing → Payment Policies"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 <span>{paymentModeChipLabel}</span>
-                <span className="opacity-40">·</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="admin-environment-lock-pill"
+                onClick={() => {
+                  setActiveTab('system_support');
+                  setSystemSupportSubView('settings');
+                  setSystemSupportSubTabNonce((n) => n + 1);
+                  setSystemOpenFeatureFlags(true);
+                  setSystemFeatureFlagsNonce((n) => n + 1);
+                }}
+                title="Open System & Support → Feature Flags"
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                  operations.hide_sample_data
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:border-amber-500'
+                }`}
+              >
                 <span
-                  className={
-                    operations.hide_sample_data
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-amber-600 dark:text-amber-400'
-                  }
-                >
-                  {productionModeChipLabel}
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    operations.hide_sample_data ? 'bg-emerald-500' : 'bg-amber-500'
+                  }`}
+                />
+                <span>
+                  {operations.hide_sample_data
+                    ? 'Production Locked'
+                    : 'Staging · Sample Allowed'}
                 </span>
               </button>
-            ) : (
+            </>
+          ) : (
+            <>
               <span
-                data-testid="admin-live-mode-status-chip"
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]"
+                data-testid="admin-payment-mode-pill"
+                className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text-muted)]"
               >
-                <span>{paymentModeChipLabel}</span>
-                <span className="opacity-40">·</span>
-                <span>{productionModeChipLabel}</span>
+                {paymentModeChipLabel}
               </span>
-            )}
-            <span
-              data-testid="admin-workspace-greeting"
-              className="text-xs text-[var(--ps-text-muted)]"
-            >
-              Welcome back,{' '}
-              <strong className="text-[var(--ps-text)]">
-                {adminGreetingName}
-              </strong>{' '}
-              (
-              {currentUser.adminRole
-                ? ADMIN_ROLE_LABELS[currentUser.adminRole]
-                : 'Super Administrator'}
-              )
-            </span>
-          </div>
-          <h1 className="mt-1.5 text-base sm:text-xl font-bold leading-snug break-words tracking-tight text-[var(--ps-text)]">
-            Hello {adminGreetingName} — Platform Governance &amp; Audit Controls
-          </h1>
-          <p className="mt-1 text-xs sm:text-sm text-[var(--ps-text-muted)] line-clamp-2 sm:line-clamp-none">
-            Supervise all {combinedListings.length} district listings, 7-tier administrator roles, verification evidence, moderation queues, and boundary geometry.
-          </p>
-        </div>
-
-        {/* Phase 14-B: CSV Import / Export Action Buttons */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
-          <input
-            ref={csvFileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            data-testid="admin-bulk-import-csv-input"
-            onChange={handleBulkImportCsvChange}
-            className="hidden"
-          />
-          <button
-            type="button"
-            data-testid="admin-export-csv-btn"
-            onClick={handleExportCsv}
-            className="inline-flex h-8 sm:h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] shadow-2xs transition hover:bg-[var(--ps-surface-alt)] cursor-pointer truncate"
-          >
-            <Download className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
-            <span className="truncate">Export CSV</span>
-          </button>
-          <button
-            type="button"
-            data-testid="admin-bulk-import-csv-btn"
-            disabled={isImportingCsv || !canManageListings}
-            onClick={() => csvFileInputRef.current?.click()}
-            className="inline-flex h-8 sm:h-9 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer truncate"
-          >
-            {isImportingCsv ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                <span className="truncate">Importing…</span>
-              </>
-            ) : (
-              <>
-                <Upload className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Import CSV</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Least-Privilege Admin Role Scope Banner (Task 4) */}
-      <div
-        data-testid="admin-role-scope-banner"
-        className={`mb-5 rounded-xl border p-3.5 text-xs ${
-          activeRolePermissions.length === 0
-            ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
-            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span className="font-bold">
-              Least-Privilege Role Enforcement ({currentUser.adminRole || 'super_admin'}):{' '}
-            </span>
-            <span className="text-[var(--ps-text-muted)]">
-              {currentUser.adminRole
-                ? ADMIN_ROLE_DESCRIPTIONS[currentUser.adminRole]
-                : ADMIN_ROLE_DESCRIPTIONS.super_admin}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {activeRolePermissions.length === 0 ? (
-              <span className="rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                Strictly Read-Only Mode
+              <span
+                data-testid="admin-environment-lock-pill"
+                className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text-muted)]"
+              >
+                {operations.hide_sample_data
+                  ? 'Production Locked'
+                  : 'Staging · Sample Allowed'}
               </span>
-            ) : (
-              activeRolePermissions.map((perm) => (
-                <span
-                  key={perm}
-                  className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
-                >
-                  ✓ {perm.replace(/_/g, ' ')}
-                </span>
-              ))
-            )}
-          </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -2828,6 +2859,8 @@ export default function AdminWorkspace({
           initialSubTabNonce={systemSupportSubTabNonce}
           initialOpenMediaDrawer={systemOpenMediaDrawer}
           mediaDrawerNonce={systemMediaDrawerNonce}
+          initialOpenFeatureFlags={systemOpenFeatureFlags}
+          featureFlagsNonce={systemFeatureFlagsNonce}
           isSuperAdminExclusive={isSuperAdminExclusive}
           canManageTranslations={
             canManageSettings || adminRoleDisplay === 'super_admin'
@@ -2843,6 +2876,10 @@ export default function AdminWorkspace({
               setMonetizationSubView('plans');
               setMonetizationSubTabNonce((n) => n + 1);
             }
+          }}
+          onJumpToAnnouncements={() => {
+            setActiveTab('homepage_builder');
+            setHomepageSubView('banners');
           }}
           onNotice={setAdminNotice}
         />

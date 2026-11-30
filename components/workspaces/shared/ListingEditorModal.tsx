@@ -57,6 +57,7 @@ import {
   LocalityCombobox,
   type LocalitySelection,
 } from '@/components/ui/LocalityCombobox';
+import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
 import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
 import { RichTextEditor } from '@/components/ui/RichTextEditor';
 import { useAuth } from '@/lib/auth';
@@ -497,6 +498,7 @@ export function ListingEditorModal({
   const [localityName, setLocalityName] = useState<string>(
     initialListing?.locality || ''
   );
+  const [suggestLocalityOpen, setSuggestLocalityOpen] = useState(false);
   const [localityCoords, setLocalityCoords] = useState<LatLngPoint | null>(
     null
   );
@@ -2612,6 +2614,13 @@ export function ListingEditorModal({
                         markDirty();
                       }}
                     />
+                    <button
+                      type="button"
+                      onClick={() => setSuggestLocalityOpen(true)}
+                      className="mt-1 inline-flex min-h-[36px] items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                    >
+                      Can&apos;t find your locality? Suggest one
+                    </button>
                   </div>
                 </div>
 
@@ -3302,6 +3311,12 @@ export function ListingEditorModal({
           }}
         />
       ) : null}
+
+      <SuggestLocalityModal
+        open={suggestLocalityOpen}
+        onClose={() => setSuggestLocalityOpen(false)}
+        defaultHubId={hubId || null}
+      />
     </div>,
     document.body
   );

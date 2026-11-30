@@ -28,6 +28,10 @@ import {
   isUuid,
   type PaymentIntentRecord,
 } from '@/lib/payments/types';
+import {
+  resolveCategoryAncestorIds,
+  validatePromoCodeAgainstContext,
+} from '@/lib/payments/promo-validation';
 
 export async function POST(req: NextRequest) {
   try {
@@ -93,7 +97,7 @@ export async function POST(req: NextRequest) {
         .maybeSingle(),
       actor.supabaseAdmin
         .from('listings')
-        .select('id, title, address, locality, lat, lng, phone, whatsapp, hub_id')
+        .select('id, title, address, locality, lat, lng, phone, whatsapp, hub_id, category_id')
         .eq('id', listingId)
         .maybeSingle(),
       actor.supabaseAdmin
@@ -181,6 +185,54 @@ export async function POST(req: NextRequest) {
       requestedPaymentRail,
     });
 
+    // v30b: strict server-side entity-level promo targeting enforcement if promoCode is supplied
+    const requestedPromoCode = String(
+      body.promoCode ?? body.promo_code ?? ''
+    ).trim();
+    const purpose =
+      handoverMode === 'pick_n_drop'
+        ? ('shop_order_with_delivery' as const)
+        : ('shop_order' as const);
+
+    let appliedPromoId: string | null = null;
+    let appliedPromoCode: string | null = null;
+    let appliedDiscountInr = 0;
+    let finalOrderTotalInr = quote.total_amount_inr;
+
+    if (requestedPromoCode) {
+      const productCategoryIds = ((productsRes.data || []) as Array<Record<string, unknown>>)
+        .filter((p) =>
+          itemsSnapshot.some((snap) => snap.product_id === String(p.id))
+        )
+        .map((p) => (p.category_id ? String(p.category_id) : null));
+      const expandedCategoryIds = await resolveCategoryAncestorIds(
+        actor.supabaseAdmin,
+        [listing.category_id ? String(listing.category_id) : null, ...productCategoryIds]
+      );
+      const promoCheck = await validatePromoCodeAgainstContext({
+        supabaseAdmin: actor.supabaseAdmin,
+        code: requestedPromoCode,
+        purpose,
+        baseAmountInr: quote.total_amount_inr,
+        context: {
+          hubId: profile.hub_id || (listing.hub_id ? String(listing.hub_id) : null),
+          listingId,
+          categoryIds: expandedCategoryIds,
+          productIds: itemsSnapshot.map((it) => it.product_id),
+        },
+      });
+      if (!promoCheck.ok) {
+        return NextResponse.json(
+          { error: promoCheck.error, code: promoCheck.code },
+          { status: 400 }
+        );
+      }
+      appliedPromoId = promoCheck.promo.id;
+      appliedPromoCode = promoCheck.promo.code;
+      appliedDiscountInr = promoCheck.discountInr;
+      finalOrderTotalInr = promoCheck.finalAmountInr;
+    }
+
     const { otp: pickupOtp, hash: pickupOtpHash } = generatePickupOtp();
     const orderCode = generateCommerceOrderCode('DDS');
     const isEscrow = quote.payment_rail === 'platform_escrow';
@@ -196,7 +248,7 @@ export async function POST(req: NextRequest) {
         subtotal_inr: quote.subtotal_inr,
         packaging_fee_inr: quote.packaging_fee_inr,
         delivery_fee_inr: quote.delivery_fee_inr,
-        total_amount_inr: quote.total_amount_inr,
+        total_amount_inr: finalOrderTotalInr,
         handover_mode: handoverMode,
         payment_rail: quote.payment_rail,
         pickup_otp_hash: pickupOtpHash,
@@ -259,6 +311,20 @@ export async function POST(req: NextRequest) {
         .eq('id', createdOrder.id);
     }
 
+    if (appliedPromoId) {
+      const { data: currentPromo } = await actor.supabaseAdmin
+        .from('promo_codes')
+        .select('used_count')
+        .eq('id', appliedPromoId)
+        .maybeSingle();
+      if (currentPromo) {
+        await actor.supabaseAdmin
+          .from('promo_codes')
+          .update({ used_count: Number(currentPromo.used_count ?? 0) + 1 })
+          .eq('id', appliedPromoId);
+      }
+    }
+
     if (!isEscrow) {
       return NextResponse.json(
         {
@@ -267,7 +333,12 @@ export async function POST(req: NextRequest) {
             linked_delivery_order_id: linkedDeliveryOrderId,
           },
           pickupOtp,
-          quote,
+          quote: {
+            ...quote,
+            discount_inr: appliedDiscountInr,
+            promo_code: appliedPromoCode,
+            total_amount_inr: finalOrderTotalInr,
+          },
           shopUpi: profile.payment_policy.shop_upi_id
             ? {
                 upiId: profile.payment_policy.shop_upi_id,
@@ -282,10 +353,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const purpose =
-      handoverMode === 'pick_n_drop'
-        ? ('shop_order_with_delivery' as const)
-        : ('shop_order' as const);
     const provider =
       body.provider === 'razorpay' ? 'razorpay' : ('manual_upi' as const);
     const expiresAtIso = new Date(
@@ -301,8 +368,10 @@ export async function POST(req: NextRequest) {
         purpose,
         reference_id: createdOrder.id,
         shop_order_id: createdOrder.id,
-        amount_inr: quote.total_amount_inr,
+        amount_inr: finalOrderTotalInr,
         base_amount_inr: quote.total_amount_inr,
+        discount_inr: appliedDiscountInr,
+        promo_code_id: appliedPromoId,
         convenience_fee_inr: quote.convenience_fee_inr,
         provider,
         status: 'awaiting_payment',
@@ -352,7 +421,12 @@ export async function POST(req: NextRequest) {
         paymentIntent,
         upiDetails,
         pickupOtp,
-        quote,
+        quote: {
+          ...quote,
+          discount_inr: appliedDiscountInr,
+          promo_code: appliedPromoCode,
+          total_amount_inr: finalOrderTotalInr,
+        },
       },
       { status: 201 }
     );

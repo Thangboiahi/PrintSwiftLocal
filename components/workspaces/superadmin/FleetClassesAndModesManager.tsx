@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Pencil,
   Plus,
   RefreshCw,
@@ -24,14 +25,17 @@ import {
 } from '@/lib/config/types';
 
 /**
- * v29b — Tab 2 · Sub-Tab 2: Vehicle Classes & Modes
+ * v30a — Tab 2 · Sub-Tab 2: Vehicle Classes & Modes (Global Blueprint ONLY)
  *
+ * Strictly segregated from per-hub pricing:
  * - Global service modes (`public.pnd_service_modes` + optional icon keys in
  *   `platform_settings.pnd_mode_icons`): Parcel · Ride (Taxi) · LPG Gas,
  *   with live Available/Unavailable toggle switches and an Edit FormModal.
- * - Global vehicle classes (`public.vehicle_types`): Preview-first cards with
- *   DynamicLucideIcon / emoji rendering, global active toggle, FormModal CRUD
- *   (with upgraded hybrid IconPicker), and ConfirmDialog delete.
+ * - Global vehicle classes (`public.vehicle_types`): structural blueprint only
+ *   (name, slug, icon via IconPicker, max weight kg, max dimensions, physically
+ *   supported modes, display order, and global active toggle). ZERO fare inputs
+ *   or fare preview strips live here — all pricing is owned exclusively by
+ *   Sub-Tab 3 (`Hub Fleet Rates & Availability` -> `hub_vehicle_rates`).
  * Every write chains `.select()` via `guardWrite` and reports via floating toasts.
  */
 
@@ -46,11 +50,6 @@ interface VehicleClassRow {
   slug: string;
   name: string;
   icon: string | null;
-  base_fare_inr: number;
-  per_km_rate_inr: number;
-  wait_per_10min_inr: number;
-  free_wait_minutes: number;
-  two_way_multiplier: number;
   max_weight_kg: number;
   max_dimensions: string | null;
   supported_modes: PndServiceModeKey[];
@@ -83,11 +82,6 @@ interface ClassDraft {
   max_weight_kg: string;
   max_dimensions: string;
   supported_modes: PndServiceModeKey[];
-  base_fare_inr: string;
-  per_km_rate_inr: string;
-  wait_per_10min_inr: string;
-  free_wait_minutes: string;
-  two_way_multiplier: string;
   sort_order: string;
   is_active: boolean;
 }
@@ -99,11 +93,6 @@ const EMPTY_DRAFT: ClassDraft = {
   max_weight_kg: '50',
   max_dimensions: '',
   supported_modes: ['parcel'],
-  base_fare_inr: '40',
-  per_km_rate_inr: '12',
-  wait_per_10min_inr: '20',
-  free_wait_minutes: '15',
-  two_way_multiplier: '1.75',
   sort_order: '100',
   is_active: true,
 };
@@ -130,11 +119,6 @@ function rowToDraft(row: VehicleClassRow): ClassDraft {
     max_weight_kg: String(row.max_weight_kg),
     max_dimensions: row.max_dimensions || '',
     supported_modes: row.supported_modes,
-    base_fare_inr: String(row.base_fare_inr),
-    per_km_rate_inr: String(row.per_km_rate_inr),
-    wait_per_10min_inr: String(row.wait_per_10min_inr),
-    free_wait_minutes: String(row.free_wait_minutes),
-    two_way_multiplier: String(row.two_way_multiplier),
     sort_order: String(row.sort_order),
     is_active: row.is_active,
   };
@@ -146,17 +130,9 @@ function validateDraft(d: ClassDraft, existingSlugs: string[]): Record<string, s
   const slug = slugify(d.slug || d.name);
   if (!slug) errs.slug = 'Slug is required.';
   else if (existingSlugs.includes(slug)) errs.slug = 'Another class already uses this slug.';
-  if (d.supported_modes.length === 0) errs.supported_modes = 'Pick at least one mode.';
+  if (d.supported_modes.length === 0) errs.supported_modes = 'Pick at least one supported mode.';
   const w = toNum(d.max_weight_kg);
   if (!(w > 0)) errs.max_weight_kg = 'Max weight must be greater than 0.';
-  for (const key of ['base_fare_inr', 'per_km_rate_inr', 'wait_per_10min_inr'] as const) {
-    const v = toNum(d[key]);
-    if (!(v >= 0)) errs[key] = 'Enter 0 or more.';
-  }
-  const fw = toNum(d.free_wait_minutes);
-  if (!(fw >= 0) || !Number.isInteger(fw)) errs.free_wait_minutes = 'Whole minutes, 0 or more.';
-  const mult = toNum(d.two_way_multiplier);
-  if (!(mult >= 1)) errs.two_way_multiplier = 'Must be 1.0 or more.';
   return errs;
 }
 
@@ -168,7 +144,13 @@ function FieldError({ show, message }: { show: boolean; message?: string }) {
 const inputClass =
   'h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-sm text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)] focus:ring-2 focus:ring-[var(--ps-ring)]';
 
-export function FleetClassesAndModesManager() {
+export interface FleetClassesAndModesManagerProps {
+  onJumpToHubRates?: () => void;
+}
+
+export function FleetClassesAndModesManager({
+  onJumpToHubRates,
+}: FleetClassesAndModesManagerProps = {}) {
   const { refreshConfig } = useAppConfig();
   const [classes, setClasses] = useState<VehicleClassRow[]>([]);
   const [modes, setModes] = useState<GlobalModeRow[]>([]);
@@ -204,9 +186,9 @@ export function FleetClassesAndModesManager() {
     const [vtRes, modeRes, iconSettingRes] = await Promise.all([
       supabase
         .from('vehicle_types')
-        .select('*')
+        .select('id, slug, name, icon, max_weight_kg, max_dimensions, supported_modes, is_active, sort_order')
         .order('sort_order', { ascending: true })
-        .order('base_fare_inr', { ascending: true }),
+        .order('name', { ascending: true }),
       supabase
         .from('pnd_service_modes')
         .select('mode, label, description, is_enabled, disabled_reason, sort_order')
@@ -242,11 +224,6 @@ export function FleetClassesAndModesManager() {
           slug: String(r.slug || ''),
           name: String(r.name || ''),
           icon: r.icon ? String(r.icon) : null,
-          base_fare_inr: Number(r.base_fare_inr ?? 0),
-          per_km_rate_inr: Number(r.per_km_rate_inr ?? 0),
-          wait_per_10min_inr: Number(r.wait_per_10min_inr ?? 0),
-          free_wait_minutes: Number(r.free_wait_minutes ?? 0),
-          two_way_multiplier: Number(r.two_way_multiplier ?? 1.75),
           max_weight_kg: Number(r.max_weight_kg ?? 0),
           max_dimensions: r.max_dimensions ? String(r.max_dimensions) : null,
           supported_modes: normalizePndModeList(r.supported_modes),
@@ -474,25 +451,32 @@ export function FleetClassesAndModesManager() {
   };
 
   const handleSubmit = async () => {
-    const payload = {
+    const blueprintPayload = {
       name: draft.name.trim(),
       slug: slugify(draft.slug || draft.name),
       icon: draft.icon || null,
       max_weight_kg: Math.round(toNum(draft.max_weight_kg)),
       max_dimensions: draft.max_dimensions.trim() || null,
       supported_modes: draft.supported_modes,
-      base_fare_inr: toNum(draft.base_fare_inr),
-      per_km_rate_inr: toNum(draft.per_km_rate_inr),
-      wait_per_10min_inr: toNum(draft.wait_per_10min_inr),
-      free_wait_minutes: Math.round(toNum(draft.free_wait_minutes)),
-      two_way_multiplier: toNum(draft.two_way_multiplier),
       sort_order: Number.isFinite(toNum(draft.sort_order)) ? Math.round(toNum(draft.sort_order)) : 100,
       is_active: draft.is_active,
     };
+    // Postgres schema requires NOT NULL fare columns on initial INSERT;
+    // actual live pricing is configured per-hub in `hub_vehicle_rates`.
     const query = editing
-      ? supabase.from('vehicle_types').update(payload).eq('id', editing.id).select('id')
-      : supabase.from('vehicle_types').insert(payload).select('id');
-    const { error } = await guardWrite(query, `Vehicle class "${payload.name}"`);
+      ? supabase.from('vehicle_types').update(blueprintPayload).eq('id', editing.id).select('id')
+      : supabase
+          .from('vehicle_types')
+          .insert({
+            ...blueprintPayload,
+            base_fare_inr: 0,
+            per_km_rate_inr: 0,
+            wait_per_10min_inr: 0,
+            free_wait_minutes: 15,
+            two_way_multiplier: 1.75,
+          })
+          .select('id');
+    const { error } = await guardWrite(query, `Vehicle class "${blueprintPayload.name}"`);
     if (error) throw new Error(error.message);
     closeModal();
     await refreshLive();
@@ -675,7 +659,20 @@ export function FleetClassesAndModesManager() {
               Global Vehicle Classes ({classes.length})
             </h4>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Default fares and supported modes inherited by every hub unless overridden in Hub Fleet Rates.
+              Structural blueprints (name, icon, max weight, physically supported modes). Set all local fares and hub availability in{' '}
+              {onJumpToHubRates ? (
+                <button
+                  type="button"
+                  onClick={onJumpToHubRates}
+                  className="inline-flex items-center gap-0.5 font-semibold text-[var(--ps-accent)] underline underline-offset-2 hover:opacity-80 cursor-pointer"
+                >
+                  <span>Hub Fleet Rates &amp; Availability</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              ) : (
+                <strong>Hub Fleet Rates &amp; Availability</strong>
+              )}
+              .
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -766,17 +763,13 @@ export function FleetClassesAndModesManager() {
                   })}
                 </div>
 
-                {/* Read-Only Rate Strip */}
-                <div className="rounded-xl border border-[var(--ps-border)]/70 bg-[var(--ps-surface)] px-2.5 py-2 text-[11px] font-medium text-[var(--ps-text-muted)]">
-                  <span className="font-bold text-[var(--ps-text)]">Base ₹{row.base_fare_inr}</span>
-                  {' · '}
-                  <span>₹{row.per_km_rate_inr}/km</span>
-                  {' · '}
-                  <span>Wait ₹{row.wait_per_10min_inr}/10m</span>
-                  {' · '}
-                  <span>Free {row.free_wait_minutes}m</span>
-                  {' · '}
-                  <span>RT {row.two_way_multiplier}×</span>
+                {/* Capacity & Blueprint Meta Strip (No pricing — fares live in Hub Fleet Rates) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)]/70 bg-[var(--ps-surface)] px-2.5 py-2 text-[11px] font-medium text-[var(--ps-text-muted)]">
+                  <span>
+                    Max <strong className="text-[var(--ps-text)]">{row.max_weight_kg} kg</strong>
+                    {row.max_dimensions ? ` · ${row.max_dimensions}` : ''}
+                  </span>
+                  <span className="font-mono text-[10px]">Order #{row.sort_order}</span>
                 </div>
 
                 <div className="mt-auto flex items-center gap-2">
@@ -894,10 +887,10 @@ export function FleetClassesAndModesManager() {
       <FormModal
         isOpen={modalOpen}
         title={editing ? `Edit Vehicle Class — ${editing.name}` : 'Add Vehicle Class'}
-        subtitle="Global defaults for Pick N Drop. Per-hub rate cards can override fares and modes."
+        subtitle="Global structural blueprint only. Configure local fares and availability in Hub Fleet Rates & Availability."
         hints={[
-          'Supported modes decide which booking tabs (Parcel / Ride / LPG Gas) can use this class.',
-          'Round-trip multiplier applies to two-way trips (e.g. 1.75 = 75% extra for the return leg).',
+          'Supported modes decide which booking tabs (Parcel / Ride / LPG Gas) can physically use this vehicle class.',
+          'Fares are strictly managed per service hub under Hub Fleet Rates & Availability.',
         ]}
         isDirty={isDirty}
         isValid={isValid}
@@ -905,7 +898,7 @@ export function FleetClassesAndModesManager() {
         onSubmitAttempt={() => setSubmitAttempted(true)}
         submitLabel={editing ? 'Save Vehicle Class' : 'Create Vehicle Class'}
         confirmSubmitTitle={editing ? 'Save vehicle class?' : 'Create vehicle class?'}
-        confirmSubmitDescription="Changes take effect immediately across Pick N Drop and hub rate cards."
+        confirmSubmitDescription="Updates this global vehicle blueprint immediately across all service hubs."
         successToastMessage={
           editing
             ? `Vehicle class "${draft.name.trim()}" saved.`
@@ -915,6 +908,10 @@ export function FleetClassesAndModesManager() {
         onClose={closeModal}
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/70 px-3 py-2 text-[11px] text-[var(--ps-text-muted)] sm:col-span-2">
+            Pricing &amp; local fare overrides are managed exclusively in{' '}
+            <strong className="text-[var(--ps-text)]">Hub Fleet Rates &amp; Availability</strong>.
+          </div>
           <label className="block text-xs font-semibold text-[var(--ps-text)]">
             Name *
             <input
@@ -956,7 +953,7 @@ export function FleetClassesAndModesManager() {
             />
           </div>
           <fieldset className="sm:col-span-2">
-            <legend className="text-xs font-semibold text-[var(--ps-text)]">Supported Modes *</legend>
+            <legend className="text-xs font-semibold text-[var(--ps-text)]">Physically Supported Modes *</legend>
             <div className="mt-1.5 flex flex-wrap gap-2">
               {PND_SERVICE_MODE_KEYS.map((m) => {
                 const on = draft.supported_modes.includes(m);
@@ -984,32 +981,33 @@ export function FleetClassesAndModesManager() {
             </div>
             <FieldError show={show('supported_modes')} message={errors.supported_modes} />
           </fieldset>
-          {(
-            [
-              ['max_weight_kg', 'Max weight (kg)', '1'],
-              ['base_fare_inr', 'Default base fare (₹)', '0.5'],
-              ['per_km_rate_inr', 'Default per-km rate (₹)', '0.5'],
-              ['wait_per_10min_inr', 'Wait charge / 10 min (₹)', '0.5'],
-              ['free_wait_minutes', 'Free wait (minutes)', '1'],
-              ['two_way_multiplier', 'Round-trip multiplier', '0.05'],
-              ['sort_order', 'Display order', '1'],
-            ] as const
-          ).map(([key, label, step]) => (
-            <label key={key} className="block text-xs font-semibold text-[var(--ps-text)]">
-              {label}
-              <input
-                type="number"
-                inputMode="decimal"
-                step={step}
-                className={`${inputClass} mt-1`}
-                value={draft[key]}
-                onChange={(e) => patch({ [key]: e.target.value } as Partial<ClassDraft>)}
-                onBlur={() => touch(key)}
-              />
-              <FieldError show={show(key)} message={errors[key]} />
-            </label>
-          ))}
           <label className="block text-xs font-semibold text-[var(--ps-text)]">
+            Max weight (kg) *
+            <input
+              type="number"
+              inputMode="decimal"
+              step="1"
+              min="1"
+              className={`${inputClass} mt-1`}
+              value={draft.max_weight_kg}
+              onChange={(e) => patch({ max_weight_kg: e.target.value })}
+              onBlur={() => touch('max_weight_kg')}
+            />
+            <FieldError show={show('max_weight_kg')} message={errors.max_weight_kg} />
+          </label>
+          <label className="block text-xs font-semibold text-[var(--ps-text)]">
+            Display order
+            <input
+              type="number"
+              inputMode="numeric"
+              step="1"
+              className={`${inputClass} mt-1`}
+              value={draft.sort_order}
+              onChange={(e) => patch({ sort_order: e.target.value })}
+              onBlur={() => touch('sort_order')}
+            />
+          </label>
+          <label className="block text-xs font-semibold text-[var(--ps-text)] sm:col-span-2">
             Max dimensions (optional)
             <input
               className={`${inputClass} mt-1`}

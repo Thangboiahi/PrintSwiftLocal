@@ -24,6 +24,7 @@ import {
   User,
 } from 'lucide-react';
 import { PartnerOnboardingClient } from '@/components/onboarding/PartnerOnboardingClient';
+import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import {
@@ -152,6 +153,7 @@ function GuidedOnboardingInner() {
   const [preferredLocality, setPreferredLocality] = useState(
     CHURACHANDPUR_LOCALITIES[0]
   );
+  const [suggestLocalityOpen, setSuggestLocalityOpen] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState('');
   const [selectedIntent, setSelectedIntent] = useState<RoleIntentId>('explore');
 
@@ -712,6 +714,13 @@ function GuidedOnboardingInner() {
                 onChange={(val) => setPreferredLocality(val)}
                 placeholder="Select your locality"
               />
+              <button
+                type="button"
+                onClick={() => setSuggestLocalityOpen(true)}
+                className="inline-flex min-h-[36px] items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+              >
+                Can&apos;t find your locality? Suggest one
+              </button>
             </div>
 
             {/* Set Account Password section for brand-new Google OAuth accounts */}
@@ -1008,6 +1017,12 @@ function GuidedOnboardingInner() {
           </div>
         </div>
       </div>
+
+      <SuggestLocalityModal
+        open={suggestLocalityOpen}
+        onClose={() => setSuggestLocalityOpen(false)}
+        defaultHubId={activeHub?.id || null}
+      />
     </main>
   );
 }

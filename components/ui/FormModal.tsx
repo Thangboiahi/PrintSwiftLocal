@@ -235,7 +235,7 @@ export function FormModal({
       <AnimatePresence>
         {isOpen && (
           <div
-            className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4"
+            className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4 overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -246,7 +246,8 @@ export function FormModal({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
               onClick={requestClose}
-              className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+              onWheel={(e) => e.preventDefault()}
+              className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs touch-none"
             />
 
             <motion.div
@@ -315,7 +316,7 @@ export function FormModal({
 
               {/* Collapsible Hints & Cautions Drawer */}
               {hasHintsContent && showHints && (
-                <div className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)] px-5 py-3.5 space-y-2.5 shrink-0 max-h-[38vh] overflow-y-auto">
+                <div className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)] px-5 py-3.5 space-y-2.5 shrink-0 max-h-[38vh] overflow-y-auto overscroll-contain">
                   {cautions && cautions.length > 0 && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 space-y-1">
                       <div className="flex items-center gap-1.5 font-bold">

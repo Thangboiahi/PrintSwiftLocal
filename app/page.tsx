@@ -44,6 +44,10 @@ import {
 import { normalizeIconKey } from '@/lib/icons/registry';
 import { attachPublicAuthorProfiles } from '@/lib/supabase/public-profiles';
 import { getPublicSupabaseConfig } from '@/lib/env';
+import {
+  matchTargetScope,
+  type TargetableRecord,
+} from '@/lib/targeting/matchTargetScope';
 
 export const dynamic = 'force-dynamic';
 
@@ -419,6 +423,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       homepageItemsRes,
       popularLocalitiesRes,
       homepageContainersRes,
+      featuredSlotsRes,
     ] = await Promise.allSettled([
       listingsCountQuery,
       marketCountQuery,
@@ -448,7 +453,45 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
         .select('*')
         .eq('is_enabled', true)
         .order('sort_order', { ascending: true }),
+      serverSupabase
+        .from('featured_slots')
+        .select('*')
+        .eq('is_active', true)
+        .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+        .order('priority', { ascending: true }),
     ]);
+
+    // v30b: strictly filter featured_slots by active hub targeting scope via matchTargetScope
+    const matchingFeaturedPlacePriority = new Map<string, number>();
+    if (
+      featuredSlotsRes.status === 'fulfilled' &&
+      !featuredSlotsRes.value.error &&
+      Array.isArray(featuredSlotsRes.value.data)
+    ) {
+      for (const rawSlot of featuredSlotsRes.value.data as Array<
+        Record<string, unknown> & TargetableRecord
+      >) {
+        if (
+          rawSlot.starts_at &&
+          Date.parse(String(rawSlot.starts_at)) > Date.now()
+        ) {
+          continue;
+        }
+        if (!matchTargetScope(rawSlot, { hubId: ssrHubId })) {
+          continue;
+        }
+        if (
+          rawSlot.slot_section === 'featured_places' &&
+          rawSlot.entity_id
+        ) {
+          const eid = String(rawSlot.entity_id);
+          const prio = Number(rawSlot.priority ?? 100);
+          if (!matchingFeaturedPlacePriority.has(eid)) {
+            matchingFeaturedPlacePriority.set(eid, prio);
+          }
+        }
+      }
+    }
 
     // Graceful fallback if featured_order / is_featured columns are not yet migrated
     let resolvedFeaturedRows: RawListingPreviewRow[] =
@@ -484,6 +527,14 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
     }
 
     const sortedFeaturedRows = [...resolvedFeaturedRows].sort((a, b) => {
+      const aSlotPrio = matchingFeaturedPlacePriority.get(a.id);
+      const bSlotPrio = matchingFeaturedPlacePriority.get(b.id);
+      const aHasSlot = aSlotPrio !== undefined;
+      const bHasSlot = bSlotPrio !== undefined;
+      if (aHasSlot !== bHasSlot) return aHasSlot ? -1 : 1;
+      if (aHasSlot && bHasSlot && aSlotPrio !== bSlotPrio) {
+        return aSlotPrio - bSlotPrio;
+      }
       const aPinned = Boolean(a.is_featured) || Number(a.featured_order ?? 0) > 0;
       const bPinned = Boolean(b.is_featured) || Number(b.featured_order ?? 0) > 0;
       if (aPinned !== bPinned) return aPinned ? -1 : 1;

@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -57,6 +58,17 @@ import { supabase } from '@/lib/supabase/client';
 import { uploadImage } from '@/lib/supabase/storage';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import {
+  TargetingScopeSelector,
+  TargetScopeBadge,
+} from '@/components/workspaces/superadmin/TargetingScopeSelector';
+import {
+  buildTargetingDbColumns,
+  extractTargetingDraft,
+  normalizeTargetScope,
+  validateTargetingDraft,
+  type TargetScope,
+} from '@/lib/targeting/matchTargetScope';
 
 type UnifiedTypeFilter =
   | 'all'
@@ -95,8 +107,11 @@ interface UnifiedModalDraft {
   sortOrder: string;
   // Shared fields
   isActive: boolean;
-  isGlobal: boolean;
+  targetScope: TargetScope;
   targetHubIds: string[];
+  targetCategoryIds: string[];
+  targetListingIds: string[];
+  targetProductIds: string[];
   startsAt: string;
   expiresAt: string;
 }
@@ -249,8 +264,11 @@ function buildEmptyDraft(kind: ModalRecordKind = 'announcement'): UnifiedModalDr
     sponsorName: '',
     sortOrder: '10',
     isActive: true,
-    isGlobal: true,
+    targetScope: 'all',
     targetHubIds: [],
+    targetCategoryIds: [],
+    targetListingIds: [],
+    targetProductIds: [],
     startsAt: nowLocal,
     expiresAt: '',
   };
@@ -327,8 +345,18 @@ export function BannersOffersTab({
             priority: Number(row.priority ?? 0),
             is_dismissible: Boolean(row.is_dismissible ?? true),
             is_active: Boolean(row.is_active ?? true),
+            target_scope: normalizeTargetScope(row),
             target_hub_ids: Array.isArray(row.target_hub_ids)
               ? row.target_hub_ids.map(String)
+              : [],
+            target_category_ids: Array.isArray(row.target_category_ids)
+              ? row.target_category_ids.map(String)
+              : [],
+            target_listing_ids: Array.isArray(row.target_listing_ids)
+              ? row.target_listing_ids.map(String)
+              : [],
+            target_product_ids: Array.isArray(row.target_product_ids)
+              ? row.target_product_ids.map(String)
               : [],
             is_global: Boolean(row.is_global ?? true),
             created_by: row.created_by ? String(row.created_by) : null,
@@ -357,8 +385,18 @@ export function BannersOffersTab({
             impressions_count: Number(row.impressions_count ?? 0),
             clicks_count: Number(row.clicks_count ?? 0),
             is_active: Boolean(row.is_active ?? true),
+            target_scope: normalizeTargetScope(row),
             target_hub_ids: Array.isArray(row.target_hub_ids)
               ? row.target_hub_ids.map(String)
+              : [],
+            target_category_ids: Array.isArray(row.target_category_ids)
+              ? row.target_category_ids.map(String)
+              : [],
+            target_listing_ids: Array.isArray(row.target_listing_ids)
+              ? row.target_listing_ids.map(String)
+              : [],
+            target_product_ids: Array.isArray(row.target_product_ids)
+              ? row.target_product_ids.map(String)
               : [],
             is_global: Boolean(row.is_global ?? true),
             created_by: row.created_by ? String(row.created_by) : null,
@@ -449,6 +487,7 @@ export function BannersOffersTab({
   };
 
   const openEditAnnouncementModal = (ann: AppAnnouncementRecord) => {
+    const targeting = extractTargetingDraft(ann);
     const next: UnifiedModalDraft = {
       id: ann.id,
       kind: 'announcement',
@@ -468,8 +507,11 @@ export function BannersOffersTab({
       sponsorName: '',
       sortOrder: '10',
       isActive: ann.is_active,
-      isGlobal: ann.is_global ?? true,
-      targetHubIds: [...(ann.target_hub_ids || [])],
+      targetScope: targeting.target_scope,
+      targetHubIds: targeting.target_hub_ids,
+      targetCategoryIds: targeting.target_category_ids,
+      targetListingIds: targeting.target_listing_ids,
+      targetProductIds: targeting.target_product_ids,
       startsAt: toDatetimeLocalValue(ann.starts_at),
       expiresAt: toDatetimeLocalValue(ann.expires_at),
     };
@@ -482,6 +524,7 @@ export function BannersOffersTab({
   };
 
   const openEditBannerModal = (banner: AppBannerRecord) => {
+    const targeting = extractTargetingDraft(banner);
     const next: UnifiedModalDraft = {
       id: banner.id,
       kind: 'banner',
@@ -501,8 +544,11 @@ export function BannersOffersTab({
       sponsorName: banner.sponsor_name || '',
       sortOrder: String(banner.sort_order ?? 0),
       isActive: banner.is_active,
-      isGlobal: banner.is_global ?? true,
-      targetHubIds: [...(banner.target_hub_ids || [])],
+      targetScope: targeting.target_scope,
+      targetHubIds: targeting.target_hub_ids,
+      targetCategoryIds: targeting.target_category_ids,
+      targetListingIds: targeting.target_listing_ids,
+      targetProductIds: targeting.target_product_ids,
       startsAt: toDatetimeLocalValue(banner.starts_at),
       expiresAt: toDatetimeLocalValue(banner.expires_at),
     };
@@ -549,8 +595,15 @@ export function BannersOffersTab({
         errs.expiresAt = 'Expiry time must be after start time.';
       }
     }
-    if (!draft.isGlobal && draft.targetHubIds.length === 0) {
-      errs.hubs = 'Select at least one hub or switch to All Hubs (Global).';
+    const targetingErr = validateTargetingDraft({
+      target_scope: draft.targetScope,
+      target_hub_ids: draft.targetHubIds,
+      target_category_ids: draft.targetCategoryIds,
+      target_listing_ids: draft.targetListingIds,
+      target_product_ids: draft.targetProductIds,
+    });
+    if (targetingErr) {
+      errs.targeting = targetingErr;
     }
     return errs;
   }, [draft]);
@@ -598,8 +651,26 @@ export function BannersOffersTab({
     setIsSavingModal(true);
     setAppStatus('saving', draft.id ? 'Saving changes...' : 'Publishing...');
     try {
+      const targetingCols = buildTargetingDbColumns(
+        {
+          target_scope: draft.targetScope,
+          target_hub_ids: draft.targetHubIds,
+          target_category_ids: draft.targetCategoryIds,
+          target_listing_ids: draft.targetListingIds,
+          target_product_ids: draft.targetProductIds,
+        },
+        { includeIsGlobal: true }
+      );
+
+      const stripV30bCols = (obj: Record<string, unknown>) => {
+        delete obj.target_scope;
+        delete obj.target_category_ids;
+        delete obj.target_listing_ids;
+        delete obj.target_product_ids;
+      };
+
       if (draft.kind === 'announcement') {
-        const payload = {
+        const payload: Record<string, unknown> = {
           type: draft.annType,
           badge_label: draft.badgeLabel.trim() || null,
           message: draft.message.trim(),
@@ -610,12 +681,11 @@ export function BannersOffersTab({
           expires_at: fromDatetimeLocalToIso(draft.expiresAt),
           priority: Number(draft.priority) || 0,
           is_dismissible: draft.isDismissible,
-          is_global: draft.isGlobal,
-          target_hub_ids: draft.isGlobal ? [] : draft.targetHubIds,
+          ...targetingCols,
           is_active: draft.isActive,
         };
 
-        const { error } = draft.id
+        let { error } = draft.id
           ? await guardWrite(
               supabase
                 .from('app_announcements')
@@ -632,6 +702,32 @@ export function BannersOffersTab({
               'App announcements'
             );
 
+        if (
+          error &&
+          /(target_scope|target_category_ids|target_listing_ids|target_product_ids)/i.test(
+            error.message
+          )
+        ) {
+          stripV30bCols(payload);
+          const retry = draft.id
+            ? await guardWrite(
+                supabase
+                  .from('app_announcements')
+                  .update(payload)
+                  .eq('id', draft.id)
+                  .select(),
+                'App announcements'
+              )
+            : await guardWrite(
+                supabase
+                  .from('app_announcements')
+                  .insert({ ...payload, created_by: user?.id ?? null })
+                  .select(),
+                'App announcements'
+              );
+          error = retry.error;
+        }
+
         if (error) throw new Error(error.message);
 
         setAppStatus('success', draft.id ? 'Announcement updated.' : 'Announcement published.');
@@ -642,8 +738,9 @@ export function BannersOffersTab({
             : 'App-wide announcement strip published.'
         );
       } else {
-        const payload = {
-          title: draft.title.trim(),
+        const titleClean = draft.title.trim();
+        const payload: Record<string, unknown> = {
+          title: titleClean,
           subtitle: draft.subtitle.trim() || null,
           badge_text: draft.badgeLabel.trim() || null,
           image_url: draft.imageUrl.trim() || null,
@@ -656,12 +753,11 @@ export function BannersOffersTab({
           starts_at: fromDatetimeLocalToIso(draft.startsAt),
           expires_at: fromDatetimeLocalToIso(draft.expiresAt),
           sort_order: Number(draft.sortOrder) || 0,
-          is_global: draft.isGlobal,
-          target_hub_ids: draft.isGlobal ? [] : draft.targetHubIds,
+          ...targetingCols,
           is_active: draft.isActive,
         };
 
-        const { error } = draft.id
+        let { error } = draft.id
           ? await guardWrite(
               supabase
                 .from('app_banners')
@@ -678,6 +774,32 @@ export function BannersOffersTab({
               'App banners'
             );
 
+        if (
+          error &&
+          /(target_scope|target_category_ids|target_listing_ids|target_product_ids)/i.test(
+            error.message
+          )
+        ) {
+          stripV30bCols(payload);
+          const retry = draft.id
+            ? await guardWrite(
+                supabase
+                  .from('app_banners')
+                  .update(payload)
+                  .eq('id', draft.id)
+                  .select(),
+                'App banners'
+              )
+            : await guardWrite(
+                supabase
+                  .from('app_banners')
+                  .insert({ ...payload, created_by: user?.id ?? null })
+                  .select(),
+                'App banners'
+              );
+          error = retry.error;
+        }
+
         if (error) throw new Error(error.message);
 
         setTempUploadPaths([]);
@@ -685,8 +807,8 @@ export function BannersOffersTab({
         emitToast(
           'success',
           draft.id
-            ? `Updated promo banner "${payload.title}".`
-            : `Published promo banner "${payload.title}".`
+            ? `Updated promo banner "${titleClean}".`
+            : `Published promo banner "${titleClean}".`
         );
       }
 
@@ -1177,12 +1299,14 @@ export function BannersOffersTab({
                                         >
                                           {sched.label}
                                         </span>
-                                        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                                          <Globe className="h-3 w-3" aria-hidden="true" />
-                                          {ann.is_global
-                                            ? 'All Hubs'
-                                            : `${ann.target_hub_ids?.length || 0} Hub(s)`}
-                                        </span>
+                                        <TargetScopeBadge
+                                          record={ann}
+                                          lookups={{
+                                            hubNameById: new Map(
+                                              hubs.map((h) => [h.id, h.name])
+                                            ),
+                                          }}
+                                        />
                                         {(ann.starts_at || ann.expires_at) && (
                                           <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ps-text-muted)]">
                                             <CalendarClock className="h-3 w-3" aria-hidden="true" />
@@ -1388,12 +1512,14 @@ export function BannersOffersTab({
                                       >
                                         {sched.label}
                                       </span>
-                                      <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                                        <Globe className="h-3 w-3" aria-hidden="true" />
-                                        {banner.is_global
-                                          ? 'All Hubs'
-                                          : `${banner.target_hub_ids?.length || 0} Hub(s)`}
-                                      </span>
+                                      <TargetScopeBadge
+                                        record={banner}
+                                        lookups={{
+                                          hubNameById: new Map(
+                                            hubs.map((h) => [h.id, h.name])
+                                          ),
+                                        }}
+                                      />
                                       <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ps-text-muted)]">
                                         <MousePointerClick className="h-3 w-3" aria-hidden="true" />
                                         {banner.impressions_count} views · {banner.clicks_count} clicks ({formatCtr(banner.impressions_count, banner.clicks_count)})
@@ -1581,14 +1707,28 @@ export function BannersOffersTab({
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
                   Live Mobile Preview
                 </span>
-                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                  {draft.kind === 'announcement'
-                    ? `Top Strip · ${draft.annType}`
-                    : `Banner · ${
-                        PLACEMENT_OPTIONS.find((p) => p.value === draft.placement)
-                          ?.label || draft.placement
-                      }`}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <TargetScopeBadge
+                    record={{
+                      target_scope: draft.targetScope,
+                      target_hub_ids: draft.targetHubIds,
+                      target_category_ids: draft.targetCategoryIds,
+                      target_listing_ids: draft.targetListingIds,
+                      target_product_ids: draft.targetProductIds,
+                    }}
+                    lookups={{
+                      hubNameById: new Map(hubs.map((h) => [h.id, h.name])),
+                    }}
+                  />
+                  <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                    {draft.kind === 'announcement'
+                      ? `Top Strip · ${draft.annType}`
+                      : `Banner · ${
+                          PLACEMENT_OPTIONS.find((p) => p.value === draft.placement)
+                            ?.label || draft.placement
+                        }`}
+                  </span>
+                </div>
               </div>
 
               {draft.kind === 'announcement' ? (
@@ -2054,32 +2194,31 @@ export function BannersOffersTab({
                 <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                   Starts At (optional)
                 </label>
-                <input
-                  type="datetime-local"
+                <CustomDateTimeInput
+                  mode="datetime"
                   value={draft.startsAt}
-                  onChange={(e) =>
-                    setDraft({ ...draft, startsAt: e.target.value })
+                  onChange={(nextVal) =>
+                    setDraft({ ...draft, startsAt: nextVal })
                   }
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                  placeholder="Immediate"
+                  hideLabel
+                  label="Starts At"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                   Expires At (optional)
                 </label>
-                <input
-                  type="datetime-local"
+                <CustomDateTimeInput
+                  mode="datetime"
                   value={draft.expiresAt}
-                  onBlur={() => markTouched('expiresAt')}
-                  onChange={(e) => {
+                  onChange={(nextVal) => {
                     markTouched('expiresAt');
-                    setDraft({ ...draft, expiresAt: e.target.value });
+                    setDraft({ ...draft, expiresAt: nextVal });
                   }}
-                  className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:outline-none ${
-                    showFieldError('expiresAt')
-                      ? 'border-rose-500'
-                      : 'border-[var(--ps-border)] focus:border-[var(--ps-accent)]'
-                  }`}
+                  placeholder="No expiry"
+                  hideLabel
+                  label="Expires At"
                 />
                 {showFieldError('expiresAt') && (
                   <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
@@ -2089,63 +2228,36 @@ export function BannersOffersTab({
               </div>
             </div>
 
-            {/* Hub Targeting */}
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-[var(--ps-text)]">
-                  Hub Targeting
-                </span>
-                <label className="inline-flex min-h-[36px] items-center gap-2 text-xs font-semibold text-[var(--ps-text)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={draft.isGlobal}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        isGlobal: e.target.checked,
-                        targetHubIds: e.target.checked ? [] : draft.targetHubIds,
-                      })
-                    }
-                    className="h-4 w-4 rounded accent-[var(--ps-accent)]"
-                  />
-                  <span>All Hubs (Global)</span>
-                </label>
-              </div>
-              {!draft.isGlobal && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {hubs.map((hub) => {
-                    const selected = draft.targetHubIds.includes(hub.id);
-                    return (
-                      <button
-                        key={hub.id}
-                        type="button"
-                        onClick={() => {
-                          markTouched('hubs');
-                          setDraft({
-                            ...draft,
-                            targetHubIds: selected
-                              ? draft.targetHubIds.filter((id) => id !== hub.id)
-                              : [...draft.targetHubIds, hub.id],
-                          });
-                        }}
-                        className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-semibold transition cursor-pointer ${
-                          selected
-                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                        }`}
-                      >
-                        {hub.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {showFieldError('hubs') && (
-                <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                  {validationErrors.hubs}
-                </p>
-              )}
-            </div>
+            {/* Entity-Level Targeting Scope */}
+            <TargetingScopeSelector
+              entityLabel={
+                draft.kind === 'announcement' ? 'announcement' : 'banner'
+              }
+              testIdPrefix="banner-targeting"
+              value={{
+                target_scope: draft.targetScope,
+                target_hub_ids: draft.targetHubIds,
+                target_category_ids: draft.targetCategoryIds,
+                target_listing_ids: draft.targetListingIds,
+                target_product_ids: draft.targetProductIds,
+              }}
+              onChange={(nextTarget) => {
+                markTouched('targeting');
+                setDraft({
+                  ...draft,
+                  targetScope: nextTarget.target_scope,
+                  targetHubIds: nextTarget.target_hub_ids,
+                  targetCategoryIds: nextTarget.target_category_ids,
+                  targetListingIds: nextTarget.target_listing_ids,
+                  targetProductIds: nextTarget.target_product_ids,
+                });
+              }}
+              error={
+                showFieldError('targeting')
+                  ? validationErrors.targeting
+                  : undefined
+              }
+            />
 
             {/* Active & Dismissible Toggles */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

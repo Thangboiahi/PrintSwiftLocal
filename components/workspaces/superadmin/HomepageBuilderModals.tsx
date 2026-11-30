@@ -3,10 +3,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   ExternalLink,
   Pin,
-  Plus,
   Search,
   Star,
   Truck,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { FormModal } from '@/components/ui/FormModal';
 import { IconPicker } from '@/components/ui/IconPicker';
+import { CustomSelect, type CustomSelectOption } from '@/components/ui/CustomSelect';
 import {
   AttributeHintsPopover,
   type LiveCategoryHintItem,
@@ -24,7 +25,6 @@ import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
 import {
   HOMEPAGE_CONTAINER_STYLE_OPTIONS,
-  HOMEPAGE_ROUTE_OPTIONS,
   buildPopularLocalityExploreHref,
   resolveHomepageItemHref,
   validateHomepageContainerDraft,
@@ -36,6 +36,13 @@ import {
   type HomepageSection,
   type PopularLocalityRecord,
 } from '@/lib/home/homepage-config';
+import {
+  ROUTE_PARAM_REGISTRY,
+  getRouteParamOptions,
+  getRouteRegistrySpec,
+  inspectRouteParam,
+  type RouteParamLiveContext,
+} from '@/lib/navigation/routeParamRegistry';
 
 export interface HomepageContainerDraft {
   id?: string;
@@ -337,19 +344,21 @@ export function ContainerFormModal({
             <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)] mb-1">
               Section Group
             </label>
-            <select
+            <CustomSelect
+              ariaLabel="Section Group"
               value={currentDraft.section_group}
-              onChange={(e) =>
+              onChange={(val) =>
                 setDraft({
                   ...currentDraft,
-                  section_group: e.target.value as HomepageContainerGroup,
+                  section_group: val as HomepageContainerGroup,
                 })
               }
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-            >
-              <option value="shortcut_grid">Shortcut Grid Tab</option>
-              <option value="quick_jump">Quick Jump Strip</option>
-            </select>
+              options={[
+                { value: 'shortcut_grid', label: 'Shortcut Grid Tab', description: 'Grouped shortcut cards on homepage' },
+                { value: 'quick_jump', label: 'Quick Jump Strip', description: 'Horizontal quick-access pills' },
+              ]}
+              testId="container-section-group-select"
+            />
           </div>
 
           <div className="flex items-end">
@@ -379,6 +388,7 @@ interface HomepageItemFormModalProps {
   initialDraft: HomepageItemDraft | null;
   containers: HomepageContainerRecord[];
   liveCategories: LiveCategoryHintItem[];
+  liveContext?: RouteParamLiveContext;
   isSubmitting: boolean;
   onSave: (draft: HomepageItemDraft) => Promise<void>;
   onClose: () => void;
@@ -389,13 +399,12 @@ export function HomepageItemFormModal({
   initialDraft,
   containers,
   liveCategories,
+  liveContext,
   isSubmitting,
   onSave,
   onClose,
 }: HomepageItemFormModalProps) {
   const [draft, setDraft] = useState<HomepageItemDraft | null>(initialDraft);
-  const [customParamKey, setCustomParamKey] = useState('');
-  const [customParamVal, setCustomParamVal] = useState('');
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
@@ -408,9 +417,25 @@ export function HomepageItemFormModal({
     return JSON.stringify(currentDraft) !== JSON.stringify(initialDraft);
   }, [currentDraft, initialDraft]);
 
+  const effectiveLiveContext = useMemo<RouteParamLiveContext>(
+    () => ({
+      categories: liveContext?.categories ?? liveCategories,
+      hubs: liveContext?.hubs ?? [],
+      localities: liveContext?.localities ?? [],
+      serviceModes: liveContext?.serviceModes ?? [],
+      dynamicFields: liveContext?.dynamicFields ?? [],
+    }),
+    [liveContext, liveCategories]
+  );
+
   const liveCategorySlugs = useMemo(
-    () => liveCategories.map((c) => c.slug),
-    [liveCategories]
+    () => (effectiveLiveContext.categories || []).map((c) => c.slug),
+    [effectiveLiveContext.categories]
+  );
+
+  const liveDynamicAttrNames = useMemo(
+    () => (effectiveLiveContext.dynamicFields || []).map((f) => f.name),
+    [effectiveLiveContext.dynamicFields]
   );
 
   const validation = useMemo(() => {
@@ -421,13 +446,15 @@ export function HomepageItemFormModal({
         paramErrors: {} as Record<string, string>,
       };
     }
-    return validateHomepageItemDraft(currentDraft, liveCategorySlugs);
-  }, [currentDraft, liveCategorySlugs]);
+    return validateHomepageItemDraft(
+      currentDraft,
+      liveCategorySlugs,
+      liveDynamicAttrNames
+    );
+  }, [currentDraft, liveCategorySlugs, liveDynamicAttrNames]);
 
-  const selectedRouteOption = useMemo(
-    () =>
-      HOMEPAGE_ROUTE_OPTIONS.find((opt) => opt.key === currentDraft?.route_key) ||
-      HOMEPAGE_ROUTE_OPTIONS[0],
+  const selectedRouteSpec = useMemo(
+    () => getRouteRegistrySpec(currentDraft?.route_key || 'explore'),
     [currentDraft?.route_key]
   );
 
@@ -439,6 +466,41 @@ export function HomepageItemFormModal({
         )
         .sort((a, b) => a.sort_order - b.sort_order),
     [containers]
+  );
+
+  const containerOptions = useMemo<CustomSelectOption[]>(
+    () => [
+      { value: '', label: 'Auto-assign by category', description: 'Automatically places card in matching tab' },
+      ...shortcutContainers.map((c) => ({
+        value: c.id,
+        label: c.title,
+        description: c.slug,
+      })),
+    ],
+    [shortcutContainers]
+  );
+
+  const styleOptions = useMemo<CustomSelectOption[]>(
+    () =>
+      HOMEPAGE_CONTAINER_STYLE_OPTIONS.map((opt) => ({
+        value: opt.value,
+        label: opt.label,
+        description: opt.description,
+      })),
+    []
+  );
+
+  const routeOptions = useMemo<CustomSelectOption[]>(
+    () =>
+      ROUTE_PARAM_REGISTRY.map((spec) => ({
+        value: spec.key,
+        label: spec.label,
+        description:
+          spec.params.length > 0
+            ? `${spec.params.length} filter params available`
+            : 'Direct route (no query params)',
+      })),
+    []
   );
 
   const showFieldError = (field: string) =>
@@ -489,19 +551,21 @@ export function HomepageItemFormModal({
     });
   };
 
-  const handleAddCustomParam = () => {
-    const k = customParamKey.trim();
-    const v = customParamVal.trim();
-    if (!k || !v) return;
+  const handleRouteChange = (nextRouteKey: string) => {
+    const nextSpec = getRouteRegistrySpec(nextRouteKey);
+    const allowedOnNext = new Set(nextSpec.params.map((p) => p.key));
+    const preserved: Record<string, string> = {};
+    for (const [k, v] of Object.entries(currentDraft.query_params)) {
+      if (allowedOnNext.has(k)) {
+        const check = inspectRouteParam(nextRouteKey, k, v, effectiveLiveContext);
+        if (check.isValid) preserved[k] = v;
+      }
+    }
     setDraft({
       ...currentDraft,
-      query_params: {
-        ...currentDraft.query_params,
-        [k]: v,
-      },
+      route_key: nextRouteKey,
+      query_params: preserved,
     });
-    setCustomParamKey('');
-    setCustomParamVal('');
   };
 
   const handleRemoveParam = (key: string) => {
@@ -718,23 +782,18 @@ export function HomepageItemFormModal({
               <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)] mb-1">
                 Homepage Container Tab
               </label>
-              <select
+              <CustomSelect
+                ariaLabel="Homepage Container Tab"
                 value={currentDraft.container_id || ''}
-                onChange={(e) =>
+                onChange={(val) =>
                   setDraft({
                     ...currentDraft,
-                    container_id: e.target.value || null,
+                    container_id: val || null,
                   })
                 }
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-              >
-                <option value="">Auto-assign by category</option>
-                {shortcutContainers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.title} ({c.slug})
-                  </option>
-                ))}
-              </select>
+                options={containerOptions}
+                testId="item-container-tab-select"
+              />
             </div>
           )}
 
@@ -742,22 +801,18 @@ export function HomepageItemFormModal({
             <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)] mb-1">
               Visual Card Style
             </label>
-            <select
+            <CustomSelect
+              ariaLabel="Visual Card Style"
               value={currentDraft.container_style}
-              onChange={(e) =>
+              onChange={(val) =>
                 setDraft({
                   ...currentDraft,
-                  container_style: e.target.value as HomepageContainerStyle,
+                  container_style: val as HomepageContainerStyle,
                 })
               }
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-            >
-              {HOMEPAGE_CONTAINER_STYLE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label} — {opt.description}
-                </option>
-              ))}
-            </select>
+              options={styleOptions}
+              testId="item-visual-style-select"
+            />
           </div>
         </div>
 
@@ -772,28 +827,19 @@ export function HomepageItemFormModal({
           label="Curated Lucide Icon & Accent Color"
         />
 
-        {/* Target Route & Query Parameters */}
+        {/* Schema-Synced Target Route & Query Parameters */}
         <div className="space-y-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5">
           <div>
             <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)] mb-1">
               Target Internal Route (lib/routes.ts) *
             </label>
-            <select
+            <CustomSelect
+              ariaLabel="Target Internal Route"
               value={currentDraft.route_key}
-              onChange={(e) =>
-                setDraft({
-                  ...currentDraft,
-                  route_key: e.target.value,
-                })
-              }
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-            >
-              {HOMEPAGE_ROUTE_OPTIONS.map((opt) => (
-                <option key={opt.key} value={opt.key}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              onChange={handleRouteChange}
+              options={routeOptions}
+              testId="item-target-route-select"
+            />
             {showFieldError('route_key') && (
               <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
                 {validation.fieldErrors.route_key}
@@ -801,43 +847,22 @@ export function HomepageItemFormModal({
             )}
           </div>
 
-          {/* Suggested Params for Selected Route */}
-          {selectedRouteOption.suggestedParams.length > 0 && (
+          {/* Schema-Synced Parameter Controls for Selected Route */}
+          {selectedRouteSpec.params.length > 0 && (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {selectedRouteOption.suggestedParams.slice(0, 6).map((param) => {
+              {selectedRouteSpec.params.map((param) => {
                 const currentVal = currentDraft.query_params[param.key] || '';
                 const paramErr = showParamError(param.key)
                   ? validation.paramErrors[param.key]
                   : undefined;
-                return (
-                  <div key={param.key}>
-                    <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)] mb-1">
-                      {param.label}{' '}
-                      <span className="font-mono text-[10px]">({param.key})</span>
-                    </label>
-                    {param.options ? (
-                      <select
-                        value={currentVal}
-                        onBlur={() => markTouched(`param:${param.key}`)}
-                        onChange={(e) => {
-                          markTouched(`param:${param.key}`);
-                          const v = e.target.value;
-                          if (!v) {
-                            handleRemoveParam(param.key);
-                          } else {
-                            handleInsertParam(param.key, v);
-                          }
-                        }}
-                        className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-                      >
-                        <option value="">None</option>
-                        {param.options.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
+
+                if (param.source === 'search_text') {
+                  return (
+                    <div key={param.key}>
+                      <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)] mb-1">
+                        {param.label}{' '}
+                        <span className="font-mono text-[10px]">({param.key})</span>
+                      </label>
                       <input
                         type="text"
                         value={currentVal}
@@ -852,9 +877,45 @@ export function HomepageItemFormModal({
                           }
                         }}
                         placeholder={param.placeholder}
-                        className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                       />
-                    )}
+                      {paramErr && (
+                        <p className="mt-1 text-[10.5px] text-rose-600 dark:text-rose-400">
+                          {paramErr}
+                        </p>
+                      )}
+                    </div>
+                  );
+                }
+
+                const rawOptions = getRouteParamOptions(param, effectiveLiveContext);
+                const selectOptions: CustomSelectOption[] = [
+                  { value: '', label: 'None (not filtered)' },
+                  ...rawOptions,
+                ];
+
+                return (
+                  <div key={param.key}>
+                    <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)] mb-1">
+                      {param.label}{' '}
+                      <span className="font-mono text-[10px]">({param.key})</span>
+                    </label>
+                    <CustomSelect
+                      ariaLabel={`${param.label} (${param.key})`}
+                      value={currentVal}
+                      onChange={(v) => {
+                        markTouched(`param:${param.key}`);
+                        if (!v) {
+                          handleRemoveParam(param.key);
+                        } else {
+                          handleInsertParam(param.key, v);
+                        }
+                      }}
+                      options={selectOptions}
+                      placeholder={param.placeholder}
+                      searchPlaceholder={`Search ${param.label.toLowerCase()}…`}
+                      testId={`item-param-select-${param.key}`}
+                    />
                     {paramErr && (
                       <p className="mt-1 text-[10.5px] text-rose-600 dark:text-rose-400">
                         {paramErr}
@@ -866,37 +927,62 @@ export function HomepageItemFormModal({
             </div>
           )}
 
-          {/* Active Query Params Chips + Custom Param Adder */}
+          {/* Active Query Params Chips + Legacy/Invalid Param Detection */}
           <div className="space-y-2 border-t border-[var(--ps-border)] pt-2.5">
-            <p className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
-              Active Query Parameters
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                Active Query Parameters
+              </p>
+              <span className="text-[10px] text-[var(--ps-text-muted)]">
+                Synced with live routes, categories, hubs &amp; attributes
+              </span>
+            </div>
             {Object.keys(currentDraft.query_params).length === 0 ? (
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                No query parameters set (links directly to {selectedRouteOption.basePath}).
+                No query parameters set (links directly to {selectedRouteSpec.basePath}).
               </p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(currentDraft.query_params).map(([k, v]) => {
                   const err = validation.paramErrors[k];
+                  const inspection = inspectRouteParam(
+                    currentDraft.route_key,
+                    k,
+                    v,
+                    effectiveLiveContext
+                  );
+                  const isLegacy = inspection.isLegacyOrInvalid;
                   return (
                     <span
                       key={k}
+                      title={err || inspection.reason || `${k}=${v}`}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-mono ${
                         err
                           ? 'border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                          : isLegacy
+                            ? 'border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
                       }`}
                     >
-                      {err && <AlertCircle className="h-3 w-3 shrink-0" />}
+                      {err ? (
+                        <AlertCircle className="h-3 w-3 shrink-0" />
+                      ) : isLegacy ? (
+                        <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                      ) : null}
                       <span>
                         {k}={v}
                       </span>
+                      {(isLegacy || err) && (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-sans text-[9.5px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-200">
+                          Invalid / Legacy param
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleRemoveParam(k)}
-                        className="ml-0.5 text-[var(--ps-text-muted)] hover:text-rose-500 cursor-pointer"
+                        className="ml-0.5 inline-flex h-5 w-5 items-center justify-center rounded-md text-[var(--ps-text-muted)] hover:bg-rose-500/15 hover:text-rose-600 cursor-pointer"
                         aria-label={`Remove ${k}`}
+                        title={`Remove ${k}`}
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -905,32 +991,6 @@ export function HomepageItemFormModal({
                 })}
               </div>
             )}
-
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type="text"
-                value={customParamKey}
-                onChange={(e) => setCustomParamKey(e.target.value)}
-                placeholder="Param key (e.g. attr)"
-                className="min-h-[40px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-              />
-              <input
-                type="text"
-                value={customParamVal}
-                onChange={(e) => setCustomParamVal(e.target.value)}
-                placeholder="Value (e.g. pure_veg)"
-                className="min-h-[40px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleAddCustomParam}
-                disabled={!customParamKey.trim() || !customParamVal.trim()}
-                className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-40 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add Param</span>
-              </button>
-            </div>
           </div>
         </div>
 

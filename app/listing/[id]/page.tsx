@@ -47,6 +47,7 @@ import {
 import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import { Breadcrumbs } from '@/components/navigation/Breadcrumbs';
 import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
+import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { RichTextDisplay } from '@/components/ui/RichTextEditor';
 import { type PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { BookingServiceCard } from '@/components/verticals/bookings/BookingServiceCard';
@@ -1015,6 +1016,20 @@ export default async function ListingDetailPage({
   return (
     <main className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 pt-2 pb-20 sm:px-6 lg:px-8 lg:pb-10">
       <div className="mx-auto max-w-5xl space-y-5">
+        <PromoBannerSlot
+          placement="any"
+          requireScopedTarget
+          compact
+          targetContext={{
+            hubId: listing.hub_id || null,
+            listingId: listing.id,
+            categoryIds: listing.category_id ? [listing.category_id] : [],
+            productIds: [
+              ...shopProducts.map((p) => p.id),
+              ...restaurantMenuItems.map((m) => m.id),
+            ],
+          }}
+        />
         {/* Compact Conditional Sub-Navigation Pill */}
         <PageSubNavPill
           backHref={`/explore?vertical=${encodeURIComponent(

@@ -1023,7 +1023,7 @@ export function PaymentMethodsMatrix({
       <AnimatePresence>
         {gatewayDrawerOpen ? (
           <div
-            className="fixed inset-0 z-[88] flex justify-end"
+            className="fixed inset-0 z-[88] flex justify-end overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-label="Payment Gateway and UPI Keys"
@@ -1033,14 +1033,15 @@ export function PaymentMethodsMatrix({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={closeGatewayDrawer}
-              className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+              onWheel={(e) => e.preventDefault()}
+              className="fixed inset-0 bg-black/55 backdrop-blur-xs touch-none"
             />
             <motion.aside
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', stiffness: 360, damping: 34 }}
-              className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+              className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overscroll-contain"
             >
               <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3.5 sm:px-5">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -1066,7 +1067,7 @@ export function PaymentMethodsMatrix({
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+              <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
                 <MasterControlConsole
                   controlledSubTab="payments"
                   hideChrome={true}

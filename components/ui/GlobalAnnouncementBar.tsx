@@ -19,6 +19,8 @@ import type {
   AppAnnouncementRecord,
   AppAnnouncementType,
 } from '@/lib/config/types';
+import { matchTargetScope } from '@/lib/targeting/matchTargetScope';
+import { useActiveTargetContext } from '@/lib/targeting/useActiveTargetContext';
 
 const DISMISSED_STORAGE_KEY = 'printswift_dismissed_announcements_v1';
 const ROTATE_INTERVAL_MS = 6000;
@@ -119,6 +121,7 @@ const TYPE_STYLES: Record<
 
 export function GlobalAnnouncementBar() {
   const { announcements, identity } = useAppConfig();
+  const activeTargetContext = useActiveTargetContext();
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -150,11 +153,14 @@ export function GlobalAnnouncementBar() {
     return () => window.clearInterval(clockTimer);
   }, []);
 
-  // Build ordered list of visible announcements (with optional legacy identity strip fallback only if enabled)
+  // Build ordered list of visible announcements (strictly filtered by v30b targeting scope)
   const visibleAnnouncements = useMemo<AppAnnouncementRecord[]>(() => {
     const dismissedSet = new Set(dismissedIds);
     const live = announcements.filter(
-      (item) => !dismissedSet.has(item.id) && isAnnouncementLive(item, nowMs)
+      (item) =>
+        !dismissedSet.has(item.id) &&
+        isAnnouncementLive(item, nowMs) &&
+        matchTargetScope(item, activeTargetContext)
     );
 
     if (live.length > 0) return live;
@@ -192,7 +198,7 @@ export function GlobalAnnouncementBar() {
     }
 
     return [];
-  }, [announcements, identity.announcement_bar, dismissedIds, nowMs]);
+  }, [announcements, identity.announcement_bar, dismissedIds, nowMs, activeTargetContext]);
 
   const visibleCount = visibleAnnouncements.length;
   const current =

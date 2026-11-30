@@ -871,7 +871,7 @@ export function PayPerMonetizationStudio({
       <AnimatePresence>
         {editingModuleKey && draftConfig ? (
           <div
-            className="fixed inset-0 z-[90] flex justify-end"
+            className="fixed inset-0 z-[90] flex justify-end overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-label={`Configure ${draftConfig.label}`}
@@ -881,14 +881,15 @@ export function PayPerMonetizationStudio({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={requestCloseConfigDrawer}
-              className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+              onWheel={(e) => e.preventDefault()}
+              className="fixed inset-0 bg-black/55 backdrop-blur-xs touch-none"
             />
             <motion.aside
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', stiffness: 360, damping: 34 }}
-              className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+              className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overscroll-contain"
             >
               {/* Drawer Header */}
               <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3.5 sm:px-5">
@@ -1908,7 +1909,7 @@ export function PayPerMonetizationStudio({
       <AnimatePresence>
         {ordersDrawerOpen ? (
           <div
-            className="fixed inset-0 z-[88] flex justify-end"
+            className="fixed inset-0 z-[88] flex justify-end overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-label="Pay-Per Orders Verification Queue"
@@ -1918,14 +1919,15 @@ export function PayPerMonetizationStudio({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={closeOrdersDrawer}
-              className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+              onWheel={(e) => e.preventDefault()}
+              className="fixed inset-0 bg-black/55 backdrop-blur-xs touch-none"
             />
             <motion.aside
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', stiffness: 360, damping: 34 }}
-              className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+              className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overscroll-contain"
             >
               <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3.5 sm:px-5">
                 <div>

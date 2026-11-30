@@ -2,10 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Copy,
   Lock,
   Plus,
   RefreshCw,
-  RotateCcw,
   Sliders,
   Truck,
 } from 'lucide-react';
@@ -13,10 +13,11 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { toast } from '@/components/ui/ToastProvider';
 import { FormModal } from '@/components/ui/FormModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
-  CustomSelectModal,
+  CustomSelect,
   type CustomSelectOption,
-} from '@/components/ui/CustomSelectModal';
+} from '@/components/ui/CustomSelect';
 import { getIconByKey } from '@/lib/icons/registry';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { ModeSwitch, PND_MODE_ICONS } from '@/components/workspaces/shared/PndModeControls';
@@ -28,18 +29,27 @@ import {
 } from '@/lib/config/types';
 
 /**
- * v29b — Tab 2 · Sub-Tab 3: Hub Fleet Rates & Availability (`hub_vehicle_rates`)
+ * v30a — Tab 2 · Sub-Tab 3: Hub Fleet Rates & Availability (`hub_vehicle_rates`)
  *
- * - Top bar with Hub Selector Dropdown (defaults to primary hub), Refresh, and
- *   "+ Configure Vehicle for Hub" modal trigger.
- * - Hub Mode Availability bar/cards (`service_hubs.pnd_enabled_modes`) respecting
+ * Single Source of Truth for Pick N Drop pricing and per-hub fleet availability:
+ * - Top bar with Hub Selector (`<CustomSelect />`), 1-click "Copy rates from Hub"
+ *   selector, Refresh, and "+ Configure Vehicle for Hub" modal trigger.
+ * - Hub Mode Availability bar (`service_hubs.pnd_enabled_modes`) respecting
  *   global `pnd_service_modes` locks.
  * - Preview-first Rate Cards (ZERO multi-input inline forms on cards):
  *   vehicle icon, name, slug, max weight, Enabled-in-Hub quick toggle, active vs
  *   unavailable modes badges, crisp read-only rate strip, and "Edit Rates & Modes"
- *   FormModal.
+ *   FormModal (with single-class "Copy from Hub" + starter defaults).
  * Every write chains `.select()` via `guardWrite` and fires floating toasts only.
  */
+
+const STARTER_HUB_RATE = {
+  base_fare_inr: 40,
+  per_km_rate_inr: 12,
+  wait_per_10min_inr: 20,
+  free_wait_minutes: 15,
+  two_way_multiplier: 1.75,
+} as const;
 
 interface HubSummary {
   id: string;
@@ -111,8 +121,11 @@ export function HubFleetRatesSubTab() {
 
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [copySourceHubId, setCopySourceHubId] = useState<string>('');
+  const [modalCopyHubId, setModalCopyHubId] = useState<string>('');
+  const { confirm, dialog: confirmDialog } = useConfirmDialogState();
 
-  // Modal state (Edit existing/inherited class OR "+ Configure Vehicle for Hub")
+  // Modal state (Edit existing/unconfigured class OR "+ Configure Vehicle for Hub")
   const [modalOpen, setModalOpen] = useState(false);
   const [isConfigurePickerMode, setIsConfigurePickerMode] = useState(false);
   const [draft, setDraft] = useState<RateModalDraft | null>(null);
@@ -144,7 +157,7 @@ export function HubFleetRatesSubTab() {
           .from('vehicle_types')
           .select('*')
           .order('sort_order', { ascending: true })
-          .order('base_fare_inr', { ascending: true }),
+          .order('name', { ascending: true }),
       ]);
 
       if (hubsRes.error) {
@@ -310,12 +323,96 @@ export function HubFleetRatesSubTab() {
     }
   };
 
+  /** Sensible starter rates when enabling/configuring a class with no hub_vehicle_rates row yet. */
+  const resolveStarterFares = useCallback((cls: VehicleClassRow) => {
+    const hasLegacyPositive = cls.base_fare_inr > 0 || cls.per_km_rate_inr > 0;
+    return {
+      base_fare_inr: hasLegacyPositive ? cls.base_fare_inr : STARTER_HUB_RATE.base_fare_inr,
+      per_km_rate_inr: hasLegacyPositive ? cls.per_km_rate_inr : STARTER_HUB_RATE.per_km_rate_inr,
+      wait_per_10min_inr: hasLegacyPositive
+        ? cls.wait_per_10min_inr
+        : STARTER_HUB_RATE.wait_per_10min_inr,
+      free_wait_minutes: hasLegacyPositive
+        ? cls.free_wait_minutes
+        : STARTER_HUB_RATE.free_wait_minutes,
+      two_way_multiplier:
+        cls.two_way_multiplier >= 1
+          ? cls.two_way_multiplier
+          : STARTER_HUB_RATE.two_way_multiplier,
+    };
+  }, []);
+
+  // ---------------------------------------------------------------- Copy All Rates From Another Hub
+  const handleCopyAllRatesFromHub = async (sourceHubId: string) => {
+    setCopySourceHubId('');
+    if (!selectedHub || !sourceHubId || sourceHubId === selectedHub.id) return;
+    const sourceHub = hubs.find((h) => h.id === sourceHubId);
+    if (!sourceHub) return;
+
+    const ok = await confirm({
+      title: `Copy rates from ${sourceHub.name}?`,
+      description: `Copies all configured vehicle rate cards and per-class enabled modes from ${sourceHub.name} into ${selectedHub.name}. Existing rate cards in ${selectedHub.name} for those classes will be overwritten.`,
+      confirmLabel: 'Copy Rate Cards',
+      variant: 'warning',
+    });
+    if (!ok) return;
+
+    setBusyKey(`copy-hub:${sourceHubId}`);
+    try {
+      const { data: sourceRows, error: fetchErr } = await supabase
+        .from('hub_vehicle_rates')
+        .select('*')
+        .eq('hub_id', sourceHubId);
+      if (fetchErr) throw fetchErr;
+
+      const list = (sourceRows || []) as Array<Record<string, unknown>>;
+      if (list.length === 0) {
+        toast.warning(`${sourceHub.name} has no configured rate cards to copy yet.`);
+        return;
+      }
+
+      const upsertRows = list.map((r) => ({
+        hub_id: selectedHub.id,
+        vehicle_type_id: String(r.vehicle_type_id),
+        is_enabled_in_hub: r.is_enabled_in_hub !== false,
+        enabled_modes: Array.isArray(r.enabled_modes)
+          ? normalizePndModeList(r.enabled_modes, [])
+          : null,
+        base_fare_inr: Number(r.base_fare_inr ?? STARTER_HUB_RATE.base_fare_inr),
+        per_km_rate_inr: Number(r.per_km_rate_inr ?? STARTER_HUB_RATE.per_km_rate_inr),
+        wait_per_10min_inr: Number(r.wait_per_10min_inr ?? STARTER_HUB_RATE.wait_per_10min_inr),
+        free_wait_minutes: Number(r.free_wait_minutes ?? STARTER_HUB_RATE.free_wait_minutes),
+        two_way_multiplier: Number(r.two_way_multiplier ?? STARTER_HUB_RATE.two_way_multiplier),
+      }));
+
+      const { error: upsertErr } = await guardWrite(
+        supabase
+          .from('hub_vehicle_rates')
+          .upsert(upsertRows, { onConflict: 'hub_id,vehicle_type_id' })
+          .select('id'),
+        `Copy rates from ${sourceHub.name} to ${selectedHub.name}`
+      );
+      if (upsertErr) throw upsertErr;
+
+      await loadRatesForHub(selectedHub.id);
+      await refreshConfig(true).catch(() => null);
+      toast.success(
+        `Copied ${upsertRows.length} rate ${upsertRows.length === 1 ? 'card' : 'cards'} from ${sourceHub.name} to ${selectedHub.name}.`
+      );
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   // ---------------------------------------------------------------- Quick Class Enabled-in-Hub Toggle
   const handleQuickToggleClassInHub = async (cls: VehicleClassRow, next: boolean) => {
     if (!selectedHub) return;
     setBusyKey(`hub-class:${cls.id}`);
     try {
       const existing = ratesByClassId[cls.id];
+      const starter = resolveStarterFares(cls);
       const query = existing
         ? supabase
             .from('hub_vehicle_rates')
@@ -329,11 +426,11 @@ export function HubFleetRatesSubTab() {
               vehicle_type_id: cls.id,
               is_enabled_in_hub: next,
               enabled_modes: cls.supported_modes,
-              base_fare_inr: cls.base_fare_inr,
-              per_km_rate_inr: cls.per_km_rate_inr,
-              wait_per_10min_inr: cls.wait_per_10min_inr,
-              free_wait_minutes: cls.free_wait_minutes,
-              two_way_multiplier: cls.two_way_multiplier,
+              base_fare_inr: starter.base_fare_inr,
+              per_km_rate_inr: starter.per_km_rate_inr,
+              wait_per_10min_inr: starter.wait_per_10min_inr,
+              free_wait_minutes: starter.free_wait_minutes,
+              two_way_multiplier: starter.two_way_multiplier,
             })
             .select('*');
 
@@ -351,11 +448,11 @@ export function HubFleetRatesSubTab() {
             enabled_modes: Array.isArray(saved.enabled_modes)
               ? normalizePndModeList(saved.enabled_modes, [])
               : null,
-            base_fare_inr: Number(saved.base_fare_inr ?? cls.base_fare_inr),
-            per_km_rate_inr: Number(saved.per_km_rate_inr ?? cls.per_km_rate_inr),
-            wait_per_10min_inr: Number(saved.wait_per_10min_inr ?? cls.wait_per_10min_inr),
-            free_wait_minutes: Number(saved.free_wait_minutes ?? cls.free_wait_minutes),
-            two_way_multiplier: Number(saved.two_way_multiplier ?? cls.two_way_multiplier),
+            base_fare_inr: Number(saved.base_fare_inr ?? starter.base_fare_inr),
+            per_km_rate_inr: Number(saved.per_km_rate_inr ?? starter.per_km_rate_inr),
+            wait_per_10min_inr: Number(saved.wait_per_10min_inr ?? starter.wait_per_10min_inr),
+            free_wait_minutes: Number(saved.free_wait_minutes ?? starter.free_wait_minutes),
+            two_way_multiplier: Number(saved.two_way_multiplier ?? starter.two_way_multiplier),
           },
         }));
       }
@@ -374,18 +471,19 @@ export function HubFleetRatesSubTab() {
   const buildDraftForClass = useCallback(
     (cls: VehicleClassRow): RateModalDraft => {
       const rate = ratesByClassId[cls.id];
+      const starter = resolveStarterFares(cls);
       return {
         vehicle_type_id: cls.id,
         is_enabled_in_hub: rate ? rate.is_enabled_in_hub : true,
         enabled_modes: rate?.enabled_modes ?? cls.supported_modes,
-        base_fare_inr: String(rate?.base_fare_inr ?? cls.base_fare_inr),
-        per_km_rate_inr: String(rate?.per_km_rate_inr ?? cls.per_km_rate_inr),
-        wait_per_10min_inr: String(rate?.wait_per_10min_inr ?? cls.wait_per_10min_inr),
-        free_wait_minutes: String(rate?.free_wait_minutes ?? cls.free_wait_minutes),
-        two_way_multiplier: String(rate?.two_way_multiplier ?? cls.two_way_multiplier),
+        base_fare_inr: String(rate?.base_fare_inr ?? starter.base_fare_inr),
+        per_km_rate_inr: String(rate?.per_km_rate_inr ?? starter.per_km_rate_inr),
+        wait_per_10min_inr: String(rate?.wait_per_10min_inr ?? starter.wait_per_10min_inr),
+        free_wait_minutes: String(rate?.free_wait_minutes ?? starter.free_wait_minutes),
+        two_way_multiplier: String(rate?.two_way_multiplier ?? starter.two_way_multiplier),
       };
     },
-    [ratesByClassId]
+    [ratesByClassId, resolveStarterFares]
   );
 
   const unconfiguredClasses = useMemo(
@@ -448,17 +546,40 @@ export function HubFleetRatesSubTab() {
 
   const showErr = (k: string) => Boolean(touched[k] || submitAttempted);
 
-  const handleResetToGlobalDefaults = () => {
-    if (!activeDraftClass || !draft) return;
-    setDraft({
-      ...draft,
-      enabled_modes: [...activeDraftClass.supported_modes],
-      base_fare_inr: String(activeDraftClass.base_fare_inr),
-      per_km_rate_inr: String(activeDraftClass.per_km_rate_inr),
-      wait_per_10min_inr: String(activeDraftClass.wait_per_10min_inr),
-      free_wait_minutes: String(activeDraftClass.free_wait_minutes),
-      two_way_multiplier: String(activeDraftClass.two_way_multiplier),
-    });
+  const handleCopySingleClassFromHub = async (sourceHubId: string) => {
+    setModalCopyHubId('');
+    if (!activeDraftClass || !draft || !sourceHubId) return;
+    const sourceHub = hubs.find((h) => h.id === sourceHubId);
+    try {
+      const { data, error } = await supabase
+        .from('hub_vehicle_rates')
+        .select('*')
+        .eq('hub_id', sourceHubId)
+        .eq('vehicle_type_id', activeDraftClass.id)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        toast.warning(
+          `${sourceHub?.name || 'Selected hub'} has no rate card saved for ${activeDraftClass.name} yet.`
+        );
+        return;
+      }
+      const r = data as Record<string, unknown>;
+      setDraft({
+        ...draft,
+        enabled_modes: Array.isArray(r.enabled_modes)
+          ? normalizePndModeList(r.enabled_modes, activeDraftClass.supported_modes)
+          : [...activeDraftClass.supported_modes],
+        base_fare_inr: String(r.base_fare_inr ?? STARTER_HUB_RATE.base_fare_inr),
+        per_km_rate_inr: String(r.per_km_rate_inr ?? STARTER_HUB_RATE.per_km_rate_inr),
+        wait_per_10min_inr: String(r.wait_per_10min_inr ?? STARTER_HUB_RATE.wait_per_10min_inr),
+        free_wait_minutes: String(r.free_wait_minutes ?? STARTER_HUB_RATE.free_wait_minutes),
+        two_way_multiplier: String(r.two_way_multiplier ?? STARTER_HUB_RATE.two_way_multiplier),
+      });
+      toast.info(`Loaded ${activeDraftClass.name} rates from ${sourceHub?.name || 'source hub'}. Click Save to apply.`);
+    } catch (err) {
+      toast.error(err);
+    }
   };
 
   const handleSubmitRateModal = async () => {
@@ -509,12 +630,24 @@ export function HubFleetRatesSubTab() {
     [hubs]
   );
 
+  const otherHubOptions: CustomSelectOption[] = useMemo(
+    () =>
+      hubs
+        .filter((h) => h.id !== selectedHubId)
+        .map((h) => ({
+          value: h.id,
+          label: `Copy from ${h.name}`,
+          description: h.state || h.slug,
+        })),
+    [hubs, selectedHubId]
+  );
+
   const configureClassOptions: CustomSelectOption[] = useMemo(() => {
     const pool = unconfiguredClasses.length > 0 ? unconfiguredClasses : classes;
     return pool.map((c) => ({
       value: c.id,
       label: c.name,
-      description: `${c.slug} · Global ₹${c.base_fare_inr} + ₹${c.per_km_rate_inr}/km`,
+      description: `${c.slug} · Max ${c.max_weight_kg} kg`,
     }));
   }, [unconfiguredClasses, classes]);
 
@@ -547,15 +680,14 @@ export function HubFleetRatesSubTab() {
               )}
             </div>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Toggle hub-specific Pick N Drop modes and override vehicle fares per hub. Read-only cards keep scanning crisp — click <strong>Edit Rates &amp; Modes</strong> to adjust fares.
+              Single source of truth for Pick N Drop fares and local availability per hub. Read-only cards keep scanning crisp — click <strong>Edit Rates &amp; Modes</strong> to adjust fares.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="min-w-[13rem] flex-1 sm:flex-none">
-              <CustomSelectModal
-                label="Select Service Hub"
-                hideLabel
+              <CustomSelect
+                ariaLabel="Select Service Hub"
                 value={selectedHubId}
                 onChange={setSelectedHubId}
                 options={hubOptions}
@@ -563,6 +695,19 @@ export function HubFleetRatesSubTab() {
                 testId="hub-rates-hub-selector"
               />
             </div>
+            {otherHubOptions.length > 0 && selectedHub && (
+              <div className="min-w-[12.5rem] flex-1 sm:flex-none">
+                <CustomSelect
+                  ariaLabel="Copy rates from another hub"
+                  value={copySourceHubId}
+                  onChange={(srcId) => void handleCopyAllRatesFromHub(srcId)}
+                  options={otherHubOptions}
+                  placeholder="Copy rates from Hub…"
+                  disabled={Boolean(busyKey)}
+                  testId="hub-rates-copy-from-hub"
+                />
+              </div>
+            )}
             <button
               type="button"
               onClick={() => void refreshAll()}
@@ -676,14 +821,15 @@ export function HubFleetRatesSubTab() {
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {classes.map((cls) => {
               const rate = ratesByClassId[cls.id];
-              const isCustomized = Boolean(rate);
+              const isConfigured = Boolean(rate);
               const enabledInHub = rate ? rate.is_enabled_in_hub : true;
               const classModesInHub = rate?.enabled_modes ?? cls.supported_modes;
-              const effectiveBase = rate?.base_fare_inr ?? cls.base_fare_inr;
-              const effectivePerKm = rate?.per_km_rate_inr ?? cls.per_km_rate_inr;
-              const effectiveWait = rate?.wait_per_10min_inr ?? cls.wait_per_10min_inr;
-              const effectiveFreeWait = rate?.free_wait_minutes ?? cls.free_wait_minutes;
-              const effectiveRT = rate?.two_way_multiplier ?? cls.two_way_multiplier;
+              const starter = resolveStarterFares(cls);
+              const effectiveBase = rate?.base_fare_inr ?? starter.base_fare_inr;
+              const effectivePerKm = rate?.per_km_rate_inr ?? starter.per_km_rate_inr;
+              const effectiveWait = rate?.wait_per_10min_inr ?? starter.wait_per_10min_inr;
+              const effectiveFreeWait = rate?.free_wait_minutes ?? starter.free_wait_minutes;
+              const effectiveRT = rate?.two_way_multiplier ?? starter.two_way_multiplier;
               const hubModes = selectedHub?.pnd_enabled_modes ?? [...PND_SERVICE_MODE_KEYS];
 
               return (
@@ -712,12 +858,12 @@ export function HubFleetRatesSubTab() {
                           </h4>
                           <span
                             className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                              isCustomized
+                              isConfigured
                                 ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                                : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                             }`}
                           >
-                            {isCustomized ? 'Hub Override' : 'Global Default'}
+                            {isConfigured ? 'Hub Rate Active' : 'Starter Rate'}
                           </span>
                         </div>
                         <p className="mt-0.5 truncate text-[11px] text-[var(--ps-text-muted)]">
@@ -819,10 +965,10 @@ export function HubFleetRatesSubTab() {
               ? `Configure Vehicle for ${selectedHub.name}`
               : `${activeDraftClass.name} — ${selectedHub.name} Rates & Modes`
           }
-          subtitle="Overrides global vehicle fares and restricts available Pick N Drop modes for this hub only."
+          subtitle="Sets live Pick N Drop fares and available service modes for this hub."
           hints={[
             'Modes toggled off here apply strictly to this vehicle class in this hub.',
-            'Use "Reset to Global Defaults" to copy the base vehicle class rates before saving.',
+            'Use "Copy from Hub" to reuse another hub’s rate card for this vehicle class before saving.',
           ]}
           isDirty={
             isConfigurePickerMode || JSON.stringify(draft) !== JSON.stringify(initialDraft)
@@ -843,9 +989,8 @@ export function HubFleetRatesSubTab() {
                 <span className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
                   Vehicle Class *
                 </span>
-                <CustomSelectModal
-                  label="Select Vehicle Class"
-                  hideLabel
+                <CustomSelect
+                  ariaLabel="Select Vehicle Class"
                   value={draft.vehicle_type_id}
                   onChange={(nextId) => {
                     const cls = classes.find((c) => c.id === nextId);
@@ -860,8 +1005,8 @@ export function HubFleetRatesSubTab() {
               </div>
             )}
 
-            {/* Live Preview Strip inside Modal */}
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5">
+            {/* Live Preview Strip + Copy from Hub inside Modal */}
+            <div className="flex flex-col gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--ps-surface-alt)] text-[var(--ps-text)]">
                   {React.createElement(getIconByKey(activeDraftClass.icon || 'truck'), {
@@ -880,14 +1025,20 @@ export function HubFleetRatesSubTab() {
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleResetToGlobalDefaults}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>Global Defaults</span>
-              </button>
+              {otherHubOptions.length > 0 && (
+                <div className="flex shrink-0 items-center gap-1.5 sm:w-48">
+                  <Copy className="hidden h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)] sm:block" />
+                  <CustomSelect
+                    ariaLabel="Copy rate card from another hub"
+                    value={modalCopyHubId}
+                    onChange={(srcId) => void handleCopySingleClassFromHub(srcId)}
+                    options={otherHubOptions}
+                    placeholder="Copy from Hub…"
+                    size="sm"
+                    testId="modal-copy-rate-from-hub"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Hub Enabled Switch */}
@@ -1000,6 +1151,7 @@ export function HubFleetRatesSubTab() {
           </div>
         </FormModal>
       )}
+      {confirmDialog}
     </div>
   );
 }

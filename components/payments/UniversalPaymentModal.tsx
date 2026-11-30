@@ -484,16 +484,12 @@ export function UniversalPaymentModal({
     setIsApplyingPromo(true);
 
     try {
-      const { data, error } = await supabase.rpc('validate_and_apply_promo', {
-        p_intent_id: activeIntent.id,
-        p_code: cleanCode,
-      });
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const accessToken = session?.access_token;
 
-      if (error) {
-        throw new Error(error.message || 'Promo code could not be applied.');
-      }
-
-      const payload = (data && typeof data === 'object' ? data : {}) as {
+      let payload: {
         code?: string;
         description?: string | null;
         base_amount_inr?: number;
@@ -501,7 +497,38 @@ export function UniversalPaymentModal({
         convenience_fee_inr?: number;
         amount_inr?: number;
         payment_intent?: PaymentIntentRecord;
-      };
+        error?: string;
+      } = {};
+
+      if (accessToken) {
+        const res = await fetch('/api/payments/apply-promo', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            intent_id: activeIntent.id,
+            code: cleanCode,
+          }),
+        });
+
+        payload = (await res.json().catch(() => ({}))) as typeof payload;
+        if (!res.ok) {
+          throw new Error(
+            payload.error || 'Promo code could not be applied to this order.'
+          );
+        }
+      } else {
+        const { data, error } = await supabase.rpc('validate_and_apply_promo', {
+          p_intent_id: activeIntent.id,
+          p_code: cleanCode,
+        });
+        if (error) {
+          throw new Error(error.message || 'Promo code could not be applied.');
+        }
+        payload = (data && typeof data === 'object' ? data : {}) as typeof payload;
+      }
 
       const nextIntent: PaymentIntentRecord = payload.payment_intent
         ? {

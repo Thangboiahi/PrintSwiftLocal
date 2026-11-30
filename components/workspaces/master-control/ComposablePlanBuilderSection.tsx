@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -1718,11 +1719,13 @@ export function ComposablePlanBuilderSection() {
                     <label className="block text-[11px] font-semibold mb-1">
                       Override Expiry Date (Optional)
                     </label>
-                    <input
-                      type="datetime-local"
+                    <CustomDateTimeInput
+                      mode="datetime"
                       value={overrideExpiresLocal}
-                      onChange={(e) => setOverrideExpiresLocal(e.target.value)}
-                      className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]"
+                      onChange={setOverrideExpiresLocal}
+                      placeholder="No expiry"
+                      hideLabel
+                      label="Override Expiry Date"
                     />
                   </div>
                 </div>

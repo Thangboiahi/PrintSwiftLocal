@@ -20,11 +20,21 @@ import type {
   AppBannerThemeStyle,
 } from '@/lib/config/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  matchTargetScope,
+  normalizeTargetScope,
+  type TargetMatchContext,
+} from '@/lib/targeting/matchTargetScope';
+import { useActiveTargetContext } from '@/lib/targeting/useActiveTargetContext';
 
 export interface PromoBannerSlotProps {
-  placement: AppBannerPlacement;
+  placement?: AppBannerPlacement | 'any';
   compact?: boolean;
   className?: string;
+  /** Optional explicit page/entity context (hubId, categoryIds, listingId, productIds) merged with route context */
+  targetContext?: Partial<TargetMatchContext>;
+  /** When true, only renders banners explicitly targeted to categories, listings, or products */
+  requireScopedTarget?: boolean;
 }
 
 const IMPRESSION_SESSION_PREFIX = 'printswift_banner_imp_';
@@ -138,11 +148,14 @@ const BANNER_THEME_STYLES: Record<
 };
 
 export function PromoBannerSlot({
-  placement,
+  placement = 'landing_top',
   compact = false,
   className = '',
+  targetContext,
+  requireScopedTarget = false,
 }: PromoBannerSlotProps) {
   const { banners } = useAppConfig();
+  const activeTargetContext = useActiveTargetContext(targetContext);
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [isPaused, setIsPaused] = useState(false);
@@ -163,10 +176,16 @@ export function PromoBannerSlot({
   }, []);
 
   const slotBanners = useMemo(() => {
-    return banners.filter(
-      (b) => b.placement === placement && isBannerLive(b, nowMs)
-    );
-  }, [banners, placement, nowMs]);
+    return banners.filter((b) => {
+      if (placement !== 'any' && b.placement !== placement) return false;
+      if (!isBannerLive(b, nowMs)) return false;
+      if (requireScopedTarget) {
+        const scope = normalizeTargetScope(b);
+        if (scope === 'all' || scope === 'hubs') return false;
+      }
+      return matchTargetScope(b, activeTargetContext);
+    });
+  }, [banners, placement, nowMs, requireScopedTarget, activeTargetContext]);
 
   const count = slotBanners.length;
   const activeBanner = count > 0 ? slotBanners[activeIndex % count] : null;

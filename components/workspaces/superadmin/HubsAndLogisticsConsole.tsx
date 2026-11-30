@@ -1,26 +1,30 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Building2, Car, Globe, Truck } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Building2, Car, Globe, Sparkles, Truck } from 'lucide-react';
 import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { HubsAndLocalitiesSubTab } from '@/components/workspaces/superadmin/HubsAndLocalitiesSubTab';
 import { FleetClassesAndModesManager } from '@/components/workspaces/superadmin/FleetClassesAndModesManager';
 import { HubFleetRatesSubTab } from '@/components/workspaces/superadmin/HubFleetRatesSubTab';
+import { LocalitySuggestionsSubTab } from '@/components/workspaces/superadmin/LocalitySuggestionsSubTab';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 
 /**
- * v29b — Superadmin Tab 2: Hubs & Logistics
+ * v29b + v30b — Superadmin Tab 2: Hubs & Logistics
  *
  * Single unified geographic & Pick N Drop fleet management console with
- * 3 single-row horizontally scrollable sub-tabs via <ScrollableTabRail />:
+ * 4 single-row horizontally scrollable sub-tabs via <ScrollableTabRail />:
  *   1. Service Hubs & Localities (`service_hubs`, `hub_localities`, `popular_localities`, `app_localities`)
  *   2. Vehicle Classes & Modes (`pnd_service_modes`, `vehicle_types`)
  *   3. Hub Fleet Rates & Availability (`hub_vehicle_rates`, `service_hubs.pnd_enabled_modes`)
+ *   4. Locality Suggestions (`locality_suggestions`) with live Pending badge count
  */
 
 export type HubsLogisticsSubTab =
   | 'hubs_localities'
   | 'vehicle_classes'
-  | 'hub_fleet_rates';
+  | 'hub_fleet_rates'
+  | 'locality_suggestions';
 
 export interface HubsAndLogisticsConsoleProps {
   initialSubTab?: HubsLogisticsSubTab;
@@ -31,10 +35,32 @@ export function HubsAndLogisticsConsole({
 }: HubsAndLogisticsConsoleProps) {
   const [activeSubTab, setActiveSubTab] =
     useState<HubsLogisticsSubTab>(initialSubTab);
+  const [pendingSuggestionsCount, setPendingSuggestionsCount] = useState<number>(0);
 
   useEffect(() => {
     setActiveSubTab(initialSubTab);
   }, [initialSubTab]);
+
+  const fetchPendingSuggestionsCount = useCallback(async () => {
+    if (!isSupabaseConfigured()) return;
+    try {
+      const { count, error } = await supabase
+        .from('locality_suggestions')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pending');
+      if (!error && typeof count === 'number') {
+        setPendingSuggestionsCount(count);
+      }
+    } catch {
+      // Table may not be migrated yet
+    }
+  }, []);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void fetchPendingSuggestionsCount();
+    });
+  }, [fetchPendingSuggestionsCount]);
 
   return (
     <div className="space-y-4" data-testid="hubs-and-logistics-console">
@@ -47,7 +73,7 @@ export function HubsAndLogisticsConsole({
               <span>Hubs &amp; Logistics</span>
             </h2>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Unified control over regional service hubs, neighborhood localities, global Pick N Drop modes, vehicle classes, and per-hub rate cards.
+              Unified control over regional service hubs, neighborhood localities, global Pick N Drop modes, vehicle classes, per-hub rate cards, and community locality suggestions.
             </p>
           </div>
         </div>
@@ -73,13 +99,29 @@ export function HubsAndLogisticsConsole({
               label: 'Hub Fleet Rates & Availability',
               icon: Truck,
             },
+            {
+              id: 'locality_suggestions',
+              label: 'Locality Suggestions',
+              icon: Sparkles,
+              badge:
+                pendingSuggestionsCount > 0 ? pendingSuggestionsCount : undefined,
+            },
           ]}
         />
       </div>
 
       {activeSubTab === 'hubs_localities' && <HubsAndLocalitiesSubTab />}
-      {activeSubTab === 'vehicle_classes' && <FleetClassesAndModesManager />}
+      {activeSubTab === 'vehicle_classes' && (
+        <FleetClassesAndModesManager
+          onJumpToHubRates={() => setActiveSubTab('hub_fleet_rates')}
+        />
+      )}
       {activeSubTab === 'hub_fleet_rates' && <HubFleetRatesSubTab />}
+      {activeSubTab === 'locality_suggestions' && (
+        <LocalitySuggestionsSubTab
+          onPendingCountChange={setPendingSuggestionsCount}
+        />
+      )}
     </div>
   );
 }

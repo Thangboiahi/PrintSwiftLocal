@@ -191,15 +191,17 @@ export function IconPicker({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[115] flex items-center justify-center bg-black/55 p-3 sm:p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[135] flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 backdrop-blur-xs touch-none overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-label="Select icon"
             onClick={closePicker}
+            onWheel={(e) => e.preventDefault()}
           >
             <div
-              className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-xl"
+              className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-xl"
               onClick={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
             >
               {/* Header */}
               <div className="flex items-center justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3">

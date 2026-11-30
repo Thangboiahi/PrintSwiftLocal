@@ -414,7 +414,7 @@ export function AuditLogsViewer({ className = '' }: AuditLogsViewerProps) {
           <AnimatePresence>
             {selectedRow && (
               <div
-                className="fixed inset-0 z-[95] flex justify-end"
+                className="fixed inset-0 z-[95] flex justify-end overscroll-none"
                 role="dialog"
                 aria-modal="true"
                 aria-label="Audit event JSON detail"
@@ -426,14 +426,15 @@ export function AuditLogsViewer({ className = '' }: AuditLogsViewerProps) {
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.16 }}
                   onClick={closeDrawer}
-                  className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+                  onWheel={(e) => e.preventDefault()}
+                  className="fixed inset-0 bg-black/50 backdrop-blur-[2px] touch-none"
                 />
                 <motion.aside
                   initial={{ x: '100%' }}
                   animate={{ x: 0 }}
                   exit={{ x: '100%' }}
                   transition={{ type: 'spring', damping: 32, stiffness: 320 }}
-                  className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+                  className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overscroll-contain"
                 >
                   <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3.5 sm:px-5">
                     <div className="min-w-0">
@@ -471,7 +472,7 @@ export function AuditLogsViewer({ className = '' }: AuditLogsViewerProps) {
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                  <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
                       <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">

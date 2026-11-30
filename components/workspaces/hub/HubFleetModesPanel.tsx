@@ -63,6 +63,26 @@ const FARE_FIELDS: Array<{ key: FareKey; label: string; step: string; min: numbe
   { key: 'two_way_multiplier', label: 'Round-trip ×', step: '0.05', min: 1 },
 ];
 
+const STARTER_FARES = {
+  base_fare_inr: 40,
+  per_km_rate_inr: 12,
+  wait_per_10min_inr: 20,
+  free_wait_minutes: 15,
+  two_way_multiplier: 1.75,
+} as const;
+
+function starterForClass(cls: ClassRow) {
+  const hasLegacy = cls.base_fare_inr > 0 || cls.per_km_rate_inr > 0;
+  return {
+    base_fare_inr: hasLegacy ? cls.base_fare_inr : STARTER_FARES.base_fare_inr,
+    per_km_rate_inr: hasLegacy ? cls.per_km_rate_inr : STARTER_FARES.per_km_rate_inr,
+    wait_per_10min_inr: hasLegacy ? cls.wait_per_10min_inr : STARTER_FARES.wait_per_10min_inr,
+    free_wait_minutes: hasLegacy ? cls.free_wait_minutes : STARTER_FARES.free_wait_minutes,
+    two_way_multiplier:
+      cls.two_way_multiplier >= 1 ? cls.two_way_multiplier : STARTER_FARES.two_way_multiplier,
+  };
+}
+
 export interface HubFleetModesPanelProps {
   hubId: string;
   hubName: string;
@@ -94,7 +114,7 @@ export function HubFleetModesPanel({ hubId, hubName, canEditRates }: HubFleetMod
         .from('vehicle_types')
         .select('*')
         .order('sort_order', { ascending: true })
-        .order('base_fare_inr', { ascending: true }),
+        .order('name', { ascending: true }),
       supabase.from('hub_vehicle_rates').select('*').eq('hub_id', hubId),
     ]);
 
@@ -151,7 +171,7 @@ export function HubFleetModesPanel({ hubId, hubName, canEditRates }: HubFleetMod
 
     const drafts: Record<string, Record<FareKey, string>> = {};
     for (const c of classList) {
-      const src = rateMap[c.id] || c;
+      const src = rateMap[c.id] || starterForClass(c);
       drafts[c.id] = {
         base_fare_inr: String(src.base_fare_inr),
         per_km_rate_inr: String(src.per_km_rate_inr),
@@ -215,15 +235,16 @@ export function HubFleetModesPanel({ hubId, hubName, canEditRates }: HubFleetMod
       if (error) throw error;
       return (Array.isArray(data) ? data[0] : data) as Record<string, unknown>;
     }
+    const starter = starterForClass(cls);
     const insertPayload = {
       hub_id: hubId,
       vehicle_type_id: cls.id,
       is_enabled_in_hub: true,
-      base_fare_inr: cls.base_fare_inr,
-      per_km_rate_inr: cls.per_km_rate_inr,
-      wait_per_10min_inr: cls.wait_per_10min_inr,
-      free_wait_minutes: cls.free_wait_minutes,
-      two_way_multiplier: cls.two_way_multiplier,
+      base_fare_inr: starter.base_fare_inr,
+      per_km_rate_inr: starter.per_km_rate_inr,
+      wait_per_10min_inr: starter.wait_per_10min_inr,
+      free_wait_minutes: starter.free_wait_minutes,
+      two_way_multiplier: starter.two_way_multiplier,
       ...patch,
     };
     const { data, error } = await guardWrite(
@@ -309,7 +330,7 @@ export function HubFleetModesPanel({ hubId, hubName, canEditRates }: HubFleetMod
   const isFareDirty = (cls: ClassRow) => {
     const d = fareDrafts[cls.id];
     if (!d) return false;
-    const src = rates[cls.id] || cls;
+    const src = rates[cls.id] || starterForClass(cls);
     return FARE_FIELDS.some((f) => Number(d[f.key]) !== Number(src[f.key]));
   };
 

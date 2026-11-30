@@ -47,6 +47,16 @@ import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import {
+  TargetingScopeSelector,
+  TargetScopeBadge,
+} from '@/components/workspaces/superadmin/TargetingScopeSelector';
+import {
+  buildTargetingDbColumns,
+  extractTargetingDraft,
+  validateTargetingDraft,
+  type TargetScope,
+} from '@/lib/targeting/matchTargetScope';
 
 interface FeaturedSlotRow {
   id: string;
@@ -59,6 +69,11 @@ interface FeaturedSlotRow {
   starts_at: string;
   expires_at: string | null;
   is_active: boolean;
+  target_scope?: TargetScope | string | null;
+  target_hub_ids?: string[] | null;
+  target_category_ids?: string[] | null;
+  target_listing_ids?: string[] | null;
+  target_product_ids?: string[] | null;
   entityTitle?: string;
 }
 
@@ -97,6 +112,11 @@ interface SlotModalDraft {
   badgeLabel: string;
   expiryDays: string;
   isActive: boolean;
+  targetScope: TargetScope;
+  targetHubIds: string[];
+  targetCategoryIds: string[];
+  targetListingIds: string[];
+  targetProductIds: string[];
 }
 
 export interface FeaturedPlacementsPanelProps {
@@ -332,6 +352,11 @@ export function FeaturedPlacementsPanel({
       badgeLabel: 'Featured',
       expiryDays: '15',
       isActive: true,
+      targetScope: 'all',
+      targetHubIds: [],
+      targetCategoryIds: [],
+      targetListingIds: [],
+      targetProductIds: [],
     };
     setInitialModalDraft(initial);
     setModalDraft(initial);
@@ -341,6 +366,7 @@ export function FeaturedPlacementsPanel({
   };
 
   const openEditModal = (slot: FeaturedSlotRow) => {
+    const targeting = extractTargetingDraft(slot);
     const initial: SlotModalDraft = {
       id: slot.id,
       hubId: slot.hub_id,
@@ -350,6 +376,11 @@ export function FeaturedPlacementsPanel({
       badgeLabel: slot.badge_label || 'Featured',
       expiryDays: computeRemainingDays(slot.expires_at),
       isActive: slot.is_active,
+      targetScope: targeting.target_scope,
+      targetHubIds: targeting.target_hub_ids,
+      targetCategoryIds: targeting.target_category_ids,
+      targetListingIds: targeting.target_listing_ids,
+      targetProductIds: targeting.target_product_ids,
     };
     setInitialModalDraft(initial);
     setModalDraft(initial);
@@ -381,6 +412,16 @@ export function FeaturedPlacementsPanel({
       if (!Number.isInteger(daysNum) || daysNum < 0 || daysNum > 365) {
         errs.expiryDays = 'Duration must be a whole number between 0 and 365.';
       }
+    }
+    const targetingErr = validateTargetingDraft({
+      target_scope: modalDraft.targetScope,
+      target_hub_ids: modalDraft.targetHubIds,
+      target_category_ids: modalDraft.targetCategoryIds,
+      target_listing_ids: modalDraft.targetListingIds,
+      target_product_ids: modalDraft.targetProductIds,
+    });
+    if (targetingErr) {
+      errs.targeting = targetingErr;
     }
     return errs;
   }, [modalDraft]);
@@ -525,20 +566,54 @@ export function FeaturedPlacementsPanel({
           ? new Date(Date.now() + daysNum * 86400000).toISOString()
           : null;
 
+      const targetingCols = buildTargetingDbColumns(
+        {
+          target_scope: modalDraft.targetScope,
+          target_hub_ids: modalDraft.targetHubIds,
+          target_category_ids: modalDraft.targetCategoryIds,
+          target_listing_ids: modalDraft.targetListingIds,
+          target_product_ids: modalDraft.targetProductIds,
+        },
+        { includeIsGlobal: false }
+      );
+
       if (modalDraft.id) {
-        const { error } = await guardWrite(
+        const updatePayload: Record<string, unknown> = {
+          slot_section: modalDraft.slotSection,
+          badge_label: modalDraft.badgeLabel.trim() || 'Featured',
+          expires_at: expiresAt,
+          is_active: modalDraft.isActive,
+          ...targetingCols,
+        };
+        let { error } = await guardWrite(
           supabase
             .from('featured_slots')
-            .update({
-              slot_section: modalDraft.slotSection,
-              badge_label: modalDraft.badgeLabel.trim() || 'Featured',
-              expires_at: expiresAt,
-              is_active: modalDraft.isActive,
-            })
+            .update(updatePayload)
             .eq('id', modalDraft.id)
             .select(),
           'Featured slots'
         );
+        if (
+          error &&
+          /(target_scope|target_hub_ids|target_category_ids|target_listing_ids|target_product_ids)/i.test(
+            error.message
+          )
+        ) {
+          delete updatePayload.target_scope;
+          delete updatePayload.target_hub_ids;
+          delete updatePayload.target_category_ids;
+          delete updatePayload.target_listing_ids;
+          delete updatePayload.target_product_ids;
+          const retry = await guardWrite(
+            supabase
+              .from('featured_slots')
+              .update(updatePayload)
+              .eq('id', modalDraft.id)
+              .select(),
+            'Featured slots'
+          );
+          error = retry.error;
+        }
         if (error) throw new Error(error.message);
         setStatus('success', 'Featured slot updated.');
         emitToast(
@@ -565,27 +640,51 @@ export function FeaturedPlacementsPanel({
             ? Math.max(...existingSectionRows.map((s) => s.priority)) + 10
             : 10;
 
-        const { error } = await guardWrite(
+        const upsertPayload: Record<string, unknown> = {
+          hub_id: targetHubId,
+          slot_section: modalDraft.slotSection,
+          entity_type: picked.entityType,
+          entity_id: picked.id,
+          priority: nextPriority,
+          badge_label: modalDraft.badgeLabel.trim() || 'Featured',
+          starts_at: new Date().toISOString(),
+          expires_at: expiresAt,
+          is_active: modalDraft.isActive,
+          set_by: user?.id || null,
+          ...targetingCols,
+        };
+
+        let { error } = await guardWrite(
           supabase
             .from('featured_slots')
-            .upsert(
-              {
-                hub_id: targetHubId,
-                slot_section: modalDraft.slotSection,
-                entity_type: picked.entityType,
-                entity_id: picked.id,
-                priority: nextPriority,
-                badge_label: modalDraft.badgeLabel.trim() || 'Featured',
-                starts_at: new Date().toISOString(),
-                expires_at: expiresAt,
-                is_active: modalDraft.isActive,
-                set_by: user?.id || null,
-              },
-              { onConflict: 'hub_id,slot_section,entity_type,entity_id' }
-            )
+            .upsert(upsertPayload, {
+              onConflict: 'hub_id,slot_section,entity_type,entity_id',
+            })
             .select(),
           'Featured slots'
         );
+        if (
+          error &&
+          /(target_scope|target_hub_ids|target_category_ids|target_listing_ids|target_product_ids)/i.test(
+            error.message
+          )
+        ) {
+          delete upsertPayload.target_scope;
+          delete upsertPayload.target_hub_ids;
+          delete upsertPayload.target_category_ids;
+          delete upsertPayload.target_listing_ids;
+          delete upsertPayload.target_product_ids;
+          const retry = await guardWrite(
+            supabase
+              .from('featured_slots')
+              .upsert(upsertPayload, {
+                onConflict: 'hub_id,slot_section,entity_type,entity_id',
+              })
+              .select(),
+            'Featured slots'
+          );
+          error = retry.error;
+        }
         if (error) throw new Error(error.message);
         setStatus('success', `Featured "${picked.title}" on homepage.`);
         emitToast(
@@ -1112,6 +1211,7 @@ export function FeaturedPlacementsPanel({
                                                 ).toLocaleDateString('en-IN')}`
                                               : 'Permanent'}
                                           </span>
+                                          <TargetScopeBadge record={slot} />
                                         </div>
                                       </div>
                                     </div>
@@ -1392,13 +1492,22 @@ export function FeaturedPlacementsPanel({
               </span>
               <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300">
                       {modalDraft.badgeLabel.trim() || 'Featured'}
                     </span>
                     <span className="text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
                       {formatSectionLabel(modalDraft.slotSection)}
                     </span>
+                    <TargetScopeBadge
+                      record={{
+                        target_scope: modalDraft.targetScope,
+                        target_hub_ids: modalDraft.targetHubIds,
+                        target_category_ids: modalDraft.targetCategoryIds,
+                        target_listing_ids: modalDraft.targetListingIds,
+                        target_product_ids: modalDraft.targetProductIds,
+                      }}
+                    />
                   </div>
                   <p className="mt-1 text-sm font-bold text-[var(--ps-text)] truncate">
                     {modalDraft.id
@@ -1549,6 +1658,35 @@ export function FeaturedPlacementsPanel({
                 </p>
               )}
             </div>
+
+            {/* Entity-Level Targeting Scope */}
+            <TargetingScopeSelector
+              entityLabel="featured slot"
+              testIdPrefix="featured-targeting"
+              value={{
+                target_scope: modalDraft.targetScope,
+                target_hub_ids: modalDraft.targetHubIds,
+                target_category_ids: modalDraft.targetCategoryIds,
+                target_listing_ids: modalDraft.targetListingIds,
+                target_product_ids: modalDraft.targetProductIds,
+              }}
+              onChange={(nextTarget) => {
+                markModalTouched('targeting');
+                setModalDraft({
+                  ...modalDraft,
+                  targetScope: nextTarget.target_scope,
+                  targetHubIds: nextTarget.target_hub_ids,
+                  targetCategoryIds: nextTarget.target_category_ids,
+                  targetListingIds: nextTarget.target_listing_ids,
+                  targetProductIds: nextTarget.target_product_ids,
+                });
+              }}
+              error={
+                showModalFieldError('targeting')
+                  ? modalValidationErrors.targeting
+                  : undefined
+              }
+            />
 
             {/* Active Toggle */}
             <label className="flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] cursor-pointer">

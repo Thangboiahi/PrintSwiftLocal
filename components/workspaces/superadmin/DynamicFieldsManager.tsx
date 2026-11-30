@@ -1657,7 +1657,7 @@ export function CategoryFieldsDrawer({
     <AnimatePresence>
       {category && (
         <div
-          className="fixed inset-0 z-[94] flex justify-end"
+          className="fixed inset-0 z-[94] flex justify-end overscroll-none"
           role="dialog"
           aria-modal="true"
           aria-label={`Dynamic fields for ${category.display_name}`}
@@ -1669,7 +1669,8 @@ export function CategoryFieldsDrawer({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            onWheel={(e) => e.preventDefault()}
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px] touch-none"
           />
 
           <motion.aside
@@ -1677,7 +1678,7 @@ export function CategoryFieldsDrawer({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 32, stiffness: 360 }}
-            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-bg)] shadow-2xl"
+            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--ps-border)] bg-[var(--ps-bg)] shadow-2xl overscroll-contain"
           >
             {/* Drawer Header */}
             <div className="flex items-center justify-between gap-3 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3.5 sm:px-5">

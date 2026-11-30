@@ -25,6 +25,7 @@ import {
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { ProfileSkeleton } from '@/components/profile/ProfileSkeleton';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import {
   PhoneInput,
@@ -167,6 +168,7 @@ function ProfileEditContent() {
   const [preferredLocality, setPreferredLocality] = useState(
     CHURACHANDPUR_LOCALITIES[0]
   );
+  const [suggestLocalityOpen, setSuggestLocalityOpen] = useState(false);
   const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [socials, setSocials] = useState<SocialLinksForm>(EMPTY_SOCIALS);
@@ -1048,6 +1050,13 @@ function ProfileEditContent() {
               onChange={(val) => setPreferredLocality(val)}
               placeholder="Select preferred locality"
             />
+            <button
+              type="button"
+              onClick={() => setSuggestLocalityOpen(true)}
+              className="inline-flex min-h-[36px] items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+            >
+              Can&apos;t find your locality? Suggest one
+            </button>
           </div>
         </div>
 
@@ -1387,6 +1396,11 @@ function ProfileEditContent() {
       </form>
 
       {confirmDialog}
+      <SuggestLocalityModal
+        open={suggestLocalityOpen}
+        onClose={() => setSuggestLocalityOpen(false)}
+        defaultHubId={activeHub?.id || null}
+      />
     </main>
   );
 }
