@@ -2913,7 +2913,7 @@ export default function LandingClient({
                   { label: 'Community Bulletin', href: '/bulletin' },
                   { label: 'Plans & Pricing', href: '/pricing' },
                   { label: 'Civic & Helplines', href: '/civic' },
-                  { label: 'Interactive Role Guides', href: '/guides' },
+                  { label: 'User Guide & Help', href: '/guides' },
                   { label: 'About Us', href: '/about' },
                   { label: 'Contact Us', href: '/contact' },
                 ].map((item) => (

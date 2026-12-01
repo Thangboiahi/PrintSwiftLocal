@@ -342,7 +342,7 @@ function mapHelpbotRecordsToTopics(
         : allowedRoles.length > 1
           ? `Interactive Guides & Checklists (${allowedRoles.length} Active Roles)`
           : 'User Guide & Quick-Start Checklist',
-    shortHint: 'Role Guides',
+    shortHint: allowedRoles.length > 1 ? 'Role Guides' : 'User Guide',
     keywords: ['guide', 'guides', 'help', 'tutorial', 'checklist', 'how to'],
     response: `Open /guides to explore step-by-step interactive checklists, workflows, and safety tips tailored to your account${
       allowedRoles.some((r) => r !== 'visitor') ? ` (${allowedRoleTitles})` : ''
