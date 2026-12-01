@@ -21,6 +21,7 @@ import {
   Store,
   X,
 } from 'lucide-react';
+import { buildTiptapDocFromPlainText } from '@/components/bulletin/BulletinContentRenderer';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
@@ -97,7 +98,7 @@ export function ShareToBulletinModal({
   onPublished,
 }: ShareToBulletinModalProps) {
   const isHydrated = useHydrated();
-  const { user, role, fullName } = useAuth();
+  const { user, role } = useAuth();
   const { config } = useAppConfig();
   const toastNotice = useToastNotice();
 
@@ -153,12 +154,6 @@ export function ShareToBulletinModal({
   const userId = user?.id ?? null;
   const userEmail = user?.email ?? null;
   const userRole = role ?? null;
-  const authorDisplayName =
-    fullName ||
-    (typeof user?.user_metadata?.full_name === 'string' &&
-      user.user_metadata.full_name.trim()) ||
-    (userEmail ? userEmail.split('@')[0] : null) ||
-    'Verified Partner';
 
   const loadQuotaState = useCallback(async () => {
     if (!isOpen) return;
@@ -384,15 +379,17 @@ export function ShareToBulletinModal({
         `${entityCtaLabel.replace(' →', '')}: ${entity.url}`,
       ].filter(Boolean);
 
+      const bodyText = bodyLines.join('\n');
       const payload: Record<string, unknown> = {
         title: cleanTitle,
-        content: bodyLines.join('\n'),
-        category: entity.entityType === 'product' ? 'Offers' : 'Announcements',
-        author_name: authorDisplayName,
+        excerpt: bodyText.slice(0, 220),
+        content_json: buildTiptapDocFromPlainText(bodyText),
+        category: entity.entityType === 'product' ? 'advertisement' : 'announcement',
         author_id: user.id,
-        image_url: entity.imageUrl || null,
+        image_urls: entity.imageUrl ? [entity.imageUrl] : [],
+        contact_channels: entity.url ? { website: entity.url } : {},
         hub_id: resolvedHubId,
-        location:
+        locality:
           localityName ||
           entity.localityName ||
           activeHub?.name ||
@@ -404,7 +401,7 @@ export function ShareToBulletinModal({
         linked_url: entity.url,
         is_pinned: false,
         is_verified: mode === 'quota',
-        status: mode === 'quota' ? 'published' : 'pending',
+        status: mode === 'quota' ? 'published' : 'pending_review',
         expires_at: expiresIso,
         ...(mode === 'quota' ? { paid_until: expiresIso } : {}),
       };

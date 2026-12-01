@@ -60,6 +60,7 @@ import type {
   AppBannerThemeStyle,
   LinkedEntityDestinationType,
 } from '@/lib/config/types';
+import { buildTiptapDocFromPlainText } from '@/components/bulletin/BulletinContentRenderer';
 import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
 import { uploadImage } from '@/lib/supabase/storage';
@@ -125,6 +126,7 @@ interface UnifiedModalDraft {
   isActive: boolean;
   targetScope: TargetScope;
   targetHubIds: string[];
+  targetLocalityIds: string[];
   targetCategoryIds: string[];
   targetListingIds: string[];
   targetProductIds: string[];
@@ -290,6 +292,7 @@ function buildEmptyDraft(kind: ModalRecordKind = 'announcement'): UnifiedModalDr
     isActive: true,
     targetScope: 'all',
     targetHubIds: [],
+    targetLocalityIds: [],
     targetCategoryIds: [],
     targetListingIds: [],
     targetProductIds: [],
@@ -383,6 +386,9 @@ export function BannersOffersTab({
             target_hub_ids: Array.isArray(row.target_hub_ids)
               ? row.target_hub_ids.map(String)
               : [],
+            target_locality_ids: Array.isArray(row.target_locality_ids)
+              ? row.target_locality_ids.map(String)
+              : [],
             target_category_ids: Array.isArray(row.target_category_ids)
               ? row.target_category_ids.map(String)
               : [],
@@ -432,6 +438,9 @@ export function BannersOffersTab({
             target_scope: normalizeTargetScope(row),
             target_hub_ids: Array.isArray(row.target_hub_ids)
               ? row.target_hub_ids.map(String)
+              : [],
+            target_locality_ids: Array.isArray(row.target_locality_ids)
+              ? row.target_locality_ids.map(String)
               : [],
             target_category_ids: Array.isArray(row.target_category_ids)
               ? row.target_category_ids.map(String)
@@ -561,6 +570,7 @@ export function BannersOffersTab({
       isActive: ann.is_active,
       targetScope: targeting.target_scope,
       targetHubIds: targeting.target_hub_ids,
+      targetLocalityIds: targeting.target_locality_ids || [],
       targetCategoryIds: targeting.target_category_ids,
       targetListingIds: targeting.target_listing_ids,
       targetProductIds: targeting.target_product_ids,
@@ -606,6 +616,7 @@ export function BannersOffersTab({
       isActive: banner.is_active,
       targetScope: targeting.target_scope,
       targetHubIds: targeting.target_hub_ids,
+      targetLocalityIds: targeting.target_locality_ids || [],
       targetCategoryIds: targeting.target_category_ids,
       targetListingIds: targeting.target_listing_ids,
       targetProductIds: targeting.target_product_ids,
@@ -667,6 +678,7 @@ export function BannersOffersTab({
     const targetingErr = validateTargetingDraft({
       target_scope: draft.targetScope,
       target_hub_ids: draft.targetHubIds,
+      target_locality_ids: draft.targetLocalityIds,
       target_category_ids: draft.targetCategoryIds,
       target_listing_ids: draft.targetListingIds,
       target_product_ids: draft.targetProductIds,
@@ -733,17 +745,14 @@ export function BannersOffersTab({
 
     const bulletinPayload: Record<string, unknown> = {
       title: params.headline,
-      content: contentText,
-      category: 'Offers',
-      author_name:
-        (typeof user?.user_metadata?.full_name === 'string' &&
-          user.user_metadata.full_name.trim()) ||
-        (user?.email ? user.email.split('@')[0] : null) ||
-        'DD oodle Official',
+      excerpt: contentText.slice(0, 220),
+      content_json: buildTiptapDocFromPlainText(contentText),
+      category: params.bannerId ? 'advertisement' : 'announcement',
       author_id: user?.id ?? null,
-      image_url: params.imageUrl || null,
+      image_urls: params.imageUrl ? [params.imageUrl] : [],
+      contact_channels: params.targetUrl ? { website: params.targetUrl } : {},
       hub_id: resolvedHubId,
-      location: params.localityName || activeHub?.name || 'Churachandpur',
+      locality: params.localityName || activeHub?.name || 'Churachandpur',
       locality_id: params.localityId || null,
       linked_entity_type: bulletinLinkedType,
       linked_listing_id: params.linkedListingId || null,
@@ -918,6 +927,7 @@ export function BannersOffersTab({
         {
           target_scope: draft.targetScope,
           target_hub_ids: draft.targetHubIds,
+          target_locality_ids: draft.targetLocalityIds,
           target_category_ids: draft.targetCategoryIds,
           target_listing_ids: draft.targetListingIds,
           target_product_ids: draft.targetProductIds,
@@ -927,6 +937,7 @@ export function BannersOffersTab({
 
       const stripExtendedCols = (obj: Record<string, unknown>) => {
         delete obj.target_scope;
+        delete obj.target_locality_ids;
         delete obj.target_category_ids;
         delete obj.target_listing_ids;
         delete obj.target_product_ids;
@@ -2611,6 +2622,7 @@ export function BannersOffersTab({
               value={{
                 target_scope: draft.targetScope,
                 target_hub_ids: draft.targetHubIds,
+                target_locality_ids: draft.targetLocalityIds,
                 target_category_ids: draft.targetCategoryIds,
                 target_listing_ids: draft.targetListingIds,
                 target_product_ids: draft.targetProductIds,
@@ -2621,6 +2633,8 @@ export function BannersOffersTab({
                   ...draft,
                   targetScope: nextTarget.target_scope,
                   targetHubIds: nextTarget.target_hub_ids,
+                  targetLocalityIds:
+                    nextTarget.target_locality_ids ?? draft.targetLocalityIds,
                   targetCategoryIds: nextTarget.target_category_ids,
                   targetListingIds: nextTarget.target_listing_ids,
                   targetProductIds: nextTarget.target_product_ids,

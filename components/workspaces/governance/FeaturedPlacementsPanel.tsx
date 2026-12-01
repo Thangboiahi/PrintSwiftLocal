@@ -115,6 +115,7 @@ interface SlotModalDraft {
   isActive: boolean;
   targetScope: TargetScope;
   targetHubIds: string[];
+  targetLocalityIds: string[];
   targetCategoryIds: string[];
   targetListingIds: string[];
   targetProductIds: string[];
@@ -355,6 +356,7 @@ export function FeaturedPlacementsPanel({
       isActive: true,
       targetScope: 'all',
       targetHubIds: [],
+      targetLocalityIds: [],
       targetCategoryIds: [],
       targetListingIds: [],
       targetProductIds: [],
@@ -379,6 +381,7 @@ export function FeaturedPlacementsPanel({
       isActive: slot.is_active,
       targetScope: targeting.target_scope,
       targetHubIds: targeting.target_hub_ids,
+      targetLocalityIds: targeting.target_locality_ids || [],
       targetCategoryIds: targeting.target_category_ids,
       targetListingIds: targeting.target_listing_ids,
       targetProductIds: targeting.target_product_ids,
@@ -417,6 +420,7 @@ export function FeaturedPlacementsPanel({
     const targetingErr = validateTargetingDraft({
       target_scope: modalDraft.targetScope,
       target_hub_ids: modalDraft.targetHubIds,
+      target_locality_ids: modalDraft.targetLocalityIds,
       target_category_ids: modalDraft.targetCategoryIds,
       target_listing_ids: modalDraft.targetListingIds,
       target_product_ids: modalDraft.targetProductIds,
@@ -571,6 +575,7 @@ export function FeaturedPlacementsPanel({
         {
           target_scope: modalDraft.targetScope,
           target_hub_ids: modalDraft.targetHubIds,
+          target_locality_ids: modalDraft.targetLocalityIds,
           target_category_ids: modalDraft.targetCategoryIds,
           target_listing_ids: modalDraft.targetListingIds,
           target_product_ids: modalDraft.targetProductIds,
@@ -596,12 +601,13 @@ export function FeaturedPlacementsPanel({
         );
         if (
           error &&
-          /(target_scope|target_hub_ids|target_category_ids|target_listing_ids|target_product_ids)/i.test(
+          /(target_scope|target_hub_ids|target_locality_ids|target_category_ids|target_listing_ids|target_product_ids)/i.test(
             error.message
           )
         ) {
           delete updatePayload.target_scope;
           delete updatePayload.target_hub_ids;
+          delete updatePayload.target_locality_ids;
           delete updatePayload.target_category_ids;
           delete updatePayload.target_listing_ids;
           delete updatePayload.target_product_ids;
@@ -672,12 +678,13 @@ export function FeaturedPlacementsPanel({
         );
         if (
           error &&
-          /(target_scope|target_hub_ids|target_category_ids|target_listing_ids|target_product_ids|linked_entity_type|linked_listing_id|linked_product_id)/i.test(
+          /(target_scope|target_hub_ids|target_locality_ids|target_category_ids|target_listing_ids|target_product_ids|linked_entity_type|linked_listing_id|linked_product_id)/i.test(
             error.message
           )
         ) {
           delete upsertPayload.target_scope;
           delete upsertPayload.target_hub_ids;
+          delete upsertPayload.target_locality_ids;
           delete upsertPayload.target_category_ids;
           delete upsertPayload.target_listing_ids;
           delete upsertPayload.target_product_ids;
@@ -1676,6 +1683,7 @@ export function FeaturedPlacementsPanel({
               value={{
                 target_scope: modalDraft.targetScope,
                 target_hub_ids: modalDraft.targetHubIds,
+                target_locality_ids: modalDraft.targetLocalityIds,
                 target_category_ids: modalDraft.targetCategoryIds,
                 target_listing_ids: modalDraft.targetListingIds,
                 target_product_ids: modalDraft.targetProductIds,
@@ -1686,6 +1694,8 @@ export function FeaturedPlacementsPanel({
                   ...modalDraft,
                   targetScope: nextTarget.target_scope,
                   targetHubIds: nextTarget.target_hub_ids,
+                  targetLocalityIds:
+                    nextTarget.target_locality_ids ?? modalDraft.targetLocalityIds,
                   targetCategoryIds: nextTarget.target_category_ids,
                   targetListingIds: nextTarget.target_listing_ids,
                   targetProductIds: nextTarget.target_product_ids,

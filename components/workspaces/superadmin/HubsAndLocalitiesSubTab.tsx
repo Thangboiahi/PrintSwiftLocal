@@ -196,6 +196,16 @@ function slugifyHyphen(raw: string): string {
     .slice(0, 64);
 }
 
+function slugifyLocality(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/[_-]{2,}/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '')
+    .slice(0, 64);
+}
+
 function parseSwitchEnabled(raw: unknown): boolean {
   if (typeof raw === 'boolean') return raw;
   if (raw && typeof raw === 'object') {
@@ -937,7 +947,7 @@ export function HubsAndLocalitiesSubTab({
     if (!locDraft.display_name.trim()) {
       e.display_name = 'Locality name is required.';
     }
-    const slug = slugifyHyphen(locDraft.slug || locDraft.display_name);
+    const slug = slugifyLocality(locDraft.slug || locDraft.display_name);
     if (!slug) {
       e.slug = 'Slug is required.';
     } else if (
@@ -969,7 +979,7 @@ export function HubsAndLocalitiesSubTab({
   const handleSubmitLocality = async () => {
     if (!locDraft) return;
     const name = locDraft.display_name.trim();
-    const slug = slugifyHyphen(locDraft.slug || name);
+    const slug = slugifyLocality(locDraft.slug || name);
     const parentId =
       locDraft.parent_locality_id &&
       locDraft.parent_locality_id !== '__none__'
@@ -1012,7 +1022,7 @@ export function HubsAndLocalitiesSubTab({
     };
 
     if (!editingLoc) {
-      payload.source = 'admin_seed';
+      payload.source = 'admin';
     }
 
     const q = editingLoc
@@ -2563,8 +2573,8 @@ export function HubsAndLocalitiesSubTab({
                           slug:
                             !editingLoc &&
                             (!prev.slug ||
-                              prev.slug === slugifyHyphen(prev.display_name))
-                              ? slugifyHyphen(name)
+                              prev.slug === slugifyLocality(prev.display_name))
+                              ? slugifyLocality(name)
                               : prev.slug,
                         }
                       : prev

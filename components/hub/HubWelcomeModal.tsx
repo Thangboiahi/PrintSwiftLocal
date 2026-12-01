@@ -252,7 +252,7 @@ export function HubWelcomeModal() {
                 onClick={handleClose}
                 aria-label="Dismiss hub selection"
                 data-testid="hub-welcome-dismiss-btn"
-                className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="h-11 w-11 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -277,7 +277,7 @@ export function HubWelcomeModal() {
                 onClick={() => void handleDetectGps()}
                 disabled={isDetecting || isSwitchingHub}
                 data-testid="hub-welcome-detect-gps-btn"
-                className="w-full h-9 rounded-xl bg-theme-primary text-theme-primary-foreground px-3.5 text-xs font-bold inline-flex items-center justify-center gap-2 shadow-xs hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded-xl bg-theme-primary text-theme-primary-foreground px-3.5 text-xs font-bold inline-flex items-center justify-center gap-2 shadow-xs hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
               >
                 {isDetecting ? (
                   <>

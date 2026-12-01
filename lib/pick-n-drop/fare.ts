@@ -197,6 +197,19 @@ function cleanServerParam(primary?: string, fallback?: string): string {
   return '';
 }
 
+export function createSupabaseSecretKeyFetch(apiKey: string): typeof fetch | undefined {
+  if (!apiKey.startsWith('sb_secret_')) return undefined;
+  return (input, init) => {
+    const headers = new Headers(init?.headers);
+    const authHeader = headers.get('authorization');
+    if (authHeader && authHeader.trim() === `Bearer ${apiKey}`) {
+      headers.delete('authorization');
+    }
+    headers.set('apikey', apiKey);
+    return fetch(input, { ...init, headers });
+  };
+}
+
 /**
  * Creates a server-side Supabase client (preferring SUPABASE_SERVICE_ROLE_KEY when available).
  */
@@ -215,11 +228,13 @@ export function createServerSupabaseAdminClient(): SupabaseClient {
     );
   }
 
+  const secretFetch = createSupabaseSecretKeyFetch(serviceRoleKey);
   return createClient(supabaseUrl, serviceRoleKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
     },
+    ...(secretFetch ? { global: { fetch: secretFetch } } : {}),
   });
 }
 
@@ -243,11 +258,13 @@ export function createServerSupabaseReadClient(): SupabaseClient | null {
     return null;
   }
 
+  const secretFetch = createSupabaseSecretKeyFetch(key);
   return createClient(supabaseUrl, key, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
     },
+    ...(secretFetch ? { global: { fetch: secretFetch } } : {}),
   });
 }
 

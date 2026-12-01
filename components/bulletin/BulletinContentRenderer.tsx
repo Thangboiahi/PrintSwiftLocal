@@ -33,6 +33,42 @@ export function isValidYouTubeVideoId(
 }
 
 /**
+ * Converts plain text paragraphs/line breaks into a sanitized TipTap JSON document.
+ */
+export function buildTiptapDocFromPlainText(plain: string): TiptapDoc {
+  const blocks = plain
+    .replace(/\r\n/g, '\n')
+    .split(/\n{2,}/)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
+
+  const content: TiptapNode[] = blocks.map((block) => {
+    const lines = block.split('\n');
+    const children: TiptapNode[] = [];
+    lines.forEach((line, idx) => {
+      if (line.length > 0) {
+        children.push({ type: 'text', text: line });
+      }
+      if (idx < lines.length - 1) {
+        children.push({ type: 'hardBreak' });
+      }
+    });
+    return {
+      type: 'paragraph',
+      content: children.length > 0 ? children : [{ type: 'text', text: block }],
+    };
+  });
+
+  return {
+    type: 'doc',
+    content:
+      content.length > 0
+        ? content
+        : [{ type: 'paragraph', content: [{ type: 'text', text: plain.trim() }] }],
+  };
+}
+
+/**
  * Sanitizes an external href to permit ONLY http://, https://, mailto:, and tel:.
  * Blocks javascript:, data:, vbscript:, and protocol-relative URLs.
  */

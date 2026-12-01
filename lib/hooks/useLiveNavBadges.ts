@@ -101,6 +101,9 @@ export const EMPTY_LIVE_NAV_BADGES: LiveNavBadges = {
   isLoading: false,
 };
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function toNonNegInt(value: unknown): number {
   const num = Number(value);
   return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
@@ -228,7 +231,8 @@ async function fetchFallbackBasicBadges(
  * and Supabase Realtime changes with automatic cleanup on unmount.
  */
 export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
-  const userId = (options.userId || '').trim();
+  const rawUserId = (options.userId || '').trim();
+  const userId = UUID_RE.test(rawUserId) ? rawUserId : '';
   const hasOwnerHat = Boolean(options.hasOwnerHat);
   const hasStaffHat = Boolean(options.hasStaffHat);
   const hasAdvertiserHat = Boolean(options.hasAdvertiserHat);

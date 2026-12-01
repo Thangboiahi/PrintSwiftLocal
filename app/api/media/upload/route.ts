@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import { getServerSessionContext } from '@/lib/auth-server';
-import { extractSupabaseAccessToken } from '@/lib/pick-n-drop/fare';
-import { getPublicSupabaseConfig } from '@/lib/env';
+import {
+  createServerSupabaseAdminClient,
+  extractSupabaseAccessToken,
+} from '@/lib/pick-n-drop/fare';
 
 const BUCKET_NAME = 'media';
 // v21a (P0-17): private bucket for customer UPI receipts (storage RLS: <uid>/... folders)
@@ -115,23 +116,7 @@ function normalizeEntityType(raw: string): {
 }
 
 function getSupabaseAdmin() {
-  const { url: publicUrl } = getPublicSupabaseConfig();
-  const supabaseUrl = publicUrl || process.env.SUPABASE_URL;
-  const serviceRoleKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
-
-  if (!supabaseUrl || !serviceRoleKey) {
-    throw new Error(
-      'Missing Supabase URL or SUPABASE_SERVICE_ROLE_KEY on the server.'
-    );
-  }
-
-  return createClient(supabaseUrl, serviceRoleKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  });
+  return createServerSupabaseAdminClient();
 }
 
 export async function POST(req: NextRequest) {

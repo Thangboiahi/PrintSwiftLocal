@@ -65,6 +65,7 @@ interface PromoDraft {
   expires_at: string;
   target_scope: TargetScope;
   target_hub_ids: string[];
+  target_locality_ids: string[];
   target_category_ids: string[];
   target_listing_ids: string[];
   target_product_ids: string[];
@@ -150,6 +151,7 @@ function createEmptyDraft(): PromoDraft {
     expires_at: '',
     target_scope: 'all',
     target_hub_ids: [],
+    target_locality_ids: [],
     target_category_ids: [],
     target_listing_ids: [],
     target_product_ids: [],
@@ -179,6 +181,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
 
   const [promos, setPromos] = useState<PromoCodeRecord[]>([]);
   const [hubs, setHubs] = useState<HubSummary[]>([]);
+  const [localities, setLocalities] = useState<Array<{ id: string; display_name: string }>>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -216,7 +219,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       return;
     }
     try {
-      const [promoRes, hubRes] = await Promise.all([
+      const [promoRes, hubRes, locRes] = await Promise.all([
         supabase
           .from('promo_codes')
           .select('*')
@@ -225,12 +228,19 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
           .from('service_hubs')
           .select('id, name, slug')
           .order('name', { ascending: true }),
+        supabase
+          .from('hub_localities')
+          .select('id, display_name')
+          .order('display_name', { ascending: true }),
       ]);
 
       if (promoRes.error) throw new Error(promoRes.error.message);
       setPromos((promoRes.data || []) as PromoCodeRecord[]);
       if (!hubRes.error && Array.isArray(hubRes.data)) {
         setHubs(hubRes.data as HubSummary[]);
+      }
+      if (!locRes.error && Array.isArray(locRes.data)) {
+        setLocalities(locRes.data as Array<{ id: string; display_name: string }>);
       }
     } catch (err) {
       notify(
@@ -310,6 +320,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       expires_at: toDatetimeLocalValue(promo.expires_at),
       target_scope: targeting.target_scope,
       target_hub_ids: targeting.target_hub_ids,
+      target_locality_ids: targeting.target_locality_ids || [],
       target_category_ids: targeting.target_category_ids,
       target_listing_ids: targeting.target_listing_ids,
       target_product_ids: targeting.target_product_ids,
@@ -359,6 +370,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
     const targetingError = validateTargetingDraft({
       target_scope: draft.target_scope,
       target_hub_ids: draft.target_hub_ids,
+      target_locality_ids: draft.target_locality_ids,
       target_category_ids: draft.target_category_ids,
       target_listing_ids: draft.target_listing_ids,
       target_product_ids: draft.target_product_ids,
@@ -436,6 +448,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       {
         target_scope: draft.target_scope,
         target_hub_ids: draft.target_hub_ids,
+        target_locality_ids: draft.target_locality_ids,
         target_category_ids: draft.target_category_ids,
         target_listing_ids: draft.target_listing_ids,
         target_product_ids: draft.target_product_ids,
@@ -465,6 +478,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
 
     const stripV30bColumns = (obj: Record<string, unknown>) => {
       delete obj.target_scope;
+      delete obj.target_locality_ids;
       delete obj.target_category_ids;
       delete obj.target_listing_ids;
       delete obj.target_product_ids;
@@ -717,6 +731,9 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
               ? promo.applies_to
               : [];
             const hubNameById = new Map(hubs.map((h) => [h.id, h.name]));
+            const localityNameById = new Map(
+              localities.map((l) => [l.id, l.display_name])
+            );
 
             return (
               <article
@@ -821,7 +838,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
                     ) : null}
                     <TargetScopeBadge
                       record={promo}
-                      lookups={{ hubNameById }}
+                      lookups={{ hubNameById, localityNameById }}
                     />
                   </div>
 
@@ -1201,12 +1218,23 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
               value={{
                 target_scope: draft.target_scope,
                 target_hub_ids: draft.target_hub_ids,
+                target_locality_ids: draft.target_locality_ids,
                 target_category_ids: draft.target_category_ids,
                 target_listing_ids: draft.target_listing_ids,
                 target_product_ids: draft.target_product_ids,
               }}
               onChange={(nextTarget) => {
-                setDraft((p) => (p ? { ...p, ...nextTarget } : p));
+                setDraft((p) =>
+                  p
+                    ? {
+                        ...p,
+                        ...nextTarget,
+                        target_locality_ids:
+                          nextTarget.target_locality_ids ??
+                          p.target_locality_ids,
+                      }
+                    : p
+                );
                 setTouched((t) => ({ ...t, targeting: true }));
               }}
               error={

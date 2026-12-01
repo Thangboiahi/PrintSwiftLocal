@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   YouTubeEmbedPlayer,
+  buildTiptapDocFromPlainText,
   isValidYouTubeVideoId,
   sanitizeBulletinHref,
   type TiptapDoc,
@@ -253,39 +254,6 @@ export function parseStrictYouTubeInput(rawInput: string): {
   }
 
   return { videoId: candidate, error: null };
-}
-
-function buildTiptapDocFromPlainText(plain: string): TiptapDoc {
-  const blocks = plain
-    .replace(/\r\n/g, '\n')
-    .split(/\n{2,}/)
-    .map((chunk) => chunk.trim())
-    .filter(Boolean);
-
-  const content: TiptapNode[] = blocks.map((block) => {
-    const lines = block.split('\n');
-    const children: TiptapNode[] = [];
-    lines.forEach((line, idx) => {
-      if (line.length > 0) {
-        children.push({ type: 'text', text: line });
-      }
-      if (idx < lines.length - 1) {
-        children.push({ type: 'hardBreak' });
-      }
-    });
-    return {
-      type: 'paragraph',
-      content: children.length > 0 ? children : [{ type: 'text', text: block }],
-    };
-  });
-
-  return {
-    type: 'doc',
-    content:
-      content.length > 0
-        ? content
-        : [{ type: 'paragraph', content: [{ type: 'text', text: plain.trim() }] }],
-  };
 }
 
 function extractPlainTextFromContent(
