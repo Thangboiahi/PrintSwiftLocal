@@ -48,6 +48,8 @@ export interface PlanEntitlements {
   auto_verify_listings: boolean;
   /** v17b: Server-enforced auto-verification for bulletins published by subscribers */
   auto_verify_bulletins: boolean;
+  /** v36b: Multi-vertical POS Counter & Shift Register entitlement */
+  can_use_pos: boolean;
 }
 
 export type PlanEntitlementsOverride = Partial<{
@@ -67,6 +69,7 @@ export type PlanEntitlementsOverride = Partial<{
   featured_boost: Partial<FeatureToggleLimit>;
   auto_verify_listings: boolean;
   auto_verify_bulletins: boolean;
+  can_use_pos: boolean;
 }>;
 
 export interface EffectiveEntitlementsSnapshot extends PlanEntitlements {
@@ -219,6 +222,7 @@ export const FREE_BASELINE_ENTITLEMENTS: PlanEntitlements = {
   featured_boost: { enabled: false, limit: 0 },
   auto_verify_listings: false,
   auto_verify_bulletins: false,
+  can_use_pos: false,
 };
 
 export const FREE_BASELINE_SNAPSHOT: EffectiveEntitlementsSnapshot = {
@@ -379,6 +383,10 @@ export function normalizePlanEntitlements(
       typeof src.auto_verify_bulletins === 'boolean'
         ? src.auto_verify_bulletins
         : fallback.auto_verify_bulletins,
+    can_use_pos:
+      typeof src.can_use_pos === 'boolean'
+        ? src.can_use_pos
+        : fallback.can_use_pos,
   };
 }
 
@@ -431,6 +439,9 @@ export function mergeEntitlements(
   }
   if (typeof ov.auto_verify_bulletins === 'boolean') {
     next.auto_verify_bulletins = ov.auto_verify_bulletins;
+  }
+  if (typeof ov.can_use_pos === 'boolean') {
+    next.can_use_pos = ov.can_use_pos;
   }
 
   for (const key of ENTITLEMENT_FEATURE_KEYS) {
@@ -608,3 +619,307 @@ export function useEntitlements(
     refresh: load,
   };
 }
+
+export interface OwnerCapabilitiesSnapshot {
+  isLoading: boolean;
+  planName: string;
+  isFreeTier: boolean;
+  isSuperAdminBypass: boolean;
+  canUsePos: boolean;
+  canPostBulletin: boolean;
+  monthlyBulletinPosts: number;
+  canAcceptBookings: boolean;
+  canUseSeatBuilder: boolean;
+  maxBookableResources: number | null;
+  maxGalleryPhotos: number;
+  max360Views: number;
+}
+
+export const DEFAULT_LOCKED_OWNER_CAPABILITIES: OwnerCapabilitiesSnapshot = {
+  isLoading: false,
+  planName: 'Free Default Tier',
+  isFreeTier: true,
+  isSuperAdminBypass: false,
+  canUsePos: false,
+  canPostBulletin: false,
+  monthlyBulletinPosts: 0,
+  canAcceptBookings: false,
+  canUseSeatBuilder: false,
+  maxBookableResources: 0,
+  maxGalleryPhotos: 4,
+  max360Views: 0,
+};
+
+export async function resolveOwnerCapabilities(params: {
+  ownerId?: string | null;
+  listingId?: string | null;
+  isSuperAdmin?: boolean;
+}): Promise<OwnerCapabilitiesSnapshot> {
+  const { ownerId, listingId, isSuperAdmin = false } = params;
+
+  if (isSuperAdmin) {
+    return {
+      isLoading: false,
+      planName: 'Superadmin Unlimited',
+      isFreeTier: false,
+      isSuperAdminBypass: true,
+      canUsePos: true,
+      canPostBulletin: true,
+      monthlyBulletinPosts: 999,
+      canAcceptBookings: true,
+      canUseSeatBuilder: true,
+      maxBookableResources: null,
+      maxGalleryPhotos: 15,
+      max360Views: 8,
+    };
+  }
+
+  if (!isSupabaseConfigured()) {
+    return DEFAULT_LOCKED_OWNER_CAPABILITIES;
+  }
+
+  let resolvedOwnerId = ownerId || null;
+  if (!resolvedOwnerId && listingId) {
+    try {
+      const { data: listingRow } = await supabase
+        .from('listings')
+        .select('owner_id')
+        .eq('id', listingId)
+        .maybeSingle();
+      if (listingRow && typeof listingRow.owner_id === 'string') {
+        resolvedOwnerId = listingRow.owner_id;
+      }
+    } catch {
+      // non-blocking
+    }
+  }
+
+  if (!resolvedOwnerId) {
+    return DEFAULT_LOCKED_OWNER_CAPABILITIES;
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+    const colsFull =
+      'id, name, is_default_free, price_inr, can_use_pos, can_post_bulletin, monthly_bulletin_posts, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, entitlements';
+    const colsFallback =
+      'id, name, is_default_free, price_inr, monthly_bulletin_posts, max_gallery_photos, max_360_views, entitlements';
+
+    const querySub = async (cols: string) =>
+      supabase
+        .from('user_subscriptions')
+        .select(`id, status, expires_at, entitlement_overrides, plan:subscription_plans(${cols})`)
+        .eq('user_id', resolvedOwnerId!)
+        .in('status', ['active', 'trialing'])
+        .gt('expires_at', nowIso)
+        .order('expires_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    let subRes = await querySub(colsFull);
+    if (
+      subRes.error &&
+      /(can_use_pos|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources|entitlement_overrides)/i.test(
+        subRes.error.message
+      )
+    ) {
+      subRes = await supabase
+        .from('user_subscriptions')
+        .select(`id, status, expires_at, plan:subscription_plans(${colsFallback})`)
+        .eq('user_id', resolvedOwnerId!)
+        .in('status', ['active', 'trialing'])
+        .gt('expires_at', nowIso)
+        .order('expires_at', { ascending: false })
+        .limit(1)
+        .maybeSingle() as typeof subRes;
+    }
+
+    let planObj: Record<string, unknown> | null = null;
+    const subRow = subRes.data as Record<string, unknown> | null;
+    if (subRow?.plan) {
+      planObj = Array.isArray(subRow.plan)
+        ? ((subRow.plan[0] as Record<string, unknown>) ?? null)
+        : (subRow.plan as Record<string, unknown>);
+    }
+
+    if (!planObj) {
+      let freeRes = await supabase
+        .from('subscription_plans')
+        .select(colsFull)
+        .eq('is_default_free', true)
+        .limit(1)
+        .maybeSingle();
+      if (
+        freeRes.error &&
+        /(can_use_pos|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
+          freeRes.error.message
+        )
+      ) {
+        freeRes = (await supabase
+          .from('subscription_plans')
+          .select(colsFallback)
+          .eq('is_default_free', true)
+          .limit(1)
+          .maybeSingle()) as typeof freeRes;
+      }
+      if (freeRes.data) {
+        planObj = freeRes.data as Record<string, unknown>;
+      }
+    }
+
+    if (!planObj) {
+      return DEFAULT_LOCKED_OWNER_CAPABILITIES;
+    }
+
+    const isDefaultFree = Boolean(planObj.is_default_free);
+    const priceInr = Number(planObj.price_inr ?? 0);
+    const ent =
+      planObj.entitlements && typeof planObj.entitlements === 'object'
+        ? (planObj.entitlements as Record<string, unknown>)
+        : {};
+    const entBulletins =
+      ent.bulletins && typeof ent.bulletins === 'object'
+        ? (ent.bulletins as Record<string, unknown>)
+        : {};
+    const entBookings =
+      ent.bookings && typeof ent.bookings === 'object'
+        ? (ent.bookings as Record<string, unknown>)
+        : {};
+
+    const overrides =
+      subRow?.entitlement_overrides &&
+      typeof subRow.entitlement_overrides === 'object'
+        ? (subRow.entitlement_overrides as {
+            features?: Record<string, unknown>;
+            expires_at?: string | null;
+          })
+        : null;
+    const ovExpired =
+      overrides?.expires_at &&
+      Number.isFinite(Date.parse(overrides.expires_at)) &&
+      Date.parse(overrides.expires_at) <= Date.now();
+    const activeOvFeatures = !ovExpired ? overrides?.features || {} : {};
+
+    const ovPos =
+      typeof activeOvFeatures.can_use_pos === 'boolean'
+        ? activeOvFeatures.can_use_pos
+        : typeof activeOvFeatures.pos_counter === 'boolean'
+          ? activeOvFeatures.pos_counter
+          : null;
+
+    const canUsePos =
+      ovPos !== null
+        ? ovPos
+        : typeof planObj.can_use_pos === 'boolean'
+          ? planObj.can_use_pos
+          : typeof ent.can_use_pos === 'boolean'
+            ? ent.can_use_pos
+            : !isDefaultFree && priceInr > 0;
+
+    const monthlyBulletinPosts = Math.max(
+      0,
+      Number(planObj.monthly_bulletin_posts ?? entBulletins.limit ?? 0)
+    );
+    const canPostBulletin =
+      typeof planObj.can_post_bulletin === 'boolean'
+        ? planObj.can_post_bulletin
+        : Boolean(entBulletins.enabled) || monthlyBulletinPosts > 0;
+    const canAcceptBookings =
+      typeof planObj.can_accept_bookings === 'boolean'
+        ? planObj.can_accept_bookings
+        : Boolean(entBookings.enabled);
+    const canUseSeatBuilder =
+      typeof planObj.can_use_seat_builder === 'boolean'
+        ? planObj.can_use_seat_builder
+        : false;
+    const maxBookableResources =
+      typeof planObj.max_bookable_resources === 'number' &&
+      Number.isFinite(planObj.max_bookable_resources)
+        ? Math.max(0, Math.floor(planObj.max_bookable_resources))
+        : null;
+
+    return {
+      isLoading: false,
+      planName: String(planObj.name || (isDefaultFree ? 'Free Default Tier' : 'Active Plan')),
+      isFreeTier: isDefaultFree,
+      isSuperAdminBypass: false,
+      canUsePos,
+      canPostBulletin,
+      monthlyBulletinPosts: canPostBulletin ? monthlyBulletinPosts : 0,
+      canAcceptBookings,
+      canUseSeatBuilder,
+      maxBookableResources,
+      maxGalleryPhotos: Math.max(
+        1,
+        Number(planObj.max_gallery_photos ?? ent.max_gallery_photos ?? 4)
+      ),
+      max360Views: Math.max(
+        0,
+        Number(planObj.max_360_views ?? ent.max_360_views ?? 0)
+      ),
+    };
+  } catch {
+    return DEFAULT_LOCKED_OWNER_CAPABILITIES;
+  }
+}
+
+export function useOwnerCapabilities(
+  ownerId?: string | null,
+  listingId?: string | null,
+  isSuperAdmin = false
+): OwnerCapabilitiesSnapshot & { refresh: () => Promise<void> } {
+  const [snapshot, setSnapshot] = useState<OwnerCapabilitiesSnapshot>(() =>
+    isSuperAdmin
+      ? {
+          isLoading: false,
+          planName: 'Superadmin Unlimited',
+          isFreeTier: false,
+          isSuperAdminBypass: true,
+          canUsePos: true,
+          canPostBulletin: true,
+          monthlyBulletinPosts: 999,
+          canAcceptBookings: true,
+          canUseSeatBuilder: true,
+          maxBookableResources: null,
+          maxGalleryPhotos: 15,
+          max360Views: 8,
+        }
+      : {
+          ...DEFAULT_LOCKED_OWNER_CAPABILITIES,
+          isLoading: Boolean(ownerId || listingId),
+        }
+  );
+
+  const load = useCallback(async () => {
+    if (isSuperAdmin) {
+      const next = await resolveOwnerCapabilities({
+        ownerId,
+        listingId,
+        isSuperAdmin: true,
+      });
+      setSnapshot(next);
+      return;
+    }
+    if (!ownerId && !listingId) {
+      setSnapshot(DEFAULT_LOCKED_OWNER_CAPABILITIES);
+      return;
+    }
+    setSnapshot((prev) => ({ ...prev, isLoading: true }));
+    const next = await resolveOwnerCapabilities({
+      ownerId,
+      listingId,
+      isSuperAdmin: false,
+    });
+    setSnapshot(next);
+  }, [ownerId, listingId, isSuperAdmin]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return {
+    ...snapshot,
+    refresh: load,
+  };
+}
+

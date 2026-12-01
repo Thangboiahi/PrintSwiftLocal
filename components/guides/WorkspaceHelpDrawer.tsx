@@ -428,7 +428,7 @@ export function WorkspaceHelpButton({
         aria-label={`Open ${guide.shortTitle} Role Guide & Help`}
         title={`${guide.shortTitle} Guide & Checklist`}
         className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-colors cursor-pointer ${
-          compact ? 'min-w-[44px] px-2.5' : 'px-3'
+          compact ? 'w-11 min-w-[44px] px-0' : 'px-3'
         }`}
       >
         <HelpCircle className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />

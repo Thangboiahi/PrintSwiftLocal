@@ -152,6 +152,7 @@ export interface LandingFeaturedPlanPreview {
   monthlyBulletinPosts: number;
   maxGalleryPhotos: number;
   max360Views: number;
+  canUsePos?: boolean;
 }
 
 export interface LandingVehiclePreview {
@@ -2795,6 +2796,12 @@ export default function LandingClient({
                       <li className="flex items-center justify-between">
                         <span>Gallery &amp; 360° Media</span>
                         <span className="font-bold">{plan.maxGalleryPhotos} photos • {plan.max360Views} 360°</span>
+                      </li>
+                      <li className="flex items-center justify-between">
+                        <span>POS Counter &amp; Receipts</span>
+                        <span className={`font-bold ${plan.canUsePos ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                          {plan.canUsePos ? 'Included' : '—'}
+                        </span>
                       </li>
                     </ul>
                   </div>

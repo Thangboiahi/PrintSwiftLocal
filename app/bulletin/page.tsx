@@ -1039,7 +1039,7 @@ export default function BulletinPage() {
     >
       {/* Header + Dense Search & Category Pills */}
       <section className="space-y-3 border-b border-[var(--ps-border)] pb-4">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
           <div className="space-y-0.5 min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ps-text)]">
               {activeHubName} Community Bulletin
@@ -1049,10 +1049,9 @@ export default function BulletinPage() {
             </p>
           </div>
 
-          {/* v27b: mobile = 2 clean rows (Row 1 search + refresh · Row 2 Plans · Console · Post);
-              sm+ = one inline toolbar */}
-          <div className="flex w-full flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center">
-          <div className="flex w-full items-center gap-1.5 sm:w-auto">
+          {/* v36b: mobile/landscape (< lg) stacks cleanly above toolbar; lg+ = inline toolbar */}
+          <div className="flex w-full min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center lg:w-auto">
+          <div className="flex w-full min-w-0 items-center gap-1.5 sm:flex-1 lg:w-auto lg:flex-initial">
             <div className="relative flex-1 sm:w-72">
               <Search
                 className="w-4 h-4 text-[var(--ps-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1094,7 +1093,7 @@ export default function BulletinPage() {
           </div>
           <div
             data-testid="bulletin-toolbar-actions-row"
-            className="grid w-full grid-flow-col auto-cols-fr items-center gap-1.5 sm:flex sm:w-auto"
+            className="grid w-full grid-flow-col auto-cols-fr items-center gap-1.5 sm:flex sm:w-auto shrink-0"
           >
             <Link
               href="/pricing"
@@ -1103,17 +1102,6 @@ export default function BulletinPage() {
             >
               <span>Plans &amp; Pricing</span>
             </Link>
-            {canOpenAdvertiserConsole && (
-              <Link
-                href="/workspace?hat=advertiser"
-                data-testid="bulletin-advertiser-console-link"
-                className="min-h-[44px] min-w-0 px-3 rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-[var(--ps-accent)]/15 transition-colors whitespace-nowrap"
-              >
-                <Megaphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Advertiser Console</span>
-                <span className="sm:hidden">Console</span>
-              </Link>
-            )}
             <button
               type="button"
               onClick={() => {
@@ -1295,8 +1283,8 @@ export default function BulletinPage() {
         </div>
       ) : (
         /* Live Bulletin Feed Grid */
-        <section className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <section className="space-y-4 min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
             {bulletins.map((item) => {
               const catMeta = CATEGORY_META[item.category] || CATEGORY_META.notice;
               const CatIcon = catMeta.icon;

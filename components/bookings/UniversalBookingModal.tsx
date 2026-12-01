@@ -670,7 +670,7 @@ export function UniversalBookingModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="universal-booking-title"
-      className="fixed inset-0 z-[96] flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[96] flex items-center justify-center p-3 sm:p-4 overflow-hidden overscroll-none"
     >
       {/* Backdrop */}
       <motion.div
@@ -678,7 +678,7 @@ export function UniversalBookingModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={onClose}
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+        className="fixed inset-0 bg-black/60 backdrop-blur-xs touch-none"
       />
 
       {/* Modal Dialog Card */}
@@ -686,7 +686,7 @@ export function UniversalBookingModal({
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
-        className="relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-6 shadow-2xl space-y-4"
+        className="relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-6 shadow-2xl space-y-4"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] pb-3">

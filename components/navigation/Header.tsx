@@ -503,6 +503,9 @@ export function Header({
   useMotionValueEvent(scrollY, 'change', (currentScrollY) => {
     if (typeof window !== 'undefined') {
       const docEl = document.documentElement;
+      if (docEl.dataset.modalOpen === 'true') {
+        return;
+      }
       const maxScrollY = Math.max(0, docEl.scrollHeight - window.innerHeight);
       if (currentScrollY < 0 || (maxScrollY > 0 && currentScrollY > maxScrollY)) {
         return;
@@ -582,6 +585,9 @@ export function Header({
       currentScrollY: number,
       maxScrollY?: number
     ) => {
+      if (document.documentElement.dataset.modalOpen === 'true') {
+        return;
+      }
       if (
         currentScrollY < 0 ||
         (typeof maxScrollY === 'number' &&
@@ -648,6 +654,9 @@ export function Header({
     };
 
     const handleCaptureScroll = (ev: Event) => {
+      if (document.documentElement.dataset.modalOpen === 'true') {
+        return;
+      }
       const target = ev.target as HTMLElement | Document | Window | null;
       if (!target) return;
 
@@ -720,24 +729,25 @@ export function Header({
         : 0;
 
   const effectiveRole = (
-    authUser
-      ? syncedAuthRole
-      : currentUser.adminRole || currentUser.roleType || 'visitor'
+    isAuthenticated
+      ? syncedAuthRole || 'visitor'
+      : 'visitor'
   )
     .toString()
     .toLowerCase();
 
-  const resolvedRealRole = (syncedRealRole || effectiveRole)
+  const resolvedRealRole = (
+    isAuthenticated ? syncedRealRole || effectiveRole : 'visitor'
+  )
     .toString()
     .toLowerCase();
 
   const canAccessAdmin =
-    isAdmin ||
-    effectiveRole === 'super_admin' ||
-    resolvedRealRole === 'super_admin' ||
-    canRoleAccessAdmin(effectiveRole) ||
-    (!authUser &&
-      (currentUser.roleType === 'admin' || Boolean(currentUser.adminRole)));
+    isAuthenticated &&
+    (isAdmin ||
+      effectiveRole === 'super_admin' ||
+      resolvedRealRole === 'super_admin' ||
+      canRoleAccessAdmin(effectiveRole));
 
   // Pass R2: Fetch and cache get_user_operational_hats RPC when signed in
   useEffect(() => {
@@ -796,33 +806,41 @@ export function Header({
   const staffAssignmentsCount =
     operationalHats?.active_staff_assignments?.length ?? 0;
 
-  const hasOwnerHat = ownerBusinessCount > 0 || effectiveRole === 'owner';
-  const hasStaffHat = staffAssignmentsCount > 0 || effectiveRole === 'staff';
+  const hasOwnerHat =
+    isAuthenticated && (ownerBusinessCount > 0 || effectiveRole === 'owner');
+  const hasStaffHat =
+    isAuthenticated && (staffAssignmentsCount > 0 || effectiveRole === 'staff');
   const hasDriverHat =
-    Boolean(operationalHats?.driver_profile) || effectiveRole === 'driver';
+    isAuthenticated &&
+    (Boolean(operationalHats?.driver_profile) || effectiveRole === 'driver');
   const hasHubManagerHat =
-    (operationalHats?.managed_hubs?.length ?? 0) > 0 ||
-    effectiveRole === 'hub_manager';
+    isAuthenticated &&
+    ((operationalHats?.managed_hubs?.length ?? 0) > 0 ||
+      effectiveRole === 'hub_manager');
   const hasMasterControlHat =
-    operationalHats?.platform_role === 'super_admin' || canAccessAdmin;
+    isAuthenticated &&
+    (operationalHats?.platform_role === 'super_admin' || canAccessAdmin);
   const hasAdvertiserHat =
-    operationalHats?.platform_role === 'advertiser' ||
-    effectiveRole === 'advertiser' ||
-    hasOwnerHat ||
-    hasMasterControlHat;
+    isAuthenticated &&
+    (operationalHats?.platform_role === 'advertiser' ||
+      effectiveRole === 'advertiser' ||
+      hasOwnerHat ||
+      hasMasterControlHat);
   const hasMediatorHat =
-    operationalHats?.platform_role === 'mediator' ||
-    effectiveRole === 'mediator' ||
-    hasHubManagerHat ||
-    hasMasterControlHat;
+    isAuthenticated &&
+    (operationalHats?.platform_role === 'mediator' ||
+      effectiveRole === 'mediator' ||
+      hasHubManagerHat ||
+      hasMasterControlHat);
   const hasAnyWorkspaceHat =
-    hasOwnerHat ||
-    hasStaffHat ||
-    hasDriverHat ||
-    hasMediatorHat ||
-    hasAdvertiserHat ||
-    hasHubManagerHat ||
-    hasMasterControlHat;
+    isAuthenticated &&
+    (hasOwnerHat ||
+      hasStaffHat ||
+      hasDriverHat ||
+      hasMediatorHat ||
+      hasAdvertiserHat ||
+      hasHubManagerHat ||
+      hasMasterControlHat);
 
   const liveBadges = useLiveNavBadges({
     userId: activeUserId,
@@ -895,7 +913,13 @@ export function Header({
 
     const handleKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
-        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        if (
+          document.querySelector(
+            '[role="dialog"][aria-modal="true"]:not([data-testid="header-workspace-dropdown-menu"])'
+          )
+        ) {
+          return;
+        }
         setIsUnifiedMenuOpen(false);
         setIsNotificationsOpen(false);
       }
@@ -1069,8 +1093,6 @@ export function Header({
   const hydratedHasHamburgerIndicator = isMounted && hasHamburgerIndicator;
   const hydratedExploreControlsVisible =
     isMounted && isExploreUnifiedControlsVisible;
-  const hydratedActivityTotal =
-    isMounted && isAuthenticated ? (liveBadges?.activityTotal ?? 0) : 0;
 
   return (
     <>
@@ -1106,7 +1128,7 @@ export function Header({
             aria-label="Primary application navigation"
             data-testid="desktop-global-nav"
             data-user-role={hydratedEffectiveRole}
-            className="nav-top-responsive items-center gap-1 min-w-0 max-w-full overflow-x-auto no-scrollbar py-0.5"
+            className="nav-top-responsive flex-1 justify-center items-center gap-0.5 xl:gap-1 min-w-0 max-w-full overflow-x-auto no-scrollbar py-0.5"
           >
             {DESKTOP_PUBLIC_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -1142,7 +1164,7 @@ export function Header({
                     : item.id === 'bulletin'
                       ? liveBadges.newBulletinsCount
                       : 0;
-              const itemClasses = `relative min-h-[36px] lg:min-h-[38px] px-2.5 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+              const itemClasses = `relative min-h-[36px] lg:min-h-[38px] px-2 xl:px-2.5 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
                 isActive
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold shadow-2xs'
                   : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] font-medium'
@@ -1181,59 +1203,28 @@ export function Header({
             })}
           </nav>
 
-          {/* Right: Activity, Notifications, Sign-In / Avatar, and Hat-Aware Hamburger Drawer */}
+          {/* Right: Notifications, Sign-In / Avatar, and Hat-Aware Hamburger Drawer (My Activity lives in drawer) */}
           <div className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
             {hydratedAuthenticated && (
-              <>
-                <Link
-                  href="/activity"
-                  onClick={() => {
+              <NotificationBell
+                containerRef={notificationDropdownRef}
+                notifications={dropdownNotifications}
+                unreadCount={resolvedUnreadNotificationsCount}
+                isLoading={isLoadingNotifications}
+                isOpen={isNotificationsOpen}
+                onOpenChange={(nextOpen) => {
+                  if (nextOpen) {
                     setIsUnifiedMenuOpen(false);
-                    setIsNotificationsOpen(false);
-                  }}
-                  title="My Activity & Ledger"
-                  aria-label="Open My Activity and Ledger"
-                  data-testid="header-activity-link-btn"
-                  className={`h-8 w-8 sm:h-9 sm:w-9 relative flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
-                    pathname.startsWith('/activity') ||
-                    pathname.startsWith('/activities')
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
-                      : 'bg-[var(--ps-bg)] border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                  }`}
-                >
-                  <Activity className="w-4 h-4" aria-hidden="true" />
-                  {hydratedActivityTotal > 0 && (
-                    <span
-                      data-testid="header-activity-total-badge"
-                      className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums"
-                    >
-                      {hydratedActivityTotal > 99
-                        ? '99+'
-                        : hydratedActivityTotal}
-                    </span>
-                  )}
-                </Link>
-
-                <NotificationBell
-                  containerRef={notificationDropdownRef}
-                  notifications={dropdownNotifications}
-                  unreadCount={resolvedUnreadNotificationsCount}
-                  isLoading={isLoadingNotifications}
-                  isOpen={isNotificationsOpen}
-                  onOpenChange={(nextOpen) => {
-                    if (nextOpen) {
-                      setIsUnifiedMenuOpen(false);
-                    }
-                    setIsNotificationsOpen(nextOpen);
-                  }}
-                  onMarkRead={handleMarkDropdownNotificationRead}
-                  onMarkAllRead={handleMarkAllNotificationsRead}
-                  onViewAllActivity={() =>
-                    onActivateNavDestination('activity')
                   }
-                  onClose={() => setIsNotificationsOpen(false)}
-                />
-              </>
+                  setIsNotificationsOpen(nextOpen);
+                }}
+                onMarkRead={handleMarkDropdownNotificationRead}
+                onMarkAllRead={handleMarkAllNotificationsRead}
+                onViewAllActivity={() =>
+                  onActivateNavDestination('activity')
+                }
+                onClose={() => setIsNotificationsOpen(false)}
+              />
             )}
 
             {hydratedAuthenticated ? (
@@ -1333,8 +1324,8 @@ export function Header({
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.18 }}
+                  exit={{ opacity: 0, transition: { duration: 0.14 } }}
+                  transition={{ duration: 0.16 }}
                   onClick={() => setIsUnifiedMenuOpen(false)}
                   className="fixed inset-0 bg-black/55 backdrop-blur-xs"
                 />
@@ -1342,14 +1333,16 @@ export function Header({
                   ref={unifiedMenuRef}
                   initial={{ x: '100%' }}
                   animate={{ x: 0 }}
-                  exit={{ x: '100%' }}
+                  exit={{ x: '100%', transition: { duration: 0.16, ease: 'easeIn' } }}
                   transition={{ type: 'spring', stiffness: 360, damping: 36 }}
                   className="relative z-10 w-[86vw] max-w-[340px] h-full bg-[var(--ps-surface)] border-l border-[var(--ps-border)] shadow-2xl flex flex-col overflow-hidden text-xs"
                 >
                   {/* Drawer Header */}
                   <div className="px-4 py-3 border-b border-[var(--ps-border)] flex items-center justify-between gap-2 shrink-0">
                     <span className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      Menu &amp; Workspaces
+                      {hydratedAuthenticated && hasAnyWorkspaceHat
+                        ? 'Menu & Workspaces'
+                        : 'Menu & Guides'}
                     </span>
                     <button
                       type="button"
@@ -1890,14 +1883,14 @@ export function Header({
                         <span className="inline-flex items-center gap-2.5">
                           <Compass className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
                           <span>
-                            {hasMasterControlHat
+                            {hydratedAuthenticated && hasMasterControlHat
                               ? 'Interactive Role Guides'
-                              : hasAnyWorkspaceHat
+                              : hydratedAuthenticated && hasAnyWorkspaceHat
                                 ? 'My Workspace & User Guide'
                                 : 'User Guide & Help'}
                           </span>
                         </span>
-                        {hasMasterControlHat && (
+                        {hydratedAuthenticated && hasMasterControlHat && (
                           <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
                             8 Roles
                           </span>

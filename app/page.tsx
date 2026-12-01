@@ -1228,10 +1228,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
     // v31b: Fetch Featured Public Comparison Subscription Plans for Homepage "Grow Your Business on DD oodle" showcase
     const featuredPlans: LandingFeaturedPlanPreview[] = [];
     try {
-      const { data: planRows, error: planErr } = await serverSupabase
+      let { data: planRows, error: planErr } = await serverSupabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, sort_order, entitlements'
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, can_use_pos, sort_order, entitlements'
         )
         .eq('is_active', true)
         .eq('is_featured', true)
@@ -1239,6 +1239,22 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
         .eq('target_scope', 'public')
         .order('sort_order', { ascending: true })
         .limit(4);
+
+      if (planErr && /can_use_pos/i.test(planErr.message)) {
+        const fb = await serverSupabase
+          .from('subscription_plans')
+          .select(
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, sort_order, entitlements'
+          )
+          .eq('is_active', true)
+          .eq('is_featured', true)
+          .eq('is_public_comparison', true)
+          .eq('target_scope', 'public')
+          .order('sort_order', { ascending: true })
+          .limit(4);
+        planRows = fb.data as typeof planRows;
+        planErr = fb.error;
+      }
 
       if (!planErr && Array.isArray(planRows)) {
         for (const r of planRows as Array<Record<string, unknown>>) {
@@ -1304,6 +1320,12 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               0,
               Number(r.max_360_views ?? ent.max_360_views ?? 1)
             ),
+            canUsePos:
+              typeof r.can_use_pos === 'boolean'
+                ? r.can_use_pos
+                : typeof ent.can_use_pos === 'boolean'
+                  ? ent.can_use_pos
+                  : !Boolean(r.is_default_free) && Number(r.price_inr || 0) > 0,
           });
         }
       }

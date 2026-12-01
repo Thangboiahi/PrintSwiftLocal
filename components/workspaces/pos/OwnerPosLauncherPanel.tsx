@@ -8,10 +8,12 @@ import {
   Clock,
   CreditCard,
   ExternalLink,
+  Lock,
   Printer,
   QrCode,
   Receipt,
   RefreshCw,
+  Sparkles,
   Store,
   UtensilsCrossed,
   Wallet,
@@ -31,6 +33,7 @@ import {
   type PosVerticalMode,
 } from '@/lib/pos/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { useOwnerCapabilities } from '@/lib/subscriptions/entitlements';
 
 export interface OwnerPosListingRef {
   id: string;
@@ -39,6 +42,7 @@ export interface OwnerPosListingRef {
   hubId?: string | null;
   listingVertical?: string | null;
   phone?: string | null;
+  ownerId?: string | null;
 }
 
 export interface OwnerPosLauncherPanelProps {
@@ -46,6 +50,9 @@ export interface OwnerPosLauncherPanelProps {
   operatorName: string;
   isStaffMode?: boolean;
   initialListingId?: string | null;
+  ownerId?: string | null;
+  isSuperAdmin?: boolean;
+  onUpgradePlan?: () => void;
 }
 
 export function OwnerPosLauncherPanel({
@@ -53,6 +60,9 @@ export function OwnerPosLauncherPanel({
   operatorName,
   isStaffMode = false,
   initialListingId = null,
+  ownerId = null,
+  isSuperAdmin = false,
+  onUpgradePlan,
 }: OwnerPosLauncherPanelProps) {
   const [selectedListingId, setSelectedListingId] = useState<string>(() => {
     if (
@@ -68,6 +78,14 @@ export function OwnerPosLauncherPanel({
     () => listings.find((l) => l.id === selectedListingId) || listings[0] || null,
     [listings, selectedListingId]
   );
+
+  const effectiveOwnerId = activeListing?.ownerId ?? ownerId ?? null;
+  const ownerCaps = useOwnerCapabilities(
+    effectiveOwnerId,
+    activeListing?.id ?? null,
+    Boolean(isSuperAdmin)
+  );
+  const canUsePos = Boolean(isSuperAdmin) || ownerCaps.canUsePos;
 
   const [activeShift, setActiveShift] = useState<PosRegisterShift | null>(null);
   const [todayReceiptsCount, setTodayReceiptsCount] = useState<number>(0);
@@ -127,10 +145,10 @@ export function OwnerPosLauncherPanel({
   }, []);
 
   useEffect(() => {
-    if (activeListing?.id) {
+    if (activeListing?.id && canUsePos) {
       void loadPosOverview(activeListing.id);
     }
-  }, [activeListing?.id, loadPosOverview]);
+  }, [activeListing?.id, canUsePos, loadPosOverview]);
 
   const listingOptions: CustomSelectOptionItem[] = useMemo(
     () =>
@@ -165,6 +183,55 @@ export function OwnerPosLauncherPanel({
     const query = qs.toString();
     return query ? `/workspace/pos?${query}` : '/workspace/pos';
   };
+
+  if (!ownerCaps.isLoading && !canUsePos) {
+    return (
+      <div
+        data-testid="owner-pos-upgrade-gate-card"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 sm:p-8 text-center space-y-4"
+      >
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400">
+          <Lock className="h-6 w-6" />
+        </div>
+        <div className="space-y-1.5">
+          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+            Active Plan: {ownerCaps.planName}
+          </span>
+          <h3 className="text-base sm:text-lg font-extrabold text-[var(--ps-text)]">
+            Point of Sale (POS) Counter Locked
+          </h3>
+          <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+            {isStaffMode
+              ? 'Managed by Business Owner — Contact owner to upgrade plan so staff can bill walk-ins on the POS counter, scan barcodes, and print 80mm thermal receipts.'
+              : 'Upgrade your subscription plan to unlock the Point of Sale (POS) Counter, HID barcode scanning, cash drawer shift reconciliation, and 80mm / WhatsApp receipts.'}
+          </p>
+        </div>
+        {!isStaffMode && (
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            {onUpgradePlan ? (
+              <button
+                type="button"
+                onClick={onUpgradePlan}
+                data-testid="owner-pos-upgrade-btn"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-4 text-xs font-extrabold shadow-xs hover:opacity-95 cursor-pointer"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>Upgrade Plan or Start Free Trial</span>
+              </button>
+            ) : null}
+            <Link
+              href="/pricing"
+              data-testid="owner-pos-pricing-link"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+            >
+              <span>Compare Plans on /pricing</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (!activeListing) {
     return (

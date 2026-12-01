@@ -48,6 +48,9 @@ export interface PosWorkspaceRouteClientProps {
   initialShift: PosRegisterShift | null;
   initialProducts: PosProductItem[];
   initialMenuItems: PosMenuItem[];
+  initialCanUsePos?: boolean;
+  initialPlanName?: string;
+  isSuperAdminBypass?: boolean;
 }
 
 export function PosWorkspaceRouteClient({
@@ -60,6 +63,9 @@ export function PosWorkspaceRouteClient({
   initialShift,
   initialProducts,
   initialMenuItems,
+  initialCanUsePos = true,
+  initialPlanName = 'Current Plan',
+  isSuperAdminBypass = false,
 }: PosWorkspaceRouteClientProps) {
   const activeHat: CanonicalWorkspaceHat = authorizedHats.includes('owner')
     ? 'owner'
@@ -86,6 +92,9 @@ export function PosWorkspaceRouteClient({
             initialShift={initialShift}
             initialProducts={initialProducts}
             initialMenuItems={initialMenuItems}
+            initialCanUsePos={initialCanUsePos}
+            initialPlanName={initialPlanName}
+            isSuperAdminBypass={isSuperAdminBypass}
           />
         </GlobalErrorBoundary>
       </div>

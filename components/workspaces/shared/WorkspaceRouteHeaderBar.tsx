@@ -8,6 +8,7 @@ import {
   Building2,
   Check,
   ChevronDown,
+  Lock,
   Megaphone,
   Receipt,
   Shield,
@@ -21,6 +22,7 @@ import { WorkspaceHelpButton } from '@/components/guides/WorkspaceHelpDrawer';
 import type { CanonicalWorkspaceHat } from '@/lib/auth/workspace-guard';
 import { useAuth } from '@/lib/auth';
 import { useLiveNavBadges } from '@/lib/hooks/useLiveNavBadges';
+import { useOwnerCapabilities } from '@/lib/subscriptions/entitlements';
 import type { RoleGuideId } from '@/lib/guides/role-guides';
 
 export interface WorkspaceRouteHeaderBarProps {
@@ -112,6 +114,13 @@ export function WorkspaceRouteHeaderBar({
     authorizedHats.includes('owner') ||
     authorizedHats.includes('staff') ||
     authorizedHats.includes('master_control');
+  const isSuperAdmin = authorizedHats.includes('master_control');
+  const ownerCaps = useOwnerCapabilities(
+    canAccessPos && !focusListingId ? user?.id : null,
+    canAccessPos ? focusListingId : null,
+    isSuperAdmin
+  );
+  const posLocked = canAccessPos && !ownerCaps.isLoading && !ownerCaps.canUsePos;
   const isOnPosRoute = Boolean(pathname && pathname.startsWith('/workspace/pos'));
   const posHref = focusListingId
     ? `/workspace/pos?listing=${encodeURIComponent(focusListingId)}`
@@ -201,14 +210,14 @@ export function WorkspaceRouteHeaderBar({
     >
       <div className="mx-auto w-full max-w-7xl min-w-0 px-3 sm:px-5 py-2 flex items-center justify-between gap-2">
         {/* MOBILE / TABLET (< lg): Compact Single Dropdown Workspace Switcher */}
-        <div ref={dropdownRef} className="relative lg:hidden min-w-0">
+        <div ref={dropdownRef} className="relative lg:hidden flex-1 min-w-0">
           <button
             type="button"
             data-testid="workspace-mobile-switcher-btn"
             aria-haspopup="menu"
             aria-expanded={mobileMenuOpen}
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] shadow-2xs transition hover:border-[var(--ps-accent)] cursor-pointer"
+            className="inline-flex min-h-[44px] w-full max-w-xs items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] shadow-2xs transition hover:border-[var(--ps-accent)] cursor-pointer"
           >
             {isOnPosRoute ? (
               <Receipt
@@ -221,7 +230,7 @@ export function WorkspaceRouteHeaderBar({
                 aria-hidden="true"
               />
             )}
-            <span className="truncate">
+            <span className="truncate min-w-0 flex-1 text-left">
               <span className="font-semibold text-[var(--ps-text-muted)]">
                 Workspace:{' '}
               </span>
@@ -368,29 +377,50 @@ export function WorkspaceRouteHeaderBar({
             <Link
               href={posHref}
               aria-current={isOnPosRoute ? 'page' : undefined}
+              aria-label={
+                posLocked
+                  ? 'POS Counter (Subscription upgrade required)'
+                  : 'Open POS Counter'
+              }
+              title={
+                posLocked
+                  ? 'POS Counter — Upgrade Plan Required'
+                  : 'POS Counter'
+              }
               data-testid="workspace-pos-quick-launch-btn"
-              className={`h-11 min-h-[44px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl text-xs font-extrabold inline-flex items-center justify-center shrink-0 transition-colors ${
                 isOnPosRoute
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                  : 'border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]'
+                  : posLocked
+                    ? 'border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
+                    : 'border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]'
               }`}
             >
-              <Receipt className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>POS Counter</span>
+              <Receipt className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {posLocked && !isOnPosRoute && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-1 -top-1 inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--ps-surface)] bg-amber-500 text-white"
+                >
+                  <Lock className="h-2.5 w-2.5" />
+                </span>
+              )}
             </Link>
           )}
           <WorkspaceHelpButton
             roleId={activeHat === 'master_control' ? 'super_admin' : activeHat}
             authorizedRoles={authorizedGuideRoles}
-            label="Role Guide"
+            compact
             testId="workspace-hat-role-guide-btn"
           />
           <Link
             href="/explore"
             onClick={handleExploreClick}
-            className="h-11 min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            aria-label="Explore Map"
+            title="Explore Map"
+            className="h-11 min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Explore Map</span>
           </Link>
         </div>

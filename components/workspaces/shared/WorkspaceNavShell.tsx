@@ -496,7 +496,7 @@ export function WorkspaceNavShell({
           })}
           <WorkspaceHelpButton
             roleId={resolvedGuideRole}
-            label="Guide"
+            compact
             testId={`${testIdPrefix}-mobile-help-btn`}
           />
           {headerSlot && <div className="shrink-0">{headerSlot}</div>}

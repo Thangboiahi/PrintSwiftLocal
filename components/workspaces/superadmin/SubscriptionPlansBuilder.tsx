@@ -96,6 +96,7 @@ interface SubscriptionPlanRecord {
   can_post_bulletin: boolean;
   can_accept_bookings: boolean;
   can_use_seat_builder: boolean;
+  can_use_pos: boolean;
   max_bookable_resources: number;
   max_gallery_photos: number;
   max_360_views: number;
@@ -133,6 +134,7 @@ interface PlanDraft {
   can_post_bulletin: boolean;
   can_accept_bookings: boolean;
   can_use_seat_builder: boolean;
+  can_use_pos: boolean;
   max_bookable_resources: number;
   max_gallery_photos: number;
   max_360_views: number;
@@ -218,6 +220,7 @@ function createEmptyDraft(nextOrder: number, seed: number): PlanDraft {
     can_post_bulletin: true,
     can_accept_bookings: true,
     can_use_seat_builder: false,
+    can_use_pos: true,
     max_bookable_resources: 3,
     max_gallery_photos: 8,
     max_360_views: 2,
@@ -1769,6 +1772,35 @@ function PlanEditorModal({
                 />
               </label>
 
+              <label
+                data-testid="plan-toggle-can-use-pos"
+                className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <span className="block text-xs font-bold text-[var(--ps-text)]">
+                    Point of Sale (POS) Counter
+                  </span>
+                  <span className="block text-[11px] text-[var(--ps-text-muted)]">
+                    Unlocks /workspace/pos billing, cash shifts &amp; 80mm thermal receipts.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.can_use_pos}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      can_use_pos: e.target.checked,
+                      entitlements: {
+                        ...prev.entitlements,
+                        can_use_pos: e.target.checked,
+                      },
+                    }))
+                  }
+                  className="h-4 w-4 shrink-0 accent-[var(--ps-accent)]"
+                />
+              </label>
+
               <div className="flex min-h-[44px] items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
                 <div className="min-w-0">
                   <label
@@ -2095,6 +2127,12 @@ export function SubscriptionPlansBuilder({
             typeof row.can_use_seat_builder === 'boolean'
               ? row.can_use_seat_builder
               : false,
+          can_use_pos:
+            typeof row.can_use_pos === 'boolean'
+              ? row.can_use_pos
+              : typeof normalizedEnt.can_use_pos === 'boolean'
+                ? normalizedEnt.can_use_pos
+                : !row.is_default_free && Number(row.price_inr || 0) > 0,
           max_bookable_resources: Math.max(
             0,
             Number(
@@ -2290,6 +2328,7 @@ export function SubscriptionPlansBuilder({
       can_post_bulletin: plan.can_post_bulletin,
       can_accept_bookings: plan.can_accept_bookings,
       can_use_seat_builder: plan.can_use_seat_builder,
+      can_use_pos: plan.can_use_pos,
       max_bookable_resources: plan.max_bookable_resources,
       max_gallery_photos: plan.max_gallery_photos,
       max_360_views: plan.max_360_views,
@@ -2374,6 +2413,7 @@ export function SubscriptionPlansBuilder({
         can_post_bulletin: Boolean(draft.can_post_bulletin),
         can_accept_bookings: Boolean(draft.can_accept_bookings),
         can_use_seat_builder: Boolean(draft.can_use_seat_builder),
+        can_use_pos: Boolean(draft.can_use_pos),
         max_bookable_resources: Math.max(
           0,
           Math.floor(Number(draft.max_bookable_resources ?? 0))
@@ -2433,13 +2473,14 @@ export function SubscriptionPlansBuilder({
           delete planPayload.max_360_views;
         }
         if (
-          /(can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
+          /(can_post_bulletin|can_accept_bookings|can_use_seat_builder|can_use_pos|max_bookable_resources)/i.test(
             errMsg
           )
         ) {
           delete planPayload.can_post_bulletin;
           delete planPayload.can_accept_bookings;
           delete planPayload.can_use_seat_builder;
+          delete planPayload.can_use_pos;
           delete planPayload.max_bookable_resources;
         }
         if (
@@ -2463,7 +2504,7 @@ export function SubscriptionPlansBuilder({
           .eq('id', savedPlanId).select(), 'Subscription plans');
         if (
           updErr &&
-          /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
+          /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived|can_post_bulletin|can_accept_bookings|can_use_seat_builder|can_use_pos|max_bookable_resources)/i.test(
             updErr.message
           )
         ) {
@@ -2483,7 +2524,7 @@ export function SubscriptionPlansBuilder({
           .single();
         if (
           insErr &&
-          /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
+          /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived|can_post_bulletin|can_accept_bookings|can_use_seat_builder|can_use_pos|max_bookable_resources)/i.test(
             insErr.message
           )
         ) {
@@ -2988,6 +3029,9 @@ export function SubscriptionPlansBuilder({
                             </span>
                             <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
                               Media: {plan.max_gallery_photos} photos · {plan.max_360_views} 360°
+                            </span>
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
+                              POS: {plan.can_use_pos ? 'Included' : 'Locked'}
                             </span>
                             <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
                               {enabledFeatures.length} features enabled

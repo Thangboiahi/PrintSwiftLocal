@@ -18,6 +18,7 @@ export interface PosListingSummary {
   upi_verified: boolean;
   print_rate_card: PosPrintRateCard | null;
   access_role: 'owner' | 'staff' | 'admin';
+  owner_id?: string | null;
 }
 
 export interface PosPrintRateCard {

@@ -1823,7 +1823,7 @@ export default function OwnerStaffWorkspace({
           {
             id: 'pos_counter',
             label: 'POS Counter',
-            shortLabel: 'POS Counter',
+            shortLabel: 'POS',
             icon: Receipt,
           },
           {
@@ -3028,6 +3028,12 @@ export default function OwnerStaffWorkspace({
         <OwnerPosLauncherPanel
           isStaffMode={isStaffMode}
           operatorName={greetingName}
+          ownerId={entitlementOwnerId}
+          isSuperAdmin={Boolean(
+            entitlements?.is_super_admin_bypass ||
+              String(syncedAuthRole || '').toLowerCase() === 'super_admin'
+          )}
+          onUpgradePlan={() => setActiveTab('plans_trials')}
           initialListingId={
             isStaffMode
               ? activeStaffAssignment?.listingId || initialListingId || null
@@ -3040,6 +3046,7 @@ export default function OwnerStaffWorkspace({
             hubId: (l as unknown as { hubId?: string | null }).hubId ?? null,
             listingVertical: l.listing_vertical ?? null,
             phone: l.contactPhone ?? null,
+            ownerId: l.ownerId ?? null,
           }))}
         />
       )}

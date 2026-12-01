@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -18,6 +18,7 @@ import { useHub } from '@/components/providers/AppConfigProvider';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { useAuth } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { useModalLock } from '@/hooks/useModalLock';
 import type { ServiceHubRecord } from '@/lib/config/types';
 
 export function HubWelcomeModal() {
@@ -83,10 +84,12 @@ export function HubWelcomeModal() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, dismissHubWelcome]);
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setWelcomeBanner(null);
     dismissHubWelcome();
-  };
+  }, [dismissHubWelcome]);
+
+  useModalLock(isOpen, handleClose);
 
   const handleSelectActiveHub = async (hub: ServiceHubRecord) => {
     if (hub.status !== 'active') return;
@@ -208,11 +211,11 @@ export function HubWelcomeModal() {
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
+          exit={{ opacity: 0, transition: { duration: 0.14 } }}
+          transition={{ duration: 0.16 }}
           onClick={handleClose}
           data-testid="hub-welcome-modal-backdrop"
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4 overflow-hidden overscroll-none touch-none"
         >
           <motion.div
             role="dialog"
@@ -221,10 +224,10 @@ export function HubWelcomeModal() {
             data-testid="hub-welcome-modal"
             initial={{ opacity: 0, y: 16, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 16, scale: 0.96 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96, transition: { duration: 0.14 } }}
             transition={{ type: 'spring', damping: 28, stiffness: 340 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-md max-h-[86dvh] overflow-y-auto bg-[var(--ps-surface)] rounded-2xl shadow-2xl border border-[var(--ps-border)] flex flex-col"
+            className="relative w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain touch-pan-y bg-[var(--ps-surface)] rounded-2xl shadow-2xl border border-[var(--ps-border)] flex flex-col"
           >
             {/* Header */}
             <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md">

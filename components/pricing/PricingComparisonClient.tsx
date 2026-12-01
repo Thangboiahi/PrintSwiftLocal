@@ -15,6 +15,7 @@ import {
   Megaphone,
   Minus,
   Package,
+  Receipt,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -64,6 +65,7 @@ export interface PublicComparisonPlan {
   monthly_bulletin_posts: number;
   max_gallery_photos: number;
   max_360_views: number;
+  can_use_pos: boolean;
   applicable_roles: string[];
   applicable_categories: string[];
   sort_order: number;
@@ -177,6 +179,12 @@ export function normalizePublicComparisonPlans(
         monthly_bulletin_posts: bulletinQuota,
         max_gallery_photos: galleryCap,
         max_360_views: views360Cap,
+        can_use_pos:
+          typeof row.can_use_pos === 'boolean'
+            ? row.can_use_pos
+            : typeof ent.can_use_pos === 'boolean'
+              ? ent.can_use_pos
+              : !Boolean(row.is_default_free) && Number(row.price_inr || 0) > 0,
         applicable_roles: Array.isArray(row.applicable_roles)
           ? (row.applicable_roles as string[])
           : ['owner'],
@@ -188,6 +196,10 @@ export function normalizePublicComparisonPlans(
           ...ent,
           max_gallery_photos: galleryCap,
           max_360_views: views360Cap,
+          can_use_pos:
+            typeof row.can_use_pos === 'boolean'
+              ? row.can_use_pos
+              : ent.can_use_pos,
           bulletins: {
             enabled: ent.bulletins.enabled || bulletinQuota > 0,
             limit: ent.bulletins.limit === null ? null : bulletinQuota,
@@ -325,7 +337,7 @@ export function PricingComparisonClient({
         supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -689,6 +701,14 @@ export function PricingComparisonClient({
                           : 'Self-Delivery / Customer Pickup'}
                       </span>
                     </li>
+                    <li className="flex items-center gap-2">
+                      <Receipt className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                      <span>
+                        {plan.can_use_pos
+                          ? 'POS Billing Counter & 80mm Thermal Receipts'
+                          : 'POS Counter Requires Paid Upgrade'}
+                      </span>
+                    </li>
                   </ul>
                 </div>
 
@@ -876,6 +896,26 @@ export function PricingComparisonClient({
                         <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
                           <Minus className="h-4 w-4" />
                           <span>Standard</span>
+                        </span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                    POS Billing Counter &amp; Thermal Receipts
+                  </td>
+                  {filteredPlans.map((p) => (
+                    <td key={p.id} className="py-3 px-4">
+                      {p.can_use_pos ? (
+                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>Included</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                          <Minus className="h-4 w-4" />
+                          <span>Upgrade Required</span>
                         </span>
                       )}
                     </td>

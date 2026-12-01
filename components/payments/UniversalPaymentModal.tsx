@@ -886,7 +886,7 @@ export function UniversalPaymentModal({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4 overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="universal-payment-modal-title"
@@ -924,7 +924,7 @@ export function UniversalPaymentModal({
         {activeReceipt ? (
           <div
             data-testid="payment-confirmed-receipt"
-            className="p-6 text-center space-y-4 overflow-y-auto"
+            className="p-6 text-center space-y-4 overflow-y-auto overscroll-contain touch-pan-y"
           >
             <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-6 h-6" />
@@ -968,7 +968,7 @@ export function UniversalPaymentModal({
             </button>
           </div>
         ) : (
-          <div className="p-4 space-y-3.5 overflow-y-auto custom-scrollbar">
+          <div className="p-4 space-y-3.5 overflow-y-auto overscroll-contain touch-pan-y custom-scrollbar">
             {/* Amount + Reference Code + Soft-Hold Countdown Strip */}
             <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
               <div className="flex items-center justify-between gap-3">

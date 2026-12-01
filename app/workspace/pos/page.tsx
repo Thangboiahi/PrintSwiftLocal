@@ -98,6 +98,10 @@ export default async function PosWorkspacePage({
   let initialShift: PosRegisterShift | null = null;
   let initialProducts: PosProductItem[] = [];
   let initialMenuItems: PosMenuItem[] = [];
+  let initialCanUsePos: boolean = ctx.isSuperAdmin;
+  let initialPlanName: string = ctx.isSuperAdmin
+    ? 'Superadmin Unlimited'
+    : 'Free Default Tier';
 
   const { url: publicUrl, anonKey: publicAnonKey } = getPublicSupabaseConfig();
   const supabaseUrl = publicUrl || process.env.SUPABASE_URL || '';
@@ -180,6 +184,7 @@ export default async function PosWorkspacePage({
               : ctx.isSuperAdmin
                 ? 'admin'
                 : 'owner',
+          owner_id: row.owner_id ? String(row.owner_id) : null,
         });
       }
 
@@ -190,7 +195,7 @@ export default async function PosWorkspacePage({
       if (delegatedIds.length > 0) {
         const { data: staffListings } = await activeClient
           .from('listings')
-          .select('id, title, locality, hub_id, listing_vertical, phone, contact_phone')
+          .select('id, title, locality, hub_id, listing_vertical, phone, contact_phone, owner_id')
           .in('id', delegatedIds);
 
         for (const row of (staffListings || []) as Array<Record<string, unknown>>) {
@@ -212,6 +217,7 @@ export default async function PosWorkspacePage({
             upi_verified: false,
             print_rate_card: null,
             access_role: 'staff',
+            owner_id: row.owner_id ? String(row.owner_id) : null,
           });
         }
       }
@@ -274,6 +280,108 @@ export default async function PosWorkspacePage({
         initialListings.find((l) => l.id === requestedListingId) ||
         initialListings[0] ||
         null;
+
+      if (!ctx.isSuperAdmin) {
+        const entitlementOwnerId = primary?.owner_id || ctx.userId;
+        const nowIso = new Date().toISOString();
+        let subRes = await activeClient
+          .from('user_subscriptions')
+          .select(
+            'id, status, expires_at, entitlement_overrides, plan:subscription_plans(id, name, is_default_free, price_inr, can_use_pos, entitlements)'
+          )
+          .eq('user_id', entitlementOwnerId)
+          .in('status', ['active', 'trialing'])
+          .gt('expires_at', nowIso)
+          .order('expires_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (
+          subRes.error &&
+          /(can_use_pos|entitlement_overrides)/i.test(subRes.error.message)
+        ) {
+          subRes = (await activeClient
+            .from('user_subscriptions')
+            .select(
+              'id, status, expires_at, plan:subscription_plans(id, name, is_default_free, price_inr, entitlements)'
+            )
+            .eq('user_id', entitlementOwnerId)
+            .in('status', ['active', 'trialing'])
+            .gt('expires_at', nowIso)
+            .order('expires_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()) as typeof subRes;
+        }
+
+        const subRow = subRes.data as Record<string, unknown> | null;
+        let planObj: Record<string, unknown> | null = subRow?.plan
+          ? Array.isArray(subRow.plan)
+            ? ((subRow.plan[0] as Record<string, unknown>) ?? null)
+            : (subRow.plan as Record<string, unknown>)
+          : null;
+
+        if (!planObj) {
+          let freeRes = await activeClient
+            .from('subscription_plans')
+            .select(
+              'id, name, is_default_free, price_inr, can_use_pos, entitlements'
+            )
+            .eq('is_default_free', true)
+            .limit(1)
+            .maybeSingle();
+          if (freeRes.error && /can_use_pos/i.test(freeRes.error.message)) {
+            freeRes = (await activeClient
+              .from('subscription_plans')
+              .select('id, name, is_default_free, price_inr, entitlements')
+              .eq('is_default_free', true)
+              .limit(1)
+              .maybeSingle()) as typeof freeRes;
+          }
+          if (freeRes.data) {
+            planObj = freeRes.data as Record<string, unknown>;
+          }
+        }
+
+        if (planObj) {
+          const isFree = Boolean(planObj.is_default_free);
+          const priceInr = Number(planObj.price_inr ?? 0);
+          const ent =
+            planObj.entitlements && typeof planObj.entitlements === 'object'
+              ? (planObj.entitlements as Record<string, unknown>)
+              : {};
+          const overrides =
+            subRow?.entitlement_overrides &&
+            typeof subRow.entitlement_overrides === 'object'
+              ? (subRow.entitlement_overrides as {
+                  features?: Record<string, unknown>;
+                  expires_at?: string | null;
+                })
+              : null;
+          const ovExpired =
+            overrides?.expires_at &&
+            Number.isFinite(Date.parse(overrides.expires_at)) &&
+            Date.parse(overrides.expires_at) <= Date.now();
+          const ovFeatures = !ovExpired ? overrides?.features || {} : {};
+          const ovPos =
+            typeof ovFeatures.can_use_pos === 'boolean'
+              ? ovFeatures.can_use_pos
+              : typeof ovFeatures.pos_counter === 'boolean'
+                ? ovFeatures.pos_counter
+                : null;
+
+          initialCanUsePos =
+            ovPos !== null
+              ? ovPos
+              : typeof planObj.can_use_pos === 'boolean'
+                ? planObj.can_use_pos
+                : typeof ent.can_use_pos === 'boolean'
+                  ? ent.can_use_pos
+                  : !isFree && priceInr > 0;
+          initialPlanName = String(
+            planObj.name || (isFree ? 'Free Default Tier' : 'Active Plan')
+          );
+        }
+      }
 
       if (primary) {
         const [shiftRes, prodRes, menuRes] = await Promise.all([
@@ -361,6 +469,9 @@ export default async function PosWorkspacePage({
       initialShift={initialShift}
       initialProducts={initialProducts}
       initialMenuItems={initialMenuItems}
+      initialCanUsePos={initialCanUsePos}
+      initialPlanName={initialPlanName}
+      isSuperAdminBypass={ctx.isSuperAdmin}
     />
   );
 }

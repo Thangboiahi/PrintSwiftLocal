@@ -566,6 +566,18 @@ function computeLauncherBounds() {
     }
   }
 
+  // Measure live left vertical navigation rail in landscape (< 1024px)
+  let leftClearance = EDGE_MARGIN;
+  const verticalNavEl = document.querySelector(
+    '.nav-vertical-responsive, [data-testid="vertical-nav"]'
+  );
+  if (verticalNavEl) {
+    const rect = verticalNavEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0 && rect.left <= 24) {
+      leftClearance = Math.max(EDGE_MARGIN, Math.round(rect.right + 10));
+    }
+  }
+
   const topClearance = Math.round(maxTopChromeBottom + 12);
   const bottomClearance = Math.round(bottomNavHeight + 12);
 
@@ -575,8 +587,8 @@ function computeLauncherBounds() {
   return {
     viewportW,
     viewportH,
-    leftX: EDGE_MARGIN,
-    rightX: Math.max(EDGE_MARGIN, viewportW - LAUNCHER_SIZE - EDGE_MARGIN),
+    leftX: leftClearance,
+    rightX: Math.max(leftClearance, viewportW - LAUNCHER_SIZE - EDGE_MARGIN),
     topY,
     bottomY,
     bottomClearance,
@@ -628,7 +640,7 @@ function readPersistedDockState(): PersistedDockState {
     if (legacyCorner) {
       return {
         edge: legacyCorner.endsWith('left') ? 'left' : 'right',
-        yRatio: legacyCorner.startsWith('top') ? 0 : 1,
+        yRatio: 1,
       };
     }
   } catch {

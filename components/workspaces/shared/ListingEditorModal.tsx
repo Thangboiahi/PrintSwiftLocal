@@ -57,6 +57,7 @@ import {
 } from '@/components/ui/CustomSelectModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
+import { toast } from '@/components/ui/ToastProvider';
 import { DaywiseHoursEditor } from '@/components/shared/DaywiseHoursEditor';
 import {
   normalizeDaywiseHours,
@@ -81,7 +82,10 @@ import {
 import { isUuid } from '@/lib/payments/types';
 import { formatIndianPropertyPrice } from '@/lib/real-estate/helpers';
 import { calculateListingCompleteness } from '@/lib/rules';
-import { useEntitlements } from '@/lib/subscriptions/entitlements';
+import {
+  useEntitlements,
+  useOwnerCapabilities,
+} from '@/lib/subscriptions/entitlements';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { addDelegateByUserId } from '@/lib/supabase/delegations';
@@ -442,6 +446,11 @@ export function ListingEditorModal({
     entitlements: v15bEntitlements,
     canUseCategory,
   } = useEntitlements(entitlementOwnerId, existingListingId);
+  const ownerCaps = useOwnerCapabilities(
+    entitlementOwnerId,
+    existingListingId,
+    isSuperAdmin
+  );
 
   // v17c Real Estate Quota vs. Pay-Per state
   const [reQuotaEval, setReQuotaEval] =
@@ -3211,12 +3220,38 @@ export function ListingEditorModal({
                             Configure whether customers can reserve slots, halls, stays, appointments, or seats directly from this listing.
                           </p>
                         </div>
-                        <label className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer">
+                        <label
+                          className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] ${
+                            !ownerCaps.isLoading &&
+                            !ownerCaps.canAcceptBookings &&
+                            !bookingEnabled &&
+                            !isSuperAdmin
+                              ? 'opacity-60 cursor-not-allowed'
+                              : 'cursor-pointer'
+                          }`}
+                        >
                           <input
                             type="checkbox"
                             checked={bookingEnabled}
+                            disabled={
+                              !ownerCaps.isLoading &&
+                              !ownerCaps.canAcceptBookings &&
+                              !bookingEnabled &&
+                              !isSuperAdmin
+                            }
                             onChange={(e) => {
                               const next = e.target.checked;
+                              if (
+                                next &&
+                                !ownerCaps.isLoading &&
+                                !ownerCaps.canAcceptBookings &&
+                                !isSuperAdmin
+                              ) {
+                                toast.error(
+                                  `Your active plan (${ownerCaps.planName}) does not include Online Bookings. Upgrade your plan on /pricing.`
+                                );
+                                return;
+                              }
                               setBookingEnabled(next);
                               if (next && bookingMode === 'none') {
                                 setBookingMode(
@@ -3235,23 +3270,66 @@ export function ListingEditorModal({
                         </label>
                       </div>
 
+                      {!ownerCaps.isLoading &&
+                        !ownerCaps.canAcceptBookings &&
+                        !isSuperAdmin && (
+                          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              Online Bookings require a plan with <strong>can_accept_bookings</strong> enabled (active: {ownerCaps.planName}).
+                            </span>
+                            <Link
+                              href="/pricing"
+                              className="font-extrabold text-[var(--ps-accent)] hover:underline"
+                            >
+                              Compare Plans →
+                            </Link>
+                          </div>
+                        )}
+
                       {bookingEnabled && (
-                        <CustomSelectModal
-                          label="Booking Experience Type"
-                          value={bookingMode}
-                          onChange={(val) => {
-                            setBookingMode(val as ListingBookingMode);
-                            markDirty();
-                          }}
-                          options={LISTING_BOOKING_MODE_OPTIONS.filter(
-                            (opt) => opt.value !== 'none'
-                          ).map((opt) => ({
-                            value: opt.value,
-                            label: opt.label,
-                            description: opt.description,
-                          }))}
-                          testId="wizard-booking-mode-select"
-                        />
+                        <>
+                          <CustomSelectModal
+                            label="Booking Experience Type"
+                            value={bookingMode}
+                            onChange={(val) => {
+                              if (
+                                val === 'per_seat_matrix' &&
+                                !ownerCaps.isLoading &&
+                                !ownerCaps.canUseSeatBuilder &&
+                                !isSuperAdmin
+                              ) {
+                                toast.error(
+                                  `2D Per-Seat Matrix requires Seat Builder entitlement (not active on ${ownerCaps.planName}).`
+                                );
+                                return;
+                              }
+                              setBookingMode(val as ListingBookingMode);
+                              markDirty();
+                            }}
+                            options={LISTING_BOOKING_MODE_OPTIONS.filter(
+                              (opt) => opt.value !== 'none'
+                            ).map((opt) => ({
+                              value: opt.value,
+                              label:
+                                opt.value === 'per_seat_matrix' &&
+                                !ownerCaps.isLoading &&
+                                !ownerCaps.canUseSeatBuilder &&
+                                !isSuperAdmin
+                                  ? `${opt.label} (Upgrade Required)`
+                                  : opt.label,
+                              description: opt.description,
+                            }))}
+                            testId="wizard-booking-mode-select"
+                          />
+                          {bookingMode === 'per_seat_matrix' &&
+                            !ownerCaps.isLoading &&
+                            !ownerCaps.canUseSeatBuilder &&
+                            !isSuperAdmin && (
+                              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                Note: Custom 2D Seat Matrix editing is locked on {ownerCaps.planName}; upgrade to customize seat layouts.
+                              </p>
+                            )}
+                        </>
                       )}
                     </div>
                   )}

@@ -16,6 +16,7 @@ import {
   FileText,
   Layers,
   Loader2,
+  Lock,
   Minus,
   Package,
   Percent,
@@ -28,6 +29,7 @@ import {
   ShoppingBag,
   ShoppingCart,
   Sliders,
+  Sparkles,
   Split,
   Store,
   Trash2,
@@ -82,6 +84,7 @@ import { PosReceiptModal } from '@/components/workspaces/pos/PosReceiptModal';
 import { PosShiftModal } from '@/components/workspaces/pos/PosShiftModal';
 import { PosRecentReceiptsDrawer } from '@/components/workspaces/pos/PosRecentReceiptsDrawer';
 import { PosHardwareModal } from '@/components/workspaces/pos/PosHardwareModal';
+import { useOwnerCapabilities } from '@/lib/subscriptions/entitlements';
 
 export interface PosTerminalClientProps {
   authorizedHats: CanonicalWorkspaceHat[];
@@ -92,6 +95,9 @@ export interface PosTerminalClientProps {
   initialShift: PosRegisterShift | null;
   initialProducts: PosProductItem[];
   initialMenuItems: PosMenuItem[];
+  initialCanUsePos?: boolean;
+  initialPlanName?: string;
+  isSuperAdminBypass?: boolean;
   /** Ready for Part 2's Receipt Modal & print/WhatsApp share drawer */
   onSaleCompleted?: (sale: PosCompletedSalePayload) => void;
 }
@@ -157,6 +163,9 @@ export function PosTerminalClient({
   initialShift,
   initialProducts,
   initialMenuItems,
+  initialCanUsePos = false,
+  initialPlanName = 'Current Plan',
+  isSuperAdminBypass = false,
   onSaleCompleted,
 }: PosTerminalClientProps) {
   const isHydrated = useHydrated();
@@ -175,6 +184,33 @@ export function PosTerminalClient({
     () => listings.find((l) => l.id === selectedListingId) || listings[0] || null,
     [listings, selectedListingId]
   );
+
+  const isSuperAdmin =
+    Boolean(isSuperAdminBypass) ||
+    authorizedHats.includes('master_control');
+
+  const ownerCaps = useOwnerCapabilities(
+    selectedListing?.owner_id ?? null,
+    selectedListing?.id ?? null,
+    isSuperAdmin
+  );
+
+  const isInitialListingActive =
+    !selectedListing ||
+    selectedListing.id === (initialListingId || initialListings[0]?.id || '');
+
+  const canUsePos = isSuperAdmin
+    ? true
+    : ownerCaps.isLoading && isInitialListingActive
+      ? initialCanUsePos
+      : selectedListing
+        ? ownerCaps.canUsePos
+        : initialCanUsePos;
+
+  const activePosPlanName =
+    ownerCaps.isLoading && isInitialListingActive
+      ? initialPlanName
+      : ownerCaps.planName || initialPlanName;
 
   const [verticalMode, setVerticalMode] = useState<PosVerticalMode>(() => {
     if (initialMode) return initialMode;
@@ -561,7 +597,7 @@ export function PosTerminalClient({
     isMuted: isSoundMuted,
     toggleMute: toggleSoundMute,
   } = usePosBarcodeScanner({
-    enabled: Boolean(selectedListing),
+    enabled: Boolean(selectedListing) && canUsePos,
     products,
     includeVaultDrafts,
     onProductScanned: handleBarcodeProductScanned,
@@ -1310,6 +1346,75 @@ export function PosTerminalClient({
       </div>
     </div>
   );
+
+  // Subscription entitlement gate (`can_use_pos`)
+  if (!canUsePos) {
+    const isStaffViewer =
+      selectedListing?.access_role === 'staff' ||
+      (!authorizedHats.includes('owner') && authorizedHats.includes('staff'));
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-10 space-y-4">
+        {listings.length > 1 && (
+          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[var(--ps-text-muted)]">
+              Switch Business
+            </span>
+            <div className="w-full sm:w-72">
+              <CustomSelect
+                options={listingOptions}
+                value={selectedListingId}
+                onChange={setSelectedListingId}
+                ariaLabel="Select business for POS"
+                placeholder="Select Business…"
+                size="sm"
+              />
+            </div>
+          </div>
+        )}
+
+        <div
+          data-testid="pos-upgrade-gate-card"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 sm:p-8 text-center space-y-4 shadow-xs"
+        >
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400">
+            <Lock className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+              Active Plan: {activePosPlanName}
+            </span>
+            <h1 className="text-lg sm:text-xl font-extrabold text-[var(--ps-text)]">
+              Point of Sale (POS) Counter Locked
+            </h1>
+            <p className="text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+              {isStaffViewer
+                ? 'Managed by Business Owner — Contact owner to upgrade their subscription plan to unlock Point of Sale (POS) Counter billing, barcode scanning, and 80mm thermal receipts.'
+                : 'Point of Sale (POS) Counter billing, barcode scanner, cash register shifts, and 80mm thermal receipts require a subscription plan with POS Counter enabled.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            {!isStaffViewer && (
+              <Link
+                href="/pricing"
+                data-testid="pos-upgrade-gate-pricing-link"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-4 text-sm font-extrabold shadow-xs hover:opacity-95"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>Upgrade Plan or Start Free Trial</span>
+              </Link>
+            )}
+            <Link
+              href={backWorkspaceHref}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-sm font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Back to {backWorkspaceLabel}</span>
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Empty state if operator has zero listings
   if (listings.length === 0) {

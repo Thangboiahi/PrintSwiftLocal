@@ -405,18 +405,23 @@ h1, h2, h3, h4 {
   }
 }
 
-/* Landscape on mobile / compact screens (< 840px): ALWAYS show Vertical Rail */
-@media (orientation: landscape) and (max-width: 839px) {
+/* Landscape on mobile / compact screens (< 1024px): ALWAYS show Vertical Rail */
+@media (orientation: landscape) and (max-width: 1023px) {
   .nav-vertical-responsive {
     display: flex !important;
   }
 }
 
-/* Landscape on tablets / desktop (>= 840px): ALWAYS show Top Nav */
-@media (orientation: landscape) and (min-width: 840px) {
+/* Landscape on larger tablets / desktop (>= 1024px): ALWAYS show Top Nav */
+@media (orientation: landscape) and (min-width: 1024px) {
   .nav-top-responsive {
     display: flex !important;
   }
+}
+
+html[data-modal-open='true'],
+html[data-modal-open='true'] body {
+  overscroll-behavior: none !important;
 }
 
 /* ===============================================================

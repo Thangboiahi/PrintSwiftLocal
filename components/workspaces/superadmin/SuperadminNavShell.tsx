@@ -396,7 +396,7 @@ export function SuperadminNavShell({
           trailingSlot={
             <WorkspaceHelpButton
               roleId="super_admin"
-              label="Guide"
+              compact
               testId="superadmin-mobile-help-btn"
             />
           }
