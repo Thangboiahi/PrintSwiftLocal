@@ -38,6 +38,7 @@ import {
   type SeatPricingMode,
 } from '@/lib/bookings/bus-types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { useAuth } from '@/lib/auth';
 
 export interface InterCityBusTabProps {
   onViewMyPasses?: () => void;
@@ -73,6 +74,13 @@ interface ScheduleCountRow {
 
 export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
   const { activeHub, hubLocalities } = useAppConfig();
+  const { user, role } = useAuth();
+  const showOperatorDeskLink = Boolean(
+    user &&
+      ['owner', 'staff', 'admin', 'super_admin', 'hub_manager'].includes(
+        String(role || '').toLowerCase()
+      )
+  );
   const todayYmd = useMemo(() => getTodayIstYmd(), []);
 
   const [originFilter, setOriginFilter] = useState<string>('Churachandpur (Lamka)');
@@ -423,12 +431,14 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             >
               Show All Upcoming Departures
             </button>
-            <Link
-              href="/dashboard"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)]"
-            >
-              Operator Counter Desk →
-            </Link>
+            {showOperatorDeskLink && (
+              <Link
+                href="/workspace/owner?tab=bookings_stays"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)]"
+              >
+                Operator Counter Desk →
+              </Link>
+            )}
           </div>
         </div>
       ) : (

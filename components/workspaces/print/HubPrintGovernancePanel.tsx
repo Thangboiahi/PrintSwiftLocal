@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/ResponsiveTableWrapper';
 import { OfficialPrintSwiftManager } from '@/components/workspaces/print/OfficialPrintSwiftManager';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
-import type { ServiceHubRecord } from '@/lib/config/types';
+import { isRealHubUuid, type ServiceHubRecord } from '@/lib/config/types';
 import {
   isPrintProfileBusyPaused,
   normalizeClientPrintProfile,
@@ -168,7 +168,7 @@ export function HubPrintGovernancePanel({
 
   const loadHubPrintGovernance = useCallback(
     async (silent = false) => {
-      if (!hubId || !isSupabaseConfigured()) {
+      if (!isRealHubUuid(hubId) || !isSupabaseConfigured()) {
         setIsLoading(false);
         setIsRefreshing(false);
         return;

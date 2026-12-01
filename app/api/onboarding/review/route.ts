@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
     const { data: appRow, error: appErr } = await supabaseAdmin
       .from('partner_applications')
       .select(
-        'id, application_code, applicant_id, hub_id, application_type, applicant_name, business_name, kyc_documents, status'
+        'id, application_code, applicant_id, hub_id, application_type, full_name, business_name, kyc_documents, status'
       )
       .eq('id', applicationId)
       .maybeSingle();

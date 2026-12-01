@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { showToast } from '@/components/ui/ToastProvider';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -412,6 +413,7 @@ export function ListingEditorModal({
   onSaved,
 }: ListingEditorModalProps) {
   const mounted = useHydrated();
+  useModalLock(Boolean(isOpen));
 
   const { user, session, role: authRole, fullName: authFullName } = useAuth();
   const { setStatus } = useAppStatus();
@@ -2221,7 +2223,7 @@ export function ListingEditorModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[88] bg-black/60 backdrop-blur-xs flex items-center justify-center sm:p-4"
+      className="fixed inset-0 z-[88] bg-black/60 backdrop-blur-xs flex items-center justify-center sm:p-4 overscroll-none"
       onClick={(e) => {
         // v26a: only a direct backdrop tap closes. Clicks inside nested confirm
         // modals bubble through the React tree and used to trigger the false
@@ -2351,7 +2353,7 @@ export function ListingEditorModal({
         </header>
 
         {/* SCROLLABLE BODY (flex-1 min-h-0 overflow-y-auto) */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
           {/* Resumed Temporary Draft Banner */}
           {resumedDraftNotice && (
             <div

@@ -138,16 +138,18 @@ export function StructuredDestinationLinker({
       const [listRes, prodRes] = await Promise.all([
         supabase
           .from('listings')
-          .select('id, name, category, address, listing_vertical')
-          .eq('is_published', true)
-          .order('name', { ascending: true })
+          .select('id, title, category, address, listing_vertical')
+          .eq('status', 'published')
+          .eq('lifecycle_status', 'active')
+          .order('title', { ascending: true })
           .limit(300),
         supabase
           .from('marketplace_products')
-          .select('id, name, category, price_inr, listing_id')
+          .select('id, title, category, price, listing_id')
           .eq('is_active', true)
+          .eq('is_published', true)
           .eq('in_stock', true)
-          .order('name', { ascending: true })
+          .order('title', { ascending: true })
           .limit(300),
       ]);
 
@@ -156,7 +158,7 @@ export function StructuredDestinationLinker({
       const listingRows: LiveListingChoice[] = Array.isArray(listRes.data)
         ? listRes.data.map((r) => ({
             id: String(r.id),
-            name: String(r.name || 'Untitled Listing'),
+            name: String(r.title || 'Untitled Listing'),
             category: r.category ? String(r.category) : null,
             address: r.address ? String(r.address) : null,
             vertical: r.listing_vertical ? String(r.listing_vertical) : null,
@@ -170,10 +172,10 @@ export function StructuredDestinationLinker({
             const lid = p.listing_id ? String(p.listing_id) : null;
             return {
               id: String(p.id),
-              name: String(p.name || 'Untitled Product'),
+              name: String(p.title || 'Untitled Product'),
               category: p.category ? String(p.category) : null,
               price_inr:
-                typeof p.price_inr === 'number' ? p.price_inr : Number(p.price_inr ?? 0),
+                typeof p.price === 'number' ? p.price : Number(p.price ?? 0),
               listing_id: lid,
               listing_name: lid ? listingNameById.get(lid) || null : null,
             };

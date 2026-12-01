@@ -30,6 +30,7 @@ import {
 } from '@/lib/payments/types';
 import {
   resolveCategoryAncestorIds,
+  resolveLocalityTargetContext,
   validatePromoCodeAgainstContext,
 } from '@/lib/payments/promo-validation';
 
@@ -108,7 +109,7 @@ export async function POST(req: NextRequest) {
         .maybeSingle(),
       actor.supabaseAdmin
         .from('listings')
-        .select('id, title, address, locality, lat, lng, phone, whatsapp, hub_id, category_id')
+        .select('id, title, address, locality, locality_id, lat, lng, phone, whatsapp, hub_id, category_id')
         .eq('id', listingId)
         .maybeSingle(),
       actor.supabaseAdmin
@@ -199,18 +200,30 @@ export async function POST(req: NextRequest) {
     let finalOrderTotalInr = quote.total_amount_inr;
 
     if (requestedPromoCode) {
-      const expandedCategoryIds = await resolveCategoryAncestorIds(
-        actor.supabaseAdmin,
-        [listing.category_id ? String(listing.category_id) : null]
-      );
+      const resolvedHubId =
+        profile.hub_id || (listing.hub_id ? String(listing.hub_id) : null);
+      const [expandedCategoryIds, localityCtx] = await Promise.all([
+        resolveCategoryAncestorIds(
+          actor.supabaseAdmin,
+          [listing.category_id ? String(listing.category_id) : null]
+        ),
+        resolveLocalityTargetContext(actor.supabaseAdmin, {
+          hubId: resolvedHubId,
+          localityId: listing.locality_id ? String(listing.locality_id) : null,
+          localityName: listing.locality ? String(listing.locality) : null,
+        }),
+      ]);
       const promoCheck = await validatePromoCodeAgainstContext({
         supabaseAdmin: actor.supabaseAdmin,
         code: requestedPromoCode,
         purpose,
         baseAmountInr: quote.total_amount_inr,
         context: {
-          hubId: profile.hub_id || (listing.hub_id ? String(listing.hub_id) : null),
+          hubId: resolvedHubId,
           listingId,
+          localityId: localityCtx.localityId,
+          localityName: localityCtx.localityName,
+          localities: localityCtx.localities,
           categoryIds: expandedCategoryIds,
           productIds: itemsSnapshot.map((it) => it.menu_item_id),
         },

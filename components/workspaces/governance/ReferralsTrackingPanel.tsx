@@ -30,9 +30,10 @@ import {
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
 import { useAuth } from '@/lib/auth';
-import type {
-  OnboardingAndReferralsConfig,
-  ServiceHubRecord,
+import {
+  isRealHubUuid,
+  type OnboardingAndReferralsConfig,
+  type ServiceHubRecord,
 } from '@/lib/config/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -217,7 +218,7 @@ export function ReferralsTrackingPanel({
         .order('created_at', { ascending: false })
         .limit(300);
 
-      if (hubId) {
+      if (isRealHubUuid(hubId)) {
         query = query.eq('hub_id', hubId);
       }
 

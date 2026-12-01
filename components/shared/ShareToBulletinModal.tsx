@@ -214,30 +214,6 @@ export function ShareToBulletinModal({
               .limit(1)
               .maybeSingle();
 
-        const advSubPromise = includeGateFlag
-          ? supabase
-              .from('advertiser_subscriptions')
-              .select(
-                'id, status, current_period_end, posts_used_this_period, plan:subscription_plans(id, name, slug, is_default_free, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, entitlements)'
-              )
-              .eq('user_id', userId)
-              .eq('status', 'active')
-              .gt('current_period_end', nowIso)
-              .order('current_period_end', { ascending: false })
-              .limit(1)
-              .maybeSingle()
-          : supabase
-              .from('advertiser_subscriptions')
-              .select(
-                'id, status, current_period_end, posts_used_this_period, plan:subscription_plans(id, name, slug, is_default_free, monthly_bulletin_posts, max_monthly_posts, entitlements)'
-              )
-              .eq('user_id', userId)
-              .eq('status', 'active')
-              .gt('current_period_end', nowIso)
-              .order('current_period_end', { ascending: false })
-              .limit(1)
-              .maybeSingle();
-
         const freePlanPromise = includeGateFlag
           ? supabase
               .from('subscription_plans')
@@ -256,18 +232,15 @@ export function ShareToBulletinModal({
               .limit(1)
               .maybeSingle();
 
-        return Promise.all([userSubPromise, advSubPromise, freePlanPromise]);
+        return Promise.all([userSubPromise, freePlanPromise]);
       };
 
-      let [userSubRes, advSubRes, freePlanRes] =
-        await fetchSubWithFallback(true);
+      let [userSubRes, freePlanRes] = await fetchSubWithFallback(true);
       if (
         (userSubRes.error && /can_post_bulletin/i.test(userSubRes.error.message)) ||
-        (advSubRes.error && /can_post_bulletin/i.test(advSubRes.error.message)) ||
         (freePlanRes.error && /can_post_bulletin/i.test(freePlanRes.error.message))
       ) {
-        [userSubRes, advSubRes, freePlanRes] =
-          await fetchSubWithFallback(false);
+        [userSubRes, freePlanRes] = await fetchSubWithFallback(false);
       }
 
       const [postsCountRes, passRes] = await Promise.all([
@@ -280,7 +253,7 @@ export function ShareToBulletinModal({
           .from('bulletin_post_passes')
           .select('id, status')
           .eq('user_id', userId)
-          .eq('status', 'active')
+          .eq('status', 'available')
           .is('used_bulletin_id', null)
           .order('created_at', { ascending: true })
           .limit(1)
@@ -300,11 +273,9 @@ export function ShareToBulletinModal({
       };
 
       const activeUserPlan = unwrapPlan(userSubRes.data?.plan);
-      const activeAdvPlan = unwrapPlan(advSubRes.data?.plan);
       const fallbackFreePlan = unwrapPlan(freePlanRes.data);
 
-      const resolvedPlan =
-        activeUserPlan || activeAdvPlan || fallbackFreePlan || null;
+      const resolvedPlan = activeUserPlan || fallbackFreePlan || null;
 
       const planName = String(
         resolvedPlan?.name ||
@@ -319,21 +290,14 @@ export function ShareToBulletinModal({
           ? Boolean(resolvedPlan?.can_post_bulletin)
           : parseMonthlyLimitFromPlan(resolvedPlan) > 0;
 
-      const rawMonthlyLimit = Math.max(
-        parseMonthlyLimitFromPlan(activeUserPlan),
-        parseMonthlyLimitFromPlan(activeAdvPlan),
-        parseMonthlyLimitFromPlan(fallbackFreePlan)
-      );
+      const rawMonthlyLimit = parseMonthlyLimitFromPlan(resolvedPlan);
       const monthlyLimit = superAdmin
         ? 999
         : canPostBulletin
           ? rawMonthlyLimit
           : 0;
 
-      const usedThisMonth = Math.max(
-        0,
-        Number(postsCountRes.count ?? advSubRes.data?.posts_used_this_period ?? 0)
-      );
+      const usedThisMonth = Math.max(0, Number(postsCountRes.count ?? 0));
       const remainingQuota = superAdmin
         ? 999
         : canPostBulletin
@@ -478,21 +442,8 @@ export function ShareToBulletinModal({
 
       const newBulletinId = String(inserted.id);
 
-      // If quota was 0 and an unused pass was redeemed, mark pass consumed
-      if (
-        mode === 'quota' &&
-        !quota.isSuperAdmin &&
-        quota.remainingQuota <= 0 &&
-        quota.unusedPassId
-      ) {
-        await supabase
-          .from('bulletin_post_passes')
-          .update({
-            status: 'consumed',
-            used_bulletin_id: newBulletinId,
-          })
-          .eq('id', quota.unusedPassId);
-      }
+      // Note: DB trigger trg_enforce_bulletin_quota / consume_bulletin_post_pass
+      // automatically consumes an available Pass ('available' -> 'used') on INSERT.
 
       if (mode === 'pay_per') {
         setPayPerTarget({
@@ -573,7 +524,7 @@ export function ShareToBulletinModal({
                 </div>
 
                 {/* Body */}
-                <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+                <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-4">
                   {/* Subscription Quota Meter Banner */}
                   <div
                     className={`rounded-xl border p-3 text-xs ${

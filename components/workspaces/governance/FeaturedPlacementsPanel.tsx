@@ -41,6 +41,7 @@ import {
   useTouchSafeSensors,
 } from '@/components/ui/SortablePreview';
 import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
+import { isRealHubUuid } from '@/lib/config/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { useAuth } from '@/lib/store';
@@ -236,16 +237,16 @@ export function FeaturedPlacementsPanel({
         .limit(50);
       let vehiclesQ = supabase
         .from('vehicle_listings')
-        .select('id, title, hub_id, stand_locality')
+        .select('id, title, origin_hub_id, stand_locality')
         .eq('is_active', true)
         .limit(40);
 
-      if (scopeHubId) {
+      if (scopeHubId && isRealHubUuid(scopeHubId)) {
         slotsQ = slotsQ.eq('hub_id', scopeHubId);
         reqQ = reqQ.eq('hub_id', scopeHubId);
         listingsQ = listingsQ.eq('hub_id', scopeHubId);
         productsQ = productsQ.eq('hub_id', scopeHubId);
-        vehiclesQ = vehiclesQ.eq('hub_id', scopeHubId);
+        vehiclesQ = vehiclesQ.eq('origin_hub_id', scopeHubId);
       }
 
       const [slotsRes, reqRes, listingsRes, productsRes, vehiclesRes] =
@@ -295,7 +296,7 @@ export function FeaturedPlacementsPanel({
           id,
           title: cleanTitle,
           entityType: 'vehicle',
-          hubId: String(v.hub_id || scopeHubId || ''),
+          hubId: String(v.origin_hub_id || scopeHubId || ''),
           subtitle: `Vehicle · ${String(v.stand_locality || '')}`,
         });
       }

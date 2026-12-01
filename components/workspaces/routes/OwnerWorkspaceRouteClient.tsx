@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { triggerUnmountOverlaysToMap } from '@/components/navigation/Breadcrumbs';
 import { WorkspaceRouteHeaderBar } from '@/components/workspaces/shared/WorkspaceRouteHeaderBar';
 import { GlobalErrorBoundary } from '@/components/shared/GlobalErrorBoundary';
+import type { OwnerTab } from '@/components/workspaces/OwnerStaffWorkspace';
 import type { CanonicalWorkspaceHat } from '@/lib/auth/workspace-guard';
 
 const OwnerStaffWorkspace = dynamic(
@@ -25,14 +26,53 @@ export interface OwnerWorkspaceRouteClientProps {
   authorizedHats: CanonicalWorkspaceHat[];
   hatCounts?: Partial<Record<CanonicalWorkspaceHat, number>>;
   initialListingId?: string | null;
+  initialTab?: string | null;
+  initialPlanSlug?: string | null;
+  initialBillingCycle?: string | null;
+}
+
+const VALID_OWNER_TABS = new Set<OwnerTab>([
+  'overview',
+  'listings',
+  'pos_counter',
+  'shop_kitchen',
+  'real_estate',
+  'bookings_stays',
+  'print_digital',
+  'marketplace',
+  'bulletins',
+  'plans_trials',
+  'vehicles',
+  'catalogues',
+  'enquiries',
+  'reviews',
+  'analytics',
+  'staff',
+  'pick_n_drop',
+]);
+
+function normalizeInitialOwnerTab(rawTab: string | null | undefined): OwnerTab | undefined {
+  const t = String(rawTab || '').trim().toLowerCase();
+  if (!t) return undefined;
+  if (t === 'subscription' || t === 'plans' || t === 'plans_trials') return 'plans_trials';
+  if (t === 'print_orders' || t === 'print' || t === 'print_digital') return 'print_digital';
+  if (t === 'orders' || t === 'commerce' || t === 'shop_kitchen') return 'shop_kitchen';
+  if (t === 'bookings' || t === 'bookings_stays') return 'bookings_stays';
+  if (t === 'pos' || t === 'pos_counter') return 'pos_counter';
+  if (VALID_OWNER_TABS.has(t as OwnerTab)) return t as OwnerTab;
+  return undefined;
 }
 
 export function OwnerWorkspaceRouteClient({
   authorizedHats,
   hatCounts,
   initialListingId = null,
+  initialTab = null,
+  initialPlanSlug = null,
+  initialBillingCycle = null,
 }: OwnerWorkspaceRouteClientProps) {
   const router = useRouter();
+  const resolvedInitialTab = normalizeInitialOwnerTab(initialTab);
 
   const handleOpenListingOnMap = useCallback(
     (listingId: string) => {
@@ -62,6 +102,9 @@ export function OwnerWorkspaceRouteClient({
           <OwnerStaffWorkspace
             forcedRole="owner"
             initialListingId={initialListingId}
+            initialTab={resolvedInitialTab}
+            initialPlanSlug={initialPlanSlug}
+            initialBillingCycle={initialBillingCycle}
             onOpenListingOnMap={handleOpenListingOnMap}
           />
         </GlobalErrorBoundary>

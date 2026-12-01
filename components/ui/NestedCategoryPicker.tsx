@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import {
   ArrowLeft,
   Check,
@@ -82,6 +83,7 @@ export function NestedCategoryPicker({
   const { setStatus } = useAppStatus();
 
   const [isOpen, setIsOpen] = useState(false);
+  useModalLock(isOpen, () => setIsOpen(false));
   const [hasOpened, setHasOpened] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [drillStack, setDrillStack] = useState<string[]>([]);
@@ -547,7 +549,7 @@ export function NestedCategoryPicker({
           data-testid={
             testId ? `${testId}-backdrop` : 'nested-category-backdrop'
           }
-          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 overscroll-none"
         >
           <motion.div
             role="dialog"
@@ -642,7 +644,7 @@ export function NestedCategoryPicker({
             </div>
 
             {/* Category List Body */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+            <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-1.5">
               {searchQuery.trim() ? (
                 searchResults.length === 0 ? (
                   <div className="py-6 text-center text-xs text-[var(--ps-text-muted)]">

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import {
   Check,
   Copy,
@@ -37,6 +38,7 @@ export function CounterQrPosterModal({
 }: CounterQrPosterModalProps) {
   const isHydrated = useHydrated();
   const [copied, setCopied] = useState(false);
+  useModalLock(open, onClose);
 
   const origin =
     isHydrated && typeof window !== 'undefined' && window.location.origin
@@ -85,7 +87,7 @@ export function CounterQrPosterModal({
           transition={{ duration: 0.16 }}
           onClick={onClose}
           data-testid="counter-qr-poster-modal"
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto print:static print:inset-auto print:bg-white print:p-0 print:backdrop-blur-none"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto overscroll-none print:static print:inset-auto print:bg-white print:p-0 print:backdrop-blur-none"
         >
           <motion.div
             role="dialog"
@@ -96,7 +98,7 @@ export function CounterQrPosterModal({
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-2xl overflow-hidden print:max-w-none print:rounded-none print:border-0 print:shadow-none print:bg-white"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-2xl print:max-w-none print:max-h-none print:overflow-visible print:rounded-none print:border-0 print:shadow-none print:bg-white"
           >
             {/* Modal Action Bar (hidden when printing) */}
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-4 py-3 print:hidden">

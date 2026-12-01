@@ -26,6 +26,7 @@ import type {
   ListingHotelProfile,
   ResourceBooking,
 } from '@/lib/bookings/types';
+import { isRealHubUuid } from '@/lib/config/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
@@ -74,7 +75,10 @@ export function HubBookingsGovernancePanel({
   );
 
   const loadData = useCallback(async () => {
-    if (!hubId || !isSupabaseConfigured()) return;
+    if (!isRealHubUuid(hubId) || !isSupabaseConfigured()) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const [hotelRes, bookRes] = await Promise.all([

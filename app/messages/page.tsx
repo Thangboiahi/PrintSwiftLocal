@@ -130,10 +130,16 @@ export default function MessagesPage() {
           p_status: nextStatus,
         });
         if (rpcError) {
-          await supabase
+          const { data: updatedRows, error: fbErr } = await supabase
             .from('enquiries')
             .update({ status: nextStatus, owner_reply: replyText })
-            .eq('id', enq.id);
+            .eq('id', enq.id)
+            .select('id');
+          if (fbErr || !updatedRows?.length) {
+            throw new Error(
+              fbErr?.message || 'Unable to save reply to this enquiry.'
+            );
+          }
         }
       } catch {
         // Non-blocking fallback

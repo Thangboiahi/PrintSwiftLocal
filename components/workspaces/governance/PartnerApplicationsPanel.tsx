@@ -26,6 +26,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { isRealHubUuid } from '@/lib/config/types';
 import {
   useConfirmDialogState,
   type ConfirmDialogVariant,
@@ -283,7 +284,7 @@ export function PartnerApplicationsPanel({
         .order('created_at', { ascending: false })
         .limit(250);
 
-      if (hubId) {
+      if (isRealHubUuid(hubId)) {
         query = query.eq('hub_id', hubId);
       }
 

@@ -572,7 +572,7 @@ export function BulletinComposerModal({
       const plansReq = supabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, tagline, info, price_inr, max_active_bulletins, max_monthly_posts, max_images_per_post, allow_youtube, duration_days, trial_days, is_default_free, is_archived, target_scope, entitlements, display_order'
+          'id, slug, name, title, tagline, info, price_inr, max_active_bulletins, max_monthly_posts, monthly_bulletin_posts, can_post_bulletin, max_images_per_post, allow_youtube, duration_days, trial_days, is_default_free, is_archived, target_scope, entitlements, display_order'
         )
         .eq('is_active', true)
         .order('display_order', { ascending: true });
@@ -677,7 +677,7 @@ export function BulletinComposerModal({
           supabase
             .from('user_subscriptions')
             .select(
-              'id, plan_id, status, ends_at, expires_at, subscription_plans(slug, name, title, max_active_bulletins, max_monthly_posts, max_images_per_post, allow_youtube, entitlements)'
+              'id, plan_id, status, ends_at, expires_at, subscription_plans(slug, name, title, max_active_bulletins, max_monthly_posts, monthly_bulletin_posts, can_post_bulletin, max_images_per_post, allow_youtube, entitlements)'
             )
             .eq('user_id', user.id)
             .in('status', ['active', 'trialing'])
@@ -727,6 +727,10 @@ export function BulletinComposerModal({
 
         if (subData && planJoin) {
           const ent = (planJoin.entitlements || {}) as Record<string, unknown>;
+          const canPost = planJoin.can_post_bulletin !== false;
+          const rawMonthly = Number(
+            planJoin.monthly_bulletin_posts ?? planJoin.max_monthly_posts ?? 0
+          );
           setActiveSub({
             id: String(subData.id || ''),
             plan_id: String(subData.plan_id || ''),
@@ -734,8 +738,10 @@ export function BulletinComposerModal({
             plan_slug: String(planJoin.slug || 'active'),
             status: String(subData.status || 'active'),
             is_trial: subData.status === 'trialing',
-            max_active_bulletins: Number(planJoin.max_active_bulletins ?? 0),
-            max_monthly_posts: Number(planJoin.max_monthly_posts ?? 0),
+            max_active_bulletins: canPost
+              ? Number(planJoin.max_active_bulletins ?? 0)
+              : 0,
+            max_monthly_posts: canPost ? rawMonthly : 0,
             max_images_per_post: Math.max(
               1,
               Number(planJoin.max_images_per_post ?? 4)

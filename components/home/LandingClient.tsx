@@ -150,6 +150,10 @@ export interface LandingFeaturedPlanPreview {
   maxListings: number | null;
   maxMarketplaceItems: number | null;
   monthlyBulletinPosts: number;
+  canPostBulletin?: boolean;
+  canAcceptBookings?: boolean;
+  canUseSeatBuilder?: boolean;
+  maxBookableResources?: number;
   maxGalleryPhotos: number;
   max360Views: number;
   canUsePos?: boolean;
@@ -2791,11 +2795,25 @@ export default function LandingClient({
                       </li>
                       <li className="flex items-center justify-between">
                         <span>Monthly Bulletin Posts</span>
-                        <span className="font-bold text-theme-primary">{plan.monthlyBulletinPosts}/mo</span>
+                        <span className="font-bold text-theme-primary">
+                          {plan.canPostBulletin === false
+                            ? 'Pay-Per Only'
+                            : `${plan.monthlyBulletinPosts}/mo`}
+                        </span>
                       </li>
                       <li className="flex items-center justify-between">
                         <span>Gallery &amp; 360° Media</span>
                         <span className="font-bold">{plan.maxGalleryPhotos} photos • {plan.max360Views} 360°</span>
+                      </li>
+                      <li className="flex items-center justify-between">
+                        <span>Bookings &amp; Seat Matrix</span>
+                        <span className={`font-bold ${plan.canAcceptBookings ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                          {plan.canAcceptBookings
+                            ? plan.canUseSeatBuilder
+                              ? `Up to ${plan.maxBookableResources || 1} + Seat Map`
+                              : `Up to ${plan.maxBookableResources || 1} Units`
+                            : '—'}
+                        </span>
                       </li>
                       <li className="flex items-center justify-between">
                         <span>POS Counter &amp; Receipts</span>

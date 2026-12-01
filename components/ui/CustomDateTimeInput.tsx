@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 
 export interface CustomDateTimeInputProps {
   /** YYYY-MM-DD (mode="date") or YYYY-MM-DDTHH:mm (mode="datetime") */
@@ -142,6 +143,7 @@ export function CustomDateTimeInput({
 
   const parsed = useMemo(() => parseValue(value), [value]);
   const [isOpen, setIsOpen] = useState(false);
+  useModalLock(Boolean(isOpen));
   const [viewYear, setViewYear] = useState<number>(() => new Date().getFullYear());
   const [viewMonth, setViewMonth] = useState<number>(() => new Date().getMonth());
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
@@ -378,7 +380,7 @@ export function CustomDateTimeInput({
                   width: coords.width,
                 }}
                 onWheel={(e) => e.stopPropagation()}
-                className="z-[140] overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+                className="z-[140] overflow-hidden overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
               >
                 {/* Month / Year Nav */}
                 <div className="flex items-center justify-between border-b border-[var(--ps-border)] bg-[var(--ps-bg)]/70 px-3 py-2.5">

@@ -1,10 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
   BadgePercent,
+  CalendarDays,
   Check,
   CheckCircle2,
   Crown,
@@ -12,6 +15,7 @@ import {
   HelpCircle,
   Image as ImageIcon,
   Layers,
+  Loader2,
   Megaphone,
   Minus,
   Package,
@@ -26,6 +30,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
   normalizePlanEntitlements,
   SUBSCRIPTION_ROLE_OPTIONS,
@@ -34,6 +39,15 @@ import {
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import type { PaymentIntentRecord } from '@/lib/payments/types';
+
+const UniversalPaymentModal = dynamic(
+  () =>
+    import('@/components/payments/UniversalPaymentModal').then(
+      (m) => m.UniversalPaymentModal
+    ),
+  { ssr: false }
+);
 
 export type PricingBillingCycle = 'monthly' | 'quarterly' | 'yearly';
 
@@ -63,6 +77,10 @@ export interface PublicComparisonPlan {
   target_scope: string;
   trial_days: number;
   monthly_bulletin_posts: number;
+  can_post_bulletin: boolean;
+  can_accept_bookings: boolean;
+  can_use_seat_builder: boolean;
+  max_bookable_resources: number;
   max_gallery_photos: number;
   max_360_views: number;
   can_use_pos: boolean;
@@ -75,6 +93,8 @@ export interface PublicComparisonPlan {
 
 export interface PricingComparisonClientProps {
   initialPlans?: PublicComparisonPlan[];
+  initialPlanSlug?: string | null;
+  initialBillingCycle?: PricingBillingCycle;
 }
 
 function isRetiredStandaloneBulletinPlan(slug: string, name: string): boolean {
@@ -129,13 +149,31 @@ export function normalizePublicComparisonPlans(
     .map((row) => {
       const id = String(row.id || '');
       const ent = normalizePlanEntitlements(row.entitlements);
-      const bulletinQuota = Math.max(
+      const rawBulletinQuota = Math.max(
         0,
         Number(
           row.monthly_bulletin_posts ??
             row.max_monthly_posts ??
             ent.bulletins.limit ??
             0
+        )
+      );
+      const canPostBulletin =
+        typeof row.can_post_bulletin === 'boolean'
+          ? row.can_post_bulletin
+          : ent.bulletins.enabled || rawBulletinQuota > 0;
+      const bulletinQuota = canPostBulletin ? rawBulletinQuota : 0;
+      const canAcceptBookings =
+        typeof row.can_accept_bookings === 'boolean'
+          ? row.can_accept_bookings
+          : Boolean(ent.bookings.enabled);
+      const canUseSeatBuilder = Boolean(row.can_use_seat_builder);
+      const maxBookableResources = Math.max(
+        0,
+        Number(
+          row.max_bookable_resources ??
+            ent.bookings.limit ??
+            (canAcceptBookings ? 3 : 0)
         )
       );
       const galleryCap = Math.max(
@@ -177,6 +215,10 @@ export function normalizePublicComparisonPlans(
         target_scope: 'public',
         trial_days: Math.max(0, Number(row.trial_days || 0)),
         monthly_bulletin_posts: bulletinQuota,
+        can_post_bulletin: canPostBulletin,
+        can_accept_bookings: canAcceptBookings,
+        can_use_seat_builder: canUseSeatBuilder,
+        max_bookable_resources: maxBookableResources,
         max_gallery_photos: galleryCap,
         max_360_views: views360Cap,
         can_use_pos:
@@ -200,9 +242,17 @@ export function normalizePublicComparisonPlans(
             typeof row.can_use_pos === 'boolean'
               ? row.can_use_pos
               : ent.can_use_pos,
+          bookings: {
+            enabled: canAcceptBookings,
+            limit: canAcceptBookings ? maxBookableResources : 0,
+          },
           bulletins: {
-            enabled: ent.bulletins.enabled || bulletinQuota > 0,
-            limit: ent.bulletins.limit === null ? null : bulletinQuota,
+            enabled: canPostBulletin && (ent.bulletins.enabled || bulletinQuota > 0),
+            limit: !canPostBulletin
+              ? 0
+              : ent.bulletins.limit === null
+                ? null
+                : bulletinQuota,
           },
         },
         prices: tierList.length > 0 ? tierList : [fallbackTier],
@@ -316,15 +366,57 @@ function resolvePriceForCycle(
 
 export function PricingComparisonClient({
   initialPlans = [],
+  initialPlanSlug = null,
+  initialBillingCycle,
 }: PricingComparisonClientProps) {
-  const { user } = useAuth();
+  const { user, role } = useAuth();
+  const router = useRouter();
   const setNotice = useToastNotice();
+  const { confirm, dialog: confirmDialog } = useConfirmDialogState();
 
   const [plans, setPlans] = useState<PublicComparisonPlan[]>(initialPlans);
   const [isLoading, setIsLoading] = useState(initialPlans.length === 0);
   const [billingCycle, setBillingCycle] =
-    useState<PricingBillingCycle>('monthly');
+    useState<PricingBillingCycle>(initialBillingCycle || 'monthly');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
+  const [isTrialEligible, setIsTrialEligible] = useState<boolean>(false);
+  const [startingTrialPlanId, setStartingTrialPlanId] = useState<string | null>(
+    null
+  );
+  const [checkingOutPlanId, setCheckingOutPlanId] = useState<string | null>(
+    null
+  );
+  const [paymentIntent, setPaymentIntent] =
+    useState<PaymentIntentRecord | null>(null);
+  const [paymentModalMeta, setPaymentModalMeta] = useState<{
+    title: string;
+    subtitle: string;
+    upiId?: string;
+    upiPayeeName?: string;
+  } | null>(null);
+
+  const canOpenOwnerPlansDesk =
+    role === 'owner' || role === 'admin' || role === 'super_admin';
+
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured()) {
+      setIsTrialEligible(false);
+      return;
+    }
+    let active = true;
+    supabase
+      .from('profiles')
+      .select('trial_used_at')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active) return;
+        setIsTrialEligible(!data?.trial_used_at);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const fetchLivePlans = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -337,7 +429,7 @@ export function PricingComparisonClient({
         supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -353,7 +445,7 @@ export function PricingComparisonClient({
         const fallbackRes = await supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, target_scope, trial_days, max_monthly_posts, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, target_scope, trial_days, max_monthly_posts, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true });
@@ -376,6 +468,117 @@ export function PricingComparisonClient({
       setIsLoading(false);
     }
   }, [setNotice]);
+
+  const handleStartFreeTrial = async (plan: PublicComparisonPlan) => {
+    if (!user) {
+      router.push(`/login?next=${encodeURIComponent(`/pricing?plan=${plan.slug}`)}`);
+      return;
+    }
+    const accepted = await confirm({
+      title: `Start ${plan.trial_days}-Day Free Trial on "${plan.title}"?`,
+      description: `Unlock all "${plan.title}" quotas immediately for ${plan.trial_days} days at ₹0. Each account gets one free trial.`,
+      caution:
+        'When the trial ends, your listings and items remain intact on the Default Free Tier until you renew.',
+      confirmLabel: `Activate ${plan.trial_days}-Day Trial`,
+      cancelLabel: 'Not Now',
+      variant: 'info',
+    });
+    if (!accepted) return;
+
+    setStartingTrialPlanId(plan.id);
+    try {
+      const { error } = await supabase.rpc('start_plan_trial', {
+        p_plan_id: plan.id,
+      });
+      if (error) {
+        throw new Error(error.message);
+      }
+      setIsTrialEligible(false);
+      setNotice({
+        type: 'success',
+        text: `Activated ${plan.trial_days}-day free trial for "${plan.title}"!`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to start free trial right now.',
+      });
+    } finally {
+      setStartingTrialPlanId(null);
+    }
+  };
+
+  const handleSubscribeCheckout = async (plan: PublicComparisonPlan) => {
+    if (!user) {
+      router.push(
+        `/login?next=${encodeURIComponent(`/pricing?plan=${plan.slug}&cycle=${billingCycle}`)}`
+      );
+      return;
+    }
+    if (plan.is_default_free) {
+      router.push(canOpenOwnerPlansDesk ? '/workspace/owner?tab=plans_trials' : '/explore');
+      return;
+    }
+
+    const cycleMeta = resolvePriceForCycle(plan, billingCycle);
+    setCheckingOutPlanId(plan.id);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        router.push(`/login?next=${encodeURIComponent('/pricing')}`);
+        return;
+      }
+
+      const res = await fetch('/api/payments/create-intent', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          purpose: 'bulletin_subscription',
+          planId: plan.id,
+          billingCycle,
+        }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as {
+        intent?: PaymentIntentRecord;
+        upi_id?: string;
+        upi_payee_name?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !json.intent) {
+        throw new Error(
+          json.error || 'Unable to start subscription checkout right now.'
+        );
+      }
+
+      setPaymentModalMeta({
+        title: `${plan.title} (${billingCycle})`,
+        subtitle: `₹${cycleMeta.priceInr.toLocaleString('en-IN')} · ${cycleMeta.durationDays} days`,
+        upiId: json.upi_id,
+        upiPayeeName: json.upi_payee_name,
+      });
+      setPaymentIntent(json.intent);
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to start subscription checkout right now.',
+      });
+    } finally {
+      setCheckingOutPlanId(null);
+    }
+  };
 
   useEffect(() => {
     if (initialPlans.length > 0) return;
@@ -556,20 +759,20 @@ export function PricingComparisonClient({
                 plan.entitlements.staffing.limit ??
                 null
               : 0;
-            const checkoutHref = user
-              ? `/workspace/owner?tab=subscription&plan=${encodeURIComponent(
-                  plan.slug
-                )}&cycle=${encodeURIComponent(billingCycle)}`
-              : `/login?next=${encodeURIComponent('/pricing')}`;
+            const isHighlightedFromUrl =
+              Boolean(initialPlanSlug) &&
+              plan.slug.toLowerCase() === initialPlanSlug?.toLowerCase();
 
             return (
               <div
                 key={plan.id}
                 data-testid={`pricing-card-${plan.slug}`}
                 className={`relative flex flex-col justify-between rounded-2xl border p-5 sm:p-6 transition-all ${
-                  plan.is_featured
-                    ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] shadow-md'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xs'
+                  isHighlightedFromUrl
+                    ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/25 shadow-md'
+                    : plan.is_featured
+                      ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] shadow-md'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xs'
                 }`}
               >
                 {plan.is_featured && (
@@ -657,12 +860,35 @@ export function PricingComparisonClient({
                     <li className="flex items-center gap-2">
                       <Megaphone className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
-                        <strong>
-                          {plan.entitlements.bulletins.limit === null
-                            ? 'Unlimited'
-                            : plan.monthly_bulletin_posts}
-                        </strong>{' '}
-                        Community Bulletin Posts / month
+                        {!plan.can_post_bulletin ? (
+                          <span>Pay-Per Bulletin Passes only</span>
+                        ) : (
+                          <>
+                            <strong>
+                              {plan.entitlements.bulletins.limit === null
+                                ? 'Unlimited'
+                                : plan.monthly_bulletin_posts}
+                            </strong>{' '}
+                            Community Bulletin Posts / month
+                          </>
+                        )}
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <CalendarDays className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                      <span>
+                        {plan.can_accept_bookings ? (
+                          <>
+                            Up to{' '}
+                            <strong>{plan.max_bookable_resources || 1}</strong>{' '}
+                            Bookable Units
+                            {plan.can_use_seat_builder
+                              ? ' + Visual Seat Builder'
+                              : ''}
+                          </>
+                        ) : (
+                          'Bookings Desk Upgrade Required'
+                        )}
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
@@ -712,27 +938,62 @@ export function PricingComparisonClient({
                   </ul>
                 </div>
 
-                <div className="pt-5 mt-5 border-t border-[var(--ps-border)]/70">
-                  <Link
-                    href={checkoutHref}
+                <div className="pt-5 mt-5 border-t border-[var(--ps-border)]/70 space-y-2">
+                  {!plan.is_default_free &&
+                    plan.trial_days > 0 &&
+                    (!user || isTrialEligible) && (
+                      <button
+                        type="button"
+                        disabled={startingTrialPlanId === plan.id}
+                        onClick={() => void handleStartFreeTrial(plan)}
+                        data-testid={`pricing-card-trial-${plan.slug}`}
+                        className="min-h-[44px] w-full rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-xs font-extrabold text-amber-800 dark:text-amber-200 hover:bg-amber-500/25 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        {startingTrialPlanId === plan.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Gift className="h-3.5 w-3.5" />
+                        )}
+                        <span>Start {plan.trial_days}-Day Free Trial</span>
+                      </button>
+                    )}
+
+                  <button
+                    type="button"
+                    disabled={checkingOutPlanId === plan.id}
+                    onClick={() => void handleSubscribeCheckout(plan)}
                     data-testid={`pricing-card-cta-${plan.slug}`}
-                    className={`min-h-[44px] w-full rounded-xl px-4 py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity ${
-                      plan.is_featured
+                    className={`min-h-[44px] w-full rounded-xl px-4 py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-60 ${
+                      plan.is_featured || isHighlightedFromUrl
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95'
                         : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]'
                     }`}
                   >
+                    {checkingOutPlanId === plan.id && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
                     <span>
                       {plan.is_default_free
                         ? user
-                          ? 'Included in Your Account'
+                          ? canOpenOwnerPlansDesk
+                            ? 'Open Owner Plan Desk'
+                            : 'Included in Your Account'
                           : 'Get Started Free'
-                        : plan.trial_days > 0
-                          ? `Start ${plan.trial_days}-Day Trial or Subscribe`
-                          : 'Choose Plan & Checkout'}
+                        : `Subscribe ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
+                  </button>
+
+                  {user && canOpenOwnerPlansDesk && !plan.is_default_free && (
+                    <Link
+                      href={`/workspace/owner?tab=plans_trials&plan=${encodeURIComponent(
+                        plan.slug
+                      )}&cycle=${encodeURIComponent(billingCycle)}`}
+                      className="block text-center text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)]"
+                    >
+                      Manage quotas in Owner Desk →
+                    </Link>
+                  )}
                 </div>
               </div>
             );
@@ -824,9 +1085,34 @@ export function PricingComparisonClient({
                   </td>
                   {filteredPlans.map((p) => (
                     <td key={p.id} className="py-3 px-4 font-mono font-bold">
-                      {p.entitlements.bulletins.limit === null
-                        ? 'Unlimited / mo'
-                        : `${p.monthly_bulletin_posts} posts / mo`}
+                      {!p.can_post_bulletin
+                        ? 'Pay-Per Only'
+                        : p.entitlements.bulletins.limit === null
+                          ? 'Unlimited / mo'
+                          : `${p.monthly_bulletin_posts} posts / mo`}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                    Bookings &amp; Visual Seat Matrix
+                  </td>
+                  {filteredPlans.map((p) => (
+                    <td key={p.id} className="py-3 px-4">
+                      {p.can_accept_bookings ? (
+                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          <span>
+                            {p.max_bookable_resources || 1} Units
+                            {p.can_use_seat_builder ? ' + Seat Map' : ''}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                          <Minus className="h-4 w-4" />
+                          <span>Upgrade Required</span>
+                        </span>
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -967,6 +1253,31 @@ export function PricingComparisonClient({
           <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </section>
+
+      {paymentIntent && paymentModalMeta && (
+        <UniversalPaymentModal
+          open={Boolean(paymentIntent)}
+          intent={paymentIntent}
+          upiId={paymentModalMeta.upiId}
+          upiPayeeName={paymentModalMeta.upiPayeeName}
+          title={paymentModalMeta.title}
+          subtitle={paymentModalMeta.subtitle}
+          onSubmitted={() => {
+            setPaymentIntent(null);
+            setPaymentModalMeta(null);
+            setNotice({
+              type: 'success',
+              text: 'Payment proof submitted! Your subscription will activate once verified.',
+            });
+          }}
+          onClose={() => {
+            setPaymentIntent(null);
+            setPaymentModalMeta(null);
+          }}
+        />
+      )}
+
+      {confirmDialog}
     </div>
   );
 }

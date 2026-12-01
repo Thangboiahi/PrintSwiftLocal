@@ -8,6 +8,7 @@ import { toast } from '@/components/ui/ToastProvider';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { getIconByKey } from '@/lib/icons/registry';
 import {
+  isRealHubUuid,
   normalizePndModeList,
   PND_SERVICE_MODE_KEYS,
   PND_SERVICE_MODE_LABELS,
@@ -102,7 +103,7 @@ export function HubFleetModesPanel({ hubId, hubName, canEditRates }: HubFleetMod
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!hubId || !isSupabaseConfigured()) {
+    if (!isRealHubUuid(hubId) || !isSupabaseConfigured()) {
       setLoading(false);
       return;
     }

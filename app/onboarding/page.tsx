@@ -460,16 +460,18 @@ function GuidedOnboardingInner() {
           profilePayload.avatar_url = avatarPreview;
         }
 
-        const { error } = await supabase
+        const { data: updatedProfile, error } = await supabase
           .from('profiles')
           .update(profilePayload)
-          .eq('id', user.id);
+          .eq('id', user.id)
+          .select('id')
+          .maybeSingle();
 
-        if (error) {
+        if (error || !updatedProfile?.id) {
           throw new Error(
-            error.message.includes('username')
+            error?.message?.includes('username')
               ? 'That @username is already taken. Go back to Step 1 to pick another handle.'
-              : error.message
+              : error?.message || 'Unable to save your profile changes.'
           );
         }
 

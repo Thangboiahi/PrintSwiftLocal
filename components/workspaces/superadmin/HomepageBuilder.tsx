@@ -599,7 +599,7 @@ export function HomepageBuilder({
           .order('name', { ascending: true }),
         supabase
           .from('hub_localities')
-          .select('id, slug, name, display_name, hub_id, parent_locality_id, depth, sort_order, is_active')
+          .select('id, slug, display_name, hub_id, parent_locality_id, depth, sort_order, is_active')
           .order('sort_order', { ascending: true })
           .order('display_name', { ascending: true })
           .limit(400),
@@ -609,7 +609,7 @@ export function HomepageBuilder({
           .order('sort_order', { ascending: true }),
         supabase
           .from('dynamic_field_definitions')
-          .select('name, label, category, is_filterable, is_active, public_visible')
+          .select('name, label, category, filterable, is_active, public_visible')
           .limit(250),
       ]);
 
@@ -753,12 +753,12 @@ export function HomepageBuilder({
         const fieldsMapped: LiveDynamicFieldOptionItem[] = (
           dynRes.data as Array<Record<string, unknown>>
         )
-          .filter((r) => r.is_active !== false && r.public_visible !== false && r.is_filterable !== false)
+          .filter((r) => r.is_active !== false && r.public_visible !== false && r.filterable !== false)
           .map((r) => ({
             name: String(r.name || '').trim(),
             label: String(r.label || r.name || '').trim(),
             category: r.category ? String(r.category) : undefined,
-            is_filterable: r.is_filterable !== false,
+            is_filterable: r.filterable !== false,
           }))
           .filter((f) => Boolean(f.name));
         setLiveDynamicFields(fieldsMapped);

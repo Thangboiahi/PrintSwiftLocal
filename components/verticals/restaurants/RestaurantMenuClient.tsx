@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import { ShareButton } from '@/components/ui/ShareButton';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
@@ -154,6 +155,8 @@ export function RestaurantMenuClient({
   const isHydrated = useHydrated();
   // Table Reservation Modal (z-[88])
   const [isTableModalOpen, setIsTableModalOpen] = useState(false);
+
+  useModalLock(Boolean(customizingItem || isCheckoutOpen || isTableModalOpen));
   const [partySize, setPartySize] = useState(2);
   const [reservedFor, setReservedFor] = useState('');
   const [guestName, setGuestName] = useState(fullName || '');
@@ -886,11 +889,13 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => setCustomizingItem(null)}
-            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-none"
           >
             <div
+              role="dialog"
+              aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
+              className="w-full max-w-md max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
             >
               <div className="flex items-center justify-between border-b border-[var(--ps-border)] pb-2.5">
                 <div className="flex items-center gap-2">
@@ -988,12 +993,14 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => !isSubmitting && setIsCheckoutOpen(false)}
-            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-none"
           >
             <form
+              role="dialog"
+              aria-modal="true"
               onSubmit={handlePlaceFoodOrder}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
+              className="w-full max-w-md max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
             >
               <div className="flex items-center justify-between border-b border-[var(--ps-border)] pb-2.5">
                 <h3 className="text-sm font-extrabold">
@@ -1239,11 +1246,13 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => !isSubmittingTable && setIsTableModalOpen(false)}
-            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-none"
           >
             <div
+              role="dialog"
+              aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
+              className="w-full max-w-md max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
             >
               <div className="flex items-center justify-between border-b border-[var(--ps-border)] pb-2.5">
                 <h3 className="text-sm font-extrabold">

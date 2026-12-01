@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
-import type { OperationsConfig } from '@/lib/config/types';
+import { isRealHubUuid, type OperationsConfig } from '@/lib/config/types';
 
 type HubTabKey =
   | 'overview'
@@ -76,7 +76,7 @@ export function HubCommandOverviewCard({
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
 
   const loadCounts = useCallback(async () => {
-    if (!hubId || !isSupabaseConfigured()) {
+    if (!isRealHubUuid(hubId) || !isSupabaseConfigured()) {
       setIsLoading(false);
       return;
     }

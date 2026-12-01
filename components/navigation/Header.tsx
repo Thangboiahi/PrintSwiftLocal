@@ -1355,7 +1355,7 @@ export function Header({
                   </div>
 
                   {/* Scrollable Drawer Body */}
-                  <div className="flex-1 overflow-y-auto p-3 space-y-4">
+                  <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-4">
                     {/* SECTION 1: Identity & Hub Banner */}
                     <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
                       {isAuthenticated ? (

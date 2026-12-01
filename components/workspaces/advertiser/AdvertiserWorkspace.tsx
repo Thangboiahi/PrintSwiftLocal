@@ -168,6 +168,7 @@ interface AdvertiserBulletinRow extends EditableBulletinRecord {
   id: string;
   title: string;
   category: string;
+  excerpt?: string | null;
   status: string;
   is_verified?: boolean;
   is_pinned?: boolean;
@@ -325,7 +326,7 @@ export function AdvertiserWorkspace({
           supabase
             .from('bulletins')
             .select(
-              'id, title, category, content_json, content_plain, image_urls, youtube_video_id, contact_channels, linked_listing_id, status, is_verified, is_pinned, views_count, created_at, expires_at, paid_until'
+              'id, title, category, content_json, excerpt, image_urls, youtube_video_id, contact_channels, linked_listing_id, status, is_verified, is_pinned, created_at, expires_at, paid_until'
             )
             .eq('author_id', user.id)
             .order('created_at', { ascending: false }),
@@ -934,7 +935,7 @@ export function AdvertiserWorkspace({
       }
 
       if (q) {
-        const hay = `${b.title} ${b.category} ${b.content_plain || ''}`.toLowerCase();
+        const hay = `${b.title} ${b.category} ${b.excerpt || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

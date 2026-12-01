@@ -100,7 +100,7 @@ export function LooseEndsAndMediaTab({
             .order('updated_at', { ascending: false })
             .limit(80),
           supabase
-            .from('listing_staff_assignments')
+            .from('staff_delegations')
             .select(
               'id, listing_id, staff_id, status, listings(title, lifecycle_status)'
             )
@@ -266,9 +266,9 @@ export function LooseEndsAndMediaTab({
   const handleRevokeStaff = async (rowId: string) => {
     setAppStatus('saving', 'Revoking detached staff assignment…');
     const { error } = await guardWrite(supabase
-      .from('listing_staff_assignments')
+      .from('staff_delegations')
       .update({ status: 'revoked' })
-      .eq('id', rowId).select(), 'Listing staff assignments');
+      .eq('id', rowId).select(), 'Staff delegations');
     if (error) {
       setAppStatus('error', error.message);
       return;

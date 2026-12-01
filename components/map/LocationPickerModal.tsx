@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Compass, Loader2, X } from 'lucide-react';
@@ -52,6 +53,10 @@ function LocationPickerDialogBody({
   const [pickedZoom, setPickedZoom] = useState<number>(startZoom);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  useModalLock(true, () => {
+    if (!isSaving) onClose();
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -149,7 +154,7 @@ function LocationPickerDialogBody({
       onClick={() => {
         if (!isSaving) onClose();
       }}
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4 backdrop-blur-sm overscroll-none"
     >
       <motion.div
         key="location-picker-dialog"
@@ -195,7 +200,7 @@ function LocationPickerDialogBody({
         </div>
 
         {/* Unified Map Coordinate Picker Body */}
-        <div className="flex-1 space-y-3.5 overflow-y-auto p-4 sm:p-5">
+        <div className="flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-4 sm:p-5">
           <MapCoordinatePicker
             mode="point"
             coordinates={pickedCenter}

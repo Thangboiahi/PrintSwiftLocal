@@ -15,6 +15,7 @@ import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
+import { isRealHubUuid } from '@/lib/config/types';
 import type { CommercePaymentPolicy } from '@/lib/commerce/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -82,7 +83,7 @@ export function HubCommerceGovernancePanel({
   >('all');
 
   const loadData = useCallback(async () => {
-    if (!hubId || !isSupabaseConfigured()) {
+    if (!isRealHubUuid(hubId) || !isSupabaseConfigured()) {
       setIsLoading(false);
       return;
     }

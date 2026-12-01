@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import { Check, Copy, Printer, QrCode, X } from 'lucide-react';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { InlineQrCode } from '@/components/ui/InlineQrCode';
@@ -30,6 +31,7 @@ export function CommerceQrPosterModal({
 }: CommerceQrPosterModalProps) {
   const isHydrated = useHydrated();
   const [copied, setCopied] = useState(false);
+  useModalLock(open, onClose);
 
   if (!open || !isHydrated || typeof document === 'undefined') return null;
 
@@ -65,14 +67,14 @@ export function CommerceQrPosterModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-label="Printable Storefront QR Poster"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header (hidden in print) */}

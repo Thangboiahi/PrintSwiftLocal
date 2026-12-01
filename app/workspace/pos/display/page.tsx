@@ -2,6 +2,7 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { createClient } from '@supabase/supabase-js';
 import { getPublicSupabaseConfig } from '@/lib/env';
+import { isUuid } from '@/lib/payments/types';
 import { PosCustomerDisplayClient } from '@/components/workspaces/pos/PosCustomerDisplayClient';
 
 export const metadata: Metadata = {
@@ -23,7 +24,7 @@ export default async function PosCustomerDisplayPage({
   let initialLocality = 'Churachandpur';
   let initialUpiId: string | null = null;
 
-  if (listingId) {
+  if (listingId && isUuid(listingId)) {
     try {
       const { url, anonKey } = getPublicSupabaseConfig();
       if (url && anonKey) {
@@ -31,16 +32,25 @@ export default async function PosCustomerDisplayPage({
           auth: { persistSession: false },
         });
 
-        const { data: listing } = await supabase
-          .from('listings')
-          .select('id, title, locality, upi_id')
-          .eq('id', listingId)
-          .maybeSingle();
+        const [listingRes, shopProfRes] = await Promise.all([
+          supabase
+            .from('listings')
+            .select('id, title, locality')
+            .eq('id', listingId)
+            .maybeSingle(),
+          supabase
+            .from('listing_shop_profiles')
+            .select('shop_upi_id')
+            .eq('listing_id', listingId)
+            .maybeSingle(),
+        ]);
 
-        if (listing) {
-          initialListingTitle = listing.title || initialListingTitle;
-          initialLocality = listing.locality || initialLocality;
-          initialUpiId = listing.upi_id || null;
+        if (listingRes.data) {
+          initialListingTitle = listingRes.data.title || initialListingTitle;
+          initialLocality = listingRes.data.locality || initialLocality;
+        }
+        if (shopProfRes.data?.shop_upi_id) {
+          initialUpiId = String(shopProfRes.data.shop_upi_id);
         }
       }
     } catch {

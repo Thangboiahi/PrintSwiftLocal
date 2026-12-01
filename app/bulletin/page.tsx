@@ -1830,7 +1830,7 @@ export default function BulletinPage() {
               </div>
 
               {/* Modal Scrollable Body */}
-              <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+              <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4 space-y-4">
                 {isDetailLoading ? (
                   <div className="space-y-2.5 py-4">
                     <div className="dd-shimmer h-4 w-full rounded" />

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { auditPublicEnv } from '@/lib/env';
+import { useModalLock } from '@/hooks/useModalLock';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -27,6 +28,7 @@ export function OfflineBanner() {
   const [installDismissed, setInstallDismissed] = useState<boolean>(false);
   const [showIosInstallHint, setShowIosInstallHint] = useState<boolean>(false);
   const [iosGuideOpen, setIosGuideOpen] = useState<boolean>(false);
+  useModalLock(iosGuideOpen, () => setIosGuideOpen(false));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -245,12 +247,12 @@ export function OfflineBanner() {
           role="dialog"
           aria-modal="true"
           aria-label="Install DD oodle on iOS"
-          className="fixed inset-0 z-[9995] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-[9995] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-4 overscroll-none"
           onClick={() => setIosGuideOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-sm max-h-[85dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between gap-2">
               <div>

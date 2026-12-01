@@ -50,7 +50,7 @@ async function fetchBookingPageServerData(listingId: string): Promise<{
     supabase
       .from('listings')
       .select(
-        'id, title, locality, address, hub_id, phone, whatsapp, lat, lng, listing_vertical, owner_id, media'
+        'id, title, locality, address, hub_id, phone, whatsapp, lat, lng, listing_vertical, owner_id, cover_image, gallery_images'
       )
       .eq('id', decodedId)
       .maybeSingle(),
@@ -99,12 +99,18 @@ async function fetchBookingPageServerData(listingId: string): Promise<{
       ? 'hotel_stay'
       : 'booking_venue';
 
-  const rawMedia = Array.isArray(rawListing.media)
-    ? (rawListing.media as Array<{ url?: string }>)
+  const galleryUrls = Array.isArray(rawListing.gallery_images)
+    ? (rawListing.gallery_images as unknown[]).filter(
+        (u): u is string => typeof u === 'string' && u.trim().length > 0
+      )
     : [];
   const extractedCover =
-    rawMedia.find((m) => typeof m?.url === 'string' && m.url.trim().length > 0)
-      ?.url || null;
+    (typeof rawListing.cover_image === 'string' &&
+    rawListing.cover_image.trim().length > 0
+      ? rawListing.cover_image.trim()
+      : null) ||
+    galleryUrls[0] ||
+    null;
 
   const listing: BookingListingSummary = {
     id: String(rawListing.id),

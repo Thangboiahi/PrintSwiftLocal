@@ -448,8 +448,9 @@ export function DriverVehiclesAndCharters({
     if (!releaseBookingConfirm) return;
     setActionBusy(true);
     try {
-      const { error } = await supabase.rpc('driver_release_job', {
+      const { error } = await supabase.rpc('driver_update_trip_status', {
         p_booking_id: releaseBookingConfirm.id,
+        p_status: 'driver_cancelled',
         p_reason: 'Released back to dispatch pool by driver.',
       });
       if (error) throw error;

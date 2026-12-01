@@ -1,4 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { LocalityInputItem } from '@/lib/geography/localityTree';
+import { isUuid } from '@/lib/payments/types';
 import {
   cleanIdList,
   getTargetMismatchMessage,
@@ -113,8 +115,46 @@ function extractSnapshotItemIds(snapshot: unknown): string[] {
 }
 
 /**
- * Resolves the authoritative TargetMatchContext (`hubId`, `listingId`, `categoryIds`, `productIds`)
- * for a `payment_intents` row by inspecting linked order / booking / listing records.
+ * Resolves `hub_localities` rows for a hub so `matchTargetScope` can perform
+ * 2-level L1 Area → L2 Sub-Locality roll-up matching on `target_scope = 'localities'`.
+ */
+export async function resolveLocalityTargetContext(
+  supabaseAdmin: SupabaseClient,
+  params: {
+    hubId?: string | null;
+    localityId?: string | null;
+    localityName?: string | null;
+  }
+): Promise<Pick<TargetMatchContext, 'localityId' | 'localityName' | 'localities'>> {
+  const cleanHubId = params.hubId ? String(params.hubId).trim() : '';
+  const localityId = params.localityId ? String(params.localityId).trim() : null;
+  const localityName = params.localityName
+    ? String(params.localityName).trim()
+    : null;
+
+  let localities: LocalityInputItem[] = [];
+  if (isUuid(cleanHubId)) {
+    const { data, error } = await supabaseAdmin
+      .from('hub_localities')
+      .select('id, hub_id, parent_locality_id, depth, slug, display_name, aliases, is_active')
+      .eq('hub_id', cleanHubId)
+      .eq('is_active', true)
+      .limit(500);
+    if (!error && Array.isArray(data)) {
+      localities = data as LocalityInputItem[];
+    }
+  }
+
+  return {
+    localityId,
+    localityName,
+    localities,
+  };
+}
+
+/**
+ * Resolves the authoritative TargetMatchContext (`hubId`, `listingId`, `localityId`, `localities`,
+ * `categoryIds`, `productIds`) for a `payment_intents` row by inspecting linked records.
  */
 export async function resolvePaymentIntentTargetContext(
   supabaseAdmin: SupabaseClient,
@@ -122,6 +162,8 @@ export async function resolvePaymentIntentTargetContext(
 ): Promise<TargetMatchContext> {
   let hubId = intent.hub_id ? String(intent.hub_id).trim() : null;
   let listingId: string | null = null;
+  let localityId: string | null = null;
+  let localityName: string | null = null;
   const rawCategoryIds: string[] = [];
   const productIds = new Set<string>();
 
@@ -224,27 +266,39 @@ export async function resolvePaymentIntentTargetContext(
     // Could be a listing-level boost or subscription pointing directly to listings.id
     const { data: directListing } = await supabaseAdmin
       .from('listings')
-      .select('id, hub_id, category_id')
+      .select('id, hub_id, category_id, locality_id, locality')
       .eq('id', refId)
       .maybeSingle();
     if (directListing) {
       listingId = String(directListing.id);
       if (!hubId && directListing.hub_id) hubId = String(directListing.hub_id);
+      if (directListing.locality_id) {
+        localityId = String(directListing.locality_id);
+      }
+      if (directListing.locality) {
+        localityName = String(directListing.locality);
+      }
       if (directListing.category_id) {
         rawCategoryIds.push(String(directListing.category_id));
       }
     }
   }
 
-  // Enrich listing category + hub if we resolved a listingId
+  // Enrich listing category, hub & locality if we resolved a listingId
   if (listingId) {
     const { data: listingRow } = await supabaseAdmin
       .from('listings')
-      .select('hub_id, category_id')
+      .select('hub_id, category_id, locality_id, locality')
       .eq('id', listingId)
       .maybeSingle();
     if (listingRow) {
       if (!hubId && listingRow.hub_id) hubId = String(listingRow.hub_id);
+      if (!localityId && listingRow.locality_id) {
+        localityId = String(listingRow.locality_id);
+      }
+      if (!localityName && listingRow.locality) {
+        localityName = String(listingRow.locality);
+      }
       if (listingRow.category_id) {
         rawCategoryIds.push(String(listingRow.category_id));
       }
@@ -264,14 +318,21 @@ export async function resolvePaymentIntentTargetContext(
     }
   }
 
-  const expandedCategoryIds = await resolveCategoryAncestorIds(
-    supabaseAdmin,
-    rawCategoryIds
-  );
+  const [expandedCategoryIds, localityCtx] = await Promise.all([
+    resolveCategoryAncestorIds(supabaseAdmin, rawCategoryIds),
+    resolveLocalityTargetContext(supabaseAdmin, {
+      hubId,
+      localityId,
+      localityName,
+    }),
+  ]);
 
   return {
     hubId,
     listingId,
+    localityId: localityCtx.localityId,
+    localityName: localityCtx.localityName,
+    localities: localityCtx.localities,
     categoryIds: expandedCategoryIds,
     productIds: Array.from(productIds),
   };

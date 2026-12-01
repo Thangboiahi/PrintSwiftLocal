@@ -148,12 +148,12 @@ export async function POST(req: NextRequest) {
       if (pOrderIds.length > 0) {
         const { data: pFiles } = await supabaseAdmin
           .from('print_order_files')
-          .select('id, storage_path')
+          .select('id, storage_object_key')
           .in('print_order_id', pOrderIds)
           .neq('purge_status', 'purged');
 
         const pPaths = (pFiles || [])
-          .map((f) => String(f.storage_path || ''))
+          .map((f) => String(f.storage_object_key || ''))
           .filter(Boolean);
         if (pPaths.length > 0) {
           // v21a (P0-17): canonical private bucket is `print-documents` ('print-vault' never

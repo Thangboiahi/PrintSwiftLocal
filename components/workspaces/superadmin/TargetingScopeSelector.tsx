@@ -142,7 +142,7 @@ export function TargetingScopeSelector({
             .order('name', { ascending: true }),
           supabase
             .from('hub_localities')
-            .select('id, hub_id, name, display_name, slug, parent_locality_id, depth, sort_order, is_active')
+            .select('id, hub_id, display_name, slug, parent_locality_id, depth, sort_order, is_active')
             .eq('is_active', true)
             .order('sort_order', { ascending: true })
             .order('display_name', { ascending: true })
@@ -166,7 +166,7 @@ export function TargetingScopeSelector({
           Promise.resolve(
             supabase
               .from('restaurant_menu_items')
-              .select('id, name, price, listing_id')
+              .select('id, name, base_price_inr, listing_id')
               .order('created_at', { ascending: false })
               .limit(200)
           ).catch(() => ({ data: null, error: { message: 'unavailable' } })),
@@ -327,7 +327,7 @@ export function TargetingScopeSelector({
           const parentRest = m.listing_id
             ? listingTitleById.get(String(m.listing_id))
             : undefined;
-          const priceNum = Number(m.price ?? 0);
+          const priceNum = Number(m.base_price_inr ?? 0);
           prodOptions.push({
             value: id,
             label: title,

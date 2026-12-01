@@ -352,13 +352,13 @@ export function AuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4 overflow-y-auto"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4 overflow-y-auto overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="dd-auth-modal-title"
       data-testid="auth-modal"
     >
-      <div className="relative w-full max-w-md rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overflow-hidden my-auto">
+      <div className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl my-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-5 py-4">
           <div className="min-w-0">

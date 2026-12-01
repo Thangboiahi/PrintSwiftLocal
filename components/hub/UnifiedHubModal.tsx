@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import {
   ArrowLeft,
   Check,
@@ -42,6 +43,7 @@ export function UnifiedHubModal({
   const { setStatus } = useAppStatus();
 
   const isHydrated = useHydrated();
+  useModalLock(Boolean(open), onClose);
   const [view, setView] = useState<'list' | 'request'>(initialView);
   const [city, setCity] = useState(initialCity);
   const [state, setState] = useState(initialState);
@@ -177,7 +179,7 @@ export function UnifiedHubModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="unified-hub-modal-title"
-      className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto"
+      className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto overscroll-none"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -187,7 +189,7 @@ export function UnifiedHubModal({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 10 }}
         transition={{ duration: 0.2, ease: 'easeOut' }}
-        className="relative w-full max-w-lg overflow-hidden rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl"
+        className="relative w-full max-w-lg overflow-hidden overscroll-contain rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl"
       >
         <AnimatePresence mode="wait">
           {view === 'list' ? (

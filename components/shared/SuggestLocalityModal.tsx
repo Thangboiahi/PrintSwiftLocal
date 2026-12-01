@@ -6,6 +6,7 @@ import { FormModal } from '@/components/ui/FormModal';
 import { CustomSelect, type CustomSelectOption } from '@/components/ui/CustomSelect';
 import { toast } from '@/components/ui/ToastProvider';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { isRealHubUuid } from '@/lib/config/types';
 import { normalizeLocalityNodes } from '@/lib/geography/localityTree';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -85,7 +86,7 @@ export function SuggestLocalityModal({
 
   // Load L1 Areas for the selected hub when it differs from activeHub or when hubLocalities is empty
   useEffect(() => {
-    if (!open || !hubId || !isSupabaseConfigured()) return;
+    if (!open || !isRealHubUuid(hubId) || !isSupabaseConfigured()) return;
     let cancelled = false;
     const loadHubL1s = async () => {
       try {

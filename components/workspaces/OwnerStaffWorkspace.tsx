@@ -193,6 +193,8 @@ interface OwnerStaffWorkspaceProps {
   initialDraftListing?: Listing | null;
   onClearInitialDraftListing?: () => void;
   initialTab?: OwnerTab;
+  initialPlanSlug?: string | null;
+  initialBillingCycle?: string | null;
   forcedRole?: 'owner' | 'staff';
   initialListingId?: string | null;
 }
@@ -210,7 +212,7 @@ interface StaffAssignmentEntry {
   permissions: Record<string, boolean>;
 }
 
-type OwnerTab =
+export type OwnerTab =
   | 'overview'
   | 'listings'
   | 'pos_counter'
@@ -243,6 +245,8 @@ export default function OwnerStaffWorkspace({
   initialDraftListing,
   onClearInitialDraftListing,
   initialTab,
+  initialPlanSlug = null,
+  initialBillingCycle = null,
   forcedRole,
   initialListingId,
 }: OwnerStaffWorkspaceProps) {
@@ -3165,6 +3169,8 @@ export default function OwnerStaffWorkspace({
           activeListingId={entitlementListingId}
           activeBusinessTitle={accessibleListings[0]?.title || null}
           isStaffMode={false}
+          highlightedPlanSlug={initialPlanSlug}
+          highlightedBillingCycle={initialBillingCycle}
           fallbackCounts={{
             listingsUsed: accessibleListings.length,
             staffUsed: staffDelegations.filter((d) => d.status === 'active')

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import { ShareButton } from '@/components/ui/ShareButton';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
@@ -103,6 +104,7 @@ export function ShopStorefrontClient({
   // Basket: productId -> qty
   const [cart, setCart] = useState<Record<string, number>>({});
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  useModalLock(Boolean(isCheckoutOpen));
   const allowPickNDrop = Boolean(profile.allow_pick_n_drop && canDispatchPnd);
   const [handoverMode, setHandoverMode] = useState<ShopHandoverMode>(
     profile.allow_counter_pickup || !allowPickNDrop
@@ -689,12 +691,14 @@ export function ShopStorefrontClient({
         createPortal(
           <div
             onClick={() => !isSubmitting && setIsCheckoutOpen(false)}
-            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs"
+            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-none"
           >
             <form
+              role="dialog"
+              aria-modal="true"
               onSubmit={handlePlaceOrder}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
+              className="w-full max-w-md max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
             >
               <div className="flex items-center justify-between border-b border-[var(--ps-border)] pb-2.5">
                 <h3 className="text-sm font-extrabold text-[var(--ps-text)]">

@@ -478,7 +478,7 @@ export async function fetchPublishedListings(
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
 
-  if (requestedHubId) {
+  if (isUuid(requestedHubId)) {
     primaryQuery = primaryQuery.eq('hub_id', requestedHubId);
   }
   if (hideSamples) {
@@ -500,7 +500,7 @@ export async function fetchPublishedListings(
       .eq('lifecycle_status', 'active')
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
-    if (requestedHubId) {
+    if (isUuid(requestedHubId)) {
       preV16bQuery = preV16bQuery.eq('hub_id', requestedHubId);
     }
     if (hideSamples) {
@@ -518,7 +518,7 @@ export async function fetchPublishedListings(
         .eq('status', 'published')
         .order('created_at', { ascending: false })
         .range(offset, offset + limit - 1);
-      if (requestedHubId) {
+      if (isUuid(requestedHubId)) {
         fallbackQuery = fallbackQuery.eq('hub_id', requestedHubId);
       }
       if (hideSamples) {

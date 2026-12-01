@@ -168,7 +168,7 @@ export function AvatarCropModal({
           aria-modal="true"
           aria-label="Crop and zoom profile photo"
           data-testid="avatar-crop-modal"
-          className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-xs p-0 sm:p-4"
+          className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-xs p-0 sm:p-4 overscroll-none"
           onClick={(e) => {
             if (e.target === e.currentTarget && !isApplying) onCancel();
           }}
@@ -178,7 +178,7 @@ export function AvatarCropModal({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 24, opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overflow-hidden"
+            className="w-full sm:max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-2">
               <h3 className="text-sm font-bold">Crop &amp; Zoom Photo</h3>

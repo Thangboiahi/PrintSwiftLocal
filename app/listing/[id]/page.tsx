@@ -60,6 +60,7 @@ import {
   type StorefrontProductItem,
 } from '@/components/verticals/shops/ShopStorefrontClient';
 import { getServerSessionContext } from '@/lib/auth-server';
+import { isRealHubUuid } from '@/lib/config/types';
 import {
   normalizeBookingResourceRow,
   normalizeHotelProfileRow,
@@ -376,7 +377,7 @@ export default async function ListingDetailPage({
         .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
         .order('rating', { ascending: false })
         .limit(12);
-      if (listing.hub_id) {
+      if (isRealHubUuid(listing.hub_id)) {
         nearbyQuery = nearbyQuery.eq('hub_id', listing.hub_id);
       }
 
@@ -409,9 +410,9 @@ export default async function ListingDetailPage({
           p_listing_id: listing.id,
         }),
         supabaseRead
-          .from('app_config')
-          .select('config_value')
-          .eq('config_key', 'print_orders_settings')
+          .from('platform_settings')
+          .select('value')
+          .eq('key', 'operations_config')
           .maybeSingle(),
         isBookingVenueVertical || isHotelStayVertical
           ? supabaseRead
@@ -486,10 +487,7 @@ export default async function ListingDetailPage({
               .eq('listing_id', listing.id)
               .maybeSingle()
           : Promise.resolve({ data: null }),
-        (isShopCatalogueVertical ||
-          isRestaurantFoodVertical ||
-          isRealEstateVertical) &&
-        listing.hub_id
+        isRealHubUuid(listing.hub_id)
           ? supabaseRead
               .from('service_hubs')
               .select('module_switches')
@@ -592,10 +590,10 @@ export default async function ListingDetailPage({
         hasActivePrintEntitlement = true;
       }
 
-      const modVal = moduleRes.data?.config_value as
+      const modVal = moduleRes.data?.value as
         | Record<string, unknown>
         | undefined;
-      if (modVal && modVal.enabled === false) {
+      if (modVal && modVal.print_orders_enabled === false) {
         isPrintModuleEnabled = false;
       }
 
@@ -725,6 +723,7 @@ export default async function ListingDetailPage({
         module_switches?: Record<string, unknown> | null;
       } | null)?.module_switches;
       if (hubSwitches) {
+        if (hubSwitches.print_orders === false) isPrintModuleEnabled = false;
         if (hubSwitches.shop_orders === false) isShopModuleEnabled = false;
         if (hubSwitches.food_orders === false) isFoodModuleEnabled = false;
         const reSw = hubSwitches.real_estate;

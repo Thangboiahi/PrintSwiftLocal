@@ -489,7 +489,9 @@ export function OwnerCommerceManager({
         !isStaffMode
           ? supabase
               .from('subscription_plans')
-              .select('id, slug, name, plan_scope, price_inr, duration_days, description')
+              .select(
+                'id, slug, name, plan_scope, price_inr, duration_days, info, tagline'
+              )
               .in('plan_scope', [
                 vert === 'restaurant_food' ? 'restaurant_pro' : 'catalogue_pro',
                 'merchant_all_in_one',
@@ -501,7 +503,7 @@ export function OwnerCommerceManager({
           ? supabase
               .from('merchant_settlements')
               .select(
-                'id, settlement_source, gross_amount_inr, platform_fee_inr, net_payout_inr, status, utr_reference, paid_at, created_at'
+                'id, settlement_source, gross_amount_inr, platform_fee_inr, net_payable_inr, status, payout_reference, settled_at, created_at'
               )
               .eq('listing_id', selectedListing.id)
               .eq(
@@ -516,21 +518,41 @@ export function OwnerCommerceManager({
       setHasEntitlement(entRes.data === true);
       setPlans(
         Array.isArray(plansRes.data)
-          ? (plansRes.data as SubPlanRow[]).map((p) => ({
-              ...p,
+          ? (plansRes.data as Array<Record<string, unknown>>).map((p) => ({
+              id: String(p.id),
+              slug: String(p.slug || ''),
+              name: String(p.name || ''),
+              plan_scope: String(p.plan_scope || ''),
               price_inr: Number(p.price_inr || 0),
               duration_days: Number(p.duration_days || 30),
+              description:
+                typeof p.info === 'string' && p.info
+                  ? p.info
+                  : typeof p.tagline === 'string'
+                    ? p.tagline
+                    : null,
             }))
           : []
       );
       setSettlements(
         Array.isArray(settlementsRes.data)
-          ? (settlementsRes.data as SettlementRow[]).map((s) => ({
-              ...s,
-              gross_amount_inr: Number(s.gross_amount_inr || 0),
-              platform_fee_inr: Number(s.platform_fee_inr || 0),
-              net_payout_inr: Number(s.net_payout_inr || 0),
-            }))
+          ? (settlementsRes.data as Array<Record<string, unknown>>).map(
+              (s) => ({
+                id: String(s.id),
+                settlement_source: String(s.settlement_source || ''),
+                gross_amount_inr: Number(s.gross_amount_inr || 0),
+                platform_fee_inr: Number(s.platform_fee_inr || 0),
+                net_payout_inr: Number(s.net_payable_inr || 0),
+                status: String(s.status || 'locked'),
+                utr_reference:
+                  typeof s.payout_reference === 'string'
+                    ? s.payout_reference
+                    : null,
+                paid_at:
+                  typeof s.settled_at === 'string' ? s.settled_at : null,
+                created_at: String(s.created_at || ''),
+              })
+            )
           : []
       );
 

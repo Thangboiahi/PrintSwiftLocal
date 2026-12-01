@@ -13,6 +13,15 @@ export default async function OwnerWorkspacePage({
     typeof rawListing === 'string' && rawListing.trim()
       ? rawListing.trim()
       : null;
+  const rawTab = params?.tab;
+  const initialTab =
+    typeof rawTab === 'string' && rawTab.trim() ? rawTab.trim() : null;
+  const rawPlan = params?.plan;
+  const initialPlanSlug =
+    typeof rawPlan === 'string' && rawPlan.trim() ? rawPlan.trim() : null;
+  const rawCycle = params?.cycle;
+  const initialBillingCycle =
+    typeof rawCycle === 'string' && rawCycle.trim() ? rawCycle.trim() : null;
 
   const ctx = await requireWorkspaceAccess(['owner'], '/workspace/owner');
 
@@ -21,6 +30,9 @@ export default async function OwnerWorkspacePage({
       authorizedHats={ctx.authorizedHats}
       hatCounts={ctx.hatCounts}
       initialListingId={listingId}
+      initialTab={initialTab}
+      initialPlanSlug={initialPlanSlug}
+      initialBillingCycle={initialBillingCycle}
     />
   );
 }

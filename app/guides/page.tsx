@@ -77,7 +77,7 @@ function RoleGuidesHubInner() {
           supabase
             .from('bulletins')
             .select('id', { count: 'exact', head: true })
-            .eq('owner_id', userId),
+            .eq('author_id', userId),
         ]);
 
         if (!active) return;

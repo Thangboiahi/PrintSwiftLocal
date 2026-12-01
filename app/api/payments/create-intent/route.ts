@@ -278,23 +278,90 @@ export async function POST(req: NextRequest) {
             requestedCycle
           )
         ) {
-          const { data: cycleRow } = await supabaseAdmin
+          const { data: priceRows } = await supabaseAdmin
             .from('subscription_plan_prices')
-            .select('price_inr, billing_cycle, is_active')
+            .select(
+              'id, duration_label, duration_days, price_inr, is_default, is_active'
+            )
             .eq('plan_id', plan.id)
-            .eq('billing_cycle', requestedCycle)
-            .eq('is_active', true)
-            .maybeSingle();
-          if (cycleRow && Number(cycleRow.price_inr) > 0) {
-            resolvedPriceInr = Number(cycleRow.price_inr);
+            .eq('is_active', true);
+
+          const activeTiers = (
+            (priceRows || []) as Array<{
+              duration_label?: string | null;
+              duration_days?: number | null;
+              price_inr?: number | null;
+              is_default?: boolean | null;
+            }>
+          ).filter((r) => Number(r.price_inr ?? 0) > 0);
+
+          const monthlyTier =
+            activeTiers.find(
+              (r) =>
+                /month/i.test(String(r.duration_label || '')) ||
+                (Number(r.duration_days || 0) >= 25 &&
+                  Number(r.duration_days || 0) <= 35)
+            ) ||
+            activeTiers.find((r) => Boolean(r.is_default)) ||
+            activeTiers[0];
+
+          const baseMonthlyPrice = Math.max(
+            0,
+            Number(monthlyTier?.price_inr ?? plan.price_inr ?? 0)
+          );
+
+          if (requestedCycle === 'monthly') {
+            if (baseMonthlyPrice > 0) {
+              resolvedPriceInr = baseMonthlyPrice;
+              resolvedDurationDays = Math.max(
+                1,
+                Number(monthlyTier?.duration_days ?? 30)
+              );
+            }
+          } else if (requestedCycle === 'quarterly') {
+            const qTier = activeTiers.find(
+              (r) =>
+                /quarter/i.test(String(r.duration_label || '')) ||
+                (Number(r.duration_days || 0) >= 80 &&
+                  Number(r.duration_days || 0) <= 100)
+            );
+            resolvedPriceInr =
+              qTier && Number(qTier.price_inr) > 0
+                ? Number(qTier.price_inr)
+                : Math.round(baseMonthlyPrice * 3 * 0.9);
             resolvedDurationDays =
-              requestedCycle === 'yearly'
-                ? 365
-                : requestedCycle === 'half_yearly'
-                  ? 180
-                  : requestedCycle === 'quarterly'
-                    ? 90
-                    : 30;
+              qTier && Number(qTier.duration_days) > 0
+                ? Number(qTier.duration_days)
+                : 90;
+          } else if (requestedCycle === 'half_yearly') {
+            const hTier = activeTiers.find(
+              (r) =>
+                /half|6\s*month/i.test(String(r.duration_label || '')) ||
+                (Number(r.duration_days || 0) >= 170 &&
+                  Number(r.duration_days || 0) <= 190)
+            );
+            resolvedPriceInr =
+              hTier && Number(hTier.price_inr) > 0
+                ? Number(hTier.price_inr)
+                : Math.round(baseMonthlyPrice * 6 * 0.85);
+            resolvedDurationDays =
+              hTier && Number(hTier.duration_days) > 0
+                ? Number(hTier.duration_days)
+                : 180;
+          } else if (requestedCycle === 'yearly') {
+            const yTier = activeTiers.find(
+              (r) =>
+                /annual|year/i.test(String(r.duration_label || '')) ||
+                Number(r.duration_days || 0) >= 350
+            );
+            resolvedPriceInr =
+              yTier && Number(yTier.price_inr) > 0
+                ? Number(yTier.price_inr)
+                : Math.round(baseMonthlyPrice * 12 * 0.8);
+            resolvedDurationDays =
+              yTier && Number(yTier.duration_days) > 0
+                ? Number(yTier.duration_days)
+                : 365;
           }
         }
 

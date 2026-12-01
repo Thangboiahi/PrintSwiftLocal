@@ -103,6 +103,8 @@ export interface OwnerOverviewAndPlanPanelProps {
   activeListingId?: string | null;
   activeBusinessTitle?: string | null;
   isStaffMode?: boolean;
+  highlightedPlanSlug?: string | null;
+  highlightedBillingCycle?: string | null;
   fallbackCounts?: {
     listingsUsed?: number;
     marketplaceUsed?: number;
@@ -128,6 +130,8 @@ export function OwnerOverviewAndPlanPanel({
   activeListingId,
   activeBusinessTitle,
   isStaffMode = false,
+  highlightedPlanSlug = null,
+  highlightedBillingCycle = null,
   fallbackCounts,
   viewMode = 'overview',
   onNavigateToSection,
@@ -770,7 +774,7 @@ export function OwnerOverviewAndPlanPanel({
                   )}
 
                   <Link
-                    href="/bulletin?plans=1"
+                    href="/pricing"
                     data-testid="owner-explore-plans-link"
                     className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
                   >
@@ -916,7 +920,7 @@ export function OwnerOverviewAndPlanPanel({
                           </button>
                         )}
                         <Link
-                          href="/bulletin?plans=1"
+                          href={`/pricing?plan=${encodeURIComponent(vip.slug)}`}
                           className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--ps-accent)] px-3 py-1.5 text-[11px] font-bold text-[var(--ps-accent-fg)]"
                         >
                           View Offer
@@ -1092,21 +1096,37 @@ export function OwnerOverviewAndPlanPanel({
               </p>
             </div>
             <Link
-              href="/bulletin?plans=1"
+              href={
+                highlightedPlanSlug
+                  ? `/pricing?plan=${encodeURIComponent(highlightedPlanSlug)}${
+                      highlightedBillingCycle
+                        ? `&cycle=${encodeURIComponent(highlightedBillingCycle)}`
+                        : ''
+                    }`
+                  : '/pricing'
+              }
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
             >
               <Layers className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>Open Full Plans Modal</span>
+              <span>Compare All Unified Plans</span>
             </Link>
           </div>
 
           {summary?.trial_eligible_plans &&
           summary.trial_eligible_plans.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {summary.trial_eligible_plans.map((plan) => (
+              {summary.trial_eligible_plans.map((plan) => {
+                const isHighlighted =
+                  Boolean(highlightedPlanSlug) &&
+                  plan.slug.toLowerCase() === highlightedPlanSlug?.toLowerCase();
+                return (
                 <div
                   key={plan.id}
-                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 flex flex-col justify-between gap-3"
+                  className={`rounded-xl border bg-[var(--ps-bg)] p-4 flex flex-col justify-between gap-3 ${
+                    isHighlighted
+                      ? 'border-2 border-[var(--ps-accent)] shadow-sm'
+                      : 'border-[var(--ps-border)]'
+                  }`}
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -1149,14 +1169,15 @@ export function OwnerOverviewAndPlanPanel({
                       </button>
                     )}
                     <Link
-                      href="/bulletin?plans=1"
+                      href={`/pricing?plan=${encodeURIComponent(plan.slug)}`}
                       className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 py-2 text-xs font-bold text-[var(--ps-accent-fg)]"
                     >
-                      <span>Select Plan</span>
+                      <span>Select Plan &amp; Checkout</span>
                     </Link>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 text-center text-xs text-[var(--ps-text-muted)]">

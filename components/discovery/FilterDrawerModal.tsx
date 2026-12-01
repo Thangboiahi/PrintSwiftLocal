@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import {
   Check,
   ChevronDown,
@@ -93,6 +94,7 @@ export function FilterDrawerModal({
   hubName = 'Churachandpur',
 }: FilterDrawerModalProps) {
   const isHydrated = useHydrated();
+  useModalLock(Boolean(open), onClose);
   const [openDropdown, setOpenDropdown] = useState<
     'propertyType' | 'locality' | null
   >(null);
@@ -158,7 +160,7 @@ export function FilterDrawerModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[85] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-stretch sm:justify-end"
+      className="fixed inset-0 z-[85] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-stretch sm:justify-end overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-label="Discovery Filters"
@@ -175,7 +177,7 @@ export function FilterDrawerModal({
 
       <div
         ref={drawerRef}
-        className="w-full sm:w-[420px] max-h-[85vh] sm:max-h-full sm:h-full rounded-t-3xl sm:rounded-none bg-[var(--ps-surface)] text-[var(--ps-text)] border-t sm:border-t-0 sm:border-l border-[var(--ps-border)] shadow-2xl flex flex-col overflow-y-auto"
+        className="w-full sm:w-[420px] max-h-[85vh] sm:max-h-full sm:h-full rounded-t-3xl sm:rounded-none bg-[var(--ps-surface)] text-[var(--ps-text)] border-t sm:border-t-0 sm:border-l border-[var(--ps-border)] shadow-2xl flex flex-col overflow-y-auto overscroll-contain"
       >
         {/* Mobile drag handle indicator */}
         <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">

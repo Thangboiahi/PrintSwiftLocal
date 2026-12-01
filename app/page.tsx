@@ -1231,7 +1231,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       let { data: planRows, error: planErr } = await serverSupabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, can_use_pos, sort_order, entitlements'
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, sort_order, entitlements'
         )
         .eq('is_active', true)
         .eq('is_featured', true)
@@ -1240,7 +1240,12 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
         .order('sort_order', { ascending: true })
         .limit(4);
 
-      if (planErr && /can_use_pos/i.test(planErr.message)) {
+      if (
+        planErr &&
+        /(can_use_pos|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
+          planErr.message
+        )
+      ) {
         const fb = await serverSupabase
           .from('subscription_plans')
           .select(
@@ -1288,13 +1293,31 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
             ent.max_marketplace_items === null
               ? null
               : Number(ent.max_marketplace_items ?? 15);
-          const monthlyBulletins = Math.max(
+          const rawMonthlyBulletins = Math.max(
             0,
             Number(
               r.monthly_bulletin_posts ??
                 r.max_monthly_posts ??
                 entBulletins.limit ??
                 0
+            )
+          );
+          const canPostBulletin =
+            typeof r.can_post_bulletin === 'boolean'
+              ? r.can_post_bulletin
+              : rawMonthlyBulletins > 0;
+          const monthlyBulletins = canPostBulletin ? rawMonthlyBulletins : 0;
+          const canAcceptBookings =
+            typeof r.can_accept_bookings === 'boolean'
+              ? r.can_accept_bookings
+              : Boolean((ent.bookings as { enabled?: unknown } | undefined)?.enabled);
+          const canUseSeatBuilder = Boolean(r.can_use_seat_builder);
+          const maxBookableResources = Math.max(
+            0,
+            Number(
+              r.max_bookable_resources ??
+                (ent.bookings as { limit?: unknown } | undefined)?.limit ??
+                (canAcceptBookings ? 3 : 0)
             )
           );
           featuredPlans.push({
@@ -1312,6 +1335,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
             maxListings,
             maxMarketplaceItems: maxProducts,
             monthlyBulletinPosts: monthlyBulletins,
+            canPostBulletin,
+            canAcceptBookings,
+            canUseSeatBuilder,
+            maxBookableResources,
             maxGalleryPhotos: Math.max(
               1,
               Number(r.max_gallery_photos ?? ent.max_gallery_photos ?? 8)

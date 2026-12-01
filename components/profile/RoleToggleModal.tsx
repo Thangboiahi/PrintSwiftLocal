@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Eye, Loader2, MapPin, Shield, X } from 'lucide-react';
@@ -36,6 +37,10 @@ function RoleToggleDialogBody({
   const [selectedRole, setSelectedRole] = useState<string>(normalizedCurrent);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useModalLock(true, () => {
+    if (!isSubmitting) onClose();
+  });
   const { setStatus } = useAppStatus();
   const { hubs, activeHub } = useAppConfig();
   const activeHubs = hubs.filter((h) => h.status === 'active');
@@ -263,7 +268,7 @@ function RoleToggleDialogBody({
       onClick={() => {
         if (!isSubmitting) onClose();
       }}
-      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm overscroll-none"
     >
       <motion.div
         key="role-toggle-dialog"
@@ -276,7 +281,7 @@ function RoleToggleDialogBody({
         exit={{ opacity: 0, scale: 0.98 }}
         transition={{ duration: 0.18 }}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-[calc(100vw-32px)] max-w-md max-h-[85dvh] overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl shadow-2xl flex flex-col border border-slate-200 dark:border-slate-800 touch-pan-y text-[var(--ps-text)]"
+        className="relative w-[calc(100vw-32px)] max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 rounded-2xl shadow-2xl flex flex-col border border-slate-200 dark:border-slate-800 touch-pan-y text-[var(--ps-text)]"
       >
         {/* Header */}
         <div className="shrink-0 sticky top-0 z-10 bg-white dark:bg-slate-900 flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800">

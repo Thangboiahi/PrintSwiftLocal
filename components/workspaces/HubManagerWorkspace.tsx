@@ -83,6 +83,7 @@ import type {
   OperationsConfig,
   ServiceHubRecord,
 } from '@/lib/config/types';
+import { isRealHubUuid } from '@/lib/config/types';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
@@ -865,7 +866,7 @@ export default function HubManagerWorkspace({
   // Load Hub-Scoped Data from Supabase whenever selectedHub.id changes
   const loadHubWorkspaceData = useCallback(async () => {
     const hubId = activeSelectedHubId;
-    if (!hubId || !isSupabaseConfigured()) {
+    if (!hubId || !isRealHubUuid(hubId) || !isSupabaseConfigured()) {
       return;
     }
 
@@ -903,7 +904,7 @@ export default function HubManagerWorkspace({
           supabase
             .from('marketplace_products')
             .select(
-              'id, hub_id, title, category, price_inr, stock_status, is_active, seller_name, seller_phone, created_at'
+              'id, hub_id, title, category, price, in_stock, stock_quantity, track_inventory, is_active, is_published, created_at, listings(owner_name, contact_phone)'
             )
             .eq('hub_id', hubId)
             .order('created_at', { ascending: false })
@@ -1047,7 +1048,31 @@ export default function HubManagerWorkspace({
       );
       setHubProducts(
         Array.isArray(productsRes.data)
-          ? (productsRes.data as HubProductRow[])
+          ? (productsRes.data as Array<Record<string, unknown>>).map((p) => {
+              const listingJoin = Array.isArray(p.listings)
+                ? (p.listings[0] as Record<string, unknown> | undefined)
+                : (p.listings as Record<string, unknown> | undefined);
+              const inStock =
+                p.track_inventory === true
+                  ? Number(p.stock_quantity ?? 0) > 0
+                  : p.in_stock !== false;
+              return {
+                id: String(p.id || ''),
+                hub_id: p.hub_id ? String(p.hub_id) : null,
+                title: String(p.title || 'Product'),
+                category: String(p.category || 'General'),
+                price_inr: Number(p.price ?? 0),
+                stock_status: inStock ? 'in_stock' : 'out_of_stock',
+                is_active: p.is_active !== false,
+                seller_name: listingJoin?.owner_name
+                  ? String(listingJoin.owner_name)
+                  : null,
+                seller_phone: listingJoin?.contact_phone
+                  ? String(listingJoin.contact_phone)
+                  : null,
+                created_at: p.created_at ? String(p.created_at) : null,
+              };
+            })
           : []
       );
       setHubLocalitiesList(
@@ -1097,7 +1122,7 @@ export default function HubManagerWorkspace({
           supabase
             .from('bulletin_reports')
             .select(
-              'id, bulletin_id, reporter_id, reason, details, status, created_at'
+              'id, bulletin_id, reporter_id, reason, status, created_at'
             )
             .in('bulletin_id', hubBulletinIds)
             .order('created_at', { ascending: false })

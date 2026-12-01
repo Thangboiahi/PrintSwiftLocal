@@ -34,7 +34,7 @@ async function fetchInitialPublicPlans(): Promise<PublicComparisonPlan[]> {
       supabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
         )
         .eq('is_active', true)
         .order('sort_order', { ascending: true }),
@@ -50,7 +50,7 @@ async function fetchInitialPublicPlans(): Promise<PublicComparisonPlan[]> {
       const fallbackRes = await supabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, target_scope, trial_days, max_monthly_posts, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, target_scope, trial_days, max_monthly_posts, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
         )
         .eq('is_active', true)
         .order('sort_order', { ascending: true });
@@ -64,7 +64,29 @@ async function fetchInitialPublicPlans(): Promise<PublicComparisonPlan[]> {
   }
 }
 
-export default async function PricingPage() {
+export default async function PricingPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = searchParams ? await searchParams : {};
+  const initialPlanSlug =
+    typeof params?.plan === 'string' && params.plan.trim()
+      ? params.plan.trim()
+      : null;
+  const rawCycle =
+    typeof params?.cycle === 'string' ? params.cycle.trim().toLowerCase() : '';
+  const initialBillingCycle =
+    rawCycle === 'quarterly' || rawCycle === 'yearly' || rawCycle === 'monthly'
+      ? rawCycle
+      : undefined;
+
   const initialPlans = await fetchInitialPublicPlans();
-  return <PricingComparisonClient initialPlans={initialPlans} />;
+  return (
+    <PricingComparisonClient
+      initialPlans={initialPlans}
+      initialPlanSlug={initialPlanSlug}
+      initialBillingCycle={initialBillingCycle}
+    />
+  );
 }

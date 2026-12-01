@@ -2372,10 +2372,16 @@ export function SubscriptionPlansBuilder({
     );
     normalizedEnt.max_gallery_photos = resolvedGalleryPhotos;
     normalizedEnt.max_360_views = resolved360Views;
+    normalizedEnt.can_use_pos = Boolean(draft.can_use_pos);
     normalizedEnt.bulletins = {
-      enabled: normalizedEnt.bulletins.enabled || resolvedBulletinQuota > 0,
-      limit:
-        normalizedEnt.bulletins.limit === null ? null : resolvedBulletinQuota,
+      enabled:
+        Boolean(draft.can_post_bulletin) &&
+        (normalizedEnt.bulletins.enabled || resolvedBulletinQuota > 0),
+      limit: !draft.can_post_bulletin
+        ? 0
+        : normalizedEnt.bulletins.limit === null
+          ? null
+          : resolvedBulletinQuota,
     };
     const isPublicComparison =
       draft.target_scope === 'selected_users'
