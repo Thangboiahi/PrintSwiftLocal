@@ -8,6 +8,7 @@ import {
   AlertCircle,
   BadgeCheck,
   BedDouble,
+  Bus,
   CalendarDays,
   CheckCircle2,
   Clock,
@@ -23,12 +24,14 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Trophy,
   Unlock,
   Wallet,
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -38,6 +41,11 @@ import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
+import {
+  ScrollableTabRail,
+  type ScrollableTabItem,
+} from '@/components/workspaces/superadmin/ScrollableTabRail';
+import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBusRoutesManager';
 import {
   QuickImageUploadField,
   discardUploadedTempPaths,
@@ -52,6 +60,13 @@ import {
   getTodayIstYmd,
   HOTEL_STAY_TYPE_LABELS,
 } from '@/lib/bookings/client-helpers';
+import {
+  LISTING_BOOKING_MODE_OPTIONS,
+  TURF_RESOURCE_TYPES,
+  TURF_SURFACE_OPTIONS,
+  TURF_TEAM_SIZE_OPTIONS,
+  type ListingBookingMode,
+} from '@/lib/bookings/bus-types';
 import type {
   BookingUnit,
   HotelAmenities,
@@ -87,7 +102,7 @@ export interface OwnerBookingManagerProps {
   }) => void;
 }
 
-type BookingSubTab = 'live_desk' | 'setup' | 'settlements';
+type BookingSubTab = 'live_desk' | 'setup' | 'bus_routes' | 'settlements';
 type DeskStatusFilter =
   | 'all'
   | 'confirmed'
@@ -226,9 +241,15 @@ export function OwnerBookingManager({
     user?.id,
     selectedListing?.id || null
   );
+  const isSuperAdminBypass = Boolean(entitlements?.is_super_admin_bypass);
+  const currentUserId = user?.id ?? null;
 
   const [subTab, setSubTab] = useState<BookingSubTab>('live_desk');
-  const effectiveSubTab: BookingSubTab = isStaffMode ? 'live_desk' : subTab;
+  const effectiveSubTab: BookingSubTab = isStaffMode
+    ? subTab === 'bus_routes'
+      ? 'bus_routes'
+      : 'live_desk'
+    : subTab;
 
   // Data state
   const [isLoading, setIsLoading] = useState(false);
@@ -244,7 +265,22 @@ export function OwnerBookingManager({
   const [bookings, setBookings] = useState<HydratedBookingRow[]>([]);
   const [settlements, setSettlements] = useState<BookingSettlementRow[]>([]);
   const [hasEntitlement, setHasEntitlement] = useState<boolean>(true);
+  const [planGates, setPlanGates] = useState<{
+    canAcceptBookings: boolean;
+    canUseSeatBuilder: boolean;
+    maxBookableResources: number | null;
+    planName: string;
+  }>({
+    canAcceptBookings: true,
+    canUseSeatBuilder: true,
+    maxBookableResources: null,
+    planName: 'Active Plan',
+  });
   const [upgradePlans, setUpgradePlans] = useState<SubscriptionPlanRow[]>([]);
+  const [listingBookingEnabled, setListingBookingEnabled] = useState<boolean>(true);
+  const [listingBookingMode, setListingBookingMode] =
+    useState<ListingBookingMode>('slot_hourly');
+  const [isSavingBookingMode, setIsSavingBookingMode] = useState(false);
 
   // Listing switcher modal
   const [isListingPickerOpen, setIsListingPickerOpen] = useState(false);
@@ -293,6 +329,9 @@ export function OwnerBookingManager({
     name: string;
     description: string;
     booking_unit: BookingUnit;
+    resource_type: string;
+    surface_type: string;
+    team_size_label: string;
     slot_duration_mins: string;
     open_hour: string;
     close_hour: string;
@@ -301,7 +340,9 @@ export function OwnerBookingManager({
     base_rate_inr: string;
     peak_rate_inr: string;
     peak_start_hour: string;
+    peak_end_hour: string;
     advance_percent: string;
+    floodlight_included: boolean;
     cover_photo_url: string;
     is_active: boolean;
     addons: ResourceAddon[];
@@ -309,6 +350,9 @@ export function OwnerBookingManager({
     name: '',
     description: '',
     booking_unit: 'hourly',
+    resource_type: 'turf_pitch',
+    surface_type: 'FIFA Artificial Grass',
+    team_size_label: '5v5',
     slot_duration_mins: '60',
     open_hour: '6',
     close_hour: '22',
@@ -317,7 +361,9 @@ export function OwnerBookingManager({
     base_rate_inr: '800',
     peak_rate_inr: '',
     peak_start_hour: '18',
+    peak_end_hour: '22',
     advance_percent: '30',
+    floodlight_included: true,
     cover_photo_url: '',
     is_active: true,
     addons: [],
@@ -396,7 +442,7 @@ export function OwnerBookingManager({
           ? 'hotel_stay'
           : 'booking_venue';
 
-      const [resRows, hotelRes, bookRows, entRes, plansRes, settleRes] =
+      const [resRows, hotelRes, bookRows, entRes, plansRes, settleRes, listingMetaRes] =
         await Promise.all([
           supabase
             .from('listing_booking_resources')
@@ -440,7 +486,38 @@ export function OwnerBookingManager({
                 .order('created_at', { ascending: false })
                 .limit(100)
             : Promise.resolve({ data: null }),
+          supabase
+            .from('listings')
+            .select('booking_enabled, booking_mode, listing_vertical')
+            .eq('id', selectedListing.id)
+            .maybeSingle(),
         ]);
+
+      if (listingMetaRes && !listingMetaRes.error && listingMetaRes.data) {
+        const meta = listingMetaRes.data as Record<string, unknown>;
+        const rawMode = String(meta.booking_mode || '');
+        const defaultMode: ListingBookingMode =
+          meta.listing_vertical === 'hotel_stay' ? 'nightly_stay' : 'slot_hourly';
+        const validModes: ListingBookingMode[] = [
+          'none',
+          'slot_hourly',
+          'day_hall',
+          'nightly_stay',
+          'per_seat_matrix',
+          'per_person',
+          'appointment_slot',
+        ];
+        setListingBookingMode(
+          validModes.includes(rawMode as ListingBookingMode)
+            ? (rawMode as ListingBookingMode)
+            : defaultMode
+        );
+        setListingBookingEnabled(
+          typeof meta.booking_enabled === 'boolean'
+            ? meta.booking_enabled
+            : rawMode !== 'none'
+        );
+      }
 
       const normalizedResources: ListingBookingResource[] = (
         (resRows.data || []) as Array<Record<string, unknown>>
@@ -534,7 +611,79 @@ export function OwnerBookingManager({
         hydratedBookings.map((b) => [b.id, b.booking_code])
       );
 
-      setHasEntitlement(entRes.data === true);
+      let nextHasEntitlement = entRes.data === true;
+
+      if (isSuperAdminBypass) {
+        nextHasEntitlement = true;
+        setPlanGates({
+          canAcceptBookings: true,
+          canUseSeatBuilder: true,
+          maxBookableResources: null,
+          planName: 'Superadmin Unlimited',
+        });
+      } else if (currentUserId) {
+        try {
+          const nowIso = new Date().toISOString();
+          const { data: activeSub, error: subGateErr } = await supabase
+            .from('user_subscriptions')
+            .select(
+              'id, plan:subscription_plans(id, name, is_default_free, can_accept_bookings, can_use_seat_builder, max_bookable_resources)'
+            )
+            .eq('user_id', currentUserId)
+            .in('status', ['active', 'trialing'])
+            .gt('expires_at', nowIso)
+            .order('expires_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (!subGateErr) {
+            let planObj: Record<string, unknown> | null = null;
+            if (activeSub?.plan) {
+              planObj = Array.isArray(activeSub.plan)
+                ? ((activeSub.plan[0] as Record<string, unknown>) ?? null)
+                : (activeSub.plan as Record<string, unknown>);
+            } else {
+              const { data: freePlan } = await supabase
+                .from('subscription_plans')
+                .select(
+                  'id, name, is_default_free, can_accept_bookings, can_use_seat_builder, max_bookable_resources'
+                )
+                .eq('is_default_free', true)
+                .limit(1)
+                .maybeSingle();
+              if (freePlan) {
+                planObj = freePlan as Record<string, unknown>;
+              }
+            }
+            if (planObj) {
+              const canAccept =
+                typeof planObj.can_accept_bookings === 'boolean'
+                  ? planObj.can_accept_bookings
+                  : nextHasEntitlement;
+              const canSeat =
+                typeof planObj.can_use_seat_builder === 'boolean'
+                  ? planObj.can_use_seat_builder
+                  : false;
+              const maxRes =
+                typeof planObj.max_bookable_resources === 'number' &&
+                Number.isFinite(planObj.max_bookable_resources)
+                  ? Math.max(0, Math.floor(planObj.max_bookable_resources))
+                  : null;
+              nextHasEntitlement = nextHasEntitlement || canAccept;
+              setPlanGates({
+                canAcceptBookings: canAccept || nextHasEntitlement,
+                canUseSeatBuilder: canSeat,
+                maxBookableResources: maxRes,
+                planName: String(planObj.name || 'Current Plan'),
+              });
+            }
+          }
+        } catch {
+          // Graceful pre-migration fallback
+        }
+      }
+
+      setHasEntitlement(nextHasEntitlement);
 
       if (Array.isArray(plansRes.data)) {
         setUpgradePlans(plansRes.data as SubscriptionPlanRow[]);
@@ -572,7 +721,14 @@ export function OwnerBookingManager({
     } finally {
       setIsLoading(false);
     }
-  }, [selectedListing, isStaffMode, walkInResourceId, emitNotice]);
+  }, [
+    selectedListing,
+    isStaffMode,
+    walkInResourceId,
+    emitNotice,
+    isSuperAdminBypass,
+    currentUserId,
+  ]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -812,9 +968,14 @@ export function OwnerBookingManager({
     }
   };
 
-  const resourceQuotaLimit = isHotel
+  const baseResourceQuotaLimit = isHotel
     ? getLimit(entitlements, 'max_room_types')
     : getLimit(entitlements, 'max_booking_resources');
+  const resourceQuotaLimit = isSuperAdminBypass
+    ? -1
+    : planGates.maxBookableResources !== null
+      ? planGates.maxBookableResources
+      : baseResourceQuotaLimit;
 
   const handleCancelResourceModal = useCallback(() => {
     if (resourceTempPaths.length > 0) {
@@ -833,17 +994,28 @@ export function OwnerBookingManager({
         name: res.name,
         description: res.description || '',
         booking_unit: res.booking_unit,
+        resource_type: res.resource_type || 'turf_pitch',
+        surface_type: res.surface_type || 'FIFA Artificial Grass',
+        team_size_label: res.team_size_label || '5v5',
         slot_duration_mins: String(res.slot_duration_mins || 60),
         open_hour: String(res.open_hour ?? 6),
         close_hour: String(res.close_hour ?? 22),
         total_units: String(res.total_units || 1),
         max_guests: String(res.max_guests || 10),
-        base_rate_inr: String(res.base_rate_inr || 0),
+        base_rate_inr: String(res.base_hourly_rate_inr ?? res.base_rate_inr ?? 0),
         peak_rate_inr:
-          res.peak_rate_inr !== null ? String(res.peak_rate_inr) : '',
+          (res.peak_hourly_rate_inr ?? res.peak_rate_inr) !== null &&
+          (res.peak_hourly_rate_inr ?? res.peak_rate_inr) !== undefined
+            ? String(res.peak_hourly_rate_inr ?? res.peak_rate_inr)
+            : '',
         peak_start_hour:
           res.peak_start_hour !== null ? String(res.peak_start_hour) : '18',
-        advance_percent: String(res.advance_percent ?? 30),
+        peak_end_hour:
+          res.peak_end_hour !== null && res.peak_end_hour !== undefined
+            ? String(res.peak_end_hour)
+            : '22',
+        advance_percent: String(res.deposit_percent ?? res.advance_percent ?? 30),
+        floodlight_included: res.floodlight_included !== false,
         cover_photo_url:
           Array.isArray(res.photos) && res.photos[0] ? res.photos[0] : '',
         is_active: res.is_active !== false,
@@ -864,6 +1036,9 @@ export function OwnerBookingManager({
         name: '',
         description: '',
         booking_unit: isHotel ? 'nightly' : 'hourly',
+        resource_type: isHotel ? 'venue_hall' : 'turf_pitch',
+        surface_type: 'FIFA Artificial Grass',
+        team_size_label: '5v5',
         slot_duration_mins: '60',
         open_hour: '6',
         close_hour: '22',
@@ -872,7 +1047,9 @@ export function OwnerBookingManager({
         base_rate_inr: isHotel ? '1800' : '800',
         peak_rate_inr: '',
         peak_start_hour: '18',
+        peak_end_hour: '22',
         advance_percent: '30',
+        floodlight_included: true,
         cover_photo_url: '',
         is_active: true,
         addons: [],
@@ -902,6 +1079,21 @@ export function OwnerBookingManager({
     if (!ok) return;
     setIsSavingResource(true);
     try {
+      const parsedBaseRate = Math.max(0, Number(resForm.base_rate_inr || 0));
+      const parsedPeakRate = resForm.peak_rate_inr.trim()
+        ? Math.max(0, Number(resForm.peak_rate_inr))
+        : null;
+      const parsedPeakStart = resForm.peak_rate_inr.trim()
+        ? Math.max(0, Math.min(23, Number(resForm.peak_start_hour || 18)))
+        : null;
+      const parsedPeakEnd = resForm.peak_rate_inr.trim()
+        ? Math.max(1, Math.min(24, Number(resForm.peak_end_hour || 22)))
+        : null;
+      const parsedAdvancePct = Math.max(
+        0,
+        Math.min(100, Number(resForm.advance_percent || 0))
+      );
+
       const payload = {
         listing_id: selectedListing.id,
         hub_id: selectedListing.hubId || resources[0]?.hub_id || undefined,
@@ -909,6 +1101,9 @@ export function OwnerBookingManager({
         name: resForm.name.trim(),
         description: resForm.description.trim() || null,
         booking_unit: resForm.booking_unit,
+        resource_type: isHotel ? 'venue_hall' : resForm.resource_type || 'turf_pitch',
+        surface_type: isHotel ? null : resForm.surface_type.trim() || null,
+        team_size_label: isHotel ? null : resForm.team_size_label.trim() || null,
         slot_duration_mins: Math.max(
           15,
           Number(resForm.slot_duration_mins || 60)
@@ -917,17 +1112,15 @@ export function OwnerBookingManager({
         close_hour: Math.max(1, Math.min(24, Number(resForm.close_hour || 22))),
         total_units: Math.max(1, Number(resForm.total_units || 1)),
         max_guests: Math.max(1, Number(resForm.max_guests || 2)),
-        base_rate_inr: Math.max(0, Number(resForm.base_rate_inr || 0)),
-        peak_rate_inr: resForm.peak_rate_inr.trim()
-          ? Math.max(0, Number(resForm.peak_rate_inr))
-          : null,
-        peak_start_hour: resForm.peak_rate_inr.trim()
-          ? Math.max(0, Math.min(23, Number(resForm.peak_start_hour || 18)))
-          : null,
-        advance_percent: Math.max(
-          0,
-          Math.min(100, Number(resForm.advance_percent || 0))
-        ),
+        base_rate_inr: parsedBaseRate,
+        base_hourly_rate_inr: parsedBaseRate,
+        peak_rate_inr: parsedPeakRate,
+        peak_hourly_rate_inr: parsedPeakRate,
+        peak_start_hour: parsedPeakStart,
+        peak_end_hour: parsedPeakEnd,
+        advance_percent: parsedAdvancePct,
+        deposit_percent: parsedAdvancePct,
+        floodlight_included: isHotel ? false : Boolean(resForm.floodlight_included),
         photos: resForm.cover_photo_url.trim()
           ? [resForm.cover_photo_url.trim()]
           : [],
@@ -1064,6 +1257,48 @@ export function OwnerBookingManager({
     }
   };
 
+  const handleSaveBookingModeConfig = async () => {
+    if (!selectedListing) return;
+    setIsSavingBookingMode(true);
+    try {
+      const nextMode: ListingBookingMode = listingBookingEnabled
+        ? listingBookingMode === 'none'
+          ? isHotel
+            ? 'nightly_stay'
+            : 'slot_hourly'
+          : listingBookingMode
+        : 'none';
+      const { error } = await guardWrite(
+        supabase
+          .from('listings')
+          .update({
+            booking_enabled: listingBookingEnabled,
+            booking_mode: nextMode,
+          })
+          .eq('id', selectedListing.id)
+          .select('id'),
+        'Listing booking mode'
+      );
+      if (error) throw error;
+      setListingBookingMode(nextMode);
+      emitNotice(
+        'success',
+        listingBookingEnabled
+          ? `Online booking mode saved (${nextMode.replace(/_/g, ' ')}).`
+          : 'Online bookings paused for this listing.'
+      );
+    } catch (err) {
+      emitNotice(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'Could not save listing booking mode.'
+      );
+    } finally {
+      setIsSavingBookingMode(false);
+    }
+  };
+
   // Filtered bookings
   const filteredBookings = useMemo(() => {
     const q = deskSearch.trim().toLowerCase();
@@ -1195,40 +1430,58 @@ export function OwnerBookingManager({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
-          {!isStaffMode && (
-            <div className="flex max-w-full overflow-x-auto no-scrollbar rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5">
-              {(
-                [
-                  { id: 'live_desk', label: 'Live Desk & Walk-Ins' },
-                  {
-                    id: 'setup',
-                    label: isHotel ? 'Rooms & Rules' : 'Spaces & Rates',
-                  },
-                  { id: 'settlements', label: 'Escrow Settlements' },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setSubTab(t.id)}
-                  className={`h-7 shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
-                    effectiveSubTab === t.id
-                      ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
-                      : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          )}
+        <div className="flex items-center gap-2 min-w-0 max-w-full flex-1 justify-end">
+          <div className="min-w-0 max-w-full">
+            <ScrollableTabRail<BookingSubTab>
+              ariaLabel="Bookings & Bus Desk Tabs"
+              variant="solid"
+              activeId={effectiveSubTab}
+              onSelect={setSubTab}
+              items={
+                (isStaffMode
+                  ? [
+                      {
+                        id: 'live_desk',
+                        label: isHotel ? 'Stays Live Desk' : 'Turfs & Venues',
+                        icon: Trophy,
+                      },
+                      {
+                        id: 'bus_routes',
+                        label: 'Bus Routes & Schedules',
+                        icon: Bus,
+                      },
+                    ]
+                  : [
+                      {
+                        id: 'live_desk',
+                        label: isHotel ? 'Stays Live Desk' : 'Turfs & Venues',
+                        icon: Trophy,
+                      },
+                      {
+                        id: 'setup',
+                        label: isHotel ? 'Rooms & Rules' : 'Turf Pitches & Rates',
+                        icon: Layers,
+                      },
+                      {
+                        id: 'bus_routes',
+                        label: 'Bus Routes & Schedules',
+                        icon: Bus,
+                      },
+                      {
+                        id: 'settlements',
+                        label: 'Escrow Settlements',
+                        icon: Wallet,
+                      },
+                    ]) as ReadonlyArray<ScrollableTabItem<BookingSubTab>>
+              }
+            />
+          </div>
 
           <button
             type="button"
             onClick={() => void loadWorkspaceData()}
             disabled={isLoading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -1251,7 +1504,7 @@ export function OwnerBookingManager({
       )}
 
       {/* Entitlement Upgrade Card (Owner Only when unsubscribed) */}
-      {!isStaffMode && !hasEntitlement && (
+      {!isStaffMode && !hasEntitlement && effectiveSubTab !== 'bus_routes' && (
         <div
           data-testid="booking-pro-upgrade-card"
           className="rounded-2xl border border-amber-500/35 bg-amber-500/8 p-4 space-y-3"
@@ -1577,6 +1830,64 @@ export function OwnerBookingManager({
       {/* ================================================================= */}
       {effectiveSubTab === 'setup' && !isStaffMode && (
         <div className="space-y-5 min-w-0">
+          {/* Listing-Level Online Booking Mode Configuration (v35b) */}
+          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
+                  Online Booking Mode &amp; Public &ldquo;Book Now&rdquo; Button
+                </h3>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Choose which booking modal opens when customers tap Book Now on /listing, /explore, /bookings, or /bulletin.
+                </p>
+              </div>
+              <label className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={listingBookingEnabled}
+                  onChange={(e) => setListingBookingEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-600"
+                />
+                <span>Enable Online Bookings</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+              <div className="sm:col-span-9">
+                <CustomSelectModal
+                  label="Booking Mode"
+                  value={listingBookingMode}
+                  onChange={(val) =>
+                    setListingBookingMode(val as ListingBookingMode)
+                  }
+                  options={LISTING_BOOKING_MODE_OPTIONS.map((opt) => ({
+                    value: opt.value,
+                    label: opt.label,
+                    description: opt.description,
+                  }))}
+                  disabled={!listingBookingEnabled}
+                  testId="owner-listing-booking-mode-select"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <button
+                  type="button"
+                  disabled={isSavingBookingMode}
+                  onClick={() => void handleSaveBookingModeConfig()}
+                  data-testid="owner-save-booking-mode-btn"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingBookingMode ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>Save Mode</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Resource / Room Types CRUD */}
           <div className="space-y-3">
             <WorkspaceTableToolbar
@@ -2055,6 +2366,20 @@ export function OwnerBookingManager({
       )}
 
       {/* ================================================================= */}
+      {/* SUB-TAB 4: INTER-CITY BUS ROUTES, SCHEDULES & COUNTER TICKETING   */}
+      {/* ================================================================= */}
+      {effectiveSubTab === 'bus_routes' && selectedListing && (
+        <OwnerBusRoutesManager
+          listingId={selectedListing.id}
+          listingTitle={selectedListing.title}
+          hubId={selectedListing.hubId}
+          isStaffMode={isStaffMode}
+          canUseSeatBuilder={isSuperAdminBypass || planGates.canUseSeatBuilder}
+          onNotice={onNotice}
+        />
+      )}
+
+      {/* ================================================================= */}
       {/* WALK-IN / PHONE BLOCK MODAL (z-[90])                              */}
       {/* ================================================================= */}
       {isHydrated &&
@@ -2097,30 +2422,22 @@ export function OwnerBookingManager({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="space-y-1">
-                    <span className="font-bold text-[var(--ps-text-muted)]">
-                      Start Date &amp; Time *
-                    </span>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={walkInStart}
-                      onChange={(e) => setWalkInStart(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-bold text-[var(--ps-text-muted)]">
-                      End Date &amp; Time *
-                    </span>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={walkInEnd}
-                      onChange={(e) => setWalkInEnd(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
-                    />
-                  </label>
+                  <CustomDateTimeInput
+                    label="Start Date & Time *"
+                    mode="datetime"
+                    value={walkInStart}
+                    onChange={(val) => setWalkInStart(val)}
+                    clearable={false}
+                    testId="owner-walkin-start"
+                  />
+                  <CustomDateTimeInput
+                    label="End Date & Time *"
+                    mode="datetime"
+                    value={walkInEnd}
+                    onChange={(val) => setWalkInEnd(val)}
+                    clearable={false}
+                    testId="owner-walkin-end"
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -2368,6 +2685,78 @@ export function OwnerBookingManager({
                   />
                 </div>
 
+                {!isHotel && (
+                  <>
+                    <div className="space-y-1">
+                      <span className="font-bold text-[var(--ps-text-muted)]">
+                        Venue / Pitch Type
+                      </span>
+                      <CustomSelectModal
+                        options={TURF_RESOURCE_TYPES.map((t) => ({
+                          value: t.value,
+                          label: t.label,
+                        }))}
+                        value={resForm.resource_type}
+                        onChange={(val) =>
+                          setResForm((p) => ({ ...p, resource_type: val }))
+                        }
+                        label="Select Venue Type"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="font-bold text-[var(--ps-text-muted)]">
+                        Turf Surface
+                      </span>
+                      <CustomSelectModal
+                        options={TURF_SURFACE_OPTIONS.map((s) => ({
+                          value: s.value,
+                          label: s.label,
+                        }))}
+                        value={resForm.surface_type}
+                        onChange={(val) =>
+                          setResForm((p) => ({ ...p, surface_type: val }))
+                        }
+                        label="Select Turf Surface"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="font-bold text-[var(--ps-text-muted)]">
+                        Team Format
+                      </span>
+                      <CustomSelectModal
+                        options={TURF_TEAM_SIZE_OPTIONS.map((t) => ({
+                          value: t.value,
+                          label: t.label,
+                        }))}
+                        value={resForm.team_size_label}
+                        onChange={(val) =>
+                          setResForm((p) => ({ ...p, team_size_label: val }))
+                        }
+                        label="Select Team Size"
+                      />
+                    </div>
+
+                    <label className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 cursor-pointer self-end">
+                      <input
+                        type="checkbox"
+                        checked={resForm.floodlight_included}
+                        onChange={(e) =>
+                          setResForm((p) => ({
+                            ...p,
+                            floodlight_included: e.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 rounded"
+                      />
+                      <span className="text-xs font-bold text-[var(--ps-text)]">
+                        Floodlights Included
+                      </span>
+                    </label>
+                  </>
+                )}
+
                 <div className="space-y-1">
                   <span className="font-bold text-[var(--ps-text-muted)]">
                     Booking Unit
@@ -2387,7 +2776,7 @@ export function OwnerBookingManager({
 
                 <label className="space-y-1">
                   <span className="font-bold text-[var(--ps-text-muted)]">
-                    Base Rate (₹) *
+                    {isHotel ? 'Base Rate (₹) *' : 'Off-Peak / Base Rate (₹) *'}
                   </span>
                   <input
                     type="number"
@@ -2400,7 +2789,7 @@ export function OwnerBookingManager({
                         base_rate_inr: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
                   />
                 </label>
 
@@ -2418,27 +2807,44 @@ export function OwnerBookingManager({
                         peak_rate_inr: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
                   />
                 </label>
 
                 <label className="space-y-1">
                   <span className="font-bold text-[var(--ps-text-muted)]">
-                    Peak Start Hour (0-23)
+                    Peak Window (Start–End Hr)
                   </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={23}
-                    value={resForm.peak_start_hour}
-                    onChange={(e) =>
-                      setResForm((p) => ({
-                        ...p,
-                        peak_start_hour: e.target.value,
-                      }))
-                    }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
-                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={23}
+                      value={resForm.peak_start_hour}
+                      onChange={(e) =>
+                        setResForm((p) => ({
+                          ...p,
+                          peak_start_hour: e.target.value,
+                        }))
+                      }
+                      placeholder="18"
+                      className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={24}
+                      value={resForm.peak_end_hour}
+                      onChange={(e) =>
+                        setResForm((p) => ({
+                          ...p,
+                          peak_end_hour: e.target.value,
+                        }))
+                      }
+                      placeholder="22"
+                      className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
+                    />
+                  </div>
                 </label>
 
                 <label className="space-y-1">

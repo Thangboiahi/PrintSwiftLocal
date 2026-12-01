@@ -23,7 +23,11 @@ import {
 } from 'lucide-react';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
-export type CropPresetKey = 'logo_1_1' | 'cover_16_9' | 'gallery_4_3';
+export type CropPresetKey =
+  | 'logo_1_1'
+  | 'cover_16_9'
+  | 'gallery_4_3'
+  | 'pano_2_1';
 
 export interface StagedMediaItem {
   blob?: Blob;
@@ -53,15 +57,27 @@ export interface ListingMediaDraft {
 export interface ListingMediaEditorProps {
   draft: ListingMediaDraft;
   onChange: (next: ListingMediaDraft) => void;
-  maxMediaLimit: number; // -1 = unlimited
-  max360Limit?: number; // -1 = unlimited
+  maxMediaLimit: number; // -1 = admin cap (15)
+  max360Limit?: number; // -1 = admin cap (8)
+  planName?: string;
+  onUpgradePrompt?: () => void;
   showPanoramaSection?: boolean;
   listingTitle?: string;
   className?: string;
 }
 
+interface PendingCropTask {
+  file: File;
+  target:
+    | 'logo'
+    | 'cover'
+    | { galleryIndex: number | 'new' }
+    | { panoIndex: number | 'new' };
+  preset: CropPresetKey;
+}
+
 interface CropModalState {
-  target: 'logo' | 'cover' | { galleryIndex: number | 'new' };
+  target: PendingCropTask['target'];
   preset: CropPresetKey;
   sourceUrl: string;
   naturalWidth: number;
@@ -94,14 +110,21 @@ const PRESET_CONFIG: Record<
     aspect: 16 / 9,
     maxOutW: 1280,
     maxOutH: 720,
-    hint: 'Cropped to <=1280px wide for storefront headers & homepage discovery cards.',
+    hint: 'Cropped to <=1280px wide WebP for storefront headers & homepage discovery cards.',
   },
   gallery_4_3: {
     label: 'Gallery Photo (4:3)',
     aspect: 4 / 3,
     maxOutW: 1200,
     maxOutH: 900,
-    hint: 'Optimized WebP gallery image uploaded only after you confirm submission.',
+    hint: 'Cropped to <=1200x900 (4:3) WebP and uploaded only after you confirm submission.',
+  },
+  pano_2_1: {
+    label: '360° Equirectangular View (2:1)',
+    aspect: 2 / 1,
+    maxOutW: 2048,
+    maxOutH: 1024,
+    hint: 'Cropped & compressed to <=2048x1024 (2:1) WebP for interactive 360° virtual tours.',
   },
 };
 
@@ -429,7 +452,9 @@ export function ListingMediaEditor({
   draft,
   onChange,
   maxMediaLimit,
-  max360Limit = 5,
+  max360Limit = 0,
+  planName = 'Free Tier',
+  onUpgradePrompt,
   showPanoramaSection = true,
   listingTitle = 'Business',
   className = '',
@@ -440,6 +465,7 @@ export function ListingMediaEditor({
   const panoramaInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cropState, setCropState] = useState<CropModalState | null>(null);
+  const [cropQueue, setCropQueue] = useState<PendingCropTask[]>([]);
   const [isApplyingCrop, setIsApplyingCrop] = useState(false);
   const setMediaNotice = useToastNotice();
 
@@ -457,10 +483,11 @@ export function ListingMediaEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const isUnlimited = maxMediaLimit < 0;
-  const effectiveGalleryCap = isUnlimited
-    ? 99
-    : Math.max(1, maxMediaLimit || 8);
+  // v31a: Plan-backed storage-saving caps (Free=4/0, Starter=8/2, Pro=12/5, Admin=15/8)
+  const effectiveGalleryCap =
+    maxMediaLimit < 0
+      ? 15
+      : Math.min(15, Math.max(0, Number.isFinite(maxMediaLimit) ? maxMediaLimit : 4));
   const canAddMoreGallery = draft.gallery.length < effectiveGalleryCap;
 
   const activePanoramas: StagedPanorama360View[] = useMemo(() => {
@@ -480,8 +507,10 @@ export function ListingMediaEditor({
     return [];
   }, [draft.panoramas360, draft.panorama]);
 
-  const isUnlimited360 = max360Limit < 0;
-  const effective360Cap = isUnlimited360 ? 20 : Math.max(1, max360Limit || 5);
+  const effective360Cap =
+    max360Limit < 0
+      ? 8
+      : Math.min(8, Math.max(0, Number.isFinite(max360Limit) ? max360Limit : 0));
   const canAddMore360 = activePanoramas.length < effective360Cap;
 
   const stagedBytes = useMemo(() => {
@@ -535,6 +564,17 @@ export function ListingMediaEditor({
     }
   };
 
+  const advanceCropQueue = async (remainingQueue: PendingCropTask[]) => {
+    if (remainingQueue.length === 0) {
+      setCropQueue([]);
+      setCropState(null);
+      return;
+    }
+    const [nextTask, ...rest] = remainingQueue;
+    setCropQueue(rest);
+    await openCropperForFile(nextTask.file, nextTask.target, nextTask.preset);
+  };
+
   const handleApplyCrop = async () => {
     if (!cropState || isApplyingCrop) return;
     setIsApplyingCrop(true);
@@ -546,21 +586,64 @@ export function ListingMediaEditor({
       } else if (cropState.target === 'cover') {
         if (draft.cover?.isStagedNew) revokeIfBlobUrl(draft.cover.previewUrl);
         onChange({ ...draft, cover: staged });
-      } else if (cropState.target.galleryIndex === 'new') {
-        onChange({ ...draft, gallery: [...draft.gallery, staged] });
-      } else {
-        const idx = cropState.target.galleryIndex;
-        const nextGallery = draft.gallery.map((g, i) => {
-          if (i === idx) {
-            if (g.isStagedNew) revokeIfBlobUrl(g.previewUrl);
-            return staged;
-          }
-          return g;
-        });
-        onChange({ ...draft, gallery: nextGallery });
+      } else if ('galleryIndex' in cropState.target) {
+        if (cropState.target.galleryIndex === 'new') {
+          onChange({ ...draft, gallery: [...draft.gallery, staged] });
+        } else {
+          const idx = cropState.target.galleryIndex;
+          const nextGallery = draft.gallery.map((g, i) => {
+            if (i === idx) {
+              if (g.isStagedNew) revokeIfBlobUrl(g.previewUrl);
+              return staged;
+            }
+            return g;
+          });
+          onChange({ ...draft, gallery: nextGallery });
+        }
+      } else if ('panoIndex' in cropState.target) {
+        if (cropState.target.panoIndex === 'new') {
+          const nextIndex = activePanoramas.length;
+          const defaultName =
+            PANO_VIEW_PRESETS[nextIndex % PANO_VIEW_PRESETS.length] ||
+            `360° View ${nextIndex + 1}`;
+          const nextView: StagedPanorama360View = {
+            id: `pano-${Date.now()}-${nextIndex}`,
+            label: defaultName,
+            item: staged,
+            aspectRatioLabel: '2:1 Equirectangular',
+          };
+          const nextList = [...activePanoramas, nextView];
+          onChange({
+            ...draft,
+            panoramas360: nextList,
+            panorama: nextList[0]?.item || null,
+          });
+        } else {
+          const idx = cropState.target.panoIndex;
+          const nextList = activePanoramas.map((v, i) => {
+            if (i === idx) {
+              if (v.item?.isStagedNew) revokeIfBlobUrl(v.item.previewUrl);
+              return {
+                ...v,
+                item: staged,
+                aspectRatioLabel: '2:1 Equirectangular',
+              };
+            }
+            return v;
+          });
+          onChange({
+            ...draft,
+            panoramas360: nextList,
+            panorama: nextList[0]?.item || null,
+          });
+        }
       }
       revokeIfBlobUrl(cropState.sourceUrl);
-      setCropState(null);
+      if (cropQueue.length > 0) {
+        await advanceCropQueue(cropQueue);
+      } else {
+        setCropState(null);
+      }
     } catch (err) {
       setMediaNotice({
         type: 'err',
@@ -571,6 +654,7 @@ export function ListingMediaEditor({
     }
   };
 
+  // v31a: Open the 4:3 Crop & Zoom modal before staging EVERY gallery image
   const handleGalleryMultiSelect = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setMediaNotice(null);
@@ -579,44 +663,31 @@ export function ListingMediaEditor({
     if (remainingSlots <= 0) {
       setMediaNotice({
         type: 'err',
-        text: `Gallery limit reached (${effectiveGalleryCap} images on your current plan).`,
+        text: `Gallery limit reached (${effectiveGalleryCap} photos on ${planName}). Upgrade your plan for more slots.`,
       });
       return;
     }
 
-    const picked = Array.from(files).slice(0, remainingSlots);
-    // Single image offers full interactive 4:3 cropper modal; multi-select compresses cleanly into memory
-    if (picked.length === 1) {
-      await openCropperForFile(
-        picked[0],
-        { galleryIndex: 'new' },
-        'gallery_4_3'
-      );
-      return;
-    }
-
-    const newItems: StagedMediaItem[] = [];
-    for (const file of picked) {
-      if (!file.type.startsWith('image/')) continue;
-      try {
-        const compressed = await compressFileDirect(file, 1280, 960, 0.85);
-        newItems.push(compressed);
-      } catch {
-        // Skip invalid individual file cleanly
-      }
-    }
-    if (newItems.length > 0) {
-      onChange({
-        ...draft,
-        gallery: [...draft.gallery, ...newItems],
-      });
+    const picked = Array.from(files)
+      .filter((f) => f.type.startsWith('image/'))
+      .slice(0, remainingSlots);
+    if (picked.length === 0) {
       setMediaNotice({
-        type: 'info',
-        text: `Staged ${newItems.length} compressed photo(s) in memory. They upload only when you confirm submit.`,
+        type: 'err',
+        text: 'Please choose valid image files (PNG, JPEG, or WebP).',
       });
+      return;
     }
+
+    const tasks: PendingCropTask[] = picked.map((file) => ({
+      file,
+      target: { galleryIndex: 'new' },
+      preset: 'gallery_4_3',
+    }));
+    await advanceCropQueue(tasks);
   };
 
+  // v31a: Open 2:1 Equirectangular (<=2048x1024 WebP) Crop & Zoom modal for 360° views
   const handlePanoramaFilesSelect = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setMediaNotice(null);
@@ -625,61 +696,25 @@ export function ListingMediaEditor({
     if (remaining <= 0) {
       setMediaNotice({
         type: 'err',
-        text: `360° view quota reached (${effective360Cap} views on your current plan).`,
+        text:
+          effective360Cap === 0
+            ? `360° virtual tours are not included on ${planName}. Upgrade to Starter or Pro to unlock.`
+            : `360° view quota reached (${effective360Cap} views on ${planName}).`,
       });
       return;
     }
 
-    const picked = Array.from(files).slice(0, remaining);
-    const addedViews: StagedPanorama360View[] = [];
+    const picked = Array.from(files)
+      .filter((f) => f.type.startsWith('image/'))
+      .slice(0, remaining);
+    if (picked.length === 0) return;
 
-    for (let i = 0; i < picked.length; i++) {
-      const file = picked[i];
-      if (!file.type.startsWith('image/')) continue;
-      const objUrl = URL.createObjectURL(file);
-      try {
-        const dims = await readImageDimensions(objUrl);
-        const ratio = dims.width / Math.max(1, dims.height);
-        const is2to1 = ratio >= 1.8 && ratio <= 2.2;
-        if (!is2to1) {
-          setMediaNotice({
-            type: 'info',
-            text: `Selected 360° image is ${dims.width}x${dims.height} (${ratio.toFixed(
-              2
-            )}:1). Best 360° viewing results use a 2:1 equirectangular image.`,
-          });
-        }
-        revokeIfBlobUrl(objUrl);
-        const staged = await compressFileDirect(file, 2048, 1024, 0.86);
-        const nextIndex = activePanoramas.length + addedViews.length;
-        const defaultName =
-          PANO_VIEW_PRESETS[nextIndex % PANO_VIEW_PRESETS.length] ||
-          `360° View ${nextIndex + 1}`;
-        addedViews.push({
-          id: `pano-${Date.now()}-${i}`,
-          label: defaultName,
-          item: staged,
-          aspectRatioLabel: is2to1
-            ? '2:1 Equirectangular'
-            : `${ratio.toFixed(1)}:1 Aspect`,
-        });
-      } catch (err) {
-        revokeIfBlobUrl(objUrl);
-        setMediaNotice({
-          type: 'err',
-          text: err instanceof Error ? err.message : 'Unable to stage 360° view.',
-        });
-      }
-    }
-
-    if (addedViews.length > 0) {
-      const nextList = [...activePanoramas, ...addedViews];
-      onChange({
-        ...draft,
-        panoramas360: nextList,
-        panorama: nextList[0]?.item || null,
-      });
-    }
+    const tasks: PendingCropTask[] = picked.map((file) => ({
+      file,
+      target: { panoIndex: 'new' },
+      preset: 'pano_2_1',
+    }));
+    await advanceCropQueue(tasks);
   };
 
   const updatePanoramaLabel = (idx: number, nextLabel: string) => {
@@ -943,12 +978,10 @@ export function ListingMediaEditor({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h4 className="text-xs font-bold text-[var(--ps-text)]">
-              Photo Gallery ({draft.gallery.length}
-              {isUnlimited ? ' / Unlimited' : ` / ${effectiveGalleryCap}`})
+              Photo Gallery ({draft.gallery.length} / {effectiveGalleryCap})
             </h4>
             <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Add interior, menu, work-sample, or property gallery photos. Use
-              arrows to reorder.
+              Every gallery photo opens the 4:3 Crop &amp; Zoom editor (&le;1200px WebP) before staging.
             </p>
           </div>
           <button
@@ -958,9 +991,27 @@ export function ListingMediaEditor({
             className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
-            Add Gallery Photo(s)
+            + Add 4:3 Photo ({draft.gallery.length}/{effectiveGalleryCap})
           </button>
         </div>
+
+        {!canAddMoreGallery && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+            <span>
+              Gallery quota reached ({draft.gallery.length} / {effectiveGalleryCap} on{' '}
+              <strong>{planName}</strong>). Upgrade plan to unlock up to 12 gallery photos per listing.
+            </span>
+            {onUpgradePrompt && (
+              <button
+                type="button"
+                onClick={onUpgradePrompt}
+                className="px-2.5 py-1 rounded-md bg-amber-500 text-slate-950 font-bold text-[10px] cursor-pointer"
+              >
+                Upgrade Plan
+              </button>
+            )}
+          </div>
+        )}
 
         {draft.gallery.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-6 text-center text-xs text-[var(--ps-text-muted)]">
@@ -981,7 +1032,7 @@ export function ListingMediaEditor({
                   />
                   {item.isStagedNew && (
                     <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-sky-600 text-white text-[9px] font-bold">
-                      Staged
+                      4:3 WebP
                     </span>
                   )}
                 </div>
@@ -1031,11 +1082,10 @@ export function ListingMediaEditor({
             <div>
               <h4 className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
                 <Compass className="w-3.5 h-3.5 text-emerald-500" />
-                360° Virtual Tour Views (Optional) ({activePanoramas.length}
-                {isUnlimited360 ? ' / Unlimited' : ` / ${effective360Cap}`})
+                360° Virtual Tour Views (Optional) ({activePanoramas.length} / {effective360Cap})
               </h4>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Add multiple named 2:1 equirectangular 360° scenes (e.g., &ldquo;Main Counter&rdquo;, &ldquo;Living Room&rdquo;, &ldquo;Front Lawn&rdquo;, &ldquo;Turf Pitch&rdquo;). Visitors can jump between every named view on your public page.
+                Add named 2:1 equirectangular 360° scenes (&le;2048&times;1024 WebP, e.g., &ldquo;Main Counter&rdquo;, &ldquo;Living Room&rdquo;, &ldquo;Front Lawn&rdquo;).
               </p>
             </div>
             <button
@@ -1046,13 +1096,34 @@ export function ListingMediaEditor({
               className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer hover:bg-emerald-500 disabled:opacity-50"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add 360° View
+              + Add 360° View ({activePanoramas.length}/{effective360Cap})
             </button>
           </div>
 
+          {!canAddMore360 && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+              <span>
+                {effective360Cap === 0
+                  ? `360° Virtual Tours are locked on ${planName} (0 / 0 views). Upgrade to Starter (2 views) or Pro (5 views) to stage 360° scenes.`
+                  : `360° Virtual Tour quota reached (${activePanoramas.length} / ${effective360Cap} views on ${planName}).`}
+              </span>
+              {onUpgradePrompt && (
+                <button
+                  type="button"
+                  onClick={onUpgradePrompt}
+                  className="px-2.5 py-1 rounded-md bg-amber-500 text-slate-950 font-bold text-[10px] cursor-pointer"
+                >
+                  Upgrade Plan
+                </button>
+              )}
+            </div>
+          )}
+
           {activePanoramas.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
-              No 360° views added yet. Click <span className="font-bold text-emerald-600 dark:text-emerald-400">+ Add 360° View</span> to stage named panoramic scenes in browser memory.
+              {effective360Cap === 0
+                ? 'Upgrade your plan to unlock interactive 2:1 Equirectangular 360° Virtual Tour views.'
+                : 'No 360° views added yet. Click + Add 360° View to crop and stage named 2:1 panoramic scenes.'}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

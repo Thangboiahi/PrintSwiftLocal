@@ -730,11 +730,14 @@ export function PickNDropPanel({
           Number.isFinite(loc.lat) &&
           Number.isFinite(loc.lng)
       )
-      .map((loc) => ({
-        lat: Number(loc.lat),
-        lng: Number(loc.lng),
-        label: `${loc.display_name}, ${activeHubName}`,
-      }));
+      .map((loc) => {
+        const crumb = loc.breadcrumb || loc.display_name;
+        return {
+          lat: Number(loc.lat),
+          lng: Number(loc.lng),
+          label: `${crumb}, ${activeHubName}`,
+        };
+      });
     return fromHub.length > 0 ? fromHub : LAMKA_QUICK_LANDMARKS;
   }, [hubLocalities, activeHubName]);
 

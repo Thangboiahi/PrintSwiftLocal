@@ -149,6 +149,20 @@ const FeaturedPlacementsPanel = dynamic(
     ),
   { ssr: false, loading: HubSubTabSkeleton }
 );
+const HubsAndLocalitiesSubTab = dynamic(
+  () =>
+    import('@/components/workspaces/superadmin/HubsAndLocalitiesSubTab').then(
+      (m) => m.HubsAndLocalitiesSubTab
+    ),
+  { ssr: false, loading: HubSubTabSkeleton }
+);
+const LocalitySuggestionsSubTab = dynamic(
+  () =>
+    import('@/components/workspaces/superadmin/LocalitySuggestionsSubTab').then(
+      (m) => m.LocalitySuggestionsSubTab
+    ),
+  { ssr: false, loading: HubSubTabSkeleton }
+);
 
 export interface HubManagerWorkspaceProps {
   onOpenListingOnMap?: (listingId?: string) => void;
@@ -3059,8 +3073,26 @@ export default function HubManagerWorkspace({
       {activeTab === 'localities' && (
         <div
           data-testid="hub-manager-panel-localities"
-          className="space-y-4"
+          className="space-y-6"
         >
+          {/* v30c: 2-Level Expandable Locality Tree scoped to assigned Hub */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-4">
+            <HubsAndLocalitiesSubTab
+              scopedHubIds={selectedHub?.id ? [selectedHub.id] : []}
+              hubManagerMode={true}
+            />
+          </div>
+
+          {/* v30c: User Locality Suggestions Queue (L1 Area & L2 Sub-Locality) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-4">
+            <LocalitySuggestionsSubTab
+              scopedHubIds={selectedHub?.id ? [selectedHub.id] : []}
+              onLocalityCreated={() => {
+                void loadHubWorkspaceData();
+              }}
+            />
+          </div>
+
           {/* Add Verified Locality Bar */}
           <form
             onSubmit={(e) => void handleAddVerifiedLocality(e)}

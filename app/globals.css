@@ -519,3 +519,78 @@ h1, h2, h3, h4 {
 [role="dialog"] .overflow-y-auto {
   overscroll-behavior: contain;
 }
+
+/* ===============================================================
+   SPRINT v34b: 80mm THERMAL POS RECEIPT PRINT ISOLATION
+   When PosReceiptModal sets body[data-pos-receipt-printing="true"],
+   ONLY the thermal receipt container prints cleanly at 80mm width.
+   =============================================================== */
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 2mm;
+  }
+
+  body[data-pos-receipt-printing="true"] {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body[data-pos-receipt-printing="true"] > *:not([data-pos-receipt-portal="true"]) {
+    display: none !important;
+  }
+
+  body[data-pos-receipt-printing="true"] [data-pos-receipt-portal="true"] {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    backdrop-filter: none !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  body[data-pos-receipt-printing="true"] .pos-print-hidden {
+    display: none !important;
+  }
+
+  body[data-pos-receipt-printing="true"] .pos-thermal-receipt-shell {
+    position: static !important;
+    width: 76mm !important;
+    max-width: 76mm !important;
+    max-height: none !important;
+    margin: 0 auto !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    overflow: visible !important;
+  }
+
+  body[data-pos-receipt-printing="true"] .pos-thermal-receipt-sheet {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+    padding: 2mm 1mm !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+  }
+
+  body[data-pos-receipt-printing="true"] .pos-thermal-receipt-sheet * {
+    color: #000000 !important;
+    border-color: #111111 !important;
+    background: transparent !important;
+  }
+}
+

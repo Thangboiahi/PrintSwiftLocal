@@ -368,13 +368,24 @@ export function AdvertiserWorkspace({
         const mappedPlans: PlanCandidate[] =
           plansRes.status === 'fulfilled' && Array.isArray(plansRes.value.data)
             ? (plansRes.value.data as Array<Record<string, unknown>>)
-                .filter((p) => !p.is_archived && !p.is_default_free)
+                .filter((p) => {
+                  if (p.is_archived || p.is_default_free) return false;
+                  const slug = String(p.slug || '').toLowerCase();
+                  const name = String(p.name || '').toLowerCase();
+                  const isRetiredStandaloneBulletin =
+                    slug.startsWith('bulletin-') ||
+                    slug.startsWith('bulletin_') ||
+                    slug === 'bulletin' ||
+                    name.includes('bulletin subscription') ||
+                    name.includes('bulletin-only');
+                  return !isRetiredStandaloneBulletin;
+                })
                 .map((p) => {
                   const ent = (p.entitlements || {}) as Record<string, unknown>;
                   return {
                     id: String(p.id),
                     slug: String(p.slug || ''),
-                    title: String(p.title || p.name || 'Advertiser Plan'),
+                    title: String(p.title || p.name || 'Unified Plan'),
                     info: String(p.info || p.tagline || ''),
                     price_inr: Number(p.price_inr ?? 0),
                     duration_days: Number(p.duration_days ?? 30),
@@ -1866,12 +1877,19 @@ export function AdvertiserWorkspace({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-extrabold text-[var(--ps-text)]">
-                      Eligible Subscription Plans &amp; Free Trials
+                      Unified Business &amp; Bulletin Subscription Plans
                     </h2>
                     <p className="text-xs text-[var(--ps-text-muted)]">
-                      Upgrade monthly bulletin quotas, enable YouTube video embeds, or activate your one-time free trial.
+                      Standalone bulletin subscriptions have been unified into all-in-one plans that include business storefronts, marketplace inventory, and monthly bulletin quotas.
                     </p>
                   </div>
+                  <Link
+                    href="/pricing"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-3 py-1.5 text-xs font-bold text-[var(--ps-accent)] hover:opacity-95"
+                  >
+                    <span>Compare All Plans</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
                 </div>
 
                 {isLoading ? (

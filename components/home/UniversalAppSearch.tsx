@@ -56,6 +56,11 @@ import {
   X,
 } from 'lucide-react';
 import { useModalLock } from '@/hooks/useModalLock';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import {
+  formatLocalityBreadcrumb,
+  matchesLocalityKeyword,
+} from '@/lib/geography/localityTree';
 import { formatIndianPropertyPrice } from '@/lib/real-estate/helpers';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -358,6 +363,7 @@ export function UniversalAppSearch({
 }: UniversalAppSearchProps) {
   const router = useRouter();
   const { user, role, realRole } = useAuth();
+  const { hubLocalities } = useAppConfig();
 
   const isMounted = useHydrated();
   const [isDesktopOpen, setIsDesktopOpen] = useState(false);
@@ -844,23 +850,24 @@ export function UniversalAppSearch({
       },
     ];
 
-    // Localities inside active hub
+    // Localities inside active hub (v30c: 2-level L1 Area / L2 Sub-Locality breadcrumbs)
     for (const loc of localities) {
+      const breadcrumb = formatLocalityBreadcrumb(loc, hubLocalities) || loc;
       features.push({
         id: `loc-${loc.toLowerCase().replace(/\s+/g, '-')}`,
         group: 'places',
         sectionLabel: `Localities in ${activeHubName}`,
-        title: loc,
-        subtitle: `Filter map pins & shops in ${loc}`,
+        title: breadcrumb,
+        subtitle: `Filter map pins & shops in ${breadcrumb}`,
         href: `/explore?locality=${encodeURIComponent(loc)}`,
-        badge: 'Locality',
-        keywords: `${loc} locality area neighborhood ward`,
+        badge: breadcrumb.includes(',') ? 'Sub-Locality' : 'Locality',
+        keywords: `${loc} ${breadcrumb} locality area neighborhood ward veng`,
         icon: 'pin',
       });
     }
 
     return features;
-  }, [activeHubName, localities, moduleSwitches]);
+  }, [activeHubName, hubLocalities, localities, moduleSwitches]);
 
   // Permission-Gated Workspace Shortcuts (Strictly Hat-Gated, Zero components/workspaces imports)
   const permittedWorkspaceItems = useMemo<UniversalSearchResultItem[]>(() => {
@@ -1626,7 +1633,12 @@ export function UniversalAppSearch({
 
     for (const item of combined) {
       const hay = `${item.title} ${item.subtitle} ${item.keywords} ${item.sectionLabel}`.toLowerCase();
-      if (!hay.includes(trimmed)) continue;
+      if (
+        !hay.includes(trimmed) &&
+        !matchesLocalityKeyword({ locality: item.subtitle }, trimmed, hubLocalities)
+      ) {
+        continue;
+      }
       const dedupeKey = `${item.href}::${item.title.toLowerCase()}`;
       if (seenHrefAndTitle.has(dedupeKey)) continue;
       seenHrefAndTitle.add(dedupeKey);
@@ -1634,7 +1646,7 @@ export function UniversalAppSearch({
     }
 
     return filtered.slice(0, 32);
-  }, [query, permittedWorkspaceItems, staticFeatureItems, snapshotItems, dbResults]);
+  }, [query, permittedWorkspaceItems, staticFeatureItems, snapshotItems, dbResults, hubLocalities]);
 
   // Group counts for compact filter tabs
   const groupCounts = useMemo(() => {

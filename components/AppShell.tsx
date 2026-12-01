@@ -203,6 +203,22 @@ function AppShellInner({
   );
   const topChromeRef = useRef<HTMLDivElement | null>(null);
 
+  const [isConsoleDrawerOpen, setIsConsoleDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncConsoleDrawer = () => {
+      setIsConsoleDrawerOpen(
+        document.documentElement.dataset.consoleDrawerOpen === 'true'
+      );
+    };
+    syncConsoleDrawer();
+    window.addEventListener('dd:console-drawer-change', syncConsoleDrawer);
+    return () => {
+      window.removeEventListener('dd:console-drawer-change', syncConsoleDrawer);
+    };
+  }, []);
+
   const isHeaderHidden =
     !isFullscreenMap &&
     !isMobileSearchFocused &&
@@ -568,10 +584,13 @@ function AppShellInner({
           ref={topChromeRef}
           data-testid="app-top-chrome"
           data-header-visible={!isHeaderHidden ? 'true' : 'false'}
+          data-console-drawer-open={isConsoleDrawerOpen ? 'true' : 'false'}
           initial={false}
           animate={{ y: isHeaderHidden ? '-100%' : '0%' }}
           transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-          className="fixed top-0 left-0 right-0 z-[50] w-full flex flex-col will-change-transform"
+          className={`fixed top-0 left-0 right-0 w-full flex flex-col will-change-transform ${
+            isConsoleDrawerOpen ? 'z-[30]' : 'z-[50]'
+          }`}
         >
           {mapsQuotaExceeded && (
             <div

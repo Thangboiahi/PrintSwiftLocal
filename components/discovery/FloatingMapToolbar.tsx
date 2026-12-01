@@ -65,20 +65,15 @@ import {
   type FloatingDockSide,
 } from '@/lib/map/floating-dock';
 
-const TOOLBAR_STORAGE_KEY = 'printswift_local_map_toolbar_pos_v1';
-const TOOLBAR_DOCK_STORAGE_KEY = 'ddoodle_map_toolbar_dock_v8';
-const TOOLBAR_PREV_DOCK_STORAGE_KEY = 'ddoodle_map_toolbar_dock_v7';
-const TOOLBAR_COLLAPSED_STORAGE_KEY = 'printswift_local_map_toolbar_collapsed_v1';
+const TOOLBAR_STORAGE_KEY = 'printswift_local_map_toolbar_pos_v2';
+const TOOLBAR_DOCK_STORAGE_KEY = 'ddoodle_map_toolbar_dock_v9';
+const TOOLBAR_COLLAPSED_STORAGE_KEY = 'printswift_local_map_toolbar_collapsed_v2';
 const TOOLBAR_DRAG_THRESHOLD_PX = 8;
 
 function resolveStationaryMapContainer(
   refEl: HTMLElement | null
 ): HTMLElement | null {
-  if (!refEl) return null;
-  const stationary = refEl.closest<HTMLElement>(
-    '[data-testid="explore-map-viewport"]'
-  );
-  return stationary || refEl;
+  return refEl;
 }
 
 const POSITION_LABELS: Record<MapToolbarPosition, string> = {
@@ -225,7 +220,7 @@ export function FloatingMapToolbar({
 }: FloatingMapToolbarProps) {
   const [simpleMode] = useSimpleMode();
   const [exploreMapPreset, setExploreMapPreset] = useExploreMapPreset();
-  const [position, setPosition] = useState<MapToolbarPosition>('top-right');
+  const [position, setPosition] = useState<MapToolbarPosition>('top-left');
   const [isCollapsed, setIsCollapsed] = useState<boolean>(true);
   const [activePopover, setActivePopover] = useState<
     'preset' | 'style' | 'basemap' | 'legend' | 'position' | null
@@ -236,19 +231,24 @@ export function FloatingMapToolbar({
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const dragSuppressClickRef = useRef<boolean>(false);
 
+  const topLeftGearFloorY = isHidden || isFullscreenMap ? 108 : 64;
+
   const dockRef = useRef<FloatingDockPersistedState>({
-    side: 'right',
-    yRatio: 0.42,
+    side: 'left',
+    yRatio: 0,
   });
   const [dockState, setDockState] = useState<FloatingDockPersistedState>({
-    side: 'right',
-    yRatio: 0.42,
+    side: 'left',
+    yRatio: 0,
   });
   const [coords, setCoords] = useState<{ x: number; y: number }>({
-    x: 320,
-    y: 280,
+    x: DEFAULT_EDGE_MARGIN,
+    y: topLeftGearFloorY,
   });
-  const coordsRef = useRef<{ x: number; y: number }>({ x: 320, y: 280 });
+  const coordsRef = useRef<{ x: number; y: number }>({
+    x: DEFAULT_EDGE_MARGIN,
+    y: topLeftGearFloorY,
+  });
   const [isDragging, setIsDragging] = useState(false);
 
   const dragSessionRef = useRef<{
@@ -326,6 +326,8 @@ export function FloatingMapToolbar({
           containerHeight: containerH,
           viewportHeight: vh,
           containerViewportTop: 0,
+          minTopOffset:
+            targetDock.side === 'left' ? topLeftGearFloorY : undefined,
         },
         commitSlot
       );
@@ -343,15 +345,14 @@ export function FloatingMapToolbar({
       );
       return resolved;
     },
-    [mapViewportRef, isCollapsed]
+    [mapViewportRef, isCollapsed, topLeftGearFloorY]
   );
 
-  // Hydrate persisted toolbar position & collapse state after mount so SSR and initial client render match
+  // Hydrate persisted toolbar position after mount; keep panel collapsed by default on initial load
   useEffect(() => {
     const host = resolveStationaryMapContainer(mapViewportRef.current);
     setPortalHost(host);
 
-    let initialCollapsed = true;
     try {
       const savedPos = localStorage.getItem(
         TOOLBAR_STORAGE_KEY
@@ -361,34 +362,24 @@ export function FloatingMapToolbar({
         onPositionChange?.(savedPos);
       }
 
-      const savedDockRaw =
-        localStorage.getItem(TOOLBAR_DOCK_STORAGE_KEY) ||
-        localStorage.getItem(TOOLBAR_PREV_DOCK_STORAGE_KEY);
+      const savedDockRaw = localStorage.getItem(TOOLBAR_DOCK_STORAGE_KEY);
       if (savedDockRaw) {
         const parsed = JSON.parse(savedDockRaw) as Partial<FloatingDockPersistedState>;
         dockRef.current = {
-          side: parsed.side === 'left' ? 'left' : 'right',
+          side: parsed.side === 'right' ? 'right' : 'left',
           yRatio:
             typeof parsed.yRatio === 'number' && Number.isFinite(parsed.yRatio)
               ? Math.max(0, Math.min(1, parsed.yRatio))
-              : 0.42,
+              : 0,
         };
       } else if (savedPos) {
         dockRef.current = {
-          side: savedPos.endsWith('left') ? 'left' : 'right',
-          yRatio: savedPos.startsWith('bottom') ? 0.68 : 0.35,
+          side: savedPos.endsWith('right') ? 'right' : 'left',
+          yRatio: savedPos.startsWith('bottom') ? 0.72 : 0,
         };
       }
-
-      const savedCollapsed = localStorage.getItem(
-        TOOLBAR_COLLAPSED_STORAGE_KEY
-      );
-      if (savedCollapsed === 'true' || savedCollapsed === 'false') {
-        initialCollapsed = savedCollapsed === 'true';
-      } else if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-        initialCollapsed = false;
-      }
-      setIsCollapsed(initialCollapsed);
+      // v35a: Always start with Map Settings / Filters collapsed on initial page load
+      setIsCollapsed(true);
     } catch {
       // ignore storage access errors
     }

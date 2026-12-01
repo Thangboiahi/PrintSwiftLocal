@@ -83,6 +83,7 @@ import {
   type ExploreVerticalFilter,
 } from '@/lib/verticals/filter-catalog';
 import { isValidListingVertical } from '@/lib/verticals/types';
+import { isListingOpenNowIST } from '@/lib/hours/daywise';
 import { resolveListingVertical } from '@/components/verticals/MapCardRegistry';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { AppBrandLoader } from '@/components/ui/AppBrandLoader';
@@ -93,6 +94,15 @@ import {
   resolveEffectiveCategoryAccentColor,
   resolveEffectiveCategoryIconKey,
 } from '@/lib/taxonomy/categories';
+import {
+  findLocalityNode,
+  formatLocalityBreadcrumb,
+  matchesLocalityFilter,
+  matchesLocalityKeyword,
+  normalizeLocalityNodes,
+  resolveLocalityCoordinates,
+} from '@/lib/geography/localityTree';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import {
   CATEGORY_LABELS,
   PROPERTY_TYPE_LABELS,
@@ -2181,6 +2191,7 @@ export function DiscoveryWorkspace({
   const [showCivicPins, setShowCivicPins] = useState<boolean>(true);
   const [verifiedBoostedOnly, setVerifiedBoostedOnly] =
     useState<boolean>(false);
+  const [openNowOnly, setOpenNowOnly] = useState<boolean>(false);
   // Pass V3-A: Icon & Layer Visibility Controls
   const [showBasePoiIcons, setShowBasePoiIcons] = useState<boolean>(true);
   const [hideOtherVerticalPins, setHideOtherVerticalPins] =
@@ -3476,6 +3487,17 @@ export function DiscoveryWorkspace({
     const categoryParam = params.get('category')?.trim().toLowerCase();
     const localityParam = params.get('locality')?.trim();
     const modeParam = params.get('mode')?.trim().toLowerCase() || '';
+    const openNowParamRaw = (
+      params.get('openNow') ||
+      params.get('open_now') ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const hasOpenNowParam =
+      openNowParamRaw === '1' ||
+      openNowParamRaw === 'true' ||
+      openNowParamRaw === 'yes';
     const pndFlagParam = params.get('pnd')?.trim().toLowerCase() || '';
     const isPndFlagTrue =
       pndFlagParam === '1' || pndFlagParam === 'true' || pndFlagParam === 'yes';
@@ -3599,7 +3621,8 @@ export function DiscoveryWorkspace({
       !categoryParam &&
       !localityParam &&
       !focusCoord &&
-      !hasPickNDropIntent
+      !hasPickNDropIntent &&
+      !hasOpenNowParam
     ) {
       prevUrlModeRef.current = modeParam;
       lastAppliedSearchRef.current = urlSearchStr;
@@ -3677,6 +3700,9 @@ export function DiscoveryWorkspace({
       if (focusListingParam) {
         setPendingFocusListingId(focusListingParam);
       }
+      if (hasOpenNowParam) {
+        setOpenNowOnly(true);
+      }
       if (verticalParam && isValidListingVertical(verticalParam)) {
         setSelectedVertical(verticalParam);
         setActiveVerticalAttributes(parsedAttrs);
@@ -3721,27 +3747,22 @@ export function DiscoveryWorkspace({
       let cameraTarget: { lat: number; lng: number } | null = focusCoord;
 
       if (localityParam) {
-        const lowerLoc = localityParam.toLowerCase();
-        const matchedLoc = appConfigLocalities.find(
-          (l) =>
-            l.slug.toLowerCase() === lowerLoc ||
-            l.display_name.toLowerCase() === lowerLoc
-        );
+        const localityPool =
+          hubLocalities.length > 0 ? hubLocalities : appConfigLocalities;
+        const matchedLoc = findLocalityNode(localityParam, localityPool);
         const resolvedName =
           matchedLoc?.display_name ||
           localityParam
             .replace(/[-_]+/g, ' ')
             .replace(/\b\w/g, (ch) => ch.toUpperCase());
         setSelectedLocality(resolvedName);
-        if (
-          !cameraTarget &&
-          matchedLoc &&
-          typeof matchedLoc.lat === 'number' &&
-          typeof matchedLoc.lng === 'number' &&
-          Number.isFinite(matchedLoc.lat) &&
-          Number.isFinite(matchedLoc.lng)
-        ) {
-          cameraTarget = { lat: matchedLoc.lat, lng: matchedLoc.lng };
+        if (!cameraTarget) {
+          const resolvedCam = resolveLocalityCoordinates(
+            matchedLoc || localityParam,
+            localityPool,
+            activeHub
+          );
+          cameraTarget = { lat: resolvedCam.lat, lng: resolvedCam.lng };
         }
       }
 
@@ -4377,32 +4398,112 @@ export function DiscoveryWorkspace({
     };
   }, [isCloudStyleModalOpen]);
 
-  // Phase 68-B: Populate localities strictly from verified hubLocalities for activeHub.id
-  const configuredLocalityNames = useMemo(() => {
-    const verifiedForHub = hubLocalities
-      .filter(
-        (loc) =>
-          loc.is_active &&
-          loc.status === 'verified' &&
-          loc.display_name.trim() &&
-          (!activeHubId ||
-            activeHubId.startsWith('fallback-') ||
-            !loc.hub_id ||
-            loc.hub_id === activeHubId)
-      )
-      .map((loc) => loc.display_name.trim());
+  // Phase 68-B & v30c: Populate 2-level localities strictly from verified hubLocalities for activeHub.id
+  const activeHubLocalityNodes = useMemo(() => {
+    const verifiedForHub = hubLocalities.filter(
+      (loc) =>
+        loc.is_active &&
+        loc.status === 'verified' &&
+        loc.display_name.trim() &&
+        (!activeHubId ||
+          activeHubId.startsWith('fallback-') ||
+          !loc.hub_id ||
+          loc.hub_id === activeHubId)
+    );
     if (verifiedForHub.length > 0) {
-      return Array.from(new Set(verifiedForHub));
+      return normalizeLocalityNodes(verifiedForHub).allNodes;
     }
-    const dynamicNames = appConfigLocalities
-      .filter((loc) => loc.is_active && loc.display_name.trim())
-      .map((loc) => loc.display_name.trim());
-    return dynamicNames.length > 0 ? dynamicNames : CHURACHANDPUR_LOCALITIES;
+    const dynamicActive = appConfigLocalities.filter(
+      (loc) => loc.is_active && loc.display_name.trim()
+    );
+    return normalizeLocalityNodes(dynamicActive).allNodes;
   }, [hubLocalities, activeHubId, appConfigLocalities]);
+
+  const configuredLocalityNames = useMemo(() => {
+    if (activeHubLocalityNodes.length > 0) {
+      return Array.from(
+        new Set(activeHubLocalityNodes.map((loc) => loc.display_name.trim()))
+      );
+    }
+    return CHURACHANDPUR_LOCALITIES;
+  }, [activeHubLocalityNodes]);
 
   const localities = useMemo(() => {
     return ['all', ...configuredLocalityNames];
   }, [configuredLocalityNames]);
+
+  // v30c: Resolve active L1 Area & its L2 Sub-Localities for the 1-tap drill-down chip strip on /explore
+  const activeLocalityNode = useMemo(() => {
+    if (!selectedLocality || selectedLocality === 'all') return null;
+    return findLocalityNode(selectedLocality, activeHubLocalityNodes);
+  }, [selectedLocality, activeHubLocalityNodes]);
+
+  const activeL1AreaForDrilldown = useMemo(() => {
+    if (!activeLocalityNode) return null;
+    if (activeLocalityNode.depth === 1) {
+      const children = activeHubLocalityNodes.filter(
+        (n) =>
+          n.parent_locality_id === activeLocalityNode.id &&
+          n.is_active !== false
+      );
+      return children.length > 0
+        ? { l1: activeLocalityNode, children }
+        : null;
+    }
+    if (activeLocalityNode.parent_locality_id) {
+      const parentL1 = activeHubLocalityNodes.find(
+        (n) => n.id === activeLocalityNode.parent_locality_id
+      );
+      if (parentL1) {
+        const children = activeHubLocalityNodes.filter(
+          (n) => n.parent_locality_id === parentL1.id && n.is_active !== false
+        );
+        return children.length > 0 ? { l1: parentL1, children } : null;
+      }
+    }
+    return null;
+  }, [activeLocalityNode, activeHubLocalityNodes]);
+
+  const handleSelectLocalityWithCamera = useCallback(
+    (nextLoc: string) => {
+      setSelectedLocality(nextLoc);
+      setIsLocalityPopoverOpen(false);
+      const resolved = resolveLocalityCoordinates(
+        nextLoc === 'all' ? null : nextLoc,
+        activeHubLocalityNodes,
+        activeHub
+      );
+      const pt = { lat: resolved.lat, lng: resolved.lng };
+      const targetZoom = Math.round(resolved.zoom);
+      const nextBounds = computeDefaultViewportBounds(pt, targetZoom);
+      suppressNextCameraMoveRef.current = true;
+      suppressNextIdleRef.current = true;
+      setMapCenter(pt);
+      setMapZoomLevel(targetZoom);
+      setAppliedMapZoom(targetZoom);
+      setAppliedViewportBounds(nextBounds);
+      setLiveViewportBounds(nextBounds);
+      setHasCameraMoved(false);
+      setClusterExpansionTarget({
+        center: pt,
+        zoom: targetZoom,
+        bounds: nextBounds,
+        seq: Date.now(),
+      });
+    },
+    [
+      setSelectedLocality,
+      activeHubLocalityNodes,
+      activeHub,
+      setMapCenter,
+      setMapZoomLevel,
+      setAppliedMapZoom,
+      setAppliedViewportBounds,
+      setLiveViewportBounds,
+      setHasCameraMoved,
+      setClusterExpansionTarget,
+    ]
+  );
 
   const activeFilterShape = useMemo(
     () =>
@@ -4876,6 +4977,18 @@ export function DiscoveryWorkspace({
       ) {
         return false;
       }
+      if (openNowOnly) {
+        if (l.vertical_summary?.is_kitchen_paused) return false;
+        const isOpen = isListingOpenNowIST(
+          l.daywise_hours,
+          l.opening_hours ||
+            l.businessDetails?.openingHours ||
+            l.sportsDetails?.openingHours ||
+            null,
+          Boolean(l.vertical_summary?.is_24x7)
+        );
+        if (!isOpen) return false;
+      }
       if (selectedVertical !== 'all' && activeVerticalAttributes.length > 0) {
         for (const attrKey of activeVerticalAttributes) {
           if (
@@ -4971,6 +5084,7 @@ export function DiscoveryWorkspace({
     activeVerticalAttributes,
     showCivicPins,
     verifiedBoostedOnly,
+    openNowOnly,
     selectedListingId,
   ]);
 
@@ -6580,91 +6694,28 @@ export function DiscoveryWorkspace({
             >
               {/* Main Search Group: Location/Cluster Selection + Search Input with Embedded Scope Pill */}
               <div className="flex flex-1 lg:flex-none items-center gap-1.5 sm:gap-2 min-w-0 w-full lg:w-auto shrink-0 transition-all duration-200">
-                {/* Location / Cluster Selector (Moved into Main Search Group; collapses on mobile when search is focused) */}
+                {/* Location / Cluster Selector (2-Level L1 Area -> L2 Sub-Locality via LocalityTreeSelect) */}
                 <div
                   ref={localityContainerRef}
                   className={`relative shrink-0 transition-all duration-200 ${
                     isSearchFocused ? 'hidden sm:block' : 'block'
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setIsLocalityPopoverOpen((prev) => !prev)}
-                    aria-label={`Select ${activeHubName} locality`}
-                    aria-haspopup="listbox"
-                    aria-expanded={isLocalityPopoverOpen}
-                    title={`Locality cluster: ${
-                      selectedLocality === 'all'
-                        ? `All ${activeHubName}`
-                        : selectedLocality
-                    }`}
-                    data-testid="header-locality-selector"
-                    className="h-9 py-1.5 px-3 text-sm leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)] font-semibold text-[var(--ps-text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] max-w-[120px] sm:max-w-[180px]"
-                  >
-                    <MapPin className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
-                    <span className="truncate">
-                      {selectedLocality === 'all'
-                        ? `All ${activeHubName}`
-                        : selectedLocality}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-[var(--ps-text-muted)] rounded shrink-0 transition-transform ${
-                        isLocalityPopoverOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {isLocalityPopoverOpen && (
-                    <div
-                      role="listbox"
-                      aria-label={`${activeHubName} Localities`}
-                      data-testid="header-locality-popover"
-                      className="absolute left-0 top-full mt-1.5 w-60 max-w-[calc(100vw-24px)] max-h-64 overflow-y-auto rounded-2xl bg-[var(--ps-surface)] border border-[var(--ps-border)] shadow-xl p-1.5 z-50 space-y-0.5 text-xs"
-                    >
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={selectedLocality === 'all'}
-                        onClick={() => {
-                          setSelectedLocality('all');
-                          setIsLocalityPopoverOpen(false);
-                        }}
-                        className={`w-full rounded-xl px-2.5 py-1.5 text-left font-semibold flex items-center justify-between gap-2 transition-colors ${
-                          selectedLocality === 'all'
-                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                            : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                        }`}
-                      >
-                        <span>All {activeHubName}</span>
-                        {selectedLocality === 'all' && (
-                          <Check className="w-4 h-4 shrink-0" />
-                        )}
-                      </button>
-                      {configuredLocalityNames.map((loc) => {
-                        const isSel = selectedLocality === loc;
-                        return (
-                          <button
-                            key={loc}
-                            type="button"
-                            role="option"
-                            aria-selected={isSel}
-                            onClick={() => {
-                              setSelectedLocality(loc);
-                              setIsLocalityPopoverOpen(false);
-                            }}
-                            className={`w-full rounded-xl text-left font-semibold flex items-center justify-between gap-2 transition-colors ${
-                              isSel
-                                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                                : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                            }`}
-                          >
-                            <span className="truncate">{loc}</span>
-                            {isSel && <Check className="w-4 h-4 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <LocalityTreeSelect
+                    value={selectedLocality}
+                    onChange={(nextLoc) => handleSelectLocalityWithCamera(nextLoc)}
+                    localities={activeHubLocalityNodes}
+                    hubId={activeHubId}
+                    hubName={activeHubName}
+                    includeAllOption={true}
+                    allOptionLabel={`All ${activeHubName}`}
+                    allOptionValue="all"
+                    valueFormat="display_name"
+                    allowSuggestLocality={true}
+                    compact={true}
+                    testId="header-locality-selector"
+                    className="max-w-[140px] sm:max-w-[200px]"
+                  />
                 </div>
 
                 {/* Main Search Bar DIV with Embedded "Visible Map Area / Entire Directory" Trailing Segmented Control */}
@@ -7418,6 +7469,57 @@ export function DiscoveryWorkspace({
               </div>
             )}
 
+            {/* v30c: 1-Tap L2 Sub-Locality Drill-Down Chip Strip when an L1 Area with children is active */}
+            {activeL1AreaForDrilldown && (
+              <div
+                data-testid="l2-sublocality-drilldown-strip"
+                className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar no-scrollbar pt-1"
+              >
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] shrink-0 pr-0.5">
+                  <MapPin className="w-3 h-3 text-theme-primary" />
+                  {activeL1AreaForDrilldown.l1.display_name}:
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSelectLocalityWithCamera(
+                      activeL1AreaForDrilldown.l1.display_name
+                    )
+                  }
+                  className={`h-7 px-2.5 text-xs font-semibold rounded-full flex items-center justify-center shrink-0 transition-colors whitespace-nowrap ${
+                    activeLocalityNode?.id === activeL1AreaForDrilldown.l1.id
+                      ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-2xs'
+                      : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:border-theme-primary/50 hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  All {activeL1AreaForDrilldown.l1.display_name}
+                </button>
+                {activeL1AreaForDrilldown.children.map((child) => {
+                  const isChildActive = activeLocalityNode?.id === child.id;
+                  return (
+                    <button
+                      key={child.id}
+                      type="button"
+                      onClick={() =>
+                        handleSelectLocalityWithCamera(
+                          isChildActive
+                            ? activeL1AreaForDrilldown.l1.display_name
+                            : child.display_name
+                        )
+                      }
+                      className={`h-7 px-2.5 text-xs font-semibold rounded-full flex items-center justify-center shrink-0 transition-colors whitespace-nowrap ${
+                        isChildActive
+                          ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-2xs'
+                          : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:border-theme-primary/50 hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {child.display_name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* ===============================================================
                 PHASE 29 & 57-B & 68-B: MOBILE/TABLET CATEGORY + FILTER ROW (<lg),
                 NESTED SUBCATEGORY STRIP, SORT MODAL PORTAL, & ACTIVE FILTER CHIPS ROW
@@ -7450,6 +7552,14 @@ export function DiscoveryWorkspace({
               onToggleSortPopover={() => setIsSortPopoverOpen((prev) => !prev)}
               onCloseSortPopover={() => setIsSortPopoverOpen(false)}
               selectedLocality={selectedLocality}
+              selectedLocalityLabel={
+                selectedLocality !== 'all'
+                  ? formatLocalityBreadcrumb(
+                      selectedLocality,
+                      activeHubLocalityNodes
+                    )
+                  : undefined
+              }
               onClearLocality={() => setSelectedLocality('all')}
               selectedPropertyType={selectedPropertyType}
               onClearPropertyType={() => setSelectedPropertyType('all')}
@@ -10016,9 +10126,11 @@ export function DiscoveryWorkspace({
           }
         }}
         selectedLocality={selectedLocality}
-        onSelectLocality={setSelectedLocality}
+        onSelectLocality={handleSelectLocalityWithCamera}
         localities={localities}
+        localityNodes={activeHubLocalityNodes}
         hubName={activeHubName}
+        hubId={activeHubId}
         selectedPropertyType={selectedPropertyType}
         onSelectPropertyType={setSelectedPropertyType}
         minRating={minRating}

@@ -44,6 +44,8 @@ export interface ComputeDockOptions {
   bottomExclusionHeight?: number;
   edgeMargin?: number;
   peerGap?: number;
+  /** v35a: Optional explicit top floor (px inside container) allowing top-left map controls to sit at top-3 left-3 */
+  minTopOffset?: number;
 }
 
 const activeDockSlots = new Map<FloatingControlId, FloatingDockSlot>();
@@ -173,7 +175,10 @@ export function resolveCollisionFreeDockPosition(
     isExploreRoute && opts.side === 'right'
       ? Math.max(220, Math.round(vh * 0.3))
       : band.minY;
-  const effectiveBandMinY = Math.max(band.minY, rightEdgeFloorY);
+  const effectiveBandMinY =
+    typeof opts.minTopOffset === 'number' && Number.isFinite(opts.minTopOffset)
+      ? Math.max(edgeMargin, Math.round(opts.minTopOffset))
+      : Math.max(band.minY, rightEdgeFloorY);
   // Convert viewport-relative middle band into container-local Y coordinates
   const minY = Math.max(edgeMargin, Math.round(effectiveBandMinY - containerTop));
   const maxY = Math.max(

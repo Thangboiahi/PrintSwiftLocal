@@ -173,6 +173,7 @@ export interface FilterBarProps {
   onToggleSortPopover: () => void;
   onCloseSortPopover: () => void;
   selectedLocality: string;
+  selectedLocalityLabel?: string;
   onClearLocality: () => void;
   selectedPropertyType: PropertyType | 'all';
   onClearPropertyType: () => void;
@@ -230,6 +231,7 @@ export function FilterBar({
   onToggleSortPopover,
   onCloseSortPopover,
   selectedLocality,
+  selectedLocalityLabel,
   onClearLocality,
   selectedPropertyType,
   onClearPropertyType,
@@ -655,7 +657,7 @@ export function FilterBar({
               onClick={onClearLocality}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--ps-surface-alt)]/80 text-[11px] font-medium text-[var(--ps-text)] border border-[var(--ps-border)]/70 hover:bg-[var(--ps-surface-alt)] whitespace-nowrap shrink-0 transition-colors"
             >
-              <span>{selectedLocality}</span>
+              <span>{selectedLocalityLabel || selectedLocality}</span>
               <X className="w-3 h-3 text-[var(--ps-text-muted)]" />
             </button>
           )}

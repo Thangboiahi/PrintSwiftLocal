@@ -166,28 +166,42 @@ export type HubLocalityStatus = 'verified' | 'pending' | 'merged';
 export interface HubLocalityItem {
   id: string;
   hub_id: string;
+  parent_locality_id?: string | null;
+  depth?: 1 | 2;
   slug: string;
   display_name: string;
   aliases: string[];
   lat: number | null;
   lng: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
   status: HubLocalityStatus;
   usage_count: number;
   sort_order?: number;
   is_active?: boolean;
+  is_popular?: boolean;
+  parent_display_name?: string | null;
+  breadcrumb?: string;
 }
 
 export interface AppLocalityRecord {
   id?: string;
   hub_id?: string | null;
+  parent_locality_id?: string | null;
+  depth?: 1 | 2;
   slug: string;
   display_name: string;
   aliases?: string[];
   lat: number;
   lng: number;
+  latitude?: number | null;
+  longitude?: number | null;
   status?: string;
   sort_order: number;
   is_active: boolean;
+  is_popular?: boolean;
+  parent_display_name?: string | null;
+  breadcrumb?: string;
   updated_at?: string;
 }
 
@@ -203,6 +217,14 @@ export interface HelpbotFaqRecord {
   updated_at?: string;
 }
 
+export type TargetScopeType =
+  | 'all'
+  | 'hubs'
+  | 'localities'
+  | 'categories'
+  | 'listings'
+  | 'products';
+
 export interface PromoCodeRecord {
   id: string;
   code: string;
@@ -217,8 +239,9 @@ export interface PromoCodeRecord {
   starts_at: string;
   expires_at: string | null;
   is_active: boolean;
-  target_scope?: 'all' | 'hubs' | 'categories' | 'listings' | 'products';
+  target_scope?: TargetScopeType;
   target_hub_ids?: string[];
+  target_locality_ids?: string[];
   target_category_ids?: string[];
   target_listing_ids?: string[];
   target_product_ids?: string[];
@@ -233,6 +256,13 @@ export type AppAnnouncementType =
   | 'announcement'
   | 'alert';
 
+export type LinkedEntityDestinationType =
+  | 'route'
+  | 'listing'
+  | 'product'
+  | 'bulletin'
+  | 'external';
+
 export interface AppAnnouncementRecord {
   id: string;
   type: AppAnnouncementType;
@@ -241,13 +271,18 @@ export interface AppAnnouncementRecord {
   promo_code: string | null;
   cta_label: string | null;
   cta_url: string | null;
+  linked_entity_type?: LinkedEntityDestinationType;
+  linked_listing_id?: string | null;
+  linked_product_id?: string | null;
+  linked_bulletin_id?: string | null;
   starts_at: string | null;
   expires_at: string | null;
   priority: number;
   is_dismissible: boolean;
   is_active: boolean;
-  target_scope?: 'all' | 'hubs' | 'categories' | 'listings' | 'products';
+  target_scope?: TargetScopeType;
   target_hub_ids?: string[];
+  target_locality_ids?: string[];
   target_category_ids?: string[];
   target_listing_ids?: string[];
   target_product_ids?: string[];
@@ -274,6 +309,10 @@ export interface AppBannerRecord {
   cta_label: string | null;
   target_url: string;
   promo_code: string | null;
+  linked_entity_type?: LinkedEntityDestinationType;
+  linked_listing_id?: string | null;
+  linked_product_id?: string | null;
+  linked_bulletin_id?: string | null;
   placement: AppBannerPlacement;
   theme_style: AppBannerThemeStyle;
   sponsor_name: string | null;
@@ -283,8 +322,9 @@ export interface AppBannerRecord {
   impressions_count: number;
   clicks_count: number;
   is_active: boolean;
-  target_scope?: 'all' | 'hubs' | 'categories' | 'listings' | 'products';
+  target_scope?: TargetScopeType;
   target_hub_ids?: string[];
+  target_locality_ids?: string[];
   target_category_ids?: string[];
   target_listing_ids?: string[];
   target_product_ids?: string[];
@@ -410,8 +450,15 @@ export interface AppConfig {
   fetched_at: string;
 }
 
+const HUB_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isRealHubUuid(id: string | null | undefined): id is string {
+  return typeof id === 'string' && HUB_UUID_RE.test(id.trim());
+}
+
 export const DEFAULT_SERVICE_HUB: ServiceHubRecord = {
-  id: 'default-churachandpur',
+  id: 'fallback-churachandpur',
   slug: 'churachandpur',
   name: 'Churachandpur',
   state: 'Manipur',
@@ -419,7 +466,7 @@ export const DEFAULT_SERVICE_HUB: ServiceHubRecord = {
   center_lng: 93.6833,
   service_radius_km: 25,
   default_zoom: 14,
-  supported_languages: ['en', 'paite', 'manipuri'],
+  supported_languages: ['en', 'paite', 'lus'],
   default_language: 'en',
   office_contact: {
     address: 'Central Lamka, Churachandpur, Manipur 795128',

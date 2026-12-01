@@ -84,6 +84,10 @@ const PURPOSE_META: Record<
     label: 'Venue / Stay Booking',
     cls: 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/12 border-emerald-500/30',
   },
+  bus_ticket: {
+    label: 'Inter-City Bus Ticket',
+    cls: 'text-indigo-700 dark:text-indigo-300 bg-indigo-500/12 border-indigo-500/30',
+  },
   booking_pro_subscription: {
     label: 'Booking Pro Plan',
     cls: 'text-green-700 dark:text-green-300 bg-green-500/12 border-green-500/30',

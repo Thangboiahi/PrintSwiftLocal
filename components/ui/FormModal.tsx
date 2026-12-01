@@ -386,25 +386,25 @@ export function FormModal({
                   )}
 
                   {/* Modal Footer */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)] bg-[var(--ps-bg)]/65 px-5 py-3 shrink-0">
+                  <div className="flex flex-col gap-2.5 border-t border-[var(--ps-border)] bg-[var(--ps-bg)]/65 px-5 py-3.5 shrink-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                     <span className="text-[11px] text-[var(--ps-text-muted)]">
                       {isDirty
                         ? 'Changes are confirmed before publishing.'
                         : 'No unsaved edits yet.'}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto sm:items-center sm:gap-3">
                       <button
                         type="button"
                         onClick={requestClose}
                         disabled={isSubmitting}
-                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-5 py-2.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
                       >
                         {cancelLabel}
                       </button>
                       <button
                         type="submit"
                         disabled={isSubmitting}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer ${
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-5 py-2.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer ${
                           submitAttempted && !isValid ? 'opacity-80' : ''
                         }`}
                       >

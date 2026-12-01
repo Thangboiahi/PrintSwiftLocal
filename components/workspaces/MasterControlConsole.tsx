@@ -455,7 +455,10 @@ export function MasterControlConsole({
           </div>
 
           {/* Compact Horizontally Scrollable Sub-Tabs */}
-          <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
+          <div
+            data-console-nav="true"
+            className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-1"
+          >
             {SUB_TABS.map((tab) => {
               const Icon = tab.icon;
               const active = activeSubTab === tab.id;
@@ -463,7 +466,12 @@ export function MasterControlConsole({
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveSubTab(tab.id)}
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('dd:console-nav-interact'));
+                    }
+                    setActiveSubTab(tab.id);
+                  }}
                   className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition cursor-pointer ${
                     active
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'

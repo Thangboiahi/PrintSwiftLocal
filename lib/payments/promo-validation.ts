@@ -204,6 +204,22 @@ export async function resolvePaymentIntentTargetContext(
         if (booking.listing_id) listingId = String(booking.listing_id);
       }
     }
+  } else if (purpose === 'bus_ticket') {
+    const busLookupId =
+      (intent.bus_ticket_booking_id
+        ? String(intent.bus_ticket_booking_id).trim()
+        : null) || refId;
+    if (busLookupId) {
+      const { data: busBooking } = await supabaseAdmin
+        .from('bus_ticket_bookings')
+        .select('hub_id, listing_id')
+        .eq('id', busLookupId)
+        .maybeSingle();
+      if (busBooking) {
+        if (!hubId && busBooking.hub_id) hubId = String(busBooking.hub_id);
+        if (busBooking.listing_id) listingId = String(busBooking.listing_id);
+      }
+    }
   } else if (refId) {
     // Could be a listing-level boost or subscription pointing directly to listings.id
     const { data: directListing } = await supabaseAdmin

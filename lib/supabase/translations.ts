@@ -1,11 +1,39 @@
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import enMessages from '@/messages/en.json';
-import mniMessages from '@/messages/mni.json';
+import lusMessages from '@/messages/lus.json';
 import paiteMessages from '@/messages/paite.json';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
-export const SUPPORTED_LOCALES = ['en', 'mni', 'paite'] as const;
+export const SUPPORTED_LOCALES = ['en', 'paite', 'lus'] as const;
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
+
+export interface LanguageOptionMeta {
+  code: SupportedLocale;
+  label: string;
+  nativeLabel: string;
+  aliases: string[];
+}
+
+export const LANGUAGE_OPTIONS_META: readonly LanguageOptionMeta[] = [
+  {
+    code: 'en',
+    label: 'English',
+    nativeLabel: 'English',
+    aliases: ['en', 'english'],
+  },
+  {
+    code: 'paite',
+    label: 'Paite',
+    nativeLabel: 'Paite Pau',
+    aliases: ['paite'],
+  },
+  {
+    code: 'lus',
+    label: 'Mizo',
+    nativeLabel: 'Mizo ṭawng',
+    aliases: ['lus', 'mizo'],
+  },
+] as const;
 
 export type MessagesDictionary = Record<string, Record<string, string>>;
 
@@ -33,11 +61,18 @@ export const STATIC_MESSAGES_BY_LOCALE: Record<
   MessagesDictionary
 > = {
   en: enMessages as MessagesDictionary,
-  mni: mniMessages as MessagesDictionary,
   paite: paiteMessages as MessagesDictionary,
+  lus: lusMessages as MessagesDictionary,
 };
 
 const STORAGE_KEY_TRANSLATIONS_CACHE = 'printswift_ota_translations_v1';
+
+export function normalizeSupportedLocale(value: string | null | undefined): SupportedLocale {
+  const clean = String(value || '').trim().toLowerCase();
+  if (clean === 'paite') return 'paite';
+  if (clean === 'lus' || clean === 'mizo') return 'lus';
+  return 'en';
+}
 
 function isSupportedLocale(value: string): value is SupportedLocale {
   return (SUPPORTED_LOCALES as readonly string[]).includes(value);
@@ -57,8 +92,8 @@ function readBrowserTranslationOverrides(): Record<
 > {
   const empty: Record<SupportedLocale, MessagesDictionary> = {
     en: {},
-    mni: {},
     paite: {},
+    lus: {},
   };
   if (typeof window === 'undefined') {
     return empty;
@@ -71,9 +106,9 @@ function readBrowserTranslationOverrides(): Record<
     >;
     return {
       en: parsed.en && typeof parsed.en === 'object' ? parsed.en : {},
-      mni: parsed.mni && typeof parsed.mni === 'object' ? parsed.mni : {},
       paite:
         parsed.paite && typeof parsed.paite === 'object' ? parsed.paite : {},
+      lus: parsed.lus && typeof parsed.lus === 'object' ? parsed.lus : {},
     };
   } catch {
     return empty;
@@ -206,7 +241,7 @@ export async function fetchTranslationsForLocale(
 }
 
 /**
- * Builds the combined translation matrix across English (`en`), Meitei (`mni`),
+ * Builds the combined translation matrix across English (`en`), Mizo (`lus`),
  * and Paite (`paite`) by merging Supabase `public.translations` rows over the
  * static baseline dictionaries.
  */
@@ -231,7 +266,7 @@ export async function fetchAllTranslationEntries(): Promise<{
       key,
       values: {
         en: '',
-        mni: '',
+        lus: '',
         paite: '',
       },
       source,
@@ -379,7 +414,7 @@ export async function upsertTranslationEntry(input: {
 }
 
 /**
- * Upserts a translation key across English, Meitei (`mni`), and Paite (`paite`)
+ * Upserts a translation key across English (`en`), Paite (`paite`), and Mizo (`lus`)
  * in a single Supabase request. Restricted to Super Admins by RLS.
  */
 export async function upsertTranslationKeyGroup(input: {

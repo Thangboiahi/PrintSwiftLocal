@@ -24,6 +24,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   Sparkles,
   Tag,
   Trash2,
@@ -36,6 +37,7 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { FormModal } from '@/components/ui/FormModal';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import {
   DragHandleButton,
   MobileOrderButtons,
@@ -43,6 +45,10 @@ import {
   useTouchSafeSensors,
 } from '@/components/ui/SortablePreview';
 import { discardUploadedTempPaths } from '@/components/workspaces/shared/QuickImageUploadField';
+import {
+  StructuredDestinationLinker,
+  inferDestinationTypeFromRow,
+} from '@/components/workspaces/shared/StructuredDestinationLinker';
 import { useHub } from '@/components/providers/AppConfigProvider';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
@@ -52,6 +58,7 @@ import type {
   AppBannerPlacement,
   AppBannerRecord,
   AppBannerThemeStyle,
+  LinkedEntityDestinationType,
 } from '@/lib/config/types';
 import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
@@ -105,6 +112,15 @@ interface UnifiedModalDraft {
   themeStyle: AppBannerThemeStyle;
   sponsorName: string;
   sortOrder: string;
+  // v31b Structured Destination & Bulletin Cross-Post
+  linkedEntityType: LinkedEntityDestinationType;
+  linkedListingId: string | null;
+  linkedProductId: string | null;
+  linkedBulletinId: string | null;
+  alsoPostToBulletin: boolean;
+  bulletinLocalityId: string;
+  bulletinLocalityName: string;
+  bulletinExpiresAt: string;
   // Shared fields
   isActive: boolean;
   targetScope: TargetScope;
@@ -263,6 +279,14 @@ function buildEmptyDraft(kind: ModalRecordKind = 'announcement'): UnifiedModalDr
     themeStyle: 'clean',
     sponsorName: '',
     sortOrder: '10',
+    linkedEntityType: 'route',
+    linkedListingId: null,
+    linkedProductId: null,
+    linkedBulletinId: null,
+    alsoPostToBulletin: false,
+    bulletinLocalityId: '',
+    bulletinLocalityName: '',
+    bulletinExpiresAt: '',
     isActive: true,
     targetScope: 'all',
     targetHubIds: [],
@@ -279,7 +303,7 @@ export function BannersOffersTab({
   refreshGlobalConfig,
 }: MasterControlTabSharedProps) {
   const { user } = useAuth();
-  const { hubs } = useHub();
+  const { hubs, activeHub } = useHub();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const toastNotice = useToastNotice();
   const sensors = useTouchSafeSensors();
@@ -340,6 +364,16 @@ export function BannersOffersTab({
             promo_code: row.promo_code ? String(row.promo_code) : null,
             cta_label: row.cta_label ? String(row.cta_label) : null,
             cta_url: row.cta_url ? String(row.cta_url) : null,
+            linked_entity_type: inferDestinationTypeFromRow(row),
+            linked_listing_id: row.linked_listing_id
+              ? String(row.linked_listing_id)
+              : null,
+            linked_product_id: row.linked_product_id
+              ? String(row.linked_product_id)
+              : null,
+            linked_bulletin_id: row.linked_bulletin_id
+              ? String(row.linked_bulletin_id)
+              : null,
             starts_at: row.starts_at ? String(row.starts_at) : null,
             expires_at: row.expires_at ? String(row.expires_at) : null,
             priority: Number(row.priority ?? 0),
@@ -376,6 +410,16 @@ export function BannersOffersTab({
             cta_label: row.cta_label ? String(row.cta_label) : 'Learn More',
             target_url: String(row.target_url || '/explore'),
             promo_code: row.promo_code ? String(row.promo_code) : null,
+            linked_entity_type: inferDestinationTypeFromRow(row),
+            linked_listing_id: row.linked_listing_id
+              ? String(row.linked_listing_id)
+              : null,
+            linked_product_id: row.linked_product_id
+              ? String(row.linked_product_id)
+              : null,
+            linked_bulletin_id: row.linked_bulletin_id
+              ? String(row.linked_bulletin_id)
+              : null,
             placement: (row.placement || 'landing_top') as AppBannerPlacement,
             theme_style: (row.theme_style || 'clean') as AppBannerThemeStyle,
             sponsor_name: row.sponsor_name ? String(row.sponsor_name) : null,
@@ -506,6 +550,14 @@ export function BannersOffersTab({
       themeStyle: 'clean',
       sponsorName: '',
       sortOrder: '10',
+      linkedEntityType: ann.linked_entity_type || inferDestinationTypeFromRow(ann),
+      linkedListingId: ann.linked_listing_id || null,
+      linkedProductId: ann.linked_product_id || null,
+      linkedBulletinId: ann.linked_bulletin_id || null,
+      alsoPostToBulletin: Boolean(ann.linked_bulletin_id),
+      bulletinLocalityId: '',
+      bulletinLocalityName: '',
+      bulletinExpiresAt: toDatetimeLocalValue(ann.expires_at),
       isActive: ann.is_active,
       targetScope: targeting.target_scope,
       targetHubIds: targeting.target_hub_ids,
@@ -543,6 +595,14 @@ export function BannersOffersTab({
       themeStyle: banner.theme_style,
       sponsorName: banner.sponsor_name || '',
       sortOrder: String(banner.sort_order ?? 0),
+      linkedEntityType: banner.linked_entity_type || inferDestinationTypeFromRow(banner),
+      linkedListingId: banner.linked_listing_id || null,
+      linkedProductId: banner.linked_product_id || null,
+      linkedBulletinId: banner.linked_bulletin_id || null,
+      alsoPostToBulletin: Boolean(banner.linked_bulletin_id),
+      bulletinLocalityId: '',
+      bulletinLocalityName: '',
+      bulletinExpiresAt: toDatetimeLocalValue(banner.expires_at),
       isActive: banner.is_active,
       targetScope: targeting.target_scope,
       targetHubIds: targeting.target_hub_ids,
@@ -585,8 +645,17 @@ export function BannersOffersTab({
         errs.title = 'Banner headline title is required.';
       }
       if (!draft.ctaUrl.trim()) {
-        errs.ctaUrl = 'Target URL is required (e.g. /explore).';
+        errs.ctaUrl = 'Link destination is required.';
       }
+    }
+    if (draft.linkedEntityType === 'external') {
+      if (draft.ctaUrl.trim() && !/^https:\/\//i.test(draft.ctaUrl.trim())) {
+        errs.ctaUrl = 'External destination URL must begin with https://';
+      }
+    } else if (draft.linkedEntityType === 'listing' && !draft.linkedListingId) {
+      errs.ctaUrl = 'Select a live listing destination.';
+    } else if (draft.linkedEntityType === 'product' && !draft.linkedProductId) {
+      errs.ctaUrl = 'Select a live marketplace product destination.';
     }
     if (draft.startsAt && draft.expiresAt) {
       const startMs = Date.parse(draft.startsAt);
@@ -618,6 +687,200 @@ export function BannersOffersTab({
 
   const showFieldError = (field: string) =>
     Boolean((touched[field] || submitAttempted) && validationErrors[field]);
+
+  // Cross-post helper: creates or updates a linked Community Bulletin post and returns its bulletin ID
+  const upsertLinkedBulletinForPromo = async (params: {
+    existingBulletinId: string | null;
+    bannerId: string | null;
+    headline: string;
+    bodyCopy: string;
+    promoCode: string | null;
+    imageUrl: string | null;
+    ctaLabel: string | null;
+    targetUrl: string | null;
+    linkedEntityType: LinkedEntityDestinationType;
+    linkedListingId: string | null;
+    linkedProductId: string | null;
+    localityId: string | null;
+    localityName: string | null;
+    expiresAtIso: string | null;
+    targetHubId: string | null;
+  }): Promise<string | null> => {
+    const resolvedHubId =
+      params.targetHubId ||
+      (activeHub?.id && !activeHub.id.startsWith('default-') ? activeHub.id : null);
+
+    const promoLine = params.promoCode
+      ? `\n\nPromo Code: ${params.promoCode.toUpperCase()}`
+      : '';
+    const ctaLine = params.targetUrl
+      ? `\n${params.ctaLabel || 'View Offer'}: ${params.targetUrl}`
+      : '';
+    const contentText = `${params.bodyCopy || params.headline}${promoLine}${ctaLine}`.trim();
+
+    const defaultExpiryIso =
+      params.expiresAtIso ||
+      new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+
+    const bulletinLinkedType =
+      params.linkedEntityType === 'listing'
+        ? 'listing'
+        : params.linkedEntityType === 'product'
+          ? 'product'
+          : params.bannerId
+            ? 'banner'
+            : 'none';
+
+    const bulletinPayload: Record<string, unknown> = {
+      title: params.headline,
+      content: contentText,
+      category: 'Offers',
+      author_name:
+        (typeof user?.user_metadata?.full_name === 'string' &&
+          user.user_metadata.full_name.trim()) ||
+        (user?.email ? user.email.split('@')[0] : null) ||
+        'DD oodle Official',
+      author_id: user?.id ?? null,
+      image_url: params.imageUrl || null,
+      hub_id: resolvedHubId,
+      location: params.localityName || activeHub?.name || 'Churachandpur',
+      locality_id: params.localityId || null,
+      linked_entity_type: bulletinLinkedType,
+      linked_listing_id: params.linkedListingId || null,
+      linked_product_id: params.linkedProductId || null,
+      linked_banner_id: params.bannerId || null,
+      linked_url: params.targetUrl || '/explore',
+      is_pinned: true,
+      is_verified: true,
+      status: 'published',
+      expires_at: defaultExpiryIso,
+      paid_until: defaultExpiryIso,
+    };
+
+    const stripV31bBulletinCols = (obj: Record<string, unknown>) => {
+      delete obj.linked_entity_type;
+      delete obj.linked_product_id;
+      delete obj.linked_banner_id;
+      delete obj.linked_url;
+      delete obj.locality_id;
+    };
+
+    if (params.existingBulletinId) {
+      let { data, error } = await supabase
+        .from('bulletins')
+        .update(bulletinPayload)
+        .eq('id', params.existingBulletinId)
+        .select('id')
+        .maybeSingle();
+
+      if (
+        error &&
+        /(linked_entity_type|linked_product_id|linked_banner_id|linked_url|locality_id)/i.test(
+          error.message
+        )
+      ) {
+        stripV31bBulletinCols(bulletinPayload);
+        const retry = await supabase
+          .from('bulletins')
+          .update(bulletinPayload)
+          .eq('id', params.existingBulletinId)
+          .select('id')
+          .maybeSingle();
+        data = retry.data;
+        error = retry.error;
+      }
+
+      if (!error && data?.id) {
+        return String(data.id);
+      }
+    }
+
+    let { data: inserted, error: insertErr } = await supabase
+      .from('bulletins')
+      .insert(bulletinPayload)
+      .select('id')
+      .single();
+
+    if (
+      insertErr &&
+      /(linked_entity_type|linked_product_id|linked_banner_id|linked_url|locality_id)/i.test(
+        insertErr.message
+      )
+    ) {
+      stripV31bBulletinCols(bulletinPayload);
+      const retry = await supabase
+        .from('bulletins')
+        .insert(bulletinPayload)
+        .select('id')
+        .single();
+      inserted = retry.data;
+      insertErr = retry.error;
+    }
+
+    if (insertErr) {
+      throw new Error(insertErr.message);
+    }
+
+    return inserted?.id ? String(inserted.id) : null;
+  };
+
+  // 1-tap Post to Bulletin on existing banner cards
+  const handleQuickPostBannerToBulletin = async (banner: AppBannerRecord) => {
+    setBusyKey(`bulletin:ban:${banner.id}`);
+    setAppStatus('saving', 'Publishing banner to Community Bulletin...');
+    try {
+      const bulletinId = await upsertLinkedBulletinForPromo({
+        existingBulletinId: banner.linked_bulletin_id || null,
+        bannerId: banner.id,
+        headline: banner.title,
+        bodyCopy:
+          banner.subtitle ||
+          `${banner.badge_text ? `[${banner.badge_text}] ` : ''}${banner.title}`,
+        promoCode: banner.promo_code,
+        imageUrl: banner.image_url,
+        ctaLabel: banner.cta_label || 'Learn More',
+        targetUrl: banner.target_url,
+        linkedEntityType: banner.linked_entity_type || inferDestinationTypeFromRow(banner),
+        linkedListingId: banner.linked_listing_id || null,
+        linkedProductId: banner.linked_product_id || null,
+        localityId: null,
+        localityName: null,
+        expiresAtIso: banner.expires_at,
+        targetHubId: banner.target_hub_ids?.[0] || null,
+      });
+
+      if (bulletinId) {
+        await supabase
+          .from('app_banners')
+          .update({ linked_bulletin_id: bulletinId })
+          .eq('id', banner.id);
+        setBanners((prev) =>
+          prev.map((item) =>
+            item.id === banner.id
+              ? { ...item, linked_bulletin_id: bulletinId }
+              : item
+          )
+        );
+      }
+
+      setAppStatus('success', 'Cross-posted to Community Bulletin.');
+      emitToast(
+        'success',
+        banner.linked_bulletin_id
+          ? `Updated linked Bulletin post for "${banner.title}".`
+          : `Published "${banner.title}" to Community Bulletin!`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to cross-post banner to Bulletin.';
+      setAppStatus('error', msg);
+      emitToast('error', msg);
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   // Image upload inside modal for Promo Banner
   const handleBannerImageUpload = async (file: File) => {
@@ -662,14 +925,43 @@ export function BannersOffersTab({
         { includeIsGlobal: true }
       );
 
-      const stripV30bCols = (obj: Record<string, unknown>) => {
+      const stripExtendedCols = (obj: Record<string, unknown>) => {
         delete obj.target_scope;
         delete obj.target_category_ids;
         delete obj.target_listing_ids;
         delete obj.target_product_ids;
+        delete obj.linked_entity_type;
+        delete obj.linked_listing_id;
+        delete obj.linked_product_id;
+        delete obj.linked_bulletin_id;
       };
 
       if (draft.kind === 'announcement') {
+        let linkedBulletinId = draft.linkedBulletinId;
+        if (draft.alsoPostToBulletin) {
+          linkedBulletinId = await upsertLinkedBulletinForPromo({
+            existingBulletinId: draft.linkedBulletinId,
+            bannerId: null,
+            headline: draft.badgeLabel.trim()
+              ? `${draft.badgeLabel.trim()}: ${draft.message.trim().slice(0, 72)}`
+              : draft.message.trim().slice(0, 84),
+            bodyCopy: draft.message.trim(),
+            promoCode: draft.promoCode.trim().toUpperCase() || null,
+            imageUrl: null,
+            ctaLabel: draft.ctaLabel.trim() || 'View Details',
+            targetUrl: draft.ctaUrl.trim() || '/explore',
+            linkedEntityType: draft.linkedEntityType,
+            linkedListingId: draft.linkedListingId,
+            linkedProductId: draft.linkedProductId,
+            localityId: draft.bulletinLocalityId || null,
+            localityName: draft.bulletinLocalityName || null,
+            expiresAtIso:
+              fromDatetimeLocalToIso(draft.bulletinExpiresAt) ||
+              fromDatetimeLocalToIso(draft.expiresAt),
+            targetHubId: draft.targetHubIds[0] || null,
+          });
+        }
+
         const payload: Record<string, unknown> = {
           type: draft.annType,
           badge_label: draft.badgeLabel.trim() || null,
@@ -677,6 +969,10 @@ export function BannersOffersTab({
           promo_code: draft.promoCode.trim().toUpperCase() || null,
           cta_label: draft.ctaLabel.trim() || null,
           cta_url: draft.ctaUrl.trim() || null,
+          linked_entity_type: draft.linkedEntityType,
+          linked_listing_id: draft.linkedListingId,
+          linked_product_id: draft.linkedProductId,
+          linked_bulletin_id: linkedBulletinId,
           starts_at: fromDatetimeLocalToIso(draft.startsAt),
           expires_at: fromDatetimeLocalToIso(draft.expiresAt),
           priority: Number(draft.priority) || 0,
@@ -704,11 +1000,11 @@ export function BannersOffersTab({
 
         if (
           error &&
-          /(target_scope|target_category_ids|target_listing_ids|target_product_ids)/i.test(
+          /(target_scope|target_category_ids|target_listing_ids|target_product_ids|linked_entity_type|linked_listing_id|linked_product_id|linked_bulletin_id)/i.test(
             error.message
           )
         ) {
-          stripV30bCols(payload);
+          stripExtendedCols(payload);
           const retry = draft.id
             ? await guardWrite(
                 supabase
@@ -733,9 +1029,11 @@ export function BannersOffersTab({
         setAppStatus('success', draft.id ? 'Announcement updated.' : 'Announcement published.');
         emitToast(
           'success',
-          draft.id
-            ? 'Announcement strip updated.'
-            : 'App-wide announcement strip published.'
+          draft.alsoPostToBulletin
+            ? 'Announcement saved & cross-posted to Community Bulletin!'
+            : draft.id
+              ? 'Announcement strip updated.'
+              : 'App-wide announcement strip published.'
         );
       } else {
         const titleClean = draft.title.trim();
@@ -747,6 +1045,10 @@ export function BannersOffersTab({
           cta_label: draft.ctaLabel.trim() || 'Learn More',
           target_url: draft.ctaUrl.trim(),
           promo_code: draft.promoCode.trim().toUpperCase() || null,
+          linked_entity_type: draft.linkedEntityType,
+          linked_listing_id: draft.linkedListingId,
+          linked_product_id: draft.linkedProductId,
+          linked_bulletin_id: draft.linkedBulletinId,
           placement: draft.placement,
           theme_style: draft.themeStyle,
           sponsor_name: draft.sponsorName.trim() || null,
@@ -757,7 +1059,7 @@ export function BannersOffersTab({
           is_active: draft.isActive,
         };
 
-        let { error } = draft.id
+        let savedResult = draft.id
           ? await guardWrite(
               supabase
                 .from('app_banners')
@@ -775,13 +1077,13 @@ export function BannersOffersTab({
             );
 
         if (
-          error &&
-          /(target_scope|target_category_ids|target_listing_ids|target_product_ids)/i.test(
-            error.message
+          savedResult.error &&
+          /(target_scope|target_category_ids|target_listing_ids|target_product_ids|linked_entity_type|linked_listing_id|linked_product_id|linked_bulletin_id)/i.test(
+            savedResult.error.message
           )
         ) {
-          stripV30bCols(payload);
-          const retry = draft.id
+          stripExtendedCols(payload);
+          savedResult = draft.id
             ? await guardWrite(
                 supabase
                   .from('app_banners')
@@ -797,18 +1099,56 @@ export function BannersOffersTab({
                   .select(),
                 'App banners'
               );
-          error = retry.error;
         }
 
-        if (error) throw new Error(error.message);
+        if (savedResult.error) throw new Error(savedResult.error.message);
+
+        const savedBannerId =
+          draft.id ||
+          (Array.isArray(savedResult.data) && savedResult.data[0]?.id
+            ? String(savedResult.data[0].id)
+            : null);
+
+        if (draft.alsoPostToBulletin) {
+          const bulletinId = await upsertLinkedBulletinForPromo({
+            existingBulletinId: draft.linkedBulletinId,
+            bannerId: savedBannerId,
+            headline: titleClean,
+            bodyCopy:
+              draft.subtitle.trim() ||
+              `${draft.badgeLabel.trim() ? `[${draft.badgeLabel.trim()}] ` : ''}${titleClean}`,
+            promoCode: draft.promoCode.trim().toUpperCase() || null,
+            imageUrl: draft.imageUrl.trim() || null,
+            ctaLabel: draft.ctaLabel.trim() || 'Learn More',
+            targetUrl: draft.ctaUrl.trim(),
+            linkedEntityType: draft.linkedEntityType,
+            linkedListingId: draft.linkedListingId,
+            linkedProductId: draft.linkedProductId,
+            localityId: draft.bulletinLocalityId || null,
+            localityName: draft.bulletinLocalityName || null,
+            expiresAtIso:
+              fromDatetimeLocalToIso(draft.bulletinExpiresAt) ||
+              fromDatetimeLocalToIso(draft.expiresAt),
+            targetHubId: draft.targetHubIds[0] || null,
+          });
+
+          if (bulletinId && savedBannerId) {
+            await supabase
+              .from('app_banners')
+              .update({ linked_bulletin_id: bulletinId })
+              .eq('id', savedBannerId);
+          }
+        }
 
         setTempUploadPaths([]);
         setAppStatus('success', draft.id ? 'Banner updated.' : 'Banner published.');
         emitToast(
           'success',
-          draft.id
-            ? `Updated promo banner "${titleClean}".`
-            : `Published promo banner "${titleClean}".`
+          draft.alsoPostToBulletin
+            ? `Saved "${titleClean}" & published to Community Bulletin!`
+            : draft.id
+              ? `Updated promo banner "${titleClean}".`
+              : `Published promo banner "${titleClean}".`
         );
       }
 
@@ -1627,7 +1967,32 @@ export function BannersOffersTab({
                                     </button>
                                   </div>
 
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isBusy || busyKey === `bulletin:ban:${banner.id}`
+                                      }
+                                      onClick={() =>
+                                        void handleQuickPostBannerToBulletin(banner)
+                                      }
+                                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition cursor-pointer ${
+                                        banner.linked_bulletin_id
+                                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]'
+                                      }`}
+                                    >
+                                      {busyKey === `bulletin:ban:${banner.id}` ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                                      )}
+                                      <span>
+                                        {banner.linked_bulletin_id
+                                          ? 'Sync Bulletin'
+                                          : 'Post to Bulletin'}
+                                      </span>
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => openEditBannerModal(banner)}
@@ -1676,6 +2041,7 @@ export function BannersOffersTab({
           hints={[
             'Use Announcement / Offer Row for slim rotating ribbons at the very top of the app.',
             'Use Promo Banner for rich image/headline banners placed on Landing, Explore, Marketplace, or Bulletin.',
+            'Link directly to an App Route, a verified Listing Storefront, a Marketplace Product, or an external HTTPS page.',
           ]}
           isDirty={isDirty}
           isValid={Object.keys(validationErrors).length === 0}
@@ -1943,7 +2309,7 @@ export function BannersOffersTab({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                       CTA Label (optional)
@@ -1960,20 +2326,6 @@ export function BannersOffersTab({
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                      CTA URL (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={draft.ctaUrl}
-                      onChange={(e) =>
-                        setDraft({ ...draft, ctaUrl: e.target.value })
-                      }
-                      placeholder="/pick-n-drop"
-                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                       Priority (higher = first)
                     </label>
                     <input
@@ -1986,6 +2338,29 @@ export function BannersOffersTab({
                     />
                   </div>
                 </div>
+
+                {/* v31b Structured Destination Linker */}
+                <StructuredDestinationLinker
+                  label="Link Destination (optional)"
+                  value={{
+                    linkedEntityType: draft.linkedEntityType,
+                    linkedListingId: draft.linkedListingId,
+                    linkedProductId: draft.linkedProductId,
+                    targetUrl: draft.ctaUrl,
+                  }}
+                  onChange={(nextDest) => {
+                    markTouched('ctaUrl');
+                    setDraft({
+                      ...draft,
+                      linkedEntityType: nextDest.linkedEntityType,
+                      linkedListingId: nextDest.linkedListingId,
+                      linkedProductId: nextDest.linkedProductId,
+                      ctaUrl: nextDest.targetUrl,
+                    });
+                  }}
+                  onBlur={() => markTouched('ctaUrl')}
+                  error={showFieldError('ctaUrl') ? validationErrors.ctaUrl : undefined}
+                />
               </>
             ) : (
               <>
@@ -2094,7 +2469,7 @@ export function BannersOffersTab({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                       CTA Label
@@ -2111,31 +2486,6 @@ export function BannersOffersTab({
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                      Target URL *
-                    </label>
-                    <input
-                      type="text"
-                      value={draft.ctaUrl}
-                      onBlur={() => markTouched('ctaUrl')}
-                      onChange={(e) => {
-                        markTouched('ctaUrl');
-                        setDraft({ ...draft, ctaUrl: e.target.value });
-                      }}
-                      placeholder="/explore"
-                      className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)] focus:outline-none ${
-                        showFieldError('ctaUrl')
-                          ? 'border-rose-500'
-                          : 'border-[var(--ps-border)] focus:border-[var(--ps-accent)]'
-                      }`}
-                    />
-                    {showFieldError('ctaUrl') && (
-                      <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
-                        {validationErrors.ctaUrl}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                       Sponsor Name (optional)
                     </label>
                     <input
@@ -2149,6 +2499,30 @@ export function BannersOffersTab({
                     />
                   </div>
                 </div>
+
+                {/* v31b Structured Destination Linker */}
+                <StructuredDestinationLinker
+                  label="Link Destination"
+                  required
+                  value={{
+                    linkedEntityType: draft.linkedEntityType,
+                    linkedListingId: draft.linkedListingId,
+                    linkedProductId: draft.linkedProductId,
+                    targetUrl: draft.ctaUrl,
+                  }}
+                  onChange={(nextDest) => {
+                    markTouched('ctaUrl');
+                    setDraft({
+                      ...draft,
+                      linkedEntityType: nextDest.linkedEntityType,
+                      linkedListingId: nextDest.linkedListingId,
+                      linkedProductId: nextDest.linkedProductId,
+                      ctaUrl: nextDest.targetUrl,
+                    });
+                  }}
+                  onBlur={() => markTouched('ctaUrl')}
+                  error={showFieldError('ctaUrl') ? validationErrors.ctaUrl : undefined}
+                />
 
                 {/* Banner Image URL + Direct Upload */}
                 <div className="space-y-1.5">
@@ -2258,6 +2632,75 @@ export function BannersOffersTab({
                   : undefined
               }
             />
+
+            {/* v31b "Also publish to Community Bulletin" Cross-Post Card */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/50 p-3 space-y-3">
+              <label className="flex min-h-[44px] items-center justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
+                    <Send className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                    <span>Also publish to Community Bulletin</span>
+                    {draft.linkedBulletinId && (
+                      <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                        Linked
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                    Automatically creates or updates a pinned Community Bulletin card with your headline, promo badge, and direct entity CTA link.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.alsoPostToBulletin}
+                  onChange={(e) =>
+                    setDraft({ ...draft, alsoPostToBulletin: e.target.checked })
+                  }
+                  className="h-4 w-4 shrink-0 rounded accent-[var(--ps-accent)]"
+                />
+              </label>
+
+              {draft.alsoPostToBulletin && (
+                <div className="grid grid-cols-1 gap-3 border-t border-[var(--ps-border)]/70 pt-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+                      Bulletin Locality (optional)
+                    </label>
+                    <LocalityTreeSelect
+                      value={draft.bulletinLocalityId}
+                      valueMode="id"
+                      includeAllOption
+                      allOptionValue=""
+                      allOptionLabel="All Hub Localities"
+                      placeholder="All hub localities…"
+                      hideLabel
+                      onChange={(locId, node) =>
+                        setDraft({
+                          ...draft,
+                          bulletinLocalityId: locId,
+                          bulletinLocalityName: node?.display_name || '',
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+                      Bulletin Post Expiry (optional)
+                    </label>
+                    <CustomDateTimeInput
+                      mode="datetime"
+                      value={draft.bulletinExpiresAt || draft.expiresAt}
+                      onChange={(nextVal) =>
+                        setDraft({ ...draft, bulletinExpiresAt: nextVal })
+                      }
+                      placeholder="14 days from publish"
+                      hideLabel
+                      label="Bulletin Post Expiry"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Active & Dismissible Toggles */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

@@ -16,6 +16,7 @@ import {
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Compass,
   CreditCard,
@@ -35,6 +36,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
 import {
   calculateClientPayPerQuote,
@@ -53,13 +55,21 @@ import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
-import {
-  LocalityCombobox,
-  type LocalitySelection,
-} from '@/components/ui/LocalityCombobox';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
+import { DaywiseHoursEditor } from '@/components/shared/DaywiseHoursEditor';
+import {
+  normalizeDaywiseHours,
+  type DaywiseHoursMap,
+} from '@/lib/hours/daywise';
+import {
+  LISTING_BOOKING_MODE_OPTIONS,
+  type ListingBookingMode,
+} from '@/lib/bookings/bus-types';
 import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
 import { RichTextEditor } from '@/components/ui/RichTextEditor';
+import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
+import { resolveLocalityCoordinates } from '@/lib/geography/localityTree';
 import { useAuth } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import {
@@ -126,7 +136,7 @@ export interface ListingEditorModalProps {
   ) => void | Promise<void>;
 }
 
-type EditorStepId = 'core' | 'vertical' | 'media_hours' | 'staff_preview';
+type EditorStepId = 'core' | 'vertical' | 'media_hours';
 
 const HOURS_PRESETS: Array<{ label: string; value: string }> = [
   { label: 'Mon–Sat 9 AM – 6 PM', value: 'Mon–Sat: 9:00 AM – 6:00 PM' },
@@ -135,11 +145,22 @@ const HOURS_PRESETS: Array<{ label: string; value: string }> = [
   { label: 'Mon–Fri Office Hours', value: 'Mon–Fri: 9:30 AM – 5:00 PM' },
 ];
 
-const STEP_ITEMS: Array<{ id: EditorStepId; label: string }> = [
-  { id: 'core', label: '1. Core & Location' },
-  { id: 'vertical', label: '2. Vertical Setup' },
-  { id: 'media_hours', label: '3. Media & Hours' },
-  { id: 'staff_preview', label: '4. Staff & Submit' },
+const STEP_ITEMS: Array<{ id: EditorStepId; label: string; testId: string }> = [
+  {
+    id: 'core',
+    label: '1. Core & Location',
+    testId: 'editor-step-tab-core',
+  },
+  {
+    id: 'vertical',
+    label: '2. Vertical Setup',
+    testId: 'editor-step-tab-vertical',
+  },
+  {
+    id: 'media_hours',
+    label: '3. Media & Hours',
+    testId: 'editor-step-tab-media_hours',
+  },
 ];
 
 const VERTICAL_SUBCATEGORY_CATALOG: Record<ListingVertical, string[]> = {
@@ -443,8 +464,9 @@ export function ListingEditorModal({
     isSuperAdmin ||
     v15bEntitlements.is_super_admin_bypass ||
     hasV15bFeature('online_payment');
-  const maxMediaQuota = limit('max_media_per_listing');
-  const max360Quota = limit('max_360_panoramas');
+
+  // v31a: Plan-backed storage-saving caps (Free=4/0, Starter=8/2, Pro=12/5, Admin=15/8)
+  const [missingPopoverOpen, setMissingPopoverOpen] = useState(false);
 
   const draftStorageKey = useMemo(
     () => `dd_listing_draft_${user?.id || 'anon'}_${existingListingId || 'new'}`,
@@ -459,6 +481,65 @@ export function ListingEditorModal({
       initialListing?.is_civic_record
     )
   );
+
+  const ownerPlanTierLabel = useMemo(() => {
+    if (isPrivilegedOfficialRole || v15bEntitlements.is_super_admin_bypass) {
+      return 'Admin Override';
+    }
+    if (
+      v15bEntitlements.has_active_subscription &&
+      !v15bEntitlements.is_free_baseline
+    ) {
+      if (
+        (v15bEntitlements.max_gallery_photos !== null &&
+          v15bEntitlements.max_gallery_photos >= 12) ||
+        (v15bEntitlements.max_listings !== null &&
+          v15bEntitlements.max_listings > 5) ||
+        vertical === 'real_estate'
+      ) {
+        return 'Pro Plan';
+      }
+      return 'Starter Plan';
+    }
+    return 'Free Tier';
+  }, [isPrivilegedOfficialRole, v15bEntitlements, vertical]);
+
+  const maxMediaQuota = useMemo(() => {
+    if (isPrivilegedOfficialRole || v15bEntitlements.is_super_admin_bypass) {
+      return 15;
+    }
+    if (v15bEntitlements.max_gallery_photos === null) return 15;
+    if (
+      v15bEntitlements.has_active_subscription &&
+      !v15bEntitlements.is_free_baseline
+    ) {
+      const explicit = v15bEntitlements.max_gallery_photos;
+      if (typeof explicit === 'number' && explicit > 0) {
+        return Math.min(15, explicit);
+      }
+      return vertical === 'real_estate' ? 12 : 8;
+    }
+    const eff = limit('max_gallery_photos');
+    return eff > 0 ? Math.min(15, eff) : 4;
+  }, [isPrivilegedOfficialRole, v15bEntitlements, vertical, limit]);
+
+  const max360Quota = useMemo(() => {
+    if (isPrivilegedOfficialRole || v15bEntitlements.is_super_admin_bypass) {
+      return 8;
+    }
+    if (v15bEntitlements.max_360_views === null) return 8;
+    if (
+      v15bEntitlements.has_active_subscription &&
+      !v15bEntitlements.is_free_baseline
+    ) {
+      const explicit = v15bEntitlements.max_360_views;
+      if (typeof explicit === 'number' && explicit > 0) {
+        return Math.min(8, explicit);
+      }
+      return vertical === 'real_estate' ? 5 : 2;
+    }
+    return 0;
+  }, [isPrivilegedOfficialRole, v15bEntitlements, vertical]);
   const [categoryId, setCategoryId] = useState<string | null>(
     initialListing?.category_id ?? null
   );
@@ -520,6 +601,43 @@ export function ListingEditorModal({
       initialListing?.publicPlaceDetails?.openingHours ||
       'Mon–Sat: 9:00 AM – 6:00 PM'
   );
+  const [daywiseHours, setDaywiseHours] = useState<DaywiseHoursMap>(() =>
+    normalizeDaywiseHours(
+      initialListing?.daywise_hours,
+      initialListing?.opening_hours ||
+        initialListing?.businessDetails?.openingHours ||
+        initialListing?.serviceDetails?.workingHours ||
+        initialListing?.sportsDetails?.openingHours ||
+        initialListing?.publicPlaceDetails?.openingHours ||
+        null
+    )
+  );
+  const [bookingEnabled, setBookingEnabled] = useState<boolean>(() => {
+    if (typeof initialListing?.booking_enabled === 'boolean') {
+      return initialListing.booking_enabled;
+    }
+    const initVert = initialListing?.listing_vertical || defaultVertical;
+    return initVert === 'booking_venue' || initVert === 'hotel_stay';
+  });
+  const [bookingMode, setBookingMode] = useState<ListingBookingMode>(() => {
+    const raw = String(initialListing?.booking_mode || '');
+    const valid: ListingBookingMode[] = [
+      'none',
+      'slot_hourly',
+      'day_hall',
+      'nightly_stay',
+      'per_seat_matrix',
+      'per_person',
+      'appointment_slot',
+    ];
+    if (valid.includes(raw as ListingBookingMode) && raw !== 'none') {
+      return raw as ListingBookingMode;
+    }
+    const initVert = initialListing?.listing_vertical || defaultVertical;
+    if (initVert === 'hotel_stay') return 'nightly_stay';
+    if (initVert === 'booking_venue') return 'slot_hourly';
+    return 'none';
+  });
 
   const [bundle, setBundle] = useState<VerticalFormBundle>(() =>
     createInitialVerticalBundle(initialListing)
@@ -657,7 +775,14 @@ export function ListingEditorModal({
                 parsed.address?.trim() ||
                 (parsed.stagedStaff && parsed.stagedStaff.length > 0))
             ) {
-              setActiveStep(parsed.activeStep || 'core');
+              const normalizedSavedStep: EditorStepId =
+                parsed.activeStep === 'vertical' ||
+                parsed.activeStep === 'media_hours'
+                  ? parsed.activeStep
+                  : (parsed.activeStep as string) === 'staff_preview'
+                    ? 'media_hours'
+                    : 'core';
+              setActiveStep(normalizedSavedStep);
               setVertical(parsed.vertical || initVertical);
               setTitle(parsed.title || '');
               setSubcategory(
@@ -688,8 +813,15 @@ export function ListingEditorModal({
                   lng: selectedHubObj?.center_lng || 93.6978,
                 }
               );
-              setOpeningHours(
-                parsed.openingHours || 'Mon–Sat: 9:00 AM – 6:00 PM'
+              const restoredHoursText =
+                parsed.openingHours || 'Mon–Sat: 9:00 AM – 6:00 PM';
+              setOpeningHours(restoredHoursText);
+              setDaywiseHours(
+                normalizeDaywiseHours(
+                  (parsed as { daywiseHours?: unknown }).daywiseHours ??
+                    initialListing?.daywise_hours,
+                  restoredHoursText
+                )
               );
               setBundle(
                 parsed.bundle || createInitialVerticalBundle(initialListing)
@@ -749,13 +881,16 @@ export function ListingEditorModal({
           lng: selectedHubObj?.center_lng || 93.6978,
         }
       );
-      setOpeningHours(
+      const resetHoursText =
         initialListing?.opening_hours ||
-          initialListing?.businessDetails?.openingHours ||
-          initialListing?.serviceDetails?.workingHours ||
-          initialListing?.sportsDetails?.openingHours ||
-          initialListing?.publicPlaceDetails?.openingHours ||
-          'Mon–Sat: 9:00 AM – 6:00 PM'
+        initialListing?.businessDetails?.openingHours ||
+        initialListing?.serviceDetails?.workingHours ||
+        initialListing?.sportsDetails?.openingHours ||
+        initialListing?.publicPlaceDetails?.openingHours ||
+        'Mon–Sat: 9:00 AM – 6:00 PM';
+      setOpeningHours(resetHoursText);
+      setDaywiseHours(
+        normalizeDaywiseHours(initialListing?.daywise_hours, resetHoursText)
       );
       setPaymentMode(normalizePaymentMode(initialListing?.payment_mode));
       setStagedStaff([]);
@@ -1759,6 +1894,15 @@ export function ListingEditorModal({
           whatsapp: finalWhatsapp || null,
           contact_email: contactEmail.trim() || null,
           opening_hours: openingHours.trim() || null,
+          daywise_hours: daywiseHours,
+          booking_enabled: bookingEnabled,
+          booking_mode: bookingEnabled
+            ? bookingMode === 'none'
+              ? vertical === 'hotel_stay'
+                ? 'nightly_stay'
+                : 'slot_hourly'
+              : bookingMode
+            : 'none',
           lat: coordinates.lat,
           lng: coordinates.lng,
           coordinates,
@@ -1773,8 +1917,16 @@ export function ListingEditorModal({
           .select('id')
           .single();
 
-        if (insertErr && /root_key/i.test(insertErr.message)) {
+        if (
+          insertErr &&
+          /root_key|daywise_hours|booking_enabled|booking_mode/i.test(
+            insertErr.message
+          )
+        ) {
           delete insertPayload.root_key;
+          delete insertPayload.daywise_hours;
+          delete insertPayload.booking_enabled;
+          delete insertPayload.booking_mode;
           const retry = await supabase
             .from('listings')
             .insert(insertPayload)
@@ -1871,6 +2023,15 @@ export function ListingEditorModal({
         whatsapp: finalWhatsapp || null,
         contact_email: contactEmail.trim() || null,
         opening_hours: openingHours.trim() || null,
+        daywise_hours: daywiseHours,
+        booking_enabled: bookingEnabled,
+        booking_mode: bookingEnabled
+          ? bookingMode === 'none'
+            ? vertical === 'hotel_stay'
+              ? 'nightly_stay'
+              : 'slot_hourly'
+            : bookingMode
+          : 'none',
         lat: coordinates.lat,
         lng: coordinates.lng,
         coordinates,
@@ -1914,6 +2075,9 @@ export function ListingEditorModal({
         delete baseUpdatePayload.panoramas_360;
         delete baseUpdatePayload.payment_mode;
         delete baseUpdatePayload.root_key;
+        delete baseUpdatePayload.daywise_hours;
+        delete baseUpdatePayload.booking_enabled;
+        delete baseUpdatePayload.booking_mode;
         const { error: retryErr } = await guardWrite(supabase
           .from('listings')
           .update(baseUpdatePayload)
@@ -2065,32 +2229,27 @@ export function ListingEditorModal({
         onClick={(e) => e.stopPropagation()}
         className="h-[100dvh] sm:h-[min(92dvh,880px)] w-full sm:max-w-4xl flex flex-col overflow-hidden bg-[var(--ps-surface)] sm:rounded-2xl border border-[var(--ps-border)] shadow-2xl text-[var(--ps-text)]"
       >
-        {/* SHRINK-0 TOP HEADER + COMPLETENESS BAR + 4 STEP TABS */}
+        {/* SHRINK-0 COMPACT MOBILE-FIRST TOP HEADER + COMPLETENESS POPOVER + 3-STEP SCROLLABLE TAB RAIL */}
         <header className="shrink-0 bg-[var(--ps-surface)] border-b border-[var(--ps-border)]">
-          <div className="px-4 sm:px-5 pt-3.5 pb-2.5 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base sm:text-lg font-extrabold tracking-tight truncate">
+          <div className="px-3.5 sm:px-5 pt-2.5 pb-1.5 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
                   {mode === 'create'
                     ? 'Create Multi-Vertical Listing'
                     : `Edit: ${cleanPreviewTitle}`}
                 </h2>
                 <span
                   data-testid="editor-header-vertical-badge"
-                  className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/30"
+                  className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/30"
                 >
                   {activeVerticalMeta.label}
                 </span>
-                {isDirty && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                    Unsaved Temp Draft
-                  </span>
-                )}
               </div>
 
-              {/* Live Completeness Bar */}
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <div className="w-32 h-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] overflow-hidden">
+              {/* Compact Completeness Bar + Single Clickable Missing-Fields Popover */}
+              <div className="relative mt-1 flex items-center gap-2">
+                <div className="w-24 sm:w-28 h-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] overflow-hidden shrink-0">
                   <div
                     className={`h-full transition-all ${
                       liveCompleteness.score >= 90
@@ -2102,19 +2261,59 @@ export function ListingEditorModal({
                     style={{ width: `${liveCompleteness.score}%` }}
                   />
                 </div>
-                <span className="text-[11px] font-mono font-bold">
-                  {liveCompleteness.score}% Complete
+                <span className="text-[11px] font-mono font-bold shrink-0">
+                  {liveCompleteness.score}%
                 </span>
-                {liveCompleteness.missingItems.slice(0, 3).map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => jumpToMissingSection(item.section)}
-                    className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[10px] font-semibold text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
-                  >
-                    + {item.label}
-                  </button>
-                ))}
+
+                {liveCompleteness.missingItems.length > 0 && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setMissingPopoverOpen((prev) => !prev)}
+                      data-testid="missing-fields-popover-trigger"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/12 border border-amber-500/35 text-[10px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                    >
+                      <span>
+                        {liveCompleteness.missingItems.length} required left
+                      </span>
+                      <ChevronDown className="w-3 h-3" />
+                    </button>
+
+                    {missingPopoverOpen && (
+                      <div
+                        data-testid="missing-fields-popover-list"
+                        className="absolute left-0 top-full mt-1.5 z-40 w-60 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2 shadow-xl space-y-1"
+                      >
+                        <div className="flex items-center justify-between px-1.5 py-0.5">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                            Missing Recommended Fields
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setMissingPopoverOpen(false)}
+                            className="p-0.5 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                        {liveCompleteness.missingItems.map((item) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => {
+                              jumpToMissingSection(item.section);
+                              setMissingPopoverOpen(false);
+                            }}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="truncate">+ {item.label}</span>
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2130,28 +2329,15 @@ export function ListingEditorModal({
             </button>
           </div>
 
-          {/* Step Tabs */}
-          <div className="px-4 sm:px-5 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {STEP_ITEMS.map((step) => {
-              const active = activeStep === step.id;
-              return (
-                <button
-                  key={step.id}
-                  type="button"
-                  onClick={() => setActiveStep(step.id)}
-                  data-testid={`editor-step-tab-${step.id}`}
-                  className={`shrink-0 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
-                      : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  {step.id === 'staff_preview' && isStaffMode
-                    ? '4. Preview & Submit'
-                    : step.label}
-                </button>
-              );
-            })}
+          {/* 3-Step Single Horizontally Scrollable Tab Rail */}
+          <div className="px-3.5 sm:px-5 pb-2">
+            <ScrollableTabRail<EditorStepId>
+              items={STEP_ITEMS}
+              activeId={activeStep}
+              onSelect={(nextId) => setActiveStep(nextId)}
+              ariaLabel="Listing wizard steps"
+              testId="listing-editor-step-rail"
+            />
           </div>
         </header>
 
@@ -2558,8 +2744,8 @@ export function ListingEditorModal({
                 </div>
               </div>
 
-              {/* Hub + Locality + Interactive Map Coordinate Picker */}
               <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3.5">
+                {/* Hub + 2-Level Nested LocalityTreeSelect + Summary-Only MapCoordinatePicker */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <CustomSelectModal
                     label={
@@ -2584,42 +2770,39 @@ export function ListingEditorModal({
                     }))}
                   />
                   <div>
-                    <LocalityCombobox
-                      label="Locality / Veng / Area *"
-                      hubId={hubId || undefined}
-                      value={
-                        localityName
-                          ? { id: localityId, display_name: localityName }
-                          : null
-                      }
-                      defaultLat={hubCenter?.lat ?? coordinates.lat}
-                      defaultLng={hubCenter?.lng ?? coordinates.lng}
-                      onSelect={(loc: LocalitySelection) => {
-                        setLocalityId(loc.id);
-                        setLocalityName(loc.display_name);
+                    <LocalityTreeSelect
+                      label="Locality / Veng / Area (2-Level Tree) *"
+                      hubId={hubId || null}
+                      value={localityId || localityName || ''}
+                      valueMode="display_name"
+                      showSuggestCta={true}
+                      placeholder="Select L1 Area or L2 Sub-Locality..."
+                      testId="listing-editor-locality-tree-select"
+                      onChange={(selectedVal, node) => {
+                        setLocalityId(node?.id ?? null);
+                        setLocalityName(node?.display_name || selectedVal);
                         markDirty();
-                        if (
-                          typeof loc.lat === 'number' &&
-                          typeof loc.lng === 'number'
-                        ) {
-                          const pt = { lat: loc.lat, lng: loc.lng };
-                          setLocalityCoords(pt);
-                          setCoordinates(pt);
+                        const resolvedCoords = resolveLocalityCoordinates(
+                          node || selectedVal,
+                          hubLocalities,
+                          selectedHubObj
+                        );
+                        if (resolvedCoords) {
+                          const nextPt = {
+                            lat: resolvedCoords.lat,
+                            lng: resolvedCoords.lng,
+                          };
+                          setLocalityCoords(nextPt);
+                          setCoordinates(nextPt);
                         }
-                      }}
-                      onClear={() => {
-                        setLocalityId(null);
-                        setLocalityName('');
-                        setLocalityCoords(null);
-                        markDirty();
                       }}
                     />
                     <button
                       type="button"
                       onClick={() => setSuggestLocalityOpen(true)}
-                      className="mt-1 inline-flex min-h-[36px] items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                      className="mt-1 inline-flex min-h-[34px] items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
                     >
-                      Can&apos;t find your locality? Suggest one
+                      Can&apos;t find your locality? Suggest a Locality
                     </button>
                   </div>
                 </div>
@@ -2640,7 +2823,9 @@ export function ListingEditorModal({
                   />
                 </div>
 
+                {/* v31a: Lightweight Location & Plot Summary Card — full map opens in 100dvh modal */}
                 <MapCoordinatePicker
+                  summaryOnly={true}
                   mode={
                     vertical === 'real_estate' &&
                     bundle.realEstate.boundaryPolygon.length >= 3
@@ -2656,16 +2841,11 @@ export function ListingEditorModal({
                   hubLabel={selectedHubObj?.name}
                   localityCenter={
                     localityCoords ||
-                    (() => {
-                      const found = hubLocalities.find(
-                        (l) =>
-                          l.display_name.toLowerCase() ===
-                          localityName.trim().toLowerCase()
-                      );
-                      return found?.lat && found?.lng
-                        ? { lat: found.lat, lng: found.lng }
-                        : null;
-                    })()
+                    resolveLocalityCoordinates(
+                      localityId || localityName,
+                      hubLocalities,
+                      selectedHubObj
+                    )
                   }
                   localityLabel={localityName}
                   listingVertical={vertical}
@@ -2705,6 +2885,52 @@ export function ListingEditorModal({
           {/* STEP 2: VERTICAL CONFIGURATION + SUBSCRIPTION-GATED FEATURE INTEGRATIONS */}
           {activeStep === 'vertical' && (
             <div className="space-y-4">
+              {/* v31a: Compact Owner Plan Strip */}
+              <div
+                data-testid="owner-plan-entitlement-strip"
+                className="rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/8 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+                    <Sparkles className="w-3 h-3" />
+                    {ownerPlanTierLabel}
+                  </span>
+                  <span className="text-[11px] text-[var(--ps-text-muted)]">
+                    Listings:{' '}
+                    <strong className="text-[var(--ps-text)]">
+                      {isPrivilegedOfficialRole ||
+                      v15bEntitlements.is_super_admin_bypass ||
+                      v15bEntitlements.max_listings === null
+                        ? 'Unlimited'
+                        : `${v15bEntitlements.max_listings} max`}
+                    </strong>{' '}
+                    · Gallery:{' '}
+                    <strong className="text-[var(--ps-text)]">
+                      {mediaDraft.gallery.length}/{maxMediaQuota}
+                    </strong>{' '}
+                    · 360° Views:{' '}
+                    <strong className="text-[var(--ps-text)]">
+                      {(mediaDraft.panoramas360 || []).length}/{max360Quota}
+                    </strong>{' '}
+                    · Online / PnD:{' '}
+                    <strong className="text-[var(--ps-text)]">
+                      {ownerOnlinePaymentEntitled ||
+                      v15bEntitlements.pnd_dispatch.enabled
+                        ? 'Eligible'
+                        : 'Basic'}
+                    </strong>
+                  </span>
+                </div>
+                {ownerPlanTierLabel !== 'Admin Override' && (
+                  <Link
+                    href="/onboarding?track=business"
+                    className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
+                  >
+                    Upgrade Plan →
+                  </Link>
+                )}
+              </div>
+
               {/* Listing-Level Payment Mode (Owner/Admin only; Staff cannot mutate payment modes) */}
               {isStaffMode ? (
                 <div
@@ -2969,66 +3195,128 @@ export function ListingEditorModal({
                   Loading saved {vertical.replace(/_/g, ' ')} profile...
                 </div>
               ) : (
-                <ListingVerticalFieldsSection
-                  vertical={vertical}
-                  bundle={bundle}
-                  onChangeBundle={(nextBundle) => {
-                    setBundle(nextBundle);
-                    markDirty();
-                  }}
-                  isPrivilegedOfficialRole={isPrivilegedOfficialRole}
-                  canUseFeature={(featureKey) =>
-                    can(featureKey as Parameters<typeof can>[0])
-                  }
-                />
+                <>
+                  {vertical !== 'public_civic' && vertical !== 'real_estate' && (
+                    <div
+                      data-testid="listing-wizard-booking-mode-card"
+                      className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
+                            <CalendarDays className="w-4 h-4 text-[var(--ps-accent)]" />
+                            <span>Online Booking Mode (Universal Book Now)</span>
+                          </h4>
+                          <p className="text-[11px] text-[var(--ps-text-muted)]">
+                            Configure whether customers can reserve slots, halls, stays, appointments, or seats directly from this listing.
+                          </p>
+                        </div>
+                        <label className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={bookingEnabled}
+                            onChange={(e) => {
+                              const next = e.target.checked;
+                              setBookingEnabled(next);
+                              if (next && bookingMode === 'none') {
+                                setBookingMode(
+                                  vertical === 'hotel_stay'
+                                    ? 'nightly_stay'
+                                    : vertical === 'booking_venue'
+                                      ? 'slot_hourly'
+                                      : 'appointment_slot'
+                                );
+                              }
+                              markDirty();
+                            }}
+                            className="h-4 w-4 accent-emerald-600"
+                          />
+                          <span>Enable Online Bookings</span>
+                        </label>
+                      </div>
+
+                      {bookingEnabled && (
+                        <CustomSelectModal
+                          label="Booking Experience Type"
+                          value={bookingMode}
+                          onChange={(val) => {
+                            setBookingMode(val as ListingBookingMode);
+                            markDirty();
+                          }}
+                          options={LISTING_BOOKING_MODE_OPTIONS.filter(
+                            (opt) => opt.value !== 'none'
+                          ).map((opt) => ({
+                            value: opt.value,
+                            label: opt.label,
+                            description: opt.description,
+                          }))}
+                          testId="wizard-booking-mode-select"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  <ListingVerticalFieldsSection
+                    vertical={vertical}
+                    bundle={bundle}
+                    onChangeBundle={(nextBundle) => {
+                      setBundle(nextBundle);
+                      markDirty();
+                    }}
+                    isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                    canUseFeature={(featureKey) =>
+                      can(featureKey as Parameters<typeof can>[0])
+                    }
+                    hubId={hubId}
+                  />
+                </>
               )}
             </div>
           )}
 
-          {/* STEP 3: MEDIA, NAMED MULTI-360° VIEWS & OPERATING HOURS */}
+          {/* STEP 3 (FINAL STEP): MEDIA, NAMED MULTI-360° VIEWS, OPERATING HOURS & TEAM/PREVIEW */}
           {activeStep === 'media_hours' && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                      Weekly Operating Hours
-                    </h4>
-                    <p className="text-[11px] text-[var(--ps-text-muted)]">
-                      Tap a preset or enter custom hours shown on your public
-                      card.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {HOURS_PRESETS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => {
-                          setOpeningHours(preset.value);
-                          markDirty();
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                          openingHours === preset.value
-                            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] border-transparent'
-                            : 'bg-[var(--ps-bg)] border-[var(--ps-border)] text-[var(--ps-text-muted)]'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
+              {/* v31a: Compact Owner Plan Strip */}
+              <div
+                data-testid="owner-plan-entitlement-strip-step3"
+                className="rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/8 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+                    <Sparkles className="w-3 h-3" />
+                    {ownerPlanTierLabel}
+                  </span>
+                  <span className="text-[11px] text-[var(--ps-text-muted)]">
+                    Gallery Quota:{' '}
+                    <strong className="text-[var(--ps-text)]">
+                      {mediaDraft.gallery.length} / {maxMediaQuota} photos (4:3 WebP)
+                    </strong>{' '}
+                    · 360° Quota:{' '}
+                    <strong className="text-[var(--ps-text)]">
+                      {(mediaDraft.panoramas360 || []).length} / {max360Quota} views (2:1 WebP)
+                    </strong>
+                  </span>
                 </div>
-                <input
-                  type="text"
-                  value={openingHours}
-                  onChange={(e) => {
-                    setOpeningHours(e.target.value);
+                {ownerPlanTierLabel !== 'Admin Override' && (
+                  <Link
+                    href="/onboarding?track=business"
+                    className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
+                  >
+                    Upgrade Plan →
+                  </Link>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3">
+                <DaywiseHoursEditor
+                  value={daywiseHours}
+                  fallbackText={openingHours}
+                  onChange={(nextHours, summaryText) => {
+                    setDaywiseHours(nextHours);
+                    setOpeningHours(summaryText);
                     markDirty();
                   }}
-                  placeholder="Mon–Sat: 9:00 AM – 6:00 PM (Closed Sunday)"
-                  className={INPUT_CLASS}
                 />
               </div>
 
@@ -3040,94 +3328,49 @@ export function ListingEditorModal({
                 }}
                 maxMediaLimit={maxMediaQuota}
                 max360Limit={max360Quota}
+                planName={ownerPlanTierLabel}
                 showPanoramaSection={true}
                 listingTitle={cleanPreviewTitle}
               />
-            </div>
-          )}
 
-          {/* STEP 4: STAFF DELEGATION (@USERNAME), EXPLORE PREVIEW & SUBMIT */}
-          {activeStep === 'staff_preview' && (
-            <div className="space-y-4">
-              {/* Explore & Bookings Interconnection Preview */}
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3">
+              {/* Compact Explore & Bookings Interconnection Preview */}
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-sm font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-[var(--ps-accent)]" />
-                    Explore, Search &amp; Bookings Interconnection Preview
+                  <h4 className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                    Explore &amp; Bookings Live Card Preview
                   </h4>
                   <span className="text-[11px] font-mono text-[var(--ps-text-muted)]">
                     {coordinates.lat.toFixed(4)}, {coordinates.lng.toFixed(4)}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-full border-2 border-[var(--ps-accent)] bg-[var(--ps-bg)] overflow-hidden shrink-0 flex items-center justify-center">
-                      {mediaDraft.logo?.previewUrl ? (
-                        <img
-                          src={mediaDraft.logo.previewUrl}
-                          alt="Marker preview"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <MapPin className="w-5 h-5 text-[var(--ps-accent)]" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        data-testid="step4-preview-clean-title"
-                        className="text-xs font-bold text-[var(--ps-text)] truncate"
-                      >
-                        {cleanPreviewTitle}
-                      </p>
-                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                        {subcategory} • {localityName || 'Select Locality'} •{' '}
-                        {selectedHubObj?.name || 'Active Hub'}
-                      </p>
-                      <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
-                        <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 font-bold">
-                          {activeVerticalMeta.label}
-                        </span>
-                        {vertical === 'print_digital' &&
-                          bundle.print.isAcceptingOrders && (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-semibold inline-flex items-center gap-1">
-                              <Printer className="w-2.5 h-2.5" /> Print Ordering
-                              Active
-                            </span>
-                          )}
-                        {(vertical === 'booking_venue' ||
-                          vertical === 'hotel_stay') && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 font-semibold inline-flex items-center gap-1">
-                            <CalendarDays className="w-2.5 h-2.5" /> Listed in
-                            /bookings
-                          </span>
-                        )}
-                        {(mediaDraft.panoramas360?.length || 0) > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-semibold inline-flex items-center gap-1">
-                            <Compass className="w-2.5 h-2.5" />{' '}
-                            {mediaDraft.panoramas360?.length}× 360° Views
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full border-2 border-[var(--ps-accent)] bg-[var(--ps-bg)] overflow-hidden shrink-0 flex items-center justify-center">
+                    {mediaDraft.logo?.previewUrl ? (
+                      <img
+                        src={mediaDraft.logo.previewUrl}
+                        alt="Marker preview"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <MapPin className="w-4 h-4 text-[var(--ps-accent)]" />
+                    )}
                   </div>
-
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-1.5 text-xs">
-                    <p className="font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                      Connected App Surfaces ({selectedHubObj?.name || 'Hub'})
+                  <div className="min-w-0 flex-1">
+                    <p
+                      data-testid="step4-preview-clean-title"
+                      className="text-xs font-bold text-[var(--ps-text)] truncate"
+                    >
+                      {cleanPreviewTitle}
                     </p>
-                    <p className="text-[11px] text-[var(--ps-text-muted)]">
-                      • Appears on{' '}
-                      <strong className="text-[var(--ps-text)]">
-                        {selectedHubObj?.name || 'Active Hub'}
-                      </strong>{' '}
-                      Explore Map &amp; Universal Search.
+                    <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                      {subcategory} • {localityName || 'Select Locality'} •{' '}
+                      {selectedHubObj?.name || 'Active Hub'}
                     </p>
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      <span className="text-[11px] text-[var(--ps-text-muted)]">
-                        • Enabled Integrations:
+                    <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
+                      <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 font-bold">
+                        {activeVerticalMeta.label}
                       </span>
                       {activeFeaturesList.map((feat) => (
                         <span
@@ -3138,50 +3381,54 @@ export function ListingEditorModal({
                         </span>
                       ))}
                     </div>
-                    {existingListingId ? (
-                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold inline-flex items-center gap-1">
-                        <ExternalLink className="w-3 h-3" /> ID:{' '}
-                        {existingListingId.slice(0, 8)}…
-                      </p>
-                    ) : (
-                      <p className="text-[11px] text-amber-600 dark:text-amber-300 font-semibold inline-flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" /> Temporary Draft —
-                        Written to DB only on Submit
-                      </p>
-                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Staff Delegation Manager (Works on Brand-New Drafts & Saved Listings!) */}
+              {/* Optional Collapsible Staff Delegation Manager */}
               {!isStaffMode && (
-                <StaffDelegationManager
-                  listingId={existingListingId}
-                  listingTitle={cleanPreviewTitle}
-                  listingVertical={vertical}
-                  stagedStaff={stagedStaff}
-                  onChangeStagedStaff={(nextStaged) => {
-                    setStagedStaff(nextStaged);
-                    markDirty();
-                  }}
-                />
+                <details className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5">
+                  <summary className="cursor-pointer text-xs font-bold text-[var(--ps-text)] flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                      Delegate Team / Staff Accounts (Optional)
+                    </span>
+                    <span className="text-[11px] font-normal text-[var(--ps-text-muted)]">
+                      {stagedStaff.length > 0
+                        ? `${stagedStaff.length} staged`
+                        : 'Click to expand'}
+                    </span>
+                  </summary>
+                  <div className="pt-3">
+                    <StaffDelegationManager
+                      listingId={existingListingId}
+                      listingTitle={cleanPreviewTitle}
+                      listingVertical={vertical}
+                      stagedStaff={stagedStaff}
+                      onChangeStagedStaff={(nextStaged) => {
+                        setStagedStaff(nextStaged);
+                        markDirty();
+                      }}
+                    />
+                  </div>
+                </details>
               )}
             </div>
           )}
         </div>
 
-        {/* SHRINK-0 FOOTER */}
-        <footer className="shrink-0 px-4 sm:px-5 py-3 border-t border-[var(--ps-border)] bg-[var(--ps-bg)] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+        {/* SHRINK-0 STICKY MODAL FOOTER (Single clean horizontal row on all steps) */}
+        <footer className="shrink-0 px-3 sm:px-5 py-3 border-t border-[var(--ps-border)] bg-[var(--ps-bg)] flex flex-nowrap items-center justify-between gap-2 overflow-x-auto">
+          <div className="flex flex-nowrap items-center gap-2 shrink-0">
             {stepIdx > 0 && (
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => setActiveStep(STEP_ITEMS[stepIdx - 1].id)}
                 data-testid="listing-editor-back-btn"
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" /> Back
               </button>
             )}
             {stepIdx < STEP_ITEMS.length - 1 && (
@@ -3189,26 +3436,40 @@ export function ListingEditorModal({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => {
-                  // v26a: Save & Next — validate this step, commit the draft, then advance
+                  markDirty();
+                  showToast({
+                    type: 'info',
+                    message: 'Draft saved in session memory.',
+                  });
+                }}
+                data-testid="listing-editor-save-draft-btn"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--ps-border)] bg-transparent text-xs font-medium text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5 shrink-0" /> Save Draft
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-nowrap items-center justify-end gap-2 shrink-0">
+            {stepIdx < STEP_ITEMS.length - 1 ? (
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
                   const stepErr = validateStep(activeStep);
                   if (stepErr) {
                     setErrorBanner(stepErr);
                     return;
                   }
                   setErrorBanner(null);
-                  // Draft auto-persists to sessionStorage (dirty-state effect) on step change
                   setActiveStep(STEP_ITEMS[stepIdx + 1].id);
                 }}
                 data-testid="listing-editor-next-btn"
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
               >
-                Save &amp; Next <ArrowRight className="w-3.5 h-3.5" />
+                Save &amp; Next <ArrowRight className="w-3.5 h-3.5 shrink-0" />
               </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {mode === 'create' ? (
+            ) : mode === 'create' ? (
               <>
                 {isPrivilegedOfficialRole && (
                   <button
@@ -3216,9 +3477,11 @@ export function ListingEditorModal({
                     disabled={isSubmitting}
                     onClick={() => requestConfirmSubmit('published')}
                     data-testid="listing-editor-publish-live-btn"
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" /> Publish Live (Admin)
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Publish Live (Admin)</span>
+                    <span className="sm:hidden">Publish Live</span>
                   </button>
                 )}
                 <button
@@ -3226,12 +3489,11 @@ export function ListingEditorModal({
                   disabled={isSubmitting}
                   onClick={() => requestConfirmSubmit('pending_verification')}
                   data-testid="listing-editor-submit-verification-btn"
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold cursor-pointer disabled:opacity-50 shadow-xs"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 shadow-xs"
                 >
-                  <Send className="w-3.5 h-3.5" />{' '}
-                  {stepIdx === STEP_ITEMS.length - 1
-                    ? 'Submit'
-                    : 'Submit for Verification'}
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Submit for Verification</span>
+                  <span className="sm:hidden">Submit</span>
                 </button>
               </>
             ) : (
@@ -3248,7 +3510,7 @@ export function ListingEditorModal({
                   )
                 }
                 data-testid="listing-editor-save-update-btn"
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold cursor-pointer disabled:opacity-50 shadow-xs"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold cursor-pointer disabled:opacity-50 shadow-xs"
               >
                 <Save className="w-3.5 h-3.5" /> Save &amp; Update Listing
               </button>

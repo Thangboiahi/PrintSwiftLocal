@@ -8,9 +8,14 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+import { normalizeLocalityNodes } from '@/lib/geography/localityTree';
+
 export interface LocalitySuggestionItem {
   id: string | null;
   hub_id: string;
+  parent_locality_id?: string | null;
+  depth?: 1 | 2;
+  breadcrumb?: string;
   slug: string | null;
   display_name: string;
   secondary_text?: string | null;
@@ -107,82 +112,90 @@ export async function GET(req: NextRequest) {
 
     const localSuggestions: LocalitySuggestionItem[] = [];
 
-    // Step 1 (Free & Instant): Local hub_localities fuzzy/alias search via RPC
+    // Step 1 (Free & Instant): Local 2-level hub_localities hierarchy search
     if (queryClient) {
-      let rpcWorked = false;
+      let loadedTree = false;
       try {
-        const { data, error } = await queryClient.rpc('search_hub_localities', {
-          p_hub_id: activeHub.id,
-          p_query: q,
-          p_limit: 8,
-        });
+        const { data, error } = await queryClient
+          .from('hub_localities')
+          .select('*')
+          .eq('hub_id', activeHub.id)
+          .in('status', ['verified', 'pending'])
+          .order('sort_order', { ascending: true })
+          .order('usage_count', { ascending: false })
+          .order('display_name', { ascending: true });
 
-        if (!error && Array.isArray(data)) {
-          rpcWorked = true;
-          for (const rawRow of data) {
-            const row = rawRow as Record<string, unknown>;
-            const rawStatus = String(row.status || 'verified').toLowerCase();
-            const isVerified = rawStatus === 'verified';
+        if (!error && Array.isArray(data) && data.length > 0) {
+          loadedTree = true;
+          const activeRows = (data as Array<Record<string, unknown>>).filter(
+            (r) => r.is_active !== false
+          );
+          const { allNodes } = normalizeLocalityNodes(activeRows, {
+            hubId: activeHub.id,
+          });
+          const qLower = q.toLowerCase();
+          const matchedNodes = qLower
+            ? allNodes.filter(
+                (n) =>
+                  n.display_name.toLowerCase().includes(qLower) ||
+                  n.breadcrumb.toLowerCase().includes(qLower) ||
+                  n.slug.toLowerCase().includes(qLower) ||
+                  (n.parent_display_name &&
+                    n.parent_display_name.toLowerCase().includes(qLower)) ||
+                  n.aliases.some((a) => a.toLowerCase().includes(qLower))
+              )
+            : allNodes;
+
+          for (const node of matchedNodes.slice(0, 14)) {
+            const isVerified = node.status === 'verified';
             localSuggestions.push({
-              id: row.id ? String(row.id) : null,
-              hub_id: String(row.hub_id || activeHub.id),
-              slug: row.slug ? String(row.slug) : null,
-              display_name: String(row.display_name || ''),
-              secondary_text: activeHub.name,
-              aliases: Array.isArray(row.aliases)
-                ? row.aliases.map((a) => String(a)).filter(Boolean)
-                : [],
-              lat:
-                row.lat !== null &&
-                row.lat !== undefined &&
-                Number.isFinite(Number(row.lat))
-                  ? Number(row.lat)
-                  : null,
-              lng:
-                row.lng !== null &&
-                row.lng !== undefined &&
-                Number.isFinite(Number(row.lng))
-                  ? Number(row.lng)
-                  : null,
-              source: String(row.source || 'admin_seed'),
+              id: node.id,
+              hub_id: node.hub_id || activeHub.id,
+              parent_locality_id: node.parent_locality_id,
+              depth: node.depth,
+              breadcrumb: node.breadcrumb,
+              slug: node.slug,
+              display_name: node.display_name,
+              secondary_text:
+                node.depth === 2 && node.parent_display_name
+                  ? `${node.parent_display_name} · ${activeHub.name}`
+                  : activeHub.name,
+              aliases: node.aliases,
+              lat: node.lat,
+              lng: node.lng,
+              source: isVerified ? 'admin_seed' : 'user_submitted',
               status: isVerified ? 'verified' : 'pending',
-              usage_count: Number(row.usage_count ?? 0),
+              usage_count: node.usage_count,
               origin: isVerified ? 'local_verified' : 'local_pending',
               place_id: null,
             });
           }
         }
       } catch {
-        // Fallback below if RPC isn't available yet
+        // Fallback below if direct table query failed
       }
 
-      // Direct table fallback if RPC wasn't migrated yet
-      if (!rpcWorked) {
+      if (!loadedTree) {
         try {
-          let builder = queryClient
-            .from('hub_localities')
-            .select(
-              'id, hub_id, slug, display_name, aliases, lat, lng, source, status, usage_count'
-            )
-            .eq('hub_id', activeHub.id)
-            .in('status', ['verified', 'pending'])
-            .order('usage_count', { ascending: false })
-            .order('display_name', { ascending: true })
-            .limit(8);
+          const { data, error } = await queryClient.rpc('search_hub_localities', {
+            p_hub_id: activeHub.id,
+            p_query: q,
+            p_limit: 10,
+          });
 
-          if (q.length > 0) {
-            builder = builder.ilike('display_name', `%${q}%`);
-          }
-
-          const { data, error } = await builder;
           if (!error && Array.isArray(data)) {
             for (const rawRow of data) {
               const row = rawRow as Record<string, unknown>;
-              const isVerified =
-                String(row.status || 'verified').toLowerCase() === 'verified';
+              const rawStatus = String(row.status || 'verified').toLowerCase();
+              const isVerified = rawStatus === 'verified';
               localSuggestions.push({
                 id: row.id ? String(row.id) : null,
                 hub_id: String(row.hub_id || activeHub.id),
+                parent_locality_id: row.parent_locality_id
+                  ? String(row.parent_locality_id)
+                  : null,
+                depth: row.parent_locality_id ? 2 : 1,
+                breadcrumb: String(row.display_name || ''),
                 slug: row.slug ? String(row.slug) : null,
                 display_name: String(row.display_name || ''),
                 secondary_text: activeHub.name,

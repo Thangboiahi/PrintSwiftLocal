@@ -11,6 +11,7 @@ import {
   Compass,
   Lock,
   Megaphone,
+  Receipt,
   Shield,
   ShieldCheck,
   Store,
@@ -175,6 +176,18 @@ export default async function WorkspaceDispatcherPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {(ctx.authorizedHats.includes('owner') ||
+              ctx.authorizedHats.includes('staff') ||
+              ctx.authorizedHats.includes('master_control')) && (
+              <Link
+                href="/workspace/pos"
+                data-testid="workspace-launcher-pos-cta"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-extrabold hover:opacity-95 inline-flex items-center gap-1.5 transition-opacity"
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>POS Counter</span>
+              </Link>
+            )}
             <Link
               href="/guides"
               className="min-h-[44px] px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] inline-flex items-center gap-1.5 transition-colors"

@@ -18,6 +18,7 @@ import {
   Copy,
   ExternalLink,
   MapPin,
+  Megaphone,
   MessageCircle,
   MessageSquare,
   QrCode,
@@ -25,6 +26,10 @@ import {
   Star,
   X,
 } from 'lucide-react';
+import {
+  ShareToBulletinModal,
+  type ShareToBulletinEntity,
+} from '@/components/shared/ShareToBulletinModal';
 import { useModalLock } from '@/hooks/useModalLock';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { InlineQrCode } from '@/components/ui/InlineQrCode';
@@ -47,12 +52,14 @@ export interface ShareSheetModalProps {
   isOpen: boolean;
   payload: ResolvedSharePayload | null;
   onClose: () => void;
+  onPostToBulletin?: (entity: ShareToBulletinEntity) => void;
 }
 
 export function ShareSheetModal({
   isOpen,
   payload,
   onClose,
+  onPostToBulletin,
 }: ShareSheetModalProps) {
   const mounted = useHydrated();
   const { setStatus } = useAppStatus();
@@ -365,6 +372,25 @@ export function ShareSheetModal({
               </button>
             </div>
 
+            {/* v31b: Universal 1-Tap Post to Community Bulletin Action */}
+            {payload.bulletinEntity && onPostToBulletin && (
+              <div className="px-5 pt-2.5">
+                <button
+                  type="button"
+                  data-testid="share-sheet-post-to-bulletin-btn"
+                  onClick={() => {
+                    const entity = payload.bulletinEntity!;
+                    handleClose();
+                    onPostToBulletin(entity);
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3.5 py-2.5 text-xs font-extrabold text-[var(--ps-accent)] transition-colors hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+                >
+                  <Megaphone className="h-4 w-4 shrink-0" />
+                  <span>Post to Community Bulletin</span>
+                </button>
+              </div>
+            )}
+
             {/* Secondary Action Grid: Native Web Share, SMS, QR Code */}
             <div
               className={`grid ${
@@ -445,6 +471,7 @@ export interface ShareContextValue {
   ) => Promise<{ ok: boolean; method: ShareOutcome }>;
   openShareSheet: (payload: SharePayload) => void;
   closeShareSheet: () => void;
+  openShareToBulletin: (entity: ShareToBulletinEntity) => void;
 }
 
 const ShareContext = createContext<ShareContextValue>({
@@ -453,11 +480,14 @@ const ShareContext = createContext<ShareContextValue>({
     void shareContent(payload, { forceFallback: true });
   },
   closeShareSheet: () => {},
+  openShareToBulletin: () => {},
 });
 
 export function ShareProvider({ children }: { children: React.ReactNode }) {
   const [activePayload, setActivePayload] =
     useState<ResolvedSharePayload | null>(null);
+  const [bulletinEntityTarget, setBulletinEntityTarget] =
+    useState<ShareToBulletinEntity | null>(null);
 
   const openShareSheet = useCallback((payload: SharePayload) => {
     setActivePayload(normalizeSharePayload(payload));
@@ -465,6 +495,10 @@ export function ShareProvider({ children }: { children: React.ReactNode }) {
 
   const closeShareSheet = useCallback(() => {
     setActivePayload(null);
+  }, []);
+
+  const openShareToBulletin = useCallback((entity: ShareToBulletinEntity) => {
+    setBulletinEntityTarget(entity);
   }, []);
 
   const share = useCallback(
@@ -502,8 +536,9 @@ export function ShareProvider({ children }: { children: React.ReactNode }) {
       share,
       openShareSheet,
       closeShareSheet,
+      openShareToBulletin,
     }),
-    [share, openShareSheet, closeShareSheet]
+    [share, openShareSheet, closeShareSheet, openShareToBulletin]
   );
 
   return (
@@ -513,6 +548,12 @@ export function ShareProvider({ children }: { children: React.ReactNode }) {
         isOpen={Boolean(activePayload)}
         payload={activePayload}
         onClose={closeShareSheet}
+        onPostToBulletin={openShareToBulletin}
+      />
+      <ShareToBulletinModal
+        isOpen={Boolean(bulletinEntityTarget)}
+        entity={bulletinEntityTarget}
+        onClose={() => setBulletinEntityTarget(null)}
       />
     </ShareContext.Provider>
   );

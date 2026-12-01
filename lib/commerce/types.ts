@@ -98,6 +98,19 @@ export interface ShopOrder {
   completed_at: string | null;
   created_at: string;
   updated_at: string;
+  /** v34a/v34b POS counter fields */
+  order_source?: 'online' | 'pos_counter' | string | null;
+  pos_receipt_code?: string | null;
+  pos_payment_method?: 'cash' | 'upi' | 'card' | 'split' | string | null;
+  pos_cash_inr?: number | null;
+  pos_digital_inr?: number | null;
+  pos_discount_inr?: number | null;
+  pos_tax_inr?: number | null;
+  pos_shift_id?: string | null;
+  cashier_user_id?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  table_or_token_label?: string | null;
 }
 
 // -----------------------------------------------------------------------------
@@ -106,7 +119,7 @@ export interface ShopOrder {
 
 export type MenuDietType = 'veg' | 'non_veg' | 'egg';
 export type MenuMealSlot = 'all_day' | 'breakfast' | 'lunch' | 'dinner';
-export type RestaurantFulfillmentMode = 'takeaway' | 'pick_n_drop';
+export type RestaurantFulfillmentMode = 'dine_in' | 'takeaway' | 'pick_n_drop';
 
 export type RestaurantKitchenStatus =
   | 'pending_payment'
@@ -221,6 +234,19 @@ export interface RestaurantOrder {
   completed_at: string | null;
   created_at: string;
   updated_at: string;
+  /** v34a/v34b POS counter fields */
+  order_source?: 'online' | 'pos_counter' | string | null;
+  pos_receipt_code?: string | null;
+  pos_payment_method?: 'cash' | 'upi' | 'card' | 'split' | string | null;
+  pos_cash_inr?: number | null;
+  pos_digital_inr?: number | null;
+  pos_discount_inr?: number | null;
+  pos_tax_inr?: number | null;
+  pos_shift_id?: string | null;
+  cashier_user_id?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  table_or_token_label?: string | null;
 }
 
 export interface RestaurantTableReservation {

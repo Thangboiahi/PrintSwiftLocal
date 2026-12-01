@@ -51,6 +51,10 @@ import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import type { NestedCategoryNode } from '@/lib/config/types';
 import {
+  formatLocalityBreadcrumb,
+  matchesLocalityKeyword,
+} from '@/lib/geography/localityTree';
+import {
   buildContextualWhatsAppMessage,
   buildWhatsAppUrl,
   normalizeWhatsAppPhone,
@@ -286,6 +290,7 @@ export default function MarketplacePage() {
   const { isSaved, toggleSave, isFollowing, toggleFollow } = useSavedInterests();
   const {
     activeHub,
+    hubLocalities,
     categories: appConfigCategories,
     categoriesByEntity,
     getCategorySubtreeSlugsOrIds,
@@ -544,19 +549,32 @@ export default function MarketplacePage() {
       if (q) {
         const hay =
           `${dish.name} ${dish.description} ${dish.category} ${dish.restaurantName} ${dish.restaurantLocality}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const localityMatch = matchesLocalityKeyword(
+          { locality: dish.restaurantLocality },
+          q,
+          hubLocalities
+        );
+        if (!hay.includes(q) && !localityMatch) return false;
       }
       return true;
     });
-  }, [foodDishes, foodDietaryFilter, debouncedSearch]);
+  }, [foodDishes, foodDietaryFilter, debouncedSearch, hubLocalities]);
 
   const filteredPrintShops = useMemo(() => {
     const q = debouncedSearch.toLowerCase();
     return printShops.filter((shop) => {
       if (!q) return true;
-      return `${shop.title} ${shop.locality}`.toLowerCase().includes(q);
+      const directMatch = `${shop.title} ${shop.locality}`
+        .toLowerCase()
+        .includes(q);
+      const localityMatch = matchesLocalityKeyword(
+        { locality: shop.locality },
+        q,
+        hubLocalities
+      );
+      return directMatch || localityMatch;
     });
-  }, [printShops, debouncedSearch]);
+  }, [printShops, debouncedSearch, hubLocalities]);
 
   const uniqueProductShopKey = useMemo(() => {
     const ids = Array.from(
@@ -762,14 +780,19 @@ export default function MarketplacePage() {
         const inShop = item.shopName.toLowerCase().includes(q);
         const inCat = item.category.toLowerCase().includes(q);
         const inTags = item.customTags.some((t) => t.toLowerCase().includes(q));
-        if (!inTitle && !inDesc && !inShop && !inCat && !inTags) {
+        const inLocality = matchesLocalityKeyword(
+          { locality: item.shopLocality },
+          q,
+          hubLocalities
+        );
+        if (!inTitle && !inDesc && !inShop && !inCat && !inTags && !inLocality) {
           return false;
         }
       }
 
       return true;
     },
-    [activeHubId, activeCategorySubtreeSet, debouncedSearch]
+    [activeHubId, activeCategorySubtreeSet, debouncedSearch, hubLocalities]
   );
 
   const fetchMarketplacePage = useCallback(
@@ -1271,7 +1294,12 @@ export default function MarketplacePage() {
                             {dish.restaurantName}
                           </span>
                           <span>·</span>
-                          <span className="truncate">{dish.restaurantLocality}</span>
+                          <span className="truncate">
+                            {formatLocalityBreadcrumb(
+                              dish.restaurantLocality,
+                              hubLocalities
+                            ) || dish.restaurantLocality}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -1346,7 +1374,10 @@ export default function MarketplacePage() {
                     </h2>
                     <p className="text-xs text-[var(--ps-text-muted)] flex items-center gap-1">
                       <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span>{shop.locality}</span>
+                      <span>
+                        {formatLocalityBreadcrumb(shop.locality, hubLocalities) ||
+                          shop.locality}
+                      </span>
                     </p>
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
                       {shop.bwRateInr !== null && (
@@ -1598,7 +1629,12 @@ export default function MarketplacePage() {
                           </span>
                           <span className="inline-flex items-center gap-0.5 truncate">
                             <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span className="truncate">{product.shopLocality}</span>
+                            <span className="truncate">
+                              {formatLocalityBreadcrumb(
+                                product.shopLocality,
+                                hubLocalities
+                              ) || product.shopLocality}
+                            </span>
                           </span>
                         </div>
                         <button

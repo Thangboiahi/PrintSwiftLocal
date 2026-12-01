@@ -1,0 +1,494 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  Bus,
+  CalendarDays,
+  Check,
+  Clock,
+  Copy,
+  KeyRound,
+  LogIn,
+  MapPin,
+  RefreshCw,
+  Ticket,
+  Trophy,
+  Users,
+} from 'lucide-react';
+import { toast } from '@/components/ui/ToastProvider';
+import { BookingsGridSkeleton } from '@/components/shared/Skeletons';
+import { useAuth } from '@/lib/store';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { formatBookingInr, formatIstDateTime } from '@/lib/bookings/client-helpers';
+import {
+  BUS_VEHICLE_CATEGORY_LABELS,
+  formatClockTime12h,
+  type BusTicketBookingRecord,
+  type BusVehicleCategory,
+} from '@/lib/bookings/bus-types';
+import type { ResourceBooking } from '@/lib/bookings/types';
+
+interface HydratedTurfBooking extends ResourceBooking {
+  listing_title?: string;
+  listing_locality?: string;
+  resource_name?: string;
+}
+
+function getTicketBadge(status: string): { label: string; cls: string } {
+  switch (status) {
+    case 'confirmed':
+      return {
+        label: 'Confirmed',
+        cls: 'border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300',
+      };
+    case 'boarded':
+    case 'checked_in':
+      return {
+        label: status === 'boarded' ? 'Boarded' : 'Checked In',
+        cls: 'border-sky-500/35 bg-sky-500/12 text-sky-800 dark:text-sky-300',
+      };
+    case 'pending_payment':
+      return {
+        label: 'Pending Payment',
+        cls: 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300',
+      };
+    case 'completed':
+      return {
+        label: 'Completed',
+        cls: 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]',
+      };
+    case 'cancelled':
+    case 'no_show':
+      return {
+        label: status === 'no_show' ? 'No Show' : 'Cancelled',
+        cls: 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+      };
+    default:
+      return {
+        label: status.replace(/_/g, ' '),
+        cls: 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]',
+      };
+  }
+}
+
+export function MyTicketsPassesTab() {
+  const { user } = useAuth();
+  const [busTickets, setBusTickets] = useState<BusTicketBookingRecord[]>([]);
+  const [turfBookings, setTurfBookings] = useState<HydratedTurfBooking[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const loadPasses = useCallback(async () => {
+    if (!user?.id || !isSupabaseConfigured) {
+      setBusTickets([]);
+      setTurfBookings([]);
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const [busRes, turfRes] = await Promise.all([
+        supabase
+          .from('bus_ticket_bookings')
+          .select(
+            `
+            *,
+            bus_schedules ( travel_date, departure_time, arrival_time ),
+            bus_routes ( route_name, origin_city, destination_city, vehicle_category ),
+            listings ( title )
+          `
+          )
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(30),
+        supabase
+          .from('resource_bookings')
+          .select(
+            `
+            *,
+            listings ( title, locality ),
+            listing_booking_resources ( name )
+          `
+          )
+          .eq('customer_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(30),
+      ]);
+
+      if (!busRes.error && Array.isArray(busRes.data)) {
+        const mappedBus: BusTicketBookingRecord[] = (
+          busRes.data as Array<Record<string, unknown>>
+        ).map((row) => {
+          const sched = row.bus_schedules as Record<string, unknown> | null;
+          const rt = row.bus_routes as Record<string, unknown> | null;
+          const lst = row.listings as Record<string, unknown> | null;
+          return {
+            ...(row as unknown as BusTicketBookingRecord),
+            seat_numbers: Array.isArray(row.seat_numbers)
+              ? (row.seat_numbers as unknown[]).map((s) => String(s))
+              : [],
+            travel_date: sched?.travel_date ? String(sched.travel_date) : undefined,
+            departure_time: sched?.departure_time
+              ? String(sched.departure_time)
+              : undefined,
+            arrival_time: sched?.arrival_time ? String(sched.arrival_time) : null,
+            route_name: rt?.route_name ? String(rt.route_name) : undefined,
+            origin_city: rt?.origin_city ? String(rt.origin_city) : undefined,
+            destination_city: rt?.destination_city
+              ? String(rt.destination_city)
+              : undefined,
+            vehicle_category: rt?.vehicle_category
+              ? (String(rt.vehicle_category) as BusVehicleCategory)
+              : undefined,
+            operator_name: lst?.title ? String(lst.title) : undefined,
+          };
+        });
+        setBusTickets(mappedBus);
+      } else {
+        setBusTickets([]);
+      }
+
+      if (!turfRes.error && Array.isArray(turfRes.data)) {
+        const mappedTurf: HydratedTurfBooking[] = (
+          turfRes.data as Array<Record<string, unknown>>
+        ).map((row) => {
+          const lst = row.listings as Record<string, unknown> | null;
+          const res = row.listing_booking_resources as Record<string, unknown> | null;
+          return {
+            ...(row as unknown as ResourceBooking),
+            listing_title: lst?.title ? String(lst.title) : 'Venue Booking',
+            listing_locality: lst?.locality ? String(lst.locality) : undefined,
+            resource_name: res?.name ? String(res.name) : undefined,
+          };
+        });
+        setTurfBookings(mappedTurf);
+      } else {
+        setTurfBookings([]);
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void loadPasses();
+  }, [loadPasses]);
+
+  const handleCopyOtp = async (id: string, otp: string) => {
+    try {
+      await navigator.clipboard.writeText(otp);
+      setCopiedId(id);
+      toast.success('4-digit OTP copied.');
+      window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      toast.error('Unable to copy OTP.');
+    }
+  };
+
+  if (!user) {
+    return (
+      <div
+        data-testid="my-tickets-signin-prompt"
+        className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-3"
+      >
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
+          <Ticket className="h-6 w-6" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-sm font-extrabold text-[var(--ps-text)]">
+            Sign in to view your Boarding Passes &amp; Turf Bookings
+          </h2>
+          <p className="text-xs text-[var(--ps-text-muted)] max-w-md mx-auto">
+            Access your Digital Bus Tickets (DD-BUS), Sports Turf slots (DD-TRF), seat numbers, and 4-digit check-in OTPs anytime.
+          </p>
+        </div>
+        <Link
+          href="/login?next=/bookings?tab=my_tickets"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-extrabold text-[var(--ps-accent-fg)]"
+        >
+          <LogIn className="h-4 w-4" />
+          <span>Sign In to View Passes</span>
+        </Link>
+      </div>
+    );
+  }
+
+  if (isLoading) {
+    return <BookingsGridSkeleton count={4} />;
+  }
+
+  const totalCount = busTickets.length + turfBookings.length;
+
+  return (
+    <div data-testid="my-tickets-passes-tab" className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-extrabold text-[var(--ps-text)]">
+            My Tickets &amp; Boarding Passes ({totalCount})
+          </h2>
+          <p className="text-xs text-[var(--ps-text-muted)]">
+            Show your 4-digit OTP at the bus counter or turf gate for instant verification.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadPasses()}
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          <span>Refresh Passes</span>
+        </button>
+      </div>
+
+      {totalCount === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2">
+          <Ticket className="mx-auto h-7 w-7 text-[var(--ps-text-muted)]" />
+          <p className="text-sm font-extrabold text-[var(--ps-text)]">
+            No bookings or boarding passes yet
+          </p>
+          <p className="text-xs text-[var(--ps-text-muted)] max-w-md mx-auto">
+            Book an hourly sports turf slot or an inter-city bus seat to see your instant pass and 4-digit check-in OTP here.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* DIGITAL BUS BOARDING PASSES */}
+          {busTickets.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Bus className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Digital Bus Boarding Passes ({busTickets.length})
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {busTickets.map((ticket) => {
+                  const badge = getTicketBadge(ticket.status);
+                  return (
+                    <article
+                      key={ticket.id}
+                      data-testid={`my-bus-pass-${ticket.booking_code}`}
+                      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs font-black text-[var(--ps-accent)]">
+                              {ticket.booking_code}
+                            </span>
+                            {ticket.vehicle_category && (
+                              <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                                {BUS_VEHICLE_CATEGORY_LABELS[ticket.vehicle_category]}
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="mt-1 text-sm font-extrabold text-[var(--ps-text)]">
+                            {ticket.origin_city || 'Lamka'} →{' '}
+                            {ticket.destination_city || ticket.route_name || 'Inter-City'}
+                          </h4>
+                          {ticket.operator_name && (
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              {ticket.operator_name}
+                            </p>
+                          )}
+                        </div>
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0 ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 text-xs">
+                        <div>
+                          <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                            Departure
+                          </p>
+                          <p className="font-bold text-[var(--ps-text)] flex items-center gap-1">
+                            <Clock className="h-3 w-3 text-[var(--ps-accent)]" />
+                            {ticket.travel_date || '—'} ·{' '}
+                            {formatClockTime12h(ticket.departure_time)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                            Seats ({ticket.seat_count})
+                          </p>
+                          <p className="font-mono font-extrabold text-[var(--ps-text)]">
+                            {ticket.seat_numbers.join(', ')}
+                          </p>
+                        </div>
+                        <div className="col-span-2">
+                          <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                            Boarding Point
+                          </p>
+                          <p className="font-semibold text-[var(--ps-text)] flex items-center gap-1">
+                            <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
+                            {ticket.boarding_point}
+                          </p>
+                        </div>
+                      </div>
+
+                      {ticket.boarding_otp && ticket.status !== 'cancelled' && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2">
+                          <div className="flex items-center gap-2">
+                            <KeyRound className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
+                            <div>
+                              <p className="text-[10px] font-bold uppercase text-emerald-800 dark:text-emerald-300">
+                                Boarding OTP
+                              </p>
+                              <p className="font-mono text-lg font-black tracking-[0.2em] text-[var(--ps-text)]">
+                                {ticket.boarding_otp}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyOtp(ticket.id, ticket.boarding_otp!)}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-emerald-500/35 bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                          >
+                            {copiedId === ticket.id ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* TURF & VENUE BOOKINGS */}
+          {turfBookings.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Trophy className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Sports Turf &amp; Venue Bookings ({turfBookings.length})
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {turfBookings.map((bk) => {
+                  const badge = getTicketBadge(bk.booking_status);
+                  const otp = bk.checkin_otp || bk.checkin_otp_display_for_customer;
+                  const balanceDue = Number(
+                    bk.balance_due_inr ?? bk.balance_at_venue_inr ?? 0
+                  );
+                  return (
+                    <article
+                      key={bk.id}
+                      data-testid={`my-turf-booking-${bk.booking_code}`}
+                      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-mono text-xs font-black text-emerald-700 dark:text-emerald-300">
+                            {bk.booking_code}
+                          </span>
+                          <h4 className="mt-0.5 text-sm font-extrabold text-[var(--ps-text)] truncate">
+                            {bk.listing_title}
+                          </h4>
+                          <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                            {bk.resource_name || 'Booked Space'}
+                            {bk.team_name ? ` · Team ${bk.team_name}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0 ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 text-xs">
+                        <div className="col-span-2">
+                          <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                            Date &amp; Slot
+                          </p>
+                          <p className="font-bold text-[var(--ps-text)] flex items-center gap-1">
+                            <CalendarDays className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                            {bk.booking_date && bk.slot_label
+                              ? `${bk.booking_date} · ${bk.slot_label}`
+                              : `${formatIstDateTime(bk.start_at)} → ${formatIstDateTime(bk.end_at)}`}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                            Total / Paid
+                          </p>
+                          <p className="font-mono font-extrabold text-[var(--ps-text)]">
+                            {formatBookingInr(Number(bk.total_amount_inr || 0))}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                            {balanceDue > 0 ? 'Balance at Venue' : 'Players'}
+                          </p>
+                          <p className="font-mono font-extrabold text-[var(--ps-text)] flex items-center gap-1">
+                            {balanceDue > 0 ? (
+                              formatBookingInr(balanceDue)
+                            ) : (
+                              <>
+                                <Users className="h-3 w-3" />
+                                {bk.player_count || bk.guests_count}
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+
+                      {otp && bk.booking_status !== 'cancelled' && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2">
+                          <div className="flex items-center gap-2">
+                            <KeyRound className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
+                            <div>
+                              <p className="text-[10px] font-bold uppercase text-emerald-800 dark:text-emerald-300">
+                                Check-In OTP
+                              </p>
+                              <p className="font-mono text-lg font-black tracking-[0.2em] text-[var(--ps-text)]">
+                                {otp}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyOtp(bk.id, otp)}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-emerald-500/35 bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                          >
+                            {copiedId === bk.id ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

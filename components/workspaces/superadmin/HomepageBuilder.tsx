@@ -483,24 +483,29 @@ export function HomepageBuilder({
     setLoadingLocalities(true);
     try {
       const { data, error } = await supabase
-        .from('popular_localities')
+        .from('hub_localities')
         .select('*')
+        .eq('is_active', true)
+        .eq('is_popular', true)
         .order('sort_order', { ascending: true })
-        .order('name', { ascending: true });
+        .order('display_name', { ascending: true });
       if (error) throw error;
       const rows: PopularLocalityRecord[] = (
         (data || []) as Array<Record<string, unknown>>
-      ).map((r) => ({
-        id: String(r.id),
-        name: String(r.name || ''),
-        slug: String(r.slug || ''),
-        icon_key: normalizeIconKey(String(r.icon_key || 'map-pin')),
-        lat: Number(r.lat ?? 24.3335),
-        lng: Number(r.lng ?? 93.6946),
-        default_zoom: Number(r.default_zoom ?? 15),
-        sort_order: Number(r.sort_order ?? 0),
-        is_enabled: Boolean(r.is_enabled ?? true),
-      }));
+      ).map((r) => {
+        const isL2 = Boolean(r.parent_locality_id) || Number(r.depth) === 2;
+        return {
+          id: String(r.id),
+          name: String(r.display_name || r.name || ''),
+          slug: String(r.slug || ''),
+          icon_key: normalizeIconKey(String(r.icon_key || 'map-pin')),
+          lat: Number(r.latitude ?? r.lat ?? 24.3335),
+          lng: Number(r.longitude ?? r.lng ?? 93.6946),
+          default_zoom: Number(r.default_zoom ?? (isL2 ? 16 : 14.5)),
+          sort_order: Number(r.sort_order ?? 0),
+          is_enabled: r.is_active !== false && r.is_popular !== false,
+        };
+      });
       setDbLocalities(rows);
       setDraftLocalities(rows);
     } catch (err) {
@@ -594,9 +599,10 @@ export function HomepageBuilder({
           .order('name', { ascending: true }),
         supabase
           .from('hub_localities')
-          .select('slug, name, hub_id, is_active')
-          .order('name', { ascending: true })
-          .limit(300),
+          .select('id, slug, name, display_name, hub_id, parent_locality_id, depth, sort_order, is_active')
+          .order('sort_order', { ascending: true })
+          .order('display_name', { ascending: true })
+          .limit(400),
         supabase
           .from('pnd_service_modes')
           .select('mode, label, is_enabled, sort_order')
@@ -665,15 +671,65 @@ export function HomepageBuilder({
       }
 
       if (!hubLocRes.error && Array.isArray(hubLocRes.data)) {
-        const locsMapped: LiveLocalityOptionItem[] = (
+        const activeRows = (
           hubLocRes.data as Array<Record<string, unknown>>
-        )
-          .filter((r) => r.is_active !== false)
-          .map((r) => ({
-            slug: String(r.slug || '').trim(),
-            name: String(r.name || r.slug || '').trim(),
-            hubName: r.hub_id ? hubNameById.get(String(r.hub_id)) : undefined,
-          }))
+        ).filter((r) => r.is_active !== false);
+        const byId = new Map<string, Record<string, unknown>>();
+        const childCountByParent = new Map<string, number>();
+        for (const r of activeRows) {
+          const id = String(r.id || '');
+          if (id) byId.set(id, r);
+          const pid = r.parent_locality_id ? String(r.parent_locality_id) : null;
+          if (pid) {
+            childCountByParent.set(pid, (childCountByParent.get(pid) || 0) + 1);
+          }
+        }
+        // Sort L1 first, followed immediately by its L2 children
+        const l1Rows = activeRows.filter((r) => !r.parent_locality_id);
+        const l2ByParent = new Map<string, Array<Record<string, unknown>>>();
+        for (const r of activeRows) {
+          const pid = r.parent_locality_id ? String(r.parent_locality_id) : null;
+          if (!pid) continue;
+          const bucket = l2ByParent.get(pid) || [];
+          bucket.push(r);
+          l2ByParent.set(pid, bucket);
+        }
+        const orderedRows: Array<Record<string, unknown>> = [];
+        const visited = new Set<string>();
+        for (const l1 of l1Rows) {
+          const l1Id = String(l1.id || '');
+          orderedRows.push(l1);
+          if (l1Id) visited.add(l1Id);
+          for (const l2 of l2ByParent.get(l1Id) || []) {
+            orderedRows.push(l2);
+            const l2Id = String(l2.id || '');
+            if (l2Id) visited.add(l2Id);
+          }
+        }
+        for (const r of activeRows) {
+          const id = String(r.id || '');
+          if (id && !visited.has(id)) orderedRows.push(r);
+        }
+
+        const locsMapped: LiveLocalityOptionItem[] = orderedRows
+          .map((r) => {
+            const id = String(r.id || '');
+            const pid = r.parent_locality_id ? String(r.parent_locality_id) : null;
+            const parentRow = pid ? byId.get(pid) : undefined;
+            const parentName = parentRow
+              ? String(parentRow.display_name || parentRow.name || '').trim()
+              : null;
+            return {
+              id,
+              slug: String(r.slug || '').trim(),
+              name: String(r.display_name || r.name || r.slug || '').trim(),
+              hubName: r.hub_id ? hubNameById.get(String(r.hub_id)) : undefined,
+              parentLocalityId: pid,
+              parentName,
+              depth: (pid ? 2 : 1) as 1 | 2,
+              childCount: childCountByParent.get(id) || 0,
+            };
+          })
           .filter((l) => Boolean(l.slug));
         setLiveHubLocalities(locsMapped);
       }
@@ -1850,34 +1906,37 @@ export function HomepageBuilder({
   const handleSaveLocality = async (draft: LocalityDraft) => {
     setSavingModal(true);
     try {
+      const cleanName = draft.name.trim();
       const payload = {
-        name: draft.name.trim(),
-        slug: slugifyValue(draft.slug || draft.name),
-        icon_key: normalizeIconKey(draft.icon_key),
-        lat: Number(Number.parseFloat(draft.lat).toFixed(6)),
-        lng: Number(Number.parseFloat(draft.lng).toFixed(6)),
-        default_zoom: Math.max(
-          11,
-          Math.min(19, Number.parseInt(draft.default_zoom, 10) || 15)
-        ),
+        name: cleanName,
+        display_name: cleanName,
+        slug: slugifyValue(draft.slug || cleanName),
+        latitude: Number(Number.parseFloat(draft.lat).toFixed(6)),
+        longitude: Number(Number.parseFloat(draft.lng).toFixed(6)),
         sort_order: Number(draft.sort_order) || 0,
-        is_enabled: draft.is_enabled,
+        is_popular: draft.is_enabled,
+        is_active: true,
+        status: 'verified',
       };
 
       if (draft.id) {
         const { error } = await guardWrite(supabase
-          .from('popular_localities')
+          .from('hub_localities')
           .update(payload)
-          .eq('id', draft.id).select(), 'Popular localities');
+          .eq('id', draft.id).select(), 'Hub localities');
         if (error) throw error;
-        emitNotice('success', `Updated locality "${payload.name}".`);
+        emitNotice('success', `Updated locality "${cleanName}".`);
       } else {
+        const defaultHubId = liveHubs[0]?.id;
+        const insertPayload: Record<string, unknown> = defaultHubId
+          ? { ...payload, hub_id: defaultHubId }
+          : payload;
         const { error } = await guardWrite(supabase
-          .from('popular_localities')
-          .insert(payload)
-          .select(), 'Popular localities');
+          .from('hub_localities')
+          .insert(insertPayload)
+          .select(), 'Hub localities');
         if (error) throw error;
-        emitNotice('success', `Added popular locality "${payload.name}".`);
+        emitNotice('success', `Added popular locality "${cleanName}".`);
       }
 
       setLocalityModalDraft(null);
@@ -1896,9 +1955,9 @@ export function HomepageBuilder({
   const handleToggleLocality = async (loc: PopularLocalityRecord) => {
     try {
       const { error } = await guardWrite(supabase
-        .from('popular_localities')
-        .update({ is_enabled: !loc.is_enabled })
-        .eq('id', loc.id).select(), 'Popular localities');
+        .from('hub_localities')
+        .update({ is_popular: !loc.is_enabled })
+        .eq('id', loc.id).select(), 'Hub localities');
       if (error) throw error;
       emitNotice(
         'success',
@@ -1916,27 +1975,27 @@ export function HomepageBuilder({
 
   const handleDeleteLocality = async (loc: PopularLocalityRecord) => {
     const ok = await confirm({
-      title: `Delete "${loc.name}"?`,
+      title: `Remove "${loc.name}" from Popular Localities?`,
       description:
-        'Removing this Popular Locality hides its quick-jump map chip from the homepage and logs an immutable audit entry.',
-      confirmLabel: 'Delete Locality',
+        'Unmarking this locality removes its quick-jump map chip from the homepage while keeping it active in the canonical locality tree.',
+      confirmLabel: 'Remove from Popular',
       variant: 'danger',
     });
     if (!ok) return;
 
     try {
       const { error } = await guardWrite(supabase
-        .from('popular_localities')
-        .delete()
-        .eq('id', loc.id).select(), 'Popular localities');
+        .from('hub_localities')
+        .update({ is_popular: false })
+        .eq('id', loc.id).select(), 'Hub localities');
       if (error) throw error;
-      emitNotice('success', `Deleted "${loc.name}".`);
+      emitNotice('success', `Removed "${loc.name}" from popular chips.`);
       await loadLocalities();
       await triggerHomepageRevalidation();
     } catch (err) {
       emitNotice(
         'error',
-        err instanceof Error ? err.message : 'Failed to delete locality.'
+        err instanceof Error ? err.message : 'Failed to update locality.'
       );
     }
   };

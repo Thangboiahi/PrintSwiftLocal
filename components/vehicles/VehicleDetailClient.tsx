@@ -18,6 +18,7 @@ import {
   Info,
   Loader2,
   MapPin,
+  Megaphone,
   MessageCircle,
   Minus,
   Navigation,
@@ -34,9 +35,11 @@ import {
 import { Breadcrumbs } from '@/components/navigation/Breadcrumbs';
 import { CrossHubBanner } from '@/components/hub/CrossHubBanner';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { ModulePausedGuard } from '@/components/shared/ModulePausedGuard';
 import { PanoramaViewer360 } from '@/components/verticals/Panorama360Viewer';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -585,6 +588,8 @@ export function VehicleDetailClient({
     upiPayeeName: 'DD oodle Escrow',
   });
   const [paymentModalOpen, setPaymentModalOpen] = useState<boolean>(false);
+  const [universalBookingOpen, setUniversalBookingOpen] =
+    useState<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -899,7 +904,7 @@ export function VehicleDetailClient({
     }
   };
 
-  const { openShareSheet } = useShare();
+  const { openShareSheet, openShareToBulletin } = useShare();
 
   const whatsappHref = useMemo(() => {
     const cleanPhone = meta.phone || supportWhatsApp || office.whatsapp || '';
@@ -1045,6 +1050,19 @@ export function VehicleDetailClient({
                   locality: vehicle.stand_locality,
                   priceLabel: vehiclePrice,
                   isVerified: Boolean(vehicle.is_verified),
+                  bulletinEntity: {
+                    entityType: 'vehicle',
+                    entityId: vehicle.id,
+                    title: displayTitle,
+                    subtitle:
+                      interHubRouteLabel ||
+                      `${meta.vehicleTypeName} · ${vehicle.stand_locality}`,
+                    priceLabel: vehiclePrice,
+                    imageUrl: galleryImages[0] || null,
+                    url: `/vehicles/${encodeURIComponent(vehicle.id)}`,
+                    localityName: vehicle.stand_locality || null,
+                    hubId: vehicle.origin_hub_id || null,
+                  },
                 });
               }}
               data-testid="vehicle-share-btn"
@@ -1054,6 +1072,51 @@ export function VehicleDetailClient({
               <Share2 className="h-3.5 w-3.5" />
               <span>Share</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const vehiclePrice = vehicle.rate_daily_inr
+                  ? `₹${vehicle.rate_daily_inr.toLocaleString('en-IN')}/day`
+                  : vehicle.rate_hourly_inr
+                    ? `₹${vehicle.rate_hourly_inr.toLocaleString('en-IN')}/hr`
+                    : Array.isArray(vehicle.fixed_routes) &&
+                        vehicle.fixed_routes[0]?.fare_inr
+                      ? `From ₹${vehicle.fixed_routes[0].fare_inr}/seat`
+                      : null;
+                openShareToBulletin({
+                  entityType: 'vehicle',
+                  entityId: vehicle.id,
+                  title: displayTitle,
+                  subtitle:
+                    interHubRouteLabel ||
+                    `${meta.vehicleTypeName} · ${vehicle.stand_locality}`,
+                  priceLabel: vehiclePrice,
+                  imageUrl: galleryImages[0] || null,
+                  url: `/vehicles/${encodeURIComponent(vehicle.id)}`,
+                  localityName: vehicle.stand_locality || null,
+                  hubId: vehicle.origin_hub_id || null,
+                });
+              }}
+              data-testid="vehicle-post-bulletin-btn"
+              aria-label={`Post ${displayTitle} to Community Bulletin`}
+              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-bold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 transition-colors cursor-pointer"
+            >
+              <Megaphone className="h-3.5 w-3.5" />
+              <span>Post to Bulletin</span>
+            </button>
+
+            {allowedSeat && (
+              <button
+                type="button"
+                onClick={() => setUniversalBookingOpen(true)}
+                data-testid="vehicle-book-seat-pill-btn"
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white hover:bg-sky-700 transition-colors"
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span>Book Seat / Schedule</span>
+              </button>
+            )}
 
             <a
               href={whatsappHref}
@@ -1536,13 +1599,38 @@ export function VehicleDetailClient({
                 <div>
                   <h2 className="text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
                     <Calendar className="h-4 w-4 text-[var(--ps-accent)]" />
-                    <span>Schedule & Reserve Vehicle</span>
+                    <span>Schedule &amp; Reserve Vehicle</span>
                   </h2>
                   <p className="text-[11px] text-[var(--ps-text-muted)]">
                     Conflict-free slot lock · Pay {vehicle.advance_percent}% advance via UPI
                   </p>
                 </div>
               </div>
+
+              {allowedSeat && (
+                <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                      <Users className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                      <span>Inter-City Route &amp; 2D Seat Matrix</span>
+                    </span>
+                    <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-sky-800 dark:text-sky-300">
+                      Per-Seat / Schedule
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--ps-text-muted)]">
+                    Pick your exact 2D coach seat, boarding point, and instant ticket pass.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setUniversalBookingOpen(true)}
+                    data-testid="vehicle-book-seat-schedule-cta"
+                    className="w-full min-h-[44px] h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                  >
+                    <span>Book Seat / Departure Schedule →</span>
+                  </button>
+                </div>
+              )}
 
               {/* Created Booking Receipt Banner */}
               {createdBooking && (
@@ -1716,30 +1804,22 @@ export function VehicleDetailClient({
 
                 {/* 3. Start & End Date/Time Pickers */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[var(--ps-text-muted)] block">
-                      Start Date & Time *
-                    </label>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={startLocal}
-                      onChange={(e) => setStartLocal(e.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[var(--ps-text-muted)] block">
-                      End Date & Time *
-                    </label>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={endLocal}
-                      onChange={(e) => setEndLocal(e.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
-                    />
-                  </div>
+                  <CustomDateTimeInput
+                    label="Start Date & Time *"
+                    mode="datetime"
+                    value={startLocal}
+                    onChange={(val) => setStartLocal(val)}
+                    clearable={false}
+                    testId="vehicle-booking-start"
+                  />
+                  <CustomDateTimeInput
+                    label="End Date & Time *"
+                    mode="datetime"
+                    value={endLocal}
+                    onChange={(val) => setEndLocal(val)}
+                    clearable={false}
+                    testId="vehicle-booking-end"
+                  />
                 </div>
 
                 {/* Existing Booked & Blocked Windows Notice */}
@@ -2033,6 +2113,15 @@ export function VehicleDetailClient({
         }}
         onClose={() => setPaymentModalOpen(false)}
       />
+
+      {universalBookingOpen && (
+        <UniversalBookingModal
+          isOpen={universalBookingOpen}
+          onClose={() => setUniversalBookingOpen(false)}
+          initialMode="per_seat_matrix"
+          listingTitle={displayTitle}
+        />
+      )}
     </div>
   );
 }

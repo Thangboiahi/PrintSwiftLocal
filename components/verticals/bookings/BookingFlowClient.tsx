@@ -5,6 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   AlertCircle,
   ArrowLeft,
@@ -164,6 +165,8 @@ export function BookingFlowClient({
   const [payFullUpfront, setPayFullUpfront] = useState<boolean>(false);
   const [guestName, setGuestName] = useState<string>(fullName || '');
   const [guestPhone, setGuestPhone] = useState<string>('');
+  const [teamName, setTeamName] = useState<string>('');
+  const [playerCount, setPlayerCount] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
 
   // Live availability state
@@ -327,7 +330,10 @@ export function BookingFlowClient({
     ? availabilityByResourceId.get(selectedResource.id) || null
     : null;
 
-  const liveSlots: ApiSlotAvailability[] = activeResourceAvail?.slots || [];
+  const liveSlots = useMemo<ApiSlotAvailability[]>(
+    () => activeResourceAvail?.slots || [],
+    [activeResourceAvail?.slots]
+  );
 
   const remainingUnitsForSelected = useMemo(() => {
     if (!selectedResource) return 0;
@@ -603,7 +609,17 @@ export function BookingFlowClient({
           startAt: selectedWindow.startAt,
           endAt: selectedWindow.endAt,
           unitsBooked: vertical === 'hotel_stay' ? roomsCount : 1,
-          guestsCount: vertical === 'hotel_stay' ? guestsCount : 1,
+          guestsCount:
+            vertical === 'hotel_stay'
+              ? guestsCount
+              : Math.max(1, Math.min(selectedResource.max_guests, Number(playerCount) || 1)),
+          teamName: vertical === 'booking_venue' ? teamName.trim() || undefined : undefined,
+          playerCount:
+            vertical === 'booking_venue' && Number(playerCount) > 0
+              ? Math.floor(Number(playerCount))
+              : undefined,
+          slotLabel:
+            vertical === 'booking_venue' ? selectedWindow.summaryLabel || undefined : undefined,
           selectedAddonKeys,
           guestName: guestName.trim(),
           guestPhone: guestPhone.trim() || undefined,
@@ -1006,7 +1022,7 @@ export function BookingFlowClient({
                               {res.description}
                             </p>
                           )}
-                          <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
                             <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
                               {formatBookingInr(res.base_rate_inr)}/{unitLbl}
                             </span>
@@ -1017,6 +1033,21 @@ export function BookingFlowClient({
                                   Peak {formatBookingInr(res.peak_rate_inr)}
                                 </span>
                               )}
+                            {res.team_size_label && (
+                              <span className="inline-flex items-center rounded bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] px-1.5 py-0.5 font-bold text-[var(--ps-text)]">
+                                {res.team_size_label}
+                              </span>
+                            )}
+                            {res.surface_type && (
+                              <span className="inline-flex items-center rounded bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-800 dark:text-emerald-300">
+                                {res.surface_type}
+                              </span>
+                            )}
+                            {res.floodlight_included && (
+                              <span className="inline-flex items-center rounded bg-sky-500/12 px-1.5 py-0.5 font-semibold text-sky-800 dark:text-sky-300">
+                                Floodlights
+                              </span>
+                            )}
                             <span className="inline-flex items-center gap-0.5 text-[var(--ps-text-muted)] font-semibold">
                               <Users className="h-3 w-3" />
                               Up to {res.max_guests}
@@ -1039,13 +1070,20 @@ export function BookingFlowClient({
                           ? 'Time Slot(s)'
                           : 'Duration'}
                       </h2>
-                      <input
-                        type="date"
-                        min={todayYmd}
-                        value={venueDate}
-                        onChange={(e) => setVenueDate(e.target.value)}
-                        className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] focus:border-emerald-500 focus:outline-none"
-                      />
+                      <div className="min-w-[170px]">
+                        <CustomDateTimeInput
+                          label="Booking Date"
+                          hideLabel
+                          mode="date"
+                          value={venueDate}
+                          onChange={(val) => {
+                            if (!val) return;
+                            setVenueDate(val < todayYmd ? todayYmd : val);
+                          }}
+                          clearable={false}
+                          testId="booking-venue-date"
+                        />
+                      </div>
                     </div>
 
                     {isLoadingAvailability ? (
@@ -1136,7 +1174,7 @@ export function BookingFlowClient({
                                               : 'text-emerald-700 dark:text-emerald-300'
                                           }`}
                                         >
-                                          Base
+                                          Off-Peak
                                         </span>
                                       )
                                     ) : (
@@ -1265,41 +1303,34 @@ export function BookingFlowClient({
                     1. Stay Dates &amp; Guests
                   </h2>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <label className="space-y-1">
-                      <span className="block text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                        Check-In
-                      </span>
-                      <input
-                        type="date"
-                        min={todayYmd}
-                        value={checkIn}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setCheckIn(next);
-                          if (next >= checkOut) {
-                            setCheckOut(addDaysToYmd(next, 1));
-                          }
-                        }}
-                        className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="block text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                        Check-Out ({diffYmdDays(checkIn, checkOut)}n)
-                      </span>
-                      <input
-                        type="date"
-                        min={addDaysToYmd(checkIn, 1)}
-                        value={checkOut}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setCheckOut(
-                            next <= checkIn ? addDaysToYmd(checkIn, 1) : next
-                          );
-                        }}
-                        className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                      />
-                    </label>
+                    <CustomDateTimeInput
+                      label="Check-In"
+                      mode="date"
+                      value={checkIn}
+                      onChange={(val) => {
+                        if (!val) return;
+                        const next = val < todayYmd ? todayYmd : val;
+                        setCheckIn(next);
+                        if (next >= checkOut) {
+                          setCheckOut(addDaysToYmd(next, 1));
+                        }
+                      }}
+                      clearable={false}
+                      testId="booking-hotel-checkin"
+                    />
+                    <CustomDateTimeInput
+                      label={`Check-Out (${diffYmdDays(checkIn, checkOut)}n)`}
+                      mode="date"
+                      value={checkOut}
+                      onChange={(val) => {
+                        if (!val) return;
+                        setCheckOut(
+                          val <= checkIn ? addDaysToYmd(checkIn, 1) : val
+                        );
+                      }}
+                      clearable={false}
+                      testId="booking-hotel-checkout"
+                    />
                     <div className="space-y-1">
                       <span className="block text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
                         Rooms
@@ -1616,6 +1647,41 @@ export function BookingFlowClient({
                     placeholder="98620 00000"
                   />
                 </div>
+
+                {vertical === 'booking_venue' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
+                        Team / Group Name (Optional)
+                      </span>
+                      <input
+                        type="text"
+                        value={teamName}
+                        onChange={(e) => setTeamName(e.target.value)}
+                        placeholder="e.g. Lamka FC"
+                        className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
+                        Player / Guest Count
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={selectedResource?.max_guests || 40}
+                        value={playerCount}
+                        onChange={(e) => setPlayerCount(e.target.value)}
+                        placeholder={
+                          selectedResource?.max_guests
+                            ? `Up to ${selectedResource.max_guests}`
+                            : 'e.g. 10'
+                        }
+                        className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                )}
 
                 <label className="block space-y-1">
                   <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">

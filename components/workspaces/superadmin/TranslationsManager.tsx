@@ -38,7 +38,7 @@ type CompletenessFilter =
   | 'remote'
   | 'static'
   | 'missing_paite'
-  | 'missing_mni';
+  | 'missing_lus';
 
 interface TranslationDraft {
   isNew: boolean;
@@ -72,7 +72,7 @@ export function TranslationsManager({
     isNew: true,
     namespace: 'common',
     key: '',
-    values: { en: '', paite: '', mni: '' },
+    values: { en: '', paite: '', lus: '' },
   });
   const [initialSnapshot, setInitialSnapshot] = useState('');
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -141,7 +141,7 @@ export function TranslationsManager({
       if (statusFilter === 'missing_paite' && entry.values.paite.trim()) {
         return false;
       }
-      if (statusFilter === 'missing_mni' && entry.values.mni.trim()) {
+      if (statusFilter === 'missing_lus' && entry.values.lus.trim()) {
         return false;
       }
       if (!q) return true;
@@ -151,7 +151,7 @@ export function TranslationsManager({
         `${entry.namespace}.${entry.key}`.toLowerCase().includes(q) ||
         entry.values.en.toLowerCase().includes(q) ||
         entry.values.paite.toLowerCase().includes(q) ||
-        entry.values.mni.toLowerCase().includes(q)
+        entry.values.lus.toLowerCase().includes(q)
       );
     });
   }, [entries, searchQuery, namespaceFilter, statusFilter]);
@@ -166,7 +166,7 @@ export function TranslationsManager({
       isNew: true,
       namespace: namespaceFilter !== 'all' ? namespaceFilter : 'common',
       key: '',
-      values: { en: '', paite: '', mni: '' },
+      values: { en: '', paite: '', lus: '' },
     };
     setDraft(next);
     setInitialSnapshot(JSON.stringify(next));
@@ -183,7 +183,7 @@ export function TranslationsManager({
       values: {
         en: entry.values.en || '',
         paite: entry.values.paite || '',
-        mni: entry.values.mni || '',
+        lus: entry.values.lus || '',
       },
     };
     setDraft(next);
@@ -235,7 +235,7 @@ export function TranslationsManager({
         values: {
           en: draft.values.en.trim(),
           paite: draft.values.paite.trim(),
-          mni: draft.values.mni.trim(),
+          lus: draft.values.lus.trim(),
         },
       });
       if (!res.ok) {
@@ -247,7 +247,7 @@ export function TranslationsManager({
       setAppStatus('success', 'Translation saved');
       notify(
         'success',
-        `Saved over-the-air copy for "${ns}.${k}" across EN, Paite & Meitei.`
+        `Saved over-the-air copy for "${ns}.${k}" across EN, Paite & Mizo.`
       );
     } catch (err) {
       const msg =
@@ -268,7 +268,7 @@ export function TranslationsManager({
     const ok = await confirm({
       title: `Remove "${entry.namespace}.${entry.key}"?`,
       description:
-        'Deletes the over-the-air override rows from public.translations across EN, Paite, and Meitei. Static baseline keys (if present) revert to their default copy.',
+        'Deletes the over-the-air override rows from public.translations across EN, Paite, and Mizo. Static baseline keys (if present) revert to their default copy.',
       confirmLabel: 'Delete Key Override',
       variant: 'danger',
     });
@@ -303,7 +303,7 @@ export function TranslationsManager({
             <div className="flex flex-wrap items-center gap-2">
               <Languages className="h-4 w-4 text-[var(--ps-accent)]" />
               <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                Over-the-Air Translations (EN / Paite / Meitei)
+                Over-the-Air Translations (EN / Paite / Mizo)
               </h2>
               <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ps-text-muted)]">
                 <Globe2 className="h-3 w-3 text-[var(--ps-accent)]" />
@@ -312,8 +312,8 @@ export function TranslationsManager({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Update UI copy across English, Paite, and Meitei via{' '}
-              <code className="font-mono">public.translations</code> with automatic local fallback.
+              Update UI copy across English, Paite, and Mizo (Mizo ṭawng) via{' '}
+              <code className="font-mono">public.translations</code> with automatic English fallback.
             </p>
           </div>
 
@@ -352,7 +352,7 @@ export function TranslationsManager({
                 setSearchQuery(e.target.value);
                 setVisibleCount(PAGE_SIZE);
               }}
-              placeholder="Search namespace, key, English, Paite, or Meitei text…"
+              placeholder="Search namespace, key, English, Paite, or Mizo text…"
               className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-9 text-xs text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
             />
             {searchQuery && (
@@ -397,7 +397,7 @@ export function TranslationsManager({
                 { value: 'remote', label: 'Live Overrides Only' },
                 { value: 'static', label: 'Static Baseline Only' },
                 { value: 'missing_paite', label: 'Missing Paite' },
-                { value: 'missing_mni', label: 'Missing Meitei' },
+                { value: 'missing_lus', label: 'Missing Mizo' },
               ]}
             />
           </div>
@@ -518,16 +518,16 @@ export function TranslationsManager({
                       </div>
                       <div className="flex items-start gap-2">
                         <span className="mt-0.5 w-11 shrink-0 font-mono text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                          MNI
+                          MIZO
                         </span>
                         <span
                           className={`line-clamp-1 ${
-                            entry.values.mni
+                            entry.values.lus
                               ? 'text-[var(--ps-text)]'
                               : 'italic text-[var(--ps-text-muted)]'
                           }`}
                         >
-                          {entry.values.mni || 'Not translated'}
+                          {entry.values.lus || 'Not translated'}
                         </span>
                       </div>
                     </div>
@@ -562,7 +562,7 @@ export function TranslationsManager({
             ? 'Add Translation Key'
             : `Edit ${draft.namespace}.${draft.key}`
         }
-        subtitle="Upserts EN, Paite, and Meitei rows into public.translations via Super Admin RLS."
+        subtitle="Upserts EN, Paite, and Mizo rows into public.translations via Super Admin RLS."
         isDirty={isDirty}
         isValid={validationSummary.length === 0}
         validationSummary={submitAttempted ? validationSummary : []}
@@ -655,7 +655,7 @@ export function TranslationsManager({
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-              Paite (PAITE)
+              Paite — Paite Pau (PAITE)
             </label>
             <textarea
               rows={2}
@@ -673,18 +673,18 @@ export function TranslationsManager({
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-              Meitei (MNI)
+              Mizo — Mizo ṭawng (LUS)
             </label>
             <textarea
               rows={2}
-              value={draft.values.mni}
+              value={draft.values.lus}
               onChange={(e) =>
                 setDraft((p) => ({
                   ...p,
-                  values: { ...p.values, mni: e.target.value },
+                  values: { ...p.values, lus: e.target.value },
                 }))
               }
-              placeholder="Meitei localized copy…"
+              placeholder="Mizo ṭawng localized copy…"
               className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)]"
             />
           </div>

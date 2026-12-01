@@ -6,6 +6,7 @@ import {
   Building2,
   FolderTree,
   Globe,
+  MapPin,
   Package,
   RefreshCw,
   Store,
@@ -30,6 +31,7 @@ import {
 
 export interface TargetingLookupData {
   hubNameById: Map<string, string>;
+  localityNameById?: Map<string, string>;
   categoryNameById: Map<string, string>;
   listingTitleById: Map<string, string>;
   productTitleById: Map<string, string>;
@@ -49,7 +51,7 @@ const SCOPE_OPTIONS: CustomSelectOption[] = [
   {
     value: 'all',
     label: 'All Platform',
-    description: 'Applies everywhere across all hubs, categories, listings & products',
+    description: 'Applies everywhere across all hubs, localities, categories, listings & products',
     icon: <Globe className="h-3.5 w-3.5" />,
   },
   {
@@ -57,6 +59,12 @@ const SCOPE_OPTIONS: CustomSelectOption[] = [
     label: 'Selected Hubs',
     description: 'Restrict strictly to chosen service hubs / cities',
     icon: <Building2 className="h-3.5 w-3.5" />,
+  },
+  {
+    value: 'localities',
+    label: 'Selected Localities',
+    description: 'Restrict to chosen L1 Areas (rolls up L2 sub-localities) or specific L2 Vengs',
+    icon: <MapPin className="h-3.5 w-3.5" />,
   },
   {
     value: 'categories',
@@ -80,6 +88,7 @@ const SCOPE_OPTIONS: CustomSelectOption[] = [
 
 interface LoadedTargetEntities {
   hubs: CustomMultiSelectOption[];
+  localities: CustomMultiSelectOption[];
   categories: CustomMultiSelectOption[];
   listings: CustomMultiSelectOption[];
   products: CustomMultiSelectOption[];
@@ -87,6 +96,7 @@ interface LoadedTargetEntities {
 
 const EMPTY_LOADED: LoadedTargetEntities = {
   hubs: [],
+  localities: [],
   categories: [],
   listings: [],
   products: [],
@@ -98,12 +108,11 @@ function cleanDisplayTitle(raw: unknown, fallback: string): string {
 }
 
 /**
- * v30b — Shared Entity-Level Targeting Scope Selector
+ * v30b / v30c — Shared Entity-Level Targeting Scope Selector
  *
  * Used across Promo Codes, Announcements, Banners, and Featured Slots/Ads.
- * Uses `<CustomSelect />` + `<CustomMultiSelect />` backed by live Supabase rows,
- * handles 0-row empty states cleanly, and surfaces removable `Removed item` chips
- * for any previously targeted UUID that was later deleted.
+ * Supports `all`, `hubs`, `localities` (2-level L1 Area & L2 Sub-Locality),
+ * `categories`, `listings`, and `products`.
  */
 export function TargetingScopeSelector({
   value,
@@ -125,12 +134,19 @@ export function TargetingScopeSelector({
     }
     setLoading(true);
     try {
-      const [hubsRes, catsRes, listingsRes, prodsRes, menuRes] =
+      const [hubsRes, locsRes, catsRes, listingsRes, prodsRes, menuRes] =
         await Promise.all([
           supabase
             .from('service_hubs')
             .select('id, name, slug, state')
             .order('name', { ascending: true }),
+          supabase
+            .from('hub_localities')
+            .select('id, hub_id, name, display_name, slug, parent_locality_id, depth, sort_order, is_active')
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true })
+            .order('display_name', { ascending: true })
+            .limit(400),
           supabase
             .from('categories')
             .select('id, display_name, parent_id, entity_type, depth, is_active')
@@ -167,6 +183,66 @@ export function TargetingScopeSelector({
           label: name,
           description: h.state ? `${String(h.state)} · ${String(h.slug || '')}` : String(h.slug || ''),
           badge: 'Hub',
+        };
+      });
+
+      // Build 2-level ordered localities (L1 Area followed by indented L2 Sub-Localities)
+      const locRows = (locsRes.data || []) as Array<Record<string, unknown>>;
+      const locById = new Map<string, Record<string, unknown>>();
+      const childCountByParent = new Map<string, number>();
+      for (const l of locRows) {
+        const id = String(l.id || '');
+        if (id) locById.set(id, l);
+        const pid = l.parent_locality_id ? String(l.parent_locality_id) : null;
+        if (pid) {
+          childCountByParent.set(pid, (childCountByParent.get(pid) || 0) + 1);
+        }
+      }
+      const l1Rows = locRows.filter((l) => !l.parent_locality_id);
+      const l2ByParent = new Map<string, Array<Record<string, unknown>>>();
+      for (const l of locRows) {
+        const pid = l.parent_locality_id ? String(l.parent_locality_id) : null;
+        if (!pid) continue;
+        const bucket = l2ByParent.get(pid) || [];
+        bucket.push(l);
+        l2ByParent.set(pid, bucket);
+      }
+      const orderedLocRows: Array<Record<string, unknown>> = [];
+      const visitedLocs = new Set<string>();
+      for (const l1 of l1Rows) {
+        const l1Id = String(l1.id || '');
+        orderedLocRows.push(l1);
+        if (l1Id) visitedLocs.add(l1Id);
+        for (const l2 of l2ByParent.get(l1Id) || []) {
+          orderedLocRows.push(l2);
+          const l2Id = String(l2.id || '');
+          if (l2Id) visitedLocs.add(l2Id);
+        }
+      }
+      for (const l of locRows) {
+        const id = String(l.id || '');
+        if (id && !visitedLocs.has(id)) orderedLocRows.push(l);
+      }
+      const localityOptions: CustomMultiSelectOption[] = orderedLocRows.map((l) => {
+        const id = String(l.id || '');
+        const name = String(l.display_name || l.name || 'Locality');
+        const pid = l.parent_locality_id ? String(l.parent_locality_id) : null;
+        const parentRow = pid ? locById.get(pid) : undefined;
+        const parentName = parentRow
+          ? String(parentRow.display_name || parentRow.name || '')
+          : '';
+        const hubName = l.hub_id ? hubNameById.get(String(l.hub_id)) || '' : '';
+        const childCount = childCountByParent.get(id) || 0;
+        const isL2 = Boolean(pid);
+        return {
+          value: id,
+          label: isL2
+            ? `↳ ${name}${parentName ? `, ${parentName}` : ''}`
+            : childCount > 0
+              ? `${name} (L1 Area — includes ${childCount} sub-localities)`
+              : `${name} (L1 Area)`,
+          description: [hubName, String(l.slug || '')].filter(Boolean).join(' · '),
+          badge: isL2 ? 'L2 Veng' : childCount > 0 ? `L1 · +${childCount}` : 'L1 Area',
         };
       });
 
@@ -268,6 +344,7 @@ export function TargetingScopeSelector({
 
       setLoaded({
         hubs: hubOptions,
+        localities: localityOptions,
         categories: catOptions,
         listings: listingOptions,
         products: prodOptions,
@@ -295,6 +372,16 @@ export function TargetingScopeSelector({
           placeholder: 'Select one or more hubs…',
           searchPlaceholder: 'Search service hubs…',
           emptyMessage: 'No service hubs configured yet',
+        };
+      case 'localities':
+        return {
+          key: 'target_locality_ids' as const,
+          values: value.target_locality_ids || [],
+          options: loaded.localities,
+          label: 'Target Localities (L1 Areas & L2 Sub-Localities)',
+          placeholder: 'Select one or more L1 Areas or L2 Sub-Localities…',
+          searchPlaceholder: 'Search L1 Area or L2 Veng name…',
+          emptyMessage: 'No active localities configured yet',
         };
       case 'categories':
         return {
@@ -392,7 +479,7 @@ export function TargetingScopeSelector({
 
       {value.target_scope === 'all' ? (
         <p className="text-[11px] text-[var(--ps-text-muted)]">
-          This {entityLabel} will apply platform-wide across all service hubs, categories, listings, and products.
+          This {entityLabel} will apply platform-wide across all service hubs, localities, categories, listings, and products.
         </p>
       ) : activeConfig ? (
         <div className="space-y-2.5">
@@ -501,13 +588,15 @@ export function TargetScopeBadge({
   const Icon =
     summary.scope === 'hubs'
       ? Building2
-      : summary.scope === 'categories'
-        ? FolderTree
-        : summary.scope === 'listings'
-          ? Store
-          : summary.scope === 'products'
-            ? Package
-            : Globe;
+      : summary.scope === 'localities'
+        ? MapPin
+        : summary.scope === 'categories'
+          ? FolderTree
+          : summary.scope === 'listings'
+            ? Store
+            : summary.scope === 'products'
+              ? Package
+              : Globe;
 
   return (
     <span

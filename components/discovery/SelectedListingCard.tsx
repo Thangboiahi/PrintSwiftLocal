@@ -32,6 +32,9 @@ import {
   X,
 } from 'lucide-react';
 import { useShare } from '@/components/ui/ShareSheetModal';
+import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
 import { isUuid } from '@/lib/payments/types';
 import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import { CATEGORY_LABELS, getListingPriceLabel } from '@/lib/rules';
@@ -326,6 +329,7 @@ export function SelectedListingCard({
   const { savedListingIds, toggleSavedListing, customDefaultCenter } =
     useAppStore();
   const { openShareSheet } = useShare();
+  const { hubLocalities } = useAppConfig();
   const isSaved = savedListingIds.includes(listing.id);
   const isCivic = Boolean(
     listing.is_civic_record || listing.listing_vertical === 'public_civic'
@@ -358,6 +362,15 @@ export function SelectedListingCard({
     Boolean(listing.realEstateDetails?.panoramaUrl?.trim()) ||
     (Array.isArray(listing.realEstateDetails?.panoramas) &&
       listing.realEstateDetails.panoramas.some((p) => Boolean(p?.imageUrl?.trim())));
+
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+
+  const isBookable = Boolean(
+    listing.booking_enabled ||
+      (listing.booking_mode && listing.booking_mode !== 'none') ||
+      listing.listing_vertical === 'booking_venue' ||
+      listing.listing_vertical === 'hotel_stay'
+  );
 
   const distanceText =
     routeEstimate?.distanceText ||
@@ -467,9 +480,14 @@ export function SelectedListingCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)]">
-            <span className="inline-flex items-center gap-0.5 truncate max-w-[165px]">
+            <span className="inline-flex items-center gap-0.5 truncate max-w-[185px]">
               <MapPin className="w-3 h-3 text-[var(--ps-accent)] shrink-0" />
-              <span className="truncate">{listing.locality}</span>
+              <span className="truncate">
+                {formatLocalityBreadcrumb(
+                  listing.locality_id || listing.locality,
+                  hubLocalities
+                ) || listing.locality}
+              </span>
             </span>
             {quickBadge && (
               <span className="px-2 py-0.5 rounded-md bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] font-bold tabular-nums">
@@ -516,6 +534,24 @@ export function SelectedListingCard({
             <PrimaryIcon className="w-4 h-4 shrink-0" />
             <span className="truncate">{primaryAction.label}</span>
           </Link>
+        )}
+
+        {isBookable && (
+          <button
+            type="button"
+            onClick={() => setBookingModalOpen(true)}
+            data-testid="selected-listing-book-btn"
+            className="min-h-[44px] h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Calendar className="w-4 h-4 shrink-0" />
+            <span>
+              {listing.booking_mode === 'per_seat_matrix' || listing.booking_mode === 'per_person'
+                ? 'Book Seat'
+                : listing.listing_vertical === 'hotel_stay'
+                  ? 'Book Room'
+                  : 'Book'}
+            </span>
+          </button>
         )}
 
         <button
@@ -612,6 +648,17 @@ export function SelectedListingCard({
           )}
         </div>
       </div>
+
+      {bookingModalOpen && (
+        <UniversalBookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => setBookingModalOpen(false)}
+          listingId={listing.id}
+          listingTitle={cleanTitle}
+          listingVertical={listing.listing_vertical}
+          initialMode={listing.booking_mode}
+        />
+      )}
     </div>
   );
 }

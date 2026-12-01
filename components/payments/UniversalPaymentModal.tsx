@@ -56,6 +56,7 @@ const PAYMENT_PURPOSE_LABELS: Record<PaymentPurpose, string> = {
   restaurant_pro_subscription: 'Restaurant & Café Pro Subscription',
   real_estate_boost_30d: '30-Day Verified Property Boost',
   agent_pro_subscription: 'Real Estate Agent Pro Plan',
+  bus_ticket: 'Inter-City Bus & Counter Ticket',
 };
 
 function formatInrAmount(amount: number): string {

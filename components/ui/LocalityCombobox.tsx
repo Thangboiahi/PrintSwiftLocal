@@ -11,14 +11,21 @@ import React, {
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Check,
+  CornerDownRight,
   Globe,
   Loader2,
   MapPin,
   Plus,
+  PlusCircle,
   Search,
   X,
 } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
+import {
+  formatLocalityBreadcrumb,
+  normalizeLocalityNodes,
+} from '@/lib/geography/localityTree';
 import { useAuth } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 
@@ -26,6 +33,9 @@ export interface LocalitySelection {
   id: string | null;
   slug?: string | null;
   display_name: string;
+  parent_locality_id?: string | null;
+  depth?: 1 | 2;
+  breadcrumb?: string;
   lat?: number | null;
   lng?: number | null;
   status?: string;
@@ -39,6 +49,9 @@ export interface LocalitySelection {
 interface SuggestApiItem {
   id: string | null;
   hub_id: string;
+  parent_locality_id?: string | null;
+  depth?: 1 | 2;
+  breadcrumb?: string;
   slug: string | null;
   display_name: string;
   secondary_text?: string | null;
@@ -114,40 +127,57 @@ export function LocalityCombobox({
   const [isResolving, setIsResolving] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [suggestModalOpen, setSuggestModalOpen] = useState(false);
 
-  // Instant zero-latency local fallback from AppConfig verified hubLocalities
+  // Instant zero-latency local fallback from AppConfig verified 2-level hubLocalities
   const cachedHubItems = useMemo<SuggestApiItem[]>(() => {
-    const filtered = hubLocalities.filter((loc) =>
-      effectiveHubId ? loc.hub_id === effectiveHubId : true
-    );
+    const { allNodes } = normalizeLocalityNodes(hubLocalities, {
+      hubId: effectiveHubId || null,
+    });
     const trimmed = query.trim().toLowerCase();
     const matched = trimmed
-      ? filtered.filter(
+      ? allNodes.filter(
           (loc) =>
             loc.display_name.toLowerCase().includes(trimmed) ||
+            loc.breadcrumb.toLowerCase().includes(trimmed) ||
+            (loc.parent_display_name &&
+              loc.parent_display_name.toLowerCase().includes(trimmed)) ||
             loc.aliases.some((a) => a.toLowerCase().includes(trimmed))
         )
-      : filtered;
+      : allNodes;
 
-    return matched.slice(0, 8).map((loc) => ({
+    return matched.slice(0, 14).map((loc) => ({
       id: loc.id,
       hub_id: loc.hub_id,
+      parent_locality_id: loc.parent_locality_id,
+      depth: loc.depth,
+      breadcrumb: loc.breadcrumb,
       slug: loc.slug,
       display_name: loc.display_name,
-      secondary_text: effectiveHubName,
+      secondary_text:
+        loc.depth === 2 && loc.parent_display_name
+          ? `${loc.parent_display_name} · ${effectiveHubName}`
+          : effectiveHubName,
       aliases: loc.aliases,
       lat: loc.lat,
       lng: loc.lng,
       source: loc.status === 'verified' ? 'admin_seed' : 'user_submitted',
       status: loc.status === 'verified' ? 'verified' : 'pending',
       usage_count: loc.usage_count,
-      origin:
-        loc.status === 'verified' ? 'local_verified' : 'local_pending',
+      origin: loc.status === 'verified' ? 'local_verified' : 'local_pending',
       place_id: null,
     }));
   }, [hubLocalities, effectiveHubId, effectiveHubName, query]);
 
-  const inputDisplayValue = isEditing ? query : value?.display_name || '';
+  const formattedCurrentValue = useMemo(() => {
+    if (!value?.display_name) return '';
+    return formatLocalityBreadcrumb(
+      value.id || value.display_name,
+      hubLocalities
+    );
+  }, [value, hubLocalities]);
+
+  const inputDisplayValue = isEditing ? query : formattedCurrentValue;
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -241,6 +271,7 @@ export function LocalityCombobox({
     return displayedSuggestions.some(
       (item) =>
         item.display_name.toLowerCase() === lower ||
+        (item.breadcrumb && item.breadcrumb.toLowerCase() === lower) ||
         item.aliases.some((a) => a.toLowerCase() === lower)
     );
   }, [trimmedQuery, displayedSuggestions]);
@@ -265,7 +296,6 @@ export function LocalityCombobox({
       const cleanName = name.trim();
       if (cleanName.length < 2) return;
 
-      // If user is authenticated, persist/resolve via atomic RPC endpoint
       if (accessToken) {
         setIsResolving(true);
         setErrorMsg(null);
@@ -328,7 +358,6 @@ export function LocalityCombobox({
         }
       }
 
-      // Graceful local fallback for guests or offline submission
       onSelect({
         id: null,
         slug: null,
@@ -370,12 +399,15 @@ export function LocalityCombobox({
         id: item.id,
         slug: item.slug,
         display_name: item.display_name,
+        parent_locality_id: item.parent_locality_id ?? null,
+        depth: item.depth ?? (item.parent_locality_id ? 2 : 1),
+        breadcrumb: item.breadcrumb || item.display_name,
         lat: item.lat,
         lng: item.lng,
         status: item.status,
         origin: item.origin,
       });
-      setQuery(item.display_name);
+      setQuery(item.breadcrumb || item.display_name);
       setIsEditing(false);
       setIsOpen(false);
       setActiveIndex(-1);
@@ -452,7 +484,7 @@ export function LocalityCombobox({
       )}
 
       <div className="relative flex items-center">
-        <MapPin className="w-3.5 h-3.5 text-[var(--ps-text-muted)] absolute left-2.5 pointer-events-none" />
+        <MapPin className="w-3.5 h-3.5 text-[var(--ps-text-muted)] absolute left-3 pointer-events-none" />
         <input
           ref={inputRef}
           id={id}
@@ -479,7 +511,7 @@ export function LocalityCombobox({
             setActiveIndex(-1);
           }}
           onKeyDown={handleKeyDown}
-          className="w-full h-9 pl-8 pr-8 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-medium text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          className="w-full min-h-[44px] pl-9 pr-9 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-medium text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
         />
 
         <div className="absolute right-2 flex items-center gap-1">
@@ -510,9 +542,9 @@ export function LocalityCombobox({
                   }
                   inputRef.current?.focus();
                 }}
-                className="w-5 h-5 inline-flex items-center justify-center rounded-md text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                className="w-6 h-6 inline-flex items-center justify-center rounded-md text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
         </div>
@@ -533,11 +565,11 @@ export function LocalityCombobox({
             transition={{ duration: 0.14 }}
             id={listboxId}
             role="listbox"
-            className="absolute left-0 right-0 mt-1.5 z-50 max-h-64 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl py-1"
+            className="absolute left-0 right-0 mt-1.5 z-50 max-h-72 overflow-y-auto rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-xl py-1"
           >
             {displayedSuggestions.length === 0 && !showCreateOption && (
               <div className="px-3 py-3 text-center">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-text-muted)]">
                   <Search className="w-3.5 h-3.5" />
                   <span>
                     {isLoading
@@ -556,6 +588,7 @@ export function LocalityCombobox({
                   value.display_name.toLowerCase() ===
                     item.display_name.toLowerCase());
               const isHighlighted = idx === activeIndex;
+              const isL2 = item.depth === 2 || Boolean(item.parent_locality_id);
 
               return (
                 <button
@@ -565,14 +598,18 @@ export function LocalityCombobox({
                   aria-selected={Boolean(isSelected)}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => void handleSelectSuggestion(item)}
-                  className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                  className={`w-full min-h-[44px] py-2 pr-3 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                    isL2 ? 'pl-6' : 'pl-3'
+                  } ${
                     isHighlighted
-                      ? 'bg-slate-100 dark:bg-slate-800/80'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                      ? 'bg-[var(--ps-surface-alt)]'
+                      : 'hover:bg-[var(--ps-surface-alt)]/60'
                   }`}
                 >
                   <div className="min-w-0 flex items-center gap-2">
-                    {item.origin === 'local_verified' ? (
+                    {isL2 ? (
+                      <CornerDownRight className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
+                    ) : item.origin === 'local_verified' ? (
                       <span
                         title="Verified locality"
                         className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
@@ -583,14 +620,14 @@ export function LocalityCombobox({
                         className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
                       />
                     ) : (
-                      <Globe className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
+                      <Globe className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
                     )}
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {item.display_name}
+                      <div className="text-xs font-semibold text-[var(--ps-text)] truncate">
+                        {item.breadcrumb || item.display_name}
                       </div>
                       {(item.secondary_text || item.aliases.length > 0) && (
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
                           {item.aliases.length > 0
                             ? `Also: ${item.aliases.slice(0, 2).join(', ')}`
                             : item.secondary_text}
@@ -601,8 +638,14 @@ export function LocalityCombobox({
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {item.origin === 'local_verified' && (
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">
-                        Verified
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                          isL2
+                            ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
+                            : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {isL2 ? 'L2' : 'L1'}
                       </span>
                     )}
                     {item.origin === 'local_pending' && (
@@ -611,12 +654,12 @@ export function LocalityCombobox({
                       </span>
                     )}
                     {item.origin === 'google_reference' && (
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]">
                         Google Ref
                       </span>
                     )}
                     {isSelected && (
-                      <Check className="w-3.5 h-3.5 text-theme-primary shrink-0" />
+                      <Check className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
                     )}
                   </div>
                 </button>
@@ -624,7 +667,7 @@ export function LocalityCombobox({
             })}
 
             {showCreateOption && (
-              <div className="mt-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+              <div className="mt-1 pt-1 border-t border-[var(--ps-border)]">
                 <button
                   type="button"
                   role="option"
@@ -634,10 +677,10 @@ export function LocalityCombobox({
                   }
                   onClick={() => void handleCreateCustom()}
                   disabled={isResolving}
-                  className={`w-full px-3 py-2 flex items-center gap-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`w-full min-h-[44px] px-3 py-2 flex items-center gap-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
                     activeIndex === displayedSuggestions.length
-                      ? 'bg-slate-100 dark:bg-slate-800 text-theme-primary'
-                      : 'text-theme-primary hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      ? 'bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]'
+                      : 'text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/60'
                   }`}
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -647,9 +690,30 @@ export function LocalityCombobox({
                 </button>
               </div>
             )}
+
+            <div className="mt-1 pt-1 border-t border-[var(--ps-border)] px-2 pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  setSuggestModalOpen(true);
+                }}
+                className="w-full min-h-[40px] flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+              >
+                <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Can&apos;t find your locality? Suggest one</span>
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      <SuggestLocalityModal
+        open={suggestModalOpen}
+        onClose={() => setSuggestModalOpen(false)}
+        defaultHubId={effectiveHubId || null}
+        initialName={trimmedQuery}
+      />
     </div>
   );
 }

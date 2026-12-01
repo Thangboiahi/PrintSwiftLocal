@@ -1,5 +1,6 @@
 import type { Listing } from '@/lib/types';
 import type { ListingVertical } from '@/lib/verticals/types';
+import { isListingOpenNowIST } from '@/lib/hours/daywise';
 
 export type ExploreVerticalFilter = 'all' | ListingVertical;
 
@@ -257,6 +258,18 @@ export function matchesVerticalAttributeFilter(
         return Boolean(s.fssai_verified || s.fssai_license_no);
       }
       if (attrKey === 'open_now') {
+        if (s.is_kitchen_paused) return false;
+        const hasExplicitDaywise =
+          listing.daywise_hours &&
+          typeof listing.daywise_hours === 'object' &&
+          Object.keys(listing.daywise_hours).length > 0;
+        if (hasExplicitDaywise || listing.opening_hours) {
+          return isListingOpenNowIST(
+            listing.daywise_hours,
+            listing.opening_hours || listing.businessDetails?.openingHours || null,
+            Boolean(s.is_24x7)
+          );
+        }
         return Boolean(s.is_accepting_orders && !s.is_kitchen_paused);
       }
       return true;

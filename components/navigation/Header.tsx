@@ -460,6 +460,30 @@ export function Header({
   }>({ lastY: 0, anchorY: 0, dir: null });
   const lastToggleAtRef = useRef<number>(0);
   const isHiddenStateRef = useRef<boolean>(false);
+  const consoleNavSuppressUntilRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleConsoleInteract = () => {
+      consoleNavSuppressUntilRef.current = Date.now() + 750;
+    };
+    window.addEventListener('dd:console-nav-interact', handleConsoleInteract);
+    return () => {
+      window.removeEventListener(
+        'dd:console-nav-interact',
+        handleConsoleInteract
+      );
+    };
+  }, []);
+
+  const isConsoleRevealSuppressed = useCallback(() => {
+    if (typeof document !== 'undefined') {
+      if (document.documentElement.dataset.consoleDrawerOpen === 'true') {
+        return true;
+      }
+    }
+    return Date.now() < consoleNavSuppressUntilRef.current;
+  }, []);
 
   const commitHeaderHidden = useCallback((nextHidden: boolean, force = false) => {
     const now = Date.now();
@@ -488,13 +512,14 @@ export function Header({
     const state = windowScrollStateRef.current;
     const prevY = state.lastY;
     const delta = currentScrollY - prevY;
+    const suppressed = isConsoleRevealSuppressed();
 
-    // Near-top reveal (< 48px)
+    // Near-top reveal (< 48px) — suppressed during console drawer/tab transitions
     if (currentScrollY < 48) {
       state.lastY = currentScrollY;
       state.anchorY = currentScrollY;
       state.dir = 'up';
-      if (isHiddenStateRef.current) {
+      if (isHiddenStateRef.current && !suppressed) {
         commitHeaderHidden(false, true);
       }
       return;
@@ -511,8 +536,8 @@ export function Header({
         state.dir = 'up';
         state.anchorY = prevY;
       }
-      // Reveal after >= 56px cumulative upward scroll
-      if (state.anchorY - currentScrollY >= 56) {
+      // Reveal after >= 56px cumulative upward scroll (unless console nav suppressed)
+      if (!suppressed && state.anchorY - currentScrollY >= 56) {
         if (commitHeaderHidden(false)) {
           state.anchorY = currentScrollY;
         }
@@ -571,13 +596,14 @@ export function Header({
         anchorY: currentScrollY,
         dir: null,
       };
+      const suppressed = isConsoleRevealSuppressed();
 
       if (currentScrollY < 48) {
         existing.lastY = currentScrollY;
         existing.anchorY = currentScrollY;
         existing.dir = 'up';
         scrollStateByTargetRef.current.set(target, existing);
-        if (isHiddenStateRef.current) {
+        if (isHiddenStateRef.current && !suppressed) {
           commitHeaderHidden(false, true);
         }
         return;
@@ -593,7 +619,7 @@ export function Header({
           existing.dir = 'up';
           existing.anchorY = existing.lastY;
         }
-        if (existing.anchorY - currentScrollY >= 56) {
+        if (!suppressed && existing.anchorY - currentScrollY >= 56) {
           if (commitHeaderHidden(false)) {
             existing.anchorY = currentScrollY;
           }
@@ -633,6 +659,14 @@ export function Header({
       }
 
       if (target instanceof HTMLElement) {
+        // v35a: Never let console sidebars, drawers, or horizontal tab rails toggle the global sticky header
+        if (
+          target.closest(
+            '[data-console-nav="true"], [data-console-drawer="true"], aside, [role="tablist"]'
+          )
+        ) {
+          return;
+        }
         // Track #explore-scroll-container and primary main/overlay scroll views (ignore tiny dropdown menus)
         const isTrackedContainer =
           target.id === 'explore-scroll-container' ||
@@ -656,7 +690,13 @@ export function Header({
         capture: true,
       });
     };
-  }, [isUnifiedMenuOpen, isNotificationsOpen, isSearchFocused, commitHeaderHidden]);
+  }, [
+    isUnifiedMenuOpen,
+    isNotificationsOpen,
+    isSearchFocused,
+    commitHeaderHidden,
+    isConsoleRevealSuppressed,
+  ]);
 
   const isHeaderVisible =
     isUnifiedMenuOpen || isNotificationsOpen || isSearchFocused

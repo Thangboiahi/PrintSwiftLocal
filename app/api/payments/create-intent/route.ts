@@ -232,21 +232,75 @@ export async function POST(req: NextRequest) {
       } else if (isUuid(planId)) {
         const { data: plan, error: planErr } = await supabaseAdmin
           .from('subscription_plans')
-          .select('id, price_inr, duration_days, is_active')
+          .select('id, slug, name, price_inr, duration_days, is_active, is_archived')
           .eq('id', planId)
           .eq('is_active', true)
           .maybeSingle();
 
-        if (planErr || !plan) {
+        if (planErr || !plan || plan.is_archived) {
           return NextResponse.json(
-            { error: 'Selected subscription plan is not available.' },
+            {
+              error:
+                'Selected subscription plan is retired or unavailable. Please choose an active unified plan on /pricing.',
+            },
             { status: 404 }
           );
         }
 
+        const planSlug = String(plan.slug || '').toLowerCase();
+        const planName = String(plan.name || '').toLowerCase();
+        if (
+          planSlug.startsWith('bulletin-') ||
+          planSlug.startsWith('bulletin_') ||
+          planSlug === 'bulletin' ||
+          planName.includes('bulletin subscription') ||
+          planName.includes('bulletin-only')
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                'Standalone Bulletin subscriptions have been retired. Community Bulletin quotas are now included in unified subscription plans (/pricing), or you can use a Pay-Per Bulletin Pass.',
+            },
+            { status: 400 }
+          );
+        }
+
+        const requestedCycle = String(
+          body.billingCycle ?? body.billing_cycle ?? ''
+        )
+          .trim()
+          .toLowerCase();
+        let resolvedPriceInr = Number(plan.price_inr || 0);
+        let resolvedDurationDays = Number(plan.duration_days || 30);
+
+        if (
+          ['monthly', 'quarterly', 'half_yearly', 'yearly'].includes(
+            requestedCycle
+          )
+        ) {
+          const { data: cycleRow } = await supabaseAdmin
+            .from('subscription_plan_prices')
+            .select('price_inr, billing_cycle, is_active')
+            .eq('plan_id', plan.id)
+            .eq('billing_cycle', requestedCycle)
+            .eq('is_active', true)
+            .maybeSingle();
+          if (cycleRow && Number(cycleRow.price_inr) > 0) {
+            resolvedPriceInr = Number(cycleRow.price_inr);
+            resolvedDurationDays =
+              requestedCycle === 'yearly'
+                ? 365
+                : requestedCycle === 'half_yearly'
+                  ? 180
+                  : requestedCycle === 'quarterly'
+                    ? 90
+                    : 30;
+          }
+        }
+
         const startsAt = new Date();
         const expiresAt = new Date(
-          startsAt.getTime() + Number(plan.duration_days || 30) * 86400000
+          startsAt.getTime() + resolvedDurationDays * 86400000
         );
 
         const { data: createdSub, error: createSubErr } = await supabaseAdmin
@@ -266,14 +320,14 @@ export async function POST(req: NextRequest) {
             {
               error:
                 createSubErr?.message ||
-                'Failed to initialize pending bulletin subscription.',
+                'Failed to initialize pending unified subscription.',
             },
             { status: 500 }
           );
         }
 
         referenceId = String(createdSub.id);
-        authoritativeAmountInr = Number(plan.price_inr || 0);
+        authoritativeAmountInr = resolvedPriceInr;
       } else {
         return NextResponse.json(
           {

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useHydrated } from '@/hooks/useHydrated';
 import { ShareButton } from '@/components/ui/ShareButton';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
 
 function toLocalDateTimeInputValue(date: Date): string {
@@ -1308,23 +1309,21 @@ export function RestaurantMenuClient({
                         </button>
                       </div>
                     </div>
-                    <label className="space-y-1">
-                      <span className="font-bold text-[var(--ps-text-muted)]">
-                        Date &amp; Time *
-                      </span>
-                      <input
-                        type="datetime-local"
-                        required
-                        min={
+                    <CustomDateTimeInput
+                      label="Date & Time *"
+                      mode="datetime"
+                      value={reservedFor}
+                      onChange={(val) => {
+                        if (!val) return;
+                        const minVal =
                           mountNowMs > 0
                             ? toLocalDateTimeInputValue(new Date(mountNowMs))
-                            : undefined
-                        }
-                        value={reservedFor}
-                        onChange={(e) => setReservedFor(e.target.value)}
-                        className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
-                      />
-                    </label>
+                            : '';
+                        setReservedFor(minVal && val < minVal ? minVal : val);
+                      }}
+                      clearable={false}
+                      testId="restaurant-reservation-datetime"
+                    />
                   </div>
 
                   <input

@@ -6,6 +6,8 @@
  * and 1-tap WhatsApp Share, Copy Link, and Native Web Share (`navigator.share`).
  */
 
+import type { ShareToBulletinEntityPayload } from '@/components/shared/ShareToBulletinModal';
+
 export interface SharePayload {
   title: string;
   /** v26b: explicit monogram for the share card thumbnail (e.g. the sharer's initials) */
@@ -26,6 +28,8 @@ export interface SharePayload {
   isVerified?: boolean;
   verified?: boolean;
   subtitle?: string | null;
+  /** v31b: structured entity payload for 1-tap Post to Community Bulletin */
+  bulletinEntity?: ShareToBulletinEntityPayload | null;
 }
 
 export interface ResolvedSharePayload {
@@ -43,6 +47,7 @@ export interface ResolvedSharePayload {
   subtitle: string | null;
   monogram: string | null;
   useBrandLogo: boolean;
+  bulletinEntity: ShareToBulletinEntityPayload | null;
 }
 
 export type ShareOutcome = 'native' | 'cancelled' | 'fallback' | 'unsupported';
@@ -135,6 +140,59 @@ export function normalizeSharePayload(payload: SharePayload): ResolvedSharePaylo
 
   const whatsappMessage = String(payload.whatsappMessage || '').trim() || defaultWa;
 
+  let resolvedBulletinEntity: ShareToBulletinEntityPayload | null =
+    payload.bulletinEntity ?? null;
+
+  if (!resolvedBulletinEntity && url) {
+    try {
+      const parsedPath = url.startsWith('http')
+        ? new URL(url).pathname + new URL(url).search
+        : url;
+      const listingMatch = parsedPath.match(/^\/listing\/([^/?#]+)/);
+      const vehicleMatch = parsedPath.match(/^\/vehicles\/([^/?#]+)/);
+      if (listingMatch && listingMatch[1]) {
+        resolvedBulletinEntity = {
+          entityType: 'listing',
+          entityId: decodeURIComponent(listingMatch[1]),
+          listingId: decodeURIComponent(listingMatch[1]),
+          localityName: locality,
+          title,
+          subtitle: subtitle || text || null,
+          priceLabel,
+          categoryLabel: verticalBadge || categoryLabel,
+          imageUrl,
+          url: parsedPath,
+        };
+      } else if (vehicleMatch && vehicleMatch[1]) {
+        resolvedBulletinEntity = {
+          entityType: 'vehicle',
+          entityId: decodeURIComponent(vehicleMatch[1]),
+          localityName: locality,
+          title,
+          subtitle: subtitle || text || null,
+          priceLabel,
+          categoryLabel: verticalBadge || categoryLabel || 'Scheduled Vehicle',
+          imageUrl,
+          url: parsedPath,
+        };
+      } else if (parsedPath.startsWith('/marketplace') || parsedPath.startsWith('/vehicles')) {
+        resolvedBulletinEntity = {
+          entityType: parsedPath.startsWith('/vehicles') ? 'vehicle' : 'product',
+          entityId: title,
+          localityName: locality,
+          title,
+          subtitle: subtitle || text || null,
+          priceLabel,
+          categoryLabel: verticalBadge || categoryLabel,
+          imageUrl,
+          url: parsedPath,
+        };
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }
+
   return {
     title,
     text,
@@ -150,6 +208,7 @@ export function normalizeSharePayload(payload: SharePayload): ResolvedSharePaylo
     subtitle,
     monogram: payload.monogram?.trim() || null,
     useBrandLogo: Boolean(payload.useBrandLogo),
+    bulletinEntity: resolvedBulletinEntity,
   };
 }
 
@@ -323,6 +382,18 @@ export function buildListingSharePayload(
     priceLabel,
     rating: typeof listing.rating === 'number' && listing.rating > 0 ? listing.rating : null,
     isVerified,
+    bulletinEntity: {
+      entityType: 'listing',
+      entityId: listing.id,
+      listingId: listing.id,
+      localityName: locality,
+      title: cleanTitle,
+      subtitle: overrides?.subtitle ?? listing.shortDescription ?? text,
+      priceLabel,
+      categoryLabel: verticalBadge || categoryLabel,
+      imageUrl,
+      url: `/listing/${encodeURIComponent(listing.id)}`,
+    },
     ...overrides,
   };
 }

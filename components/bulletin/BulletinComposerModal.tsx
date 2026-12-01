@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useHydrated } from '@/hooks/useHydrated';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   AlertTriangle,
-  Calendar,
   CheckCircle2,
   CreditCard,
   Crown,
@@ -33,7 +33,13 @@ import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { FormModal } from '@/components/ui/FormModal';
+import {
+  LocalityCombobox,
+  type LocalitySelection,
+} from '@/components/ui/LocalityCombobox';
 import {
   PhoneInput,
   isValidCountryPhone,
@@ -101,6 +107,7 @@ interface SubscriptionPlanRow {
   price_inr: number;
   max_active_bulletins: number;
   max_monthly_posts: number;
+  monthly_bulletin_posts?: number;
   max_images_per_post: number;
   allow_youtube: boolean;
   duration_days: number;
@@ -570,13 +577,23 @@ export function BulletinComposerModal({
         .eq('is_active', true)
         .order('display_order', { ascending: true });
 
+      const filterUnifiedPlans = (list: SubscriptionPlanRow[]) =>
+        list.filter((p) => {
+          if (p.is_archived || p.is_default_free) return false;
+          const slug = String(p.slug || '').toLowerCase();
+          const name = String(p.name || '').toLowerCase();
+          const isRetiredStandaloneBulletin =
+            slug.startsWith('bulletin-') ||
+            slug.startsWith('bulletin_') ||
+            slug === 'bulletin' ||
+            name.includes('bulletin subscription') ||
+            name.includes('bulletin-only');
+          return !isRetiredStandaloneBulletin;
+        });
+
       if (!user) {
         const { data: planData } = await plansReq;
-        setPlans(
-          ((planData || []) as SubscriptionPlanRow[]).filter(
-            (p) => !p.is_archived && !p.is_default_free
-          )
-        );
+        setPlans(filterUnifiedPlans((planData || []) as SubscriptionPlanRow[]));
         setIsLoadingMeta(false);
         return;
       }
@@ -602,9 +619,7 @@ export function BulletinComposerModal({
 
       if (plansRes.status === 'fulfilled' && Array.isArray(plansRes.value.data)) {
         setPlans(
-          (plansRes.value.data as SubscriptionPlanRow[]).filter(
-            (p) => !p.is_archived && !p.is_default_free
-          )
+          filterUnifiedPlans(plansRes.value.data as SubscriptionPlanRow[])
         );
       }
 
@@ -1426,14 +1441,16 @@ export function BulletinComposerModal({
                 </div>
 
                 {requiresPayPerPublish && !isEditing && (
-                  <button
-                    type="button"
-                    onClick={() => setMode('plans')}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1.5 text-xs font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50 cursor-pointer"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>{isTrialEligible ? 'Try Free Trial' : 'View Plans'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href="/pricing"
+                      onClick={onClose}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1.5 text-xs font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Compare Unified Plans →</span>
+                    </Link>
+                  </div>
                 )}
               </div>
             )}
@@ -1697,46 +1714,36 @@ export function BulletinComposerModal({
               </div>
 
               <div className="space-y-1">
-                <label
-                  htmlFor="bulletin-expiry-input"
-                  className="inline-flex items-center gap-1 text-xs font-bold text-[var(--ps-text)]"
-                >
-                  <Calendar className="h-3.5 w-3.5 text-[var(--ps-text-muted)]" />
-                  <span>Display Until Date</span>
-                </label>
-                <input
+                <CustomDateTimeInput
                   id="bulletin-expiry-input"
-                  type="date"
+                  label="Display Until Date"
+                  mode="date"
                   value={expiresAtDate}
-                  onChange={(e) => setExpiresAtDate(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                  onChange={setExpiresAtDate}
+                  placeholder="Optional expiry date"
+                  clearable
+                  testId="bulletin-expiry-date-input"
                 />
               </div>
             </div>
 
-            {/* Linked Business Listing (Optional) */}
+            {/* Linked Business Listing (Optional) — CustomSelectModal (ZERO native select) */}
             {userListings.length > 0 && (
-              <div className="space-y-1">
-                <label
-                  htmlFor="bulletin-linked-listing"
-                  className="block text-xs font-bold text-[var(--ps-text)]"
-                >
-                  Link to One of Your Verified Businesses (Optional)
-                </label>
-                <select
+              <div>
+                <CustomSelectModal
                   id="bulletin-linked-listing"
+                  label="Link to One of Your Verified Businesses (Optional)"
                   value={linkedListingId}
-                  onChange={(e) => setLinkedListingId(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
-                >
-                  <option value="">None (Standalone Notice)</option>
-                  {userListings.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.title}
-                      {l.category ? ` (${l.category})` : ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setLinkedListingId}
+                  options={[
+                    { value: '', label: 'None (Standalone Notice)' },
+                    ...userListings.map((l) => ({
+                      value: l.id,
+                      label: `${l.title}${l.category ? ` (${l.category})` : ''}`,
+                    })),
+                  ]}
+                  placeholder="None (Standalone Notice)"
+                />
               </div>
             )}
 
@@ -1750,7 +1757,7 @@ export function BulletinComposerModal({
                       Event / Notice Venue Pin (Optional)
                     </div>
                     <p className="text-[11px] text-[var(--ps-text-muted)]">
-                      Pin the exact hall, ground, or shop location on the map.
+                      Pin the exact hall, ground, or locality (L1 Area / L2 Sub-Locality) on the map.
                     </p>
                   </div>
                 </div>
@@ -1791,6 +1798,29 @@ export function BulletinComposerModal({
                       </p>
                     )}
                   </div>
+
+                  <LocalityCombobox
+                    label="Quick-Pick Locality / Area (Optional)"
+                    allowCreate={false}
+                    value={
+                      venueLabel
+                        ? { id: null, display_name: venueLabel }
+                        : null
+                    }
+                    onSelect={(loc: LocalitySelection) => {
+                      setVenueLabel(loc.breadcrumb || loc.display_name);
+                      markTouched('venueLabel');
+                      if (
+                        typeof loc.lat === 'number' &&
+                        typeof loc.lng === 'number' &&
+                        Number.isFinite(loc.lat) &&
+                        Number.isFinite(loc.lng)
+                      ) {
+                        setVenueCoords({ lat: loc.lat, lng: loc.lng });
+                      }
+                    }}
+                    placeholder="Pick an L1 Area or L2 Sub-Locality to center pin..."
+                  />
 
                   <MapCoordinatePicker
                     mode="point"
@@ -1834,21 +1864,31 @@ export function BulletinComposerModal({
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-base sm:text-lg font-extrabold text-[var(--ps-text)] flex items-center gap-2">
                         <Crown className="h-5 w-5 text-[var(--ps-accent)] shrink-0" />
-                        <span>Advertiser Plans &amp; Free Trials</span>
+                        <span>Unified Business &amp; Bulletin Plans</span>
                       </h2>
                     </div>
                     <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-                      Publish monthly notices under a plan, start a ₹0 free trial, or pay per bulletin anytime.
+                      Every unified subscription plan includes monthly Community Bulletin posts, or you can use a single Pay-Per Bulletin pass anytime.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    aria-label="Close plans modal"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Link
+                      href="/pricing"
+                      onClick={onClose}
+                      className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-3 py-1.5 text-xs font-bold text-[var(--ps-accent)] hover:opacity-95"
+                    >
+                      <span>Full Pricing Matrix</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      aria-label="Close plans modal"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Body */}

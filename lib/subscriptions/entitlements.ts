@@ -31,6 +31,10 @@ export interface PlanEntitlements {
   max_listings: number | null;
   /** `null` = unlimited */
   max_marketplace_items: number | null;
+  /** v31a: Storage-saving per-listing gallery photos cap (`null` = unlimited) */
+  max_gallery_photos: number | null;
+  /** v31a: Storage-saving per-listing 360° panorama views cap (`null` = unlimited) */
+  max_360_views: number | null;
   pnd_dispatch: FeatureToggleLimit;
   online_payment: FeatureToggleLimit;
   print_order: FeatureToggleLimit;
@@ -50,6 +54,8 @@ export type PlanEntitlementsOverride = Partial<{
   allowed_listing_types: ListingVertical[];
   max_listings: number | null;
   max_marketplace_items: number | null;
+  max_gallery_photos: number | null;
+  max_360_views: number | null;
   pnd_dispatch: Partial<FeatureToggleLimit>;
   online_payment: Partial<FeatureToggleLimit>;
   print_order: Partial<FeatureToggleLimit>;
@@ -200,6 +206,8 @@ export const FREE_BASELINE_ENTITLEMENTS: PlanEntitlements = {
   ],
   max_listings: 1,
   max_marketplace_items: 5,
+  max_gallery_photos: 4,
+  max_360_views: 0,
   pnd_dispatch: { enabled: false, limit: 0 },
   online_payment: { enabled: false, limit: null },
   print_order: { enabled: false, limit: 0 },
@@ -324,6 +332,21 @@ export function normalizePlanEntitlements(
             fallback.max_marketplace_items
           )
         : fallback.max_marketplace_items,
+    max_gallery_photos:
+      'max_gallery_photos' in src
+        ? parseNullableLimit(
+            src.max_gallery_photos,
+            fallback.max_gallery_photos
+          )
+        : fallback.max_gallery_photos,
+    max_360_views:
+      'max_360_views' in src
+        ? parseNullableLimit(src.max_360_views, fallback.max_360_views)
+        : 'panorama_360' in src &&
+            typeof src.panorama_360 === 'object' &&
+            src.panorama_360 !== null
+          ? parseFeatureToggleLimit(src.panorama_360, fallback.panorama_360).limit
+          : fallback.max_360_views,
     pnd_dispatch: parseFeatureToggleLimit(
       src.pnd_dispatch,
       fallback.pnd_dispatch
@@ -389,6 +412,18 @@ export function mergeEntitlements(
     next.max_marketplace_items = parseNullableLimit(
       ov.max_marketplace_items,
       normalizedBase.max_marketplace_items
+    );
+  }
+  if ('max_gallery_photos' in ov) {
+    next.max_gallery_photos = parseNullableLimit(
+      ov.max_gallery_photos,
+      normalizedBase.max_gallery_photos
+    );
+  }
+  if ('max_360_views' in ov) {
+    next.max_360_views = parseNullableLimit(
+      ov.max_360_views,
+      normalizedBase.max_360_views
     );
   }
   if (typeof ov.auto_verify_listings === 'boolean') {

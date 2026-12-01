@@ -16,7 +16,8 @@ export type PaymentPurpose =
   | 'catalogue_pro_subscription'
   | 'restaurant_pro_subscription'
   | 'real_estate_boost_30d'
-  | 'agent_pro_subscription';
+  | 'agent_pro_subscription'
+  | 'bus_ticket';
 
 export type PaymentProvider = 'manual_upi' | 'razorpay';
 
@@ -37,6 +38,7 @@ export interface PaymentIntentRecord {
   reference_id: string;
   print_order_id?: string | null;
   resource_booking_id?: string | null;
+  bus_ticket_booking_id?: string | null;
   real_estate_listing_id?: string | null;
   amount_inr: number;
   base_amount_inr?: number | null;
@@ -221,6 +223,7 @@ export const ALLOWED_PAYMENT_PURPOSES: readonly PaymentPurpose[] = [
   'restaurant_pro_subscription',
   'real_estate_boost_30d',
   'agent_pro_subscription',
+  'bus_ticket',
 ] as const;
 
 export function isPaymentPurpose(value: unknown): value is PaymentPurpose {

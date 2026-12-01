@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Crosshair, Loader2 } from 'lucide-react';
+import { Crosshair, GitBranch, Layers, Loader2 } from 'lucide-react';
 import { FormModal } from '@/components/ui/FormModal';
 import { CustomSelect, type CustomSelectOption } from '@/components/ui/CustomSelect';
 import { toast } from '@/components/ui/ToastProvider';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { normalizeLocalityNodes } from '@/lib/geography/localityTree';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
@@ -14,11 +15,14 @@ export interface SuggestLocalityModalProps {
   open: boolean;
   onClose: () => void;
   defaultHubId?: string | null;
+  defaultParentLocalityId?: string | null;
   initialName?: string;
   onSubmitted?: (suggestion: {
     id: string;
     suggested_name: string;
     hub_id: string | null;
+    parent_locality_id: string | null;
+    suggested_level: 1 | 2;
   }) => void;
 }
 
@@ -31,25 +35,32 @@ function slugifyLocalityHint(raw: string): string {
 }
 
 /**
- * v30b — Public / Owner Suggest Locality Modal
+ * v30b / v30c — Public / Owner Suggest Locality Modal (2-Level Hierarchy Aware)
  *
  * Uses `<FormModal />` (ref-counted `useModalLock`, dirty-close guard, Escape/back support)
  * and `<CustomSelect />` (ZERO native selects). Writes directly to `public.locality_suggestions`
- * with `.select()` verification and auto-dismissing floating toast.
+ * with `parent_locality_id` and `suggested_level` (1 = L1 Main Area, 2 = L2 Sub-Locality).
  */
 export function SuggestLocalityModal({
   open,
   onClose,
   defaultHubId,
+  defaultParentLocalityId = null,
   initialName = '',
   onSubmitted,
 }: SuggestLocalityModalProps) {
   const { user } = useAuth();
-  const { hubs, activeHub } = useAppConfig();
+  const { hubs, activeHub, hubLocalities } = useAppConfig();
 
   const resolvedDefaultHubId = defaultHubId || activeHub?.id || hubs[0]?.id || '';
 
   const [hubId, setHubId] = useState(resolvedDefaultHubId);
+  const [parentLocalityId, setParentLocalityId] = useState<string>(
+    defaultParentLocalityId || '__none__'
+  );
+  const [remoteHubL1Areas, setRemoteHubL1Areas] = useState<
+    Array<{ id: string; display_name: string; slug: string }>
+  >([]);
   const [suggestedName, setSuggestedName] = useState(initialName);
   const [landmarkNotes, setLandmarkNotes] = useState('');
   const [latitude, setLatitude] = useState('');
@@ -63,13 +74,48 @@ export function SuggestLocalityModal({
   useEffect(() => {
     if (!open) return;
     setHubId(resolvedDefaultHubId);
+    setParentLocalityId(defaultParentLocalityId || '__none__');
     setSuggestedName(initialName);
     setLandmarkNotes('');
     setLatitude('');
     setLongitude('');
     setTouched({});
     setSubmitAttempted(false);
-  }, [open, resolvedDefaultHubId, initialName]);
+  }, [open, resolvedDefaultHubId, defaultParentLocalityId, initialName]);
+
+  // Load L1 Areas for the selected hub when it differs from activeHub or when hubLocalities is empty
+  useEffect(() => {
+    if (!open || !hubId || !isSupabaseConfigured()) return;
+    let cancelled = false;
+    const loadHubL1s = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('hub_localities')
+          .select('id, display_name, slug, parent_locality_id, is_active, sort_order')
+          .eq('hub_id', hubId)
+          .is('parent_locality_id', null)
+          .order('sort_order', { ascending: true })
+          .order('display_name', { ascending: true });
+        if (!cancelled && !error && Array.isArray(data)) {
+          setRemoteHubL1Areas(
+            data
+              .filter((r) => r.is_active !== false)
+              .map((r) => ({
+                id: String(r.id),
+                display_name: String(r.display_name || r.slug),
+                slug: String(r.slug || ''),
+              }))
+          );
+        }
+      } catch {
+        // Fallback to AppConfig hubLocalities
+      }
+    };
+    void loadHubL1s();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, hubId]);
 
   const hubOptions = useMemo<CustomSelectOption[]>(() => {
     if (hubs.length > 0) {
@@ -90,6 +136,52 @@ export function SuggestLocalityModal({
     }
     return [];
   }, [hubs, activeHub]);
+
+  const l1ParentOptions = useMemo<CustomSelectOption[]>(() => {
+    const baseOption: CustomSelectOption = {
+      value: '__none__',
+      label: 'None — New Main Area (L1)',
+      triggerLabel: 'None — New Main Area (L1)',
+      description: 'Top-level town area or sector directly under this Hub',
+    };
+
+    const configTree = normalizeLocalityNodes(hubLocalities, {
+      hubId: hubId || null,
+    });
+    const sourceL1s =
+      remoteHubL1Areas.length > 0
+        ? remoteHubL1Areas
+        : configTree.l1Areas.map((n) => ({
+            id: n.id,
+            display_name: n.display_name,
+            slug: n.slug,
+          }));
+
+    const seen = new Set<string>();
+    const areaOpts: CustomSelectOption[] = [];
+    for (const area of sourceL1s) {
+      if (!area.id || seen.has(area.id)) continue;
+      seen.add(area.id);
+      areaOpts.push({
+        value: area.id,
+        label: `${area.display_name} (L2 Sub-Locality under ${area.display_name})`,
+        triggerLabel: `${area.display_name} (L1 Parent Area)`,
+        description: `Suggest as an L2 Veng / Sub-Locality inside ${area.display_name}`,
+      });
+    }
+
+    return [baseOption, ...areaOpts];
+  }, [hubLocalities, hubId, remoteHubL1Areas]);
+
+  const selectedParentId =
+    parentLocalityId && parentLocalityId !== '__none__' ? parentLocalityId : null;
+  const suggestedLevel: 1 | 2 = selectedParentId ? 2 : 1;
+
+  const selectedParentLabel = useMemo(() => {
+    if (!selectedParentId) return null;
+    const found = l1ParentOptions.find((o) => o.value === selectedParentId);
+    return found ? found.triggerLabel?.replace(' (L1 Parent Area)', '') || found.label : null;
+  }, [selectedParentId, l1ParentOptions]);
 
   const errors = useMemo(() => {
     const errs: Record<string, string> = {};
@@ -116,6 +208,7 @@ export function SuggestLocalityModal({
 
   const isDirty = Boolean(
     suggestedName.trim() !== initialName.trim() ||
+      selectedParentId !== (defaultParentLocalityId || null) ||
       landmarkNotes.trim() ||
       latitude.trim() ||
       longitude.trim()
@@ -172,6 +265,8 @@ export function SuggestLocalityModal({
           .from('locality_suggestions')
           .insert({
             hub_id: hubId || null,
+            parent_locality_id: selectedParentId,
+            suggested_level: suggestedLevel,
             suggested_name: cleanName,
             slug_hint: slugifyLocalityHint(cleanName) || null,
             landmark_notes: landmarkNotes.trim() || null,
@@ -180,7 +275,7 @@ export function SuggestLocalityModal({
             suggested_by: uid,
             status: 'pending',
           })
-          .select('id, suggested_name, hub_id')
+          .select('id, suggested_name, hub_id, parent_locality_id, suggested_level')
           .single(),
         `Locality suggestion "${cleanName}"`
       );
@@ -190,12 +285,19 @@ export function SuggestLocalityModal({
       }
 
       toast.success(
-        `Thanks! "${cleanName}" was sent to Hub & Platform admins for quick review.`
+        selectedParentLabel
+          ? `Thanks! "${cleanName}" (under ${selectedParentLabel}) was sent for quick review.`
+          : `Thanks! "${cleanName}" was sent to Hub & Platform admins for quick review.`
       );
       onSubmitted?.({
         id: String(data.id),
         suggested_name: String(data.suggested_name || cleanName),
         hub_id: data.hub_id ? String(data.hub_id) : null,
+        parent_locality_id: data.parent_locality_id
+          ? String(data.parent_locality_id)
+          : selectedParentId,
+        suggested_level:
+          Number(data.suggested_level) === 2 ? 2 : suggestedLevel,
       });
       onClose();
     } catch (err) {
@@ -215,7 +317,7 @@ export function SuggestLocalityModal({
       isOpen={open}
       onClose={onClose}
       title="Suggest a Locality"
-      subtitle="Can't find your veng, colony, or neighborhood? Suggest it and our admins will add it to the hub."
+      subtitle="Can't find your veng, colony, or neighborhood? Suggest it as a Main Area (L1) or Sub-Locality (L2) under an existing Area."
       isDirty={isDirty}
       isValid={Object.keys(errors).length === 0}
       validationSummary={Object.values(errors)}
@@ -228,7 +330,8 @@ export function SuggestLocalityModal({
       onSubmit={handleSubmit}
       maxWidthClassName="max-w-lg"
       hints={[
-        'Hub Managers and Super Admins verify suggested localities so spellings stay clean across Explore, Delivery, and Marketplace.',
+        'Choose a Parent Area (L1) if you are suggesting a specific Veng or Colony inside a larger town area (e.g., Dorcas Veng under New Lamka).',
+        'Leave Parent Area on "None — New Main Area (L1)" if you are suggesting a top-level Area or Sector.',
         'Adding a landmark note or tapping "Use my GPS" helps admins place the neighborhood accurately on the map.',
       ]}
     >
@@ -245,7 +348,10 @@ export function SuggestLocalityModal({
               label="Service Hub"
               ariaLabel="Service Hub"
               value={hubId}
-              onChange={setHubId}
+              onChange={(nextHubId) => {
+                setHubId(nextHubId);
+                setParentLocalityId('__none__');
+              }}
               options={hubOptions}
               placeholder="Select service hub..."
               testId="suggest-locality-hub-select"
@@ -254,18 +360,66 @@ export function SuggestLocalityModal({
         )}
 
         <div>
+          <CustomSelect
+            label="Parent Area (L1)"
+            ariaLabel="Parent Area (L1)"
+            value={parentLocalityId || '__none__'}
+            onChange={setParentLocalityId}
+            options={l1ParentOptions}
+            placeholder="None — New Main Area (L1)"
+            testId="suggest-locality-parent-select"
+          />
+          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)]">
+            {suggestedLevel === 2 ? (
+              <>
+                <GitBranch className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+                <span>
+                  Will be suggested as an{' '}
+                  <strong className="font-semibold text-[var(--ps-text)]">
+                    L2 Sub-Locality
+                  </strong>{' '}
+                  under{' '}
+                  <strong className="font-semibold text-[var(--ps-text)]">
+                    {selectedParentLabel}
+                  </strong>
+                  .
+                </span>
+              </>
+            ) : (
+              <>
+                <Layers className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                <span>
+                  Will be suggested as a top-level{' '}
+                  <strong className="font-semibold text-[var(--ps-text)]">
+                    L1 Main Area
+                  </strong>
+                  .
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div>
           <label
             htmlFor="suggest-locality-name"
             className="mb-1.5 block text-xs font-semibold text-[var(--ps-text)]"
           >
-            Locality / Veng Name <span className="text-rose-500">*</span>
+            {suggestedLevel === 2
+              ? 'Sub-Locality / Veng Name'
+              : 'Main Area / Locality Name'}{' '}
+            <span className="text-rose-500">*</span>
           </label>
           <input
             id="suggest-locality-name"
             type="text"
             value={suggestedName}
             maxLength={80}
-            placeholder="e.g., Zomi Colony, Vengnuam South, Zion Veng"
+            placeholder={
+              suggestedLevel === 2
+                ? 'e.g., Dorcas Veng, Zion Veng, Vengnuam South'
+                : 'e.g., New Lamka, Rengkai, Tuibong'
+            }
             onChange={(e) => {
               setSuggestedName(e.target.value);
               setTouched((prev) => ({ ...prev, suggestedName: true }));

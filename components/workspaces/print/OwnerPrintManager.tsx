@@ -20,6 +20,7 @@ import {
   Plus,
   Printer,
   QrCode,
+  Receipt,
   RefreshCw,
   Save,
   Send,
@@ -65,6 +66,12 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useRealtimeTableRefresh } from '@/lib/hooks/useRealtimeTableRefresh';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import { PosReceiptModal } from '@/components/workspaces/pos/PosReceiptModal';
+import {
+  buildPosReceiptFromOrderRow,
+  formatPosPaymentMethodLabel,
+  type PosCompletedSalePayload,
+} from '@/lib/pos/types';
 
 export interface PrintManagerListingRef {
   id: string;
@@ -349,6 +356,8 @@ export function OwnerPrintManager({
   const [quoteTurnaroundInput, setQuoteTurnaroundInput] = useState('');
   const [quoteNoteInput, setQuoteNoteInput] = useState('');
   const [isSendingQuote, setIsSendingQuote] = useState(false);
+  const [viewingPosReceipt, setViewingPosReceipt] =
+    useState<PosCompletedSalePayload | null>(null);
 
   // Settlements filters
   const [settlementSearch, setSettlementSearch] = useState('');
@@ -2292,8 +2301,23 @@ export function OwnerPrintManager({
                             {/* Col 1: Order & Mode */}
                             <td className="py-3 px-3 space-y-1">
                               <div className="font-mono text-xs font-extrabold text-[var(--ps-text)] tabular-nums">
-                                {order.order_code}
+                                {order.pos_receipt_code || order.order_code}
                               </div>
+                              {order.order_source === 'pos_counter' && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="inline-flex items-center rounded-md border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)]">
+                                    POS Counter
+                                  </span>
+                                  <span className="inline-flex items-center rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                    {formatPosPaymentMethodLabel(order.pos_payment_method)}
+                                  </span>
+                                </div>
+                              )}
+                              {order.customer_name && (
+                                <div className="text-[10px] font-semibold text-[var(--ps-text)]">
+                                  {order.customer_name}
+                                </div>
+                              )}
                               <div className="text-[11px] text-[var(--ps-text-muted)]">
                                 {order.job_mode === 'custom_digital'
                                   ? 'Custom Digital'
@@ -2468,6 +2492,29 @@ export function OwnerPrintManager({
                             {/* Col 5: Counter Actions */}
                             <td className="py-3 px-3 text-right">
                               <div className="flex flex-col items-end gap-2">
+                                {order.order_source === 'pos_counter' &&
+                                  selectedListing && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setViewingPosReceipt(
+                                          buildPosReceiptFromOrderRow(
+                                            'print',
+                                            order as unknown as Record<string, unknown>,
+                                            {
+                                              listingTitle: selectedListing.title,
+                                              listingLocality:
+                                                selectedListing.locality,
+                                            }
+                                          )
+                                        )
+                                      }
+                                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                    >
+                                      <Receipt className="h-3.5 w-3.5" />
+                                      <span>Receipt</span>
+                                    </button>
+                                  )}
                                 {/* Mode B Quote Sender */}
                                 {order.quote_status ===
                                   'awaiting_shop_quote' && (
@@ -3053,6 +3100,11 @@ export function OwnerPrintManager({
           document.body
         )}
       {confirmPrintDialog}
+      <PosReceiptModal
+        sale={viewingPosReceipt}
+        mode="reprint"
+        onClose={() => setViewingPosReceipt(null)}
+      />
     </div>
   );
 }

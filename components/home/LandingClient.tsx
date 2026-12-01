@@ -52,6 +52,7 @@ import {
   buildVehicleDetailRoute,
 } from '@/lib/routes';
 import { useAppConfig, useHub } from '@/components/providers/AppConfigProvider';
+import { isRealHubUuid } from '@/lib/config/types';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { ShareButton } from '@/components/ui/ShareButton';
 import type { FeaturedSlotSection } from '@/components/home/GetFeaturedModal';
@@ -133,6 +134,24 @@ export interface LandingBulletinPreview {
   hasVideo: boolean;
   authorName: string;
   createdAt: string;
+  linkedListingId?: string | null;
+  linkedProductId?: string | null;
+  linkedUrl?: string | null;
+}
+
+export interface LandingFeaturedPlanPreview {
+  id: string;
+  slug: string;
+  title: string;
+  info: string | null;
+  priceInr: number;
+  durationDays: number;
+  trialDays: number;
+  maxListings: number | null;
+  maxMarketplaceItems: number | null;
+  monthlyBulletinPosts: number;
+  maxGalleryPhotos: number;
+  max360Views: number;
 }
 
 export interface LandingVehiclePreview {
@@ -180,6 +199,7 @@ export interface LandingSnapshot {
   homepageQuickJumps?: HomepageItemRecord[];
   homepageBanners?: HomepageItemRecord[];
   popularLocalities?: PopularLocalityRecord[];
+  featuredPlans?: LandingFeaturedPlanPreview[];
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -523,7 +543,7 @@ export default function LandingClient({
 
   // Client re-sync effect whenever activeHub.id changes from SSR hub
   useEffect(() => {
-    if (!activeHubId || !isSupabaseConfigured()) return;
+    if (!isRealHubUuid(activeHubId) || !isSupabaseConfigured()) return;
     if (snapshot.ssrHubId && activeHubId === snapshot.ssrHubId) {
       queueMicrotask(() => {
         setLiveSnapshot(snapshot);
@@ -1035,7 +1055,7 @@ export default function LandingClient({
     {
       label: 'Verified Places',
       value: liveSnapshot.counts.listings,
-      suffix: '+',
+      suffix: liveSnapshot.counts.listings > 0 ? '+' : '',
       icon: MapPin,
       href: `/explore?hub=${encodeURIComponent(activeHubSlug)}`,
     },
@@ -2293,6 +2313,17 @@ export default function LandingClient({
                           {bulletin.excerpt}
                         </p>
                       )}
+                      {(bulletin.linkedListingId || bulletin.linkedProductId || bulletin.linkedUrl) && (
+                        <div className="mt-2">
+                          <span className="inline-flex items-center gap-1 rounded-md border border-theme-primary/25 bg-theme-primary/10 px-2 py-0.5 text-[10px] font-bold text-theme-primary">
+                            {bulletin.linkedListingId
+                              ? 'View Listing →'
+                              : bulletin.linkedProductId
+                                ? 'View Product →'
+                                : 'View Offer →'}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 dark:border-slate-800 pt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
@@ -2608,8 +2639,8 @@ export default function LandingClient({
                   badge: 'Publishers',
                   title: 'Advertisers & Organizers',
                   desc: 'Publish structured rich-text notices, recruitment drives, and YouTube video updates directly to Community Bulletin readers.',
-                  primaryLabel: 'Explore Bulletin Plans',
-                  primaryHref: buildBulletinRoute({ plans: true }),
+                  primaryLabel: 'Compare Unified Plans',
+                  primaryHref: '/pricing',
                   secondaryLabel: !isSignedIn
                     ? 'Sign In to Apply'
                     : userHats.hasAdvertiserHat
@@ -2673,6 +2704,115 @@ export default function LandingClient({
             })}
           </div>
         </motion.div>
+
+        {/* 6B. FEATURED BUSINESS PLANS STRIP (Auto-hides if 0 featured plans) */}
+        {Array.isArray(liveSnapshot.featuredPlans) && liveSnapshot.featuredPlans.length > 0 && (
+          <motion.div
+            initial="hidden"
+            whileInView="visible"
+            viewport={SECTION_VIEWPORT}
+            variants={CONTAINER_VARIANTS}
+            className="mt-8 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm"
+            data-testid="landing-featured-plans-strip"
+          >
+            <motion.div
+              variants={ITEM_VARIANTS}
+              className="mb-4 flex flex-wrap items-end justify-between gap-3"
+            >
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
+                  Unified Business Plans
+                </p>
+                <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+                  Grow Your Business on DD oodle
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                  Every business plan bundles map listings, product catalogue capacity, and monthly Community Bulletin posts.
+                </p>
+              </div>
+              <Link
+                href="/pricing"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-theme-primary/30 bg-theme-primary/10 px-3.5 py-2 text-xs font-bold text-theme-primary transition-colors hover:bg-theme-primary/20"
+              >
+                <span>Compare All Plans →</span>
+              </Link>
+            </motion.div>
+
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+              {liveSnapshot.featuredPlans.map((plan) => (
+                <motion.div
+                  key={plan.id}
+                  variants={ITEM_VARIANTS}
+                  className="flex flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-4"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          {plan.title}
+                        </h3>
+                        {plan.info && (
+                          <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-400">
+                            {plan.info}
+                          </p>
+                        )}
+                      </div>
+                      {plan.trialDays > 0 && (
+                        <span className="shrink-0 rounded-md bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {plan.trialDays}d Trial
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex items-baseline gap-1">
+                      <span className="text-xl font-extrabold text-slate-900 dark:text-white">
+                        {plan.priceInr === 0 ? 'Free' : `₹${plan.priceInr.toLocaleString('en-IN')}`}
+                      </span>
+                      {plan.priceInr > 0 && (
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          / {plan.durationDays} days
+                        </span>
+                      )}
+                    </div>
+
+                    <ul className="mt-3 space-y-1.5 border-t border-slate-200/70 dark:border-slate-800 pt-2.5 text-[11px] text-slate-700 dark:text-slate-300">
+                      <li className="flex items-center justify-between">
+                        <span>Active Storefronts</span>
+                        <span className="font-bold">
+                          {plan.maxListings === null ? 'Unlimited' : plan.maxListings}
+                        </span>
+                      </li>
+                      <li className="flex items-center justify-between">
+                        <span>Catalogue / Menu Items</span>
+                        <span className="font-bold">
+                          {plan.maxMarketplaceItems === null ? 'Unlimited' : plan.maxMarketplaceItems}
+                        </span>
+                      </li>
+                      <li className="flex items-center justify-between">
+                        <span>Monthly Bulletin Posts</span>
+                        <span className="font-bold text-theme-primary">{plan.monthlyBulletinPosts}/mo</span>
+                      </li>
+                      <li className="flex items-center justify-between">
+                        <span>Gallery &amp; 360° Media</span>
+                        <span className="font-bold">{plan.maxGalleryPhotos} photos • {plan.max360Views} 360°</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div className="mt-4 pt-2">
+                    <Link
+                      href={`/pricing?plan=${encodeURIComponent(plan.slug)}`}
+                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg bg-theme-primary px-3 py-2 text-xs font-bold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
+                    >
+                      <span>{plan.priceInr === 0 ? 'Get Started' : 'View Plan & Subscribe'}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+          </motion.div>
+        )}
       </section>
 
       {/* ================================================================= */}
@@ -2698,7 +2838,7 @@ export default function LandingClient({
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <Languages className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
-                  <span>English, Manipuri &amp; Paite interface support</span>
+                  <span>English, Paite &amp; Mizo interface support</span>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <Palette className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
@@ -2764,6 +2904,7 @@ export default function LandingClient({
                   { label: 'Vehicles & Charters', href: '/vehicles' },
                   { label: 'Pick N Drop Courier', href: '/pick-n-drop' },
                   { label: 'Community Bulletin', href: '/bulletin' },
+                  { label: 'Plans & Pricing', href: '/pricing' },
                   { label: 'Civic & Helplines', href: '/civic' },
                   { label: 'Interactive Role Guides', href: '/guides' },
                   { label: 'About Us', href: '/about' },

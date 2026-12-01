@@ -24,41 +24,21 @@ export interface DraggablePickNDropHandleProps {
   stageLabel?: string | null;
 }
 
-const STORAGE_KEY = 'ddoodle_pnd_handle_dock_v8';
-const PREV_STORAGE_KEY = 'ddoodle_pnd_handle_dock_v7';
-const LEGACY_STORAGE_KEY = 'ddoodle_pnd_handle_pos_v3';
+const STORAGE_KEY = 'ddoodle_pnd_handle_dock_v9';
 const DRAG_THRESHOLD_PX = 8;
 
 const DEFAULT_DOCK: FloatingDockPersistedState = {
   side: 'left',
-  yRatio: 0.12,
+  yRatio: 0,
 };
 
 function readPersistedDock(): FloatingDockPersistedState {
   if (typeof window === 'undefined') return DEFAULT_DOCK;
   try {
-    const raw =
-      window.localStorage.getItem(STORAGE_KEY) ||
-      window.localStorage.getItem(PREV_STORAGE_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<FloatingDockPersistedState>;
       const side: FloatingDockSide = parsed.side === 'right' ? 'right' : 'left';
-      const yRatio =
-        typeof parsed.yRatio === 'number' && Number.isFinite(parsed.yRatio)
-          ? Math.max(0, Math.min(1, parsed.yRatio))
-          : DEFAULT_DOCK.yRatio;
-      return { side, yRatio };
-    }
-    const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacyRaw) {
-      const parsed = JSON.parse(legacyRaw) as {
-        xRatio?: number;
-        yRatio?: number;
-      };
-      const side: FloatingDockSide =
-        typeof parsed.xRatio === 'number' && parsed.xRatio > 0.5
-          ? 'right'
-          : 'left';
       const yRatio =
         typeof parsed.yRatio === 'number' && Number.isFinite(parsed.yRatio)
           ? Math.max(0, Math.min(1, parsed.yRatio))
@@ -83,11 +63,7 @@ function savePersistedDock(dock: FloatingDockPersistedState) {
 function resolveStationaryMapContainer(
   refEl: HTMLElement | null
 ): HTMLElement | null {
-  if (!refEl) return null;
-  const stationary = refEl.closest<HTMLElement>(
-    '[data-testid="explore-map-viewport"]'
-  );
-  return stationary || refEl;
+  return refEl;
 }
 
 export function DraggablePickNDropHandle({
@@ -95,19 +71,21 @@ export function DraggablePickNDropHandle({
   isOpen,
   hasActivePins,
   onToggle,
+  isHeaderHiddenOrFullscreen = false,
   stageLabel = null,
 }: DraggablePickNDropHandleProps) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const dockRef = useRef<FloatingDockPersistedState>(DEFAULT_DOCK);
   const [dockSide, setDockSide] = useState<FloatingDockSide>(DEFAULT_DOCK.side);
+  const topLeftFloorY = isHeaderHiddenOrFullscreen ? 56 : 12;
   const [coords, setCoords] = useState<{ x: number; y: number }>({
     x: DEFAULT_EDGE_MARGIN,
-    y: 196,
+    y: topLeftFloorY,
   });
   const coordsRef = useRef<{ x: number; y: number }>({
     x: DEFAULT_EDGE_MARGIN,
-    y: 196,
+    y: topLeftFloorY,
   });
   const [isDragging, setIsDragging] = useState(false);
   const suppressNextClickRef = useRef(false);
@@ -161,6 +139,7 @@ export function DraggablePickNDropHandle({
           containerHeight: containerH,
           viewportHeight: vh,
           containerViewportTop: 0,
+          minTopOffset: targetDock.side === 'left' ? topLeftFloorY : undefined,
         },
         commitSlot
       );
@@ -174,7 +153,7 @@ export function DraggablePickNDropHandle({
       );
       return resolved;
     },
-    [mapViewportRef]
+    [mapViewportRef, topLeftFloorY]
   );
 
   useEffect(() => {
@@ -290,7 +269,7 @@ export function DraggablePickNDropHandle({
       Math.min(containerW - btnW - DEFAULT_EDGE_MARGIN, session.originX + dx)
     );
     const nextY = Math.max(
-      band.minY,
+      topLeftFloorY,
       Math.min(band.maxY, session.originY + dy)
     );
 

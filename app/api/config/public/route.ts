@@ -37,6 +37,7 @@ export async function GET(req: NextRequest) {
         legal: config.legal_pages,
         onboardingAndReferrals: config.onboarding_and_referrals,
         hubVehicleRates: config.hubVehicleRates,
+        pndModes: config.pndModes,
         categories: config.categories,
         categoriesFlat: config.categoriesFlat,
         categoriesByEntity: config.categoriesByEntity,

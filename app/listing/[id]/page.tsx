@@ -49,6 +49,7 @@ import { Breadcrumbs } from '@/components/navigation/Breadcrumbs';
 import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { RichTextDisplay } from '@/components/ui/RichTextEditor';
+import { DaywiseHoursSheet } from '@/components/shared/DaywiseHoursSheet';
 import { type PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { BookingServiceCard } from '@/components/verticals/bookings/BookingServiceCard';
 import { HotelServiceCard } from '@/components/verticals/hotels/HotelServiceCard';
@@ -1159,6 +1160,20 @@ export default async function ListingDetailPage({
             canDispatchPnd={
               !hasPublicCapabilitiesRpc || publicCapabilities.can_dispatch_pnd
             }
+            bookingEnabled={
+              listing.booking_enabled ??
+              (hasActiveBookingEntitlement ||
+                isBookingVenueVertical ||
+                isHotelStayVertical)
+            }
+            bookingMode={
+              listing.booking_mode ??
+              (isHotelStayVertical
+                ? 'nightly_stay'
+                : isBookingVenueVertical
+                  ? 'slot_hourly'
+                  : null)
+            }
           />
         </div>
 
@@ -1763,21 +1778,20 @@ export default async function ListingDetailPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 flex items-start gap-2">
-              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-              <div className="min-w-0">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  Operating Hours
-                </span>
-                <p className="font-semibold text-[var(--ps-text)]">
-                  {businessOpeningHours ||
-                    serviceOpeningHours ||
-                    listing.sportsDetails?.openingHours ||
-                    'Daily local business hours'}
-                </p>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs items-start">
+            <DaywiseHoursSheet
+              listingId={listing.id}
+              listingTitle={listing.title}
+              daywiseHours={listing.daywise_hours ?? null}
+              fallbackText={
+                businessOpeningHours ||
+                serviceOpeningHours ||
+                listing.sportsDetails?.openingHours ||
+                listing.opening_hours ||
+                'Daily local business hours'
+              }
+              is24x7={Boolean(listing.vertical_summary?.is_24x7)}
+            />
             <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 flex items-start gap-2">
               <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
               <div className="min-w-0">

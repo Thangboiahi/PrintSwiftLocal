@@ -13,8 +13,8 @@ export const defaultLocale: SupportedLocale = 'en';
 
 export const LOCALE_LABELS: Record<SupportedLocale, string> = {
   en: 'English (en)',
-  mni: 'Manipuri / Meiteilon (mni)',
   paite: 'Paite (paite)',
+  lus: 'Mizo / Mizo ṭawng (lus)',
 };
 
 export const MESSAGES_BY_LOCALE: Record<SupportedLocale, MessagesDictionary> =

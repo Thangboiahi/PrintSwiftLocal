@@ -1,11 +1,13 @@
 'use client';
 
 import { createContext, useContext } from 'react';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
 
 /**
- * v26b — compact inline distance for Explore cards (`Bijang · 379 m`).
+ * v26b / v30c — compact inline distance for Explore cards (`Dorcas Veng, New Lamka · 379 m`).
  * `MapCardRegistry` provides the short label; every card renders it beside
- * the locality via `<CardLocalityWithDistance />` instead of a floating pill.
+ * the 2-level locality breadcrumb via `<CardLocalityWithDistance />` instead of a floating pill.
  */
 export const CardDistanceContext = createContext<string | null>(null);
 
@@ -20,9 +22,12 @@ export function formatCompactDistance(km: number | null | undefined): string | n
 
 export function CardLocalityWithDistance({ locality }: { locality: string }) {
   const distance = useCardDistanceLabel();
+  const { hubLocalities } = useAppConfig();
+  const displayLocality =
+    formatLocalityBreadcrumb(locality, hubLocalities) || locality;
   return (
     <span className="truncate font-medium">
-      {locality}
+      {displayLocality}
       {distance && (
         <span
           data-testid="card-inline-distance"
@@ -35,3 +40,4 @@ export function CardLocalityWithDistance({ locality }: { locality: string }) {
     </span>
   );
 }
+

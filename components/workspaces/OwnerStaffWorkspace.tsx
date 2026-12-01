@@ -26,6 +26,7 @@ import {
   Package,
   Plus,
   Printer,
+  Receipt,
   Send,
   ShieldCheck,
   ShoppingBag,
@@ -162,6 +163,13 @@ const OwnerRealEstateManager = dynamic(
     ),
   { ssr: false, loading: OwnerSubTabSkeleton }
 );
+const OwnerPosLauncherPanel = dynamic(
+  () =>
+    import('@/components/workspaces/pos/OwnerPosLauncherPanel').then(
+      (m) => m.OwnerPosLauncherPanel
+    ),
+  { ssr: false, loading: OwnerSubTabSkeleton }
+);
 
 function canUserPerformDestructiveListingAction(
   listing: Pick<Listing, 'ownerId'> | null | undefined,
@@ -205,6 +213,7 @@ interface StaffAssignmentEntry {
 type OwnerTab =
   | 'overview'
   | 'listings'
+  | 'pos_counter'
   | 'shop_kitchen'
   | 'real_estate'
   | 'bookings_stays'
@@ -1812,6 +1821,12 @@ export default function OwnerStaffWorkspace({
         icon: Calendar,
         items: [
           {
+            id: 'pos_counter',
+            label: 'POS Counter',
+            shortLabel: 'POS Counter',
+            icon: Receipt,
+          },
+          {
             id: 'shop_kitchen',
             label: isStaffMode ? 'Shop & Kitchen Queue' : 'Shop & Kitchen Desk',
             shortLabel: 'Shop & Kitchen',
@@ -1971,93 +1986,29 @@ export default function OwnerStaffWorkspace({
     </div>
   ) : undefined;
 
+  const ownerHeaderActionSlot = !isStaffMode ? (
+    <button
+      type="button"
+      disabled={isCreatingSupabaseListing}
+      onClick={() => {
+        void handleCreateNewListingViaSupabase();
+      }}
+      data-testid="create-new-listing-btn"
+      className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
+    >
+      <Plus className="h-4 w-4" />
+      <span>{isCreatingSupabaseListing ? 'Creating…' : '+ New Listing'}</span>
+    </button>
+  ) : undefined;
+
   return (
     <div className="w-full max-w-7xl mx-auto min-w-0 overflow-x-clip py-2">
-      {/* Workspace Header */}
-      <div className="mb-4 sm:mb-6 flex flex-col justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-5 md:flex-row md:items-center">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <span className="rounded bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--ps-accent)]">
-              {isStaffMode
-                ? 'Staff / Agent Delegated Workspace'
-                : 'Listing Owner Workspace'}
-            </span>
-            {getDisplayRoleLabel(effectiveRole) && (
-              <span
-                data-testid="workspace-user-role-badge"
-                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300"
-              >
-                {getDisplayRoleLabel(effectiveRole)}
-              </span>
-            )}
-            {isStaffMode && (
-              <span
-                data-testid="workspace-staff-access-badge"
-                className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300"
-              >
-                Staff Access
-              </span>
-            )}
-            <span
-              data-testid="workspace-user-greeting"
-              className="text-xs text-[var(--ps-text-muted)] truncate max-w-full"
-            >
-              Welcome back,{' '}
-              <strong className="text-[var(--ps-text)]">{greetingName}</strong>
-              {currentUser.email ? ` (${currentUser.email})` : ''}
-            </span>
-          </div>
-          <h1 className="mt-1.5 text-base sm:text-xl font-bold leading-snug tracking-tight text-[var(--ps-text)] break-words">
-            {isStaffMode
-              ? `Hello ${greetingName} — Assigned Listings & Delegated Operations`
-              : `Hello ${greetingName} — Portfolio, 360° Property Media & Business Catalogues`}
-          </h1>
-          <p className="mt-1 text-xs sm:text-sm text-[var(--ps-text-muted)] line-clamp-2 sm:line-clamp-none">
-            {isStaffMode
-              ? 'Your workspace is strictly scoped to listings and permissions delegated by the listing owner.'
-              : 'Manage multi-category listings, enforce real-estate 360° equirectangular panoramas, update product catalogues, and respond to sample enquiries.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-          {!isStaffMode && (
-            <>
-              <button
-                type="button"
-                onClick={() => handleStartNewListing('real_estate')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--ps-text)] shadow-xs hover:bg-[var(--ps-surface-alt)]"
-              >
-                <Compass className="h-4 w-4 text-[var(--ps-accent)]" />
-                + New Real-Estate (360°)
-              </button>
-              <button
-                type="button"
-                disabled={isCreatingSupabaseListing}
-                onClick={() => {
-                  void handleCreateNewListingViaSupabase();
-                }}
-                data-testid="create-new-listing-btn"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-4 py-2 text-xs font-semibold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-60"
-              >
-                <Plus className="h-4 w-4" />
-                <span>
-                  {isCreatingSupabaseListing
-                    ? 'Creating…'
-                    : 'Create New Listing'}
-                </span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-
       {/* Staff Parent Closed Alert */}
       {isStaffMode && isStaffParentArchived && activeStaffAssignment && (
         <div
           role="alert"
           data-testid="staff-parent-archived-notice"
-          className="mb-5 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-800 dark:text-rose-200 font-medium"
+          className="mb-4 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-800 dark:text-rose-200 font-medium"
         >
           <strong>Parent Business Closed:</strong> &ldquo;
           {activeStaffAssignment.listingTitle}&rdquo; has been archived by the
@@ -2065,13 +2016,14 @@ export default function OwnerStaffWorkspace({
         </div>
       )}
 
-      {/* RENOVATED v18a WORKSPACE NAVIGATION SHELL */}
+      {/* RENOVATED v31a DIRECT-TO-CONTROLS WORKSPACE NAVIGATION SHELL */}
       <WorkspaceNavShell
         groups={navGroups}
         activeId={activeTab}
         onSelect={(nextId) => setActiveTab(nextId as OwnerTab)}
         navTitle={isStaffMode ? 'Staff Desk Navigation' : 'Owner Workspace'}
         contextSwitcherSlot={sidebarContextSlot}
+        headerSlot={ownerHeaderActionSlot}
         testIdPrefix={isStaffMode ? 'staff-workspace-nav' : 'owner-workspace-nav'}
       >
       {/* TAB 1: OVERVIEW & PLAN */}
@@ -3070,6 +3022,27 @@ export default function OwnerStaffWorkspace({
             testId="lock-card-real-estate"
           />
         ))}
+
+      {/* TAB: POS COUNTER (OWNER & DELEGATED STAFF) */}
+      {activeTab === 'pos_counter' && (
+        <OwnerPosLauncherPanel
+          isStaffMode={isStaffMode}
+          operatorName={greetingName}
+          initialListingId={
+            isStaffMode
+              ? activeStaffAssignment?.listingId || initialListingId || null
+              : initialListingId || null
+          }
+          listings={accessibleListings.map((l) => ({
+            id: l.id,
+            title: l.title,
+            locality: l.locality,
+            hubId: (l as unknown as { hubId?: string | null }).hubId ?? null,
+            listingVertical: l.listing_vertical ?? null,
+            phone: l.contactPhone ?? null,
+          }))}
+        />
+      )}
 
       {/* TAB: SHOP & KITCHEN DESK (OWNER FULL / STAFF LIVE QUEUE & STOCK ONLY) */}
       {activeTab === 'shop_kitchen' &&

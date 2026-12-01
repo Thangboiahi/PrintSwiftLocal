@@ -154,7 +154,29 @@ export function WorkspaceNavShell({
     activeGroup?.items[0];
   const activeContext = { group: activeGroup, item: activeItem };
 
+  // v35a: Signal console drawer open state so global sticky header stays layered cleanly
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (isTabletExpanded) {
+      document.documentElement.dataset.consoleDrawerOpen = 'true';
+    } else {
+      delete document.documentElement.dataset.consoleDrawerOpen;
+    }
+    window.dispatchEvent(new CustomEvent('dd:console-drawer-change'));
+    return () => {
+      delete document.documentElement.dataset.consoleDrawerOpen;
+      window.dispatchEvent(new CustomEvent('dd:console-drawer-change'));
+    };
+  }, [isTabletExpanded]);
+
+  const notifyConsoleNavInteract = () => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('dd:console-nav-interact'));
+    }
+  };
+
   const toggleGroup = (groupId: string) => {
+    notifyConsoleNavInteract();
     setExpandedGroups((prev) => ({
       ...prev,
       [groupId]: prev[groupId] === false,
@@ -162,6 +184,7 @@ export function WorkspaceNavShell({
   };
 
   const handleSelectItem = (itemId: string) => {
+    notifyConsoleNavInteract();
     onSelect(itemId);
   };
 
@@ -178,8 +201,10 @@ export function WorkspaceNavShell({
   }) => (
     <aside
       data-testid={testId}
+      data-console-nav="true"
+      data-console-drawer={!collapsed ? 'true' : 'false'}
       aria-label={navTitle}
-      className={`${visibilityClass} sticky top-[4.5rem] h-[calc(100dvh-5.5rem)] max-h-[calc(100dvh-5.5rem)] flex-col shrink-0 self-start overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs transition-[width] duration-200 ${
+      className={`${visibilityClass} sticky top-[calc(var(--header-visible-height,0px)+0.75rem)] h-[calc(100dvh-var(--header-visible-height,0px)-1.5rem)] max-h-[calc(100dvh-var(--header-visible-height,0px)-1.5rem)] z-[40] flex-col shrink-0 self-start overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs transition-[width,top] duration-200 ${
         collapsed ? 'w-16' : 'w-64'
       }`}
     >
@@ -212,7 +237,10 @@ export function WorkspaceNavShell({
           )}
           <button
             type="button"
-            onClick={onToggleCollapse}
+            onClick={() => {
+              notifyConsoleNavInteract();
+              onToggleCollapse();
+            }}
             aria-label={
               collapsed
                 ? 'Expand sidebar navigation'
@@ -413,7 +441,8 @@ export function WorkspaceNavShell({
       {/* MOBILE (< md): Dual Horizontally Scrollable Tab Strips (Row 1: Main Groups, Row 2: Nested Child Tabs) */}
       <div
         data-testid={`${testIdPrefix}-mobile-dual-tabs`}
-        className="md:hidden sticky top-0 z-30 -mx-4 mb-4 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2 text-[var(--ps-text)] max-w-[calc(100%+2rem)] overflow-x-clip"
+        data-console-nav="true"
+        className="md:hidden sticky top-[var(--header-visible-height,0px)] z-[35] -mx-4 mb-4 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2 text-[var(--ps-text)] max-w-[calc(100%+2rem)] overflow-x-clip transition-[top] duration-200"
       >
         {contextSwitcherSlot && (
           <div className="mb-2 pb-2 border-b border-[var(--ps-border)]">
@@ -470,6 +499,7 @@ export function WorkspaceNavShell({
             label="Guide"
             testId={`${testIdPrefix}-mobile-help-btn`}
           />
+          {headerSlot && <div className="shrink-0">{headerSlot}</div>}
         </div>
 
         {/* Row 2: Nested Child Tabs for the Active Group */}

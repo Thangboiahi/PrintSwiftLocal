@@ -11,6 +11,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  Megaphone,
   Minus,
   ImagePlus,
   Package,
@@ -45,6 +46,7 @@ import type { Listing } from '@/lib/types';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { ModeSwitch } from '@/components/workspaces/shared/PndModeControls';
+import { useShare } from '@/components/ui/ShareSheetModal';
 import {
   computeListingInventoryUsage,
   isProductOutOfStock,
@@ -150,6 +152,7 @@ export function MarketplaceCatalogueManager({
   const [nowMs, setNowMs] = useState<number>(0);
 
   const setBanner = useToastNotice();
+  const { openShareToBulletin } = useShare();
 
   // Add / Edit Product FormModal state
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -1597,6 +1600,31 @@ export function MarketplaceCatalogueManager({
                         </span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openShareToBulletin({
+                          entityType: 'product',
+                          entityId: item.id,
+                          title: item.title,
+                          subtitle: matchedListing?.title
+                            ? `${item.category} • ${matchedListing.title}`
+                            : item.category,
+                          priceLabel: `₹${item.price.toLocaleString('en-IN')}/${item.unit}`,
+                          imageUrl: thumb || null,
+                          url: item.listing_id
+                            ? `/listing/${item.listing_id}#product-${item.id}`
+                            : `/marketplace?q=${encodeURIComponent(item.title)}`,
+                          listingId: item.listing_id || null,
+                          localityName: matchedListing?.locality || null,
+                        })
+                      }
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 text-[11px] font-bold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 cursor-pointer"
+                      data-testid={`marketplace-post-bulletin-${item.id}`}
+                    >
+                      <Megaphone className="h-3 w-3" />
+                      <span>Post to Bulletin</span>
+                    </button>
                     <Link
                       href={`/marketplace?q=${encodeURIComponent(item.title)}`}
                       className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]"

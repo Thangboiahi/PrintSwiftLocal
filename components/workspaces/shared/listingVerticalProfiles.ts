@@ -158,6 +158,7 @@ export interface BookingResourceFormState {
   totalUnits: number;
   maxGuests: number;
   baseRateInr: number;
+  peakHourlyRateInr: number;
   advancePercent: number;
   isActive: boolean;
 }
@@ -391,6 +392,7 @@ export function createInitialVerticalBundle(
       totalUnits: 1,
       maxGuests: sp?.capacity || 14,
       baseRateInr: 600,
+      peakHourlyRateInr: 800,
       advancePercent: 30,
       isActive: true,
     },
@@ -570,8 +572,11 @@ export async function hydrateVerticalProfileFromSupabase(
           closeHour: Number(data.close_hour ?? 22),
           totalUnits: Number(data.total_units || 1),
           maxGuests: Number(data.max_guests || 10),
-          baseRateInr: Number(data.base_rate_inr || 500),
-          advancePercent: Number(data.advance_percent ?? 30),
+          baseRateInr: Number(data.base_hourly_rate_inr ?? data.base_rate_inr ?? 500),
+          peakHourlyRateInr: Number(
+            data.peak_hourly_rate_inr ?? data.peak_rate_inr ?? data.base_rate_inr ?? 600
+          ),
+          advancePercent: Number(data.deposit_percent ?? data.advance_percent ?? 30),
           isActive: data.is_active !== false,
         };
       }
@@ -995,7 +1000,11 @@ export async function saveVerticalProfileToSupabase(params: {
         total_units: b.totalUnits,
         max_guests: b.maxGuests,
         base_rate_inr: b.baseRateInr,
+        base_hourly_rate_inr: b.baseRateInr,
+        peak_rate_inr: b.peakHourlyRateInr,
+        peak_hourly_rate_inr: b.peakHourlyRateInr,
         advance_percent: b.advancePercent,
+        deposit_percent: b.advancePercent,
         is_active: b.isActive,
         updated_at: new Date().toISOString(),
       };

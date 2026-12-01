@@ -15,24 +15,17 @@ import {
   useMap,
 } from '@vis.gl/react-google-maps';
 import {
-  TerraDraw,
-  TerraDrawPolygonMode,
-  TerraDrawSelectMode,
-} from 'terra-draw';
-import { TerraDrawGoogleMapsAdapter } from 'terra-draw-google-maps-adapter';
-import {
   Check,
   ChevronDown,
   ChevronUp,
-  Compass,
   Copy,
   Crosshair,
   Eye,
   EyeOff,
+  Layers,
   Loader2,
   MapPin,
   Maximize2,
-  Minimize2,
   MousePointerClick,
   Navigation,
   PenTool,
@@ -43,6 +36,13 @@ import {
 import { InteractiveVectorMap } from '@/components/shared/InteractiveVectorMap';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
+import { useModalLock } from '@/hooks/useModalLock';
+import {
+  formatLocalityBreadcrumb,
+  resolveLocalityCoordinates,
+  type LocalityNode,
+} from '@/lib/geography/localityTree';
 import {
   CHURACHANDPUR_FALLBACK_CENTER,
   HIGH_ACCURACY_GPS_OPTIONS,
@@ -99,11 +99,17 @@ export interface MapCoordinatePickerProps {
   onChangeShowExactPin?: (next: boolean) => void;
   submitAttempted?: boolean;
   allowExpand?: boolean;
+  /**
+   * v31a: When true, renders a lightweight Location & Plot Summary Card inline
+   * (pin coords, locality breadcrumb, live Plot Area in sq.ft/m²/Sangam/Acres,
+   * perimeter, Exact Pin Privacy switch, and "Open Precision Map & Boundary Editor" CTA)
+   * so scrolling Step 1 on mobile never traps touch gestures inside Google Maps.
+   */
+  summaryOnly?: boolean;
   label?: string;
   helperText?: string;
   className?: string;
 }
-
 
 function arePolygonsEqual(a: LatLngPoint[], b: LatLngPoint[]): boolean {
   if (a.length !== b.length) return false;
@@ -118,19 +124,40 @@ function arePolygonsEqual(a: LatLngPoint[], b: LatLngPoint[]): boolean {
   return true;
 }
 
-interface TerraDrawControllerProps {
+type PickerMapTypeId = 'satellite' | 'hybrid' | 'roadmap';
+
+interface MapInstanceControllerProps {
   mapInstanceId: string;
+  mapTypeId: PickerMapTypeId;
   panRequest: { center: LatLngPoint; zoom?: number; seq: number } | null;
   polygonEnabled: boolean;
   polygonTool: 'draw' | 'select';
   boundaryPolygon: LatLngPoint[];
-  onPolygonChangeFromDraw: (nextPolygon: LatLngPoint[]) => void;
+  onPolygonChangeFromDraw: (nextPolygon: LatLngPoint[], fromFinish?: boolean) => void;
   onMapIdleCenter: (center: LatLngPoint, zoom: number) => void;
   onMapReady?: (map: google.maps.Map | null) => void;
 }
 
+function readPolygonPathPoints(polygon: google.maps.Polygon): LatLngPoint[] {
+  const path = polygon.getPath();
+  if (!path) return [];
+  const pts: LatLngPoint[] = [];
+  const len = path.getLength();
+  for (let i = 0; i < len; i += 1) {
+    const ll = path.getAt(i);
+    if (!ll) continue;
+    const lat = roundCoord(ll.lat(), 6);
+    const lng = roundCoord(ll.lng(), 6);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      pts.push({ lat, lng });
+    }
+  }
+  return pts;
+}
+
 function MapInstanceController({
   mapInstanceId,
+  mapTypeId,
   panRequest,
   polygonEnabled,
   polygonTool,
@@ -138,11 +165,13 @@ function MapInstanceController({
   onPolygonChangeFromDraw,
   onMapIdleCenter,
   onMapReady,
-}: TerraDrawControllerProps) {
+}: MapInstanceControllerProps) {
   const map = useMap(mapInstanceId);
   const lastSeqRef = useRef<number>(0);
-  const drawRef = useRef<TerraDraw | null>(null);
-  const isReadyRef = useRef<boolean>(false);
+  const polygonRef = useRef<google.maps.Polygon | null>(null);
+  const pathListenersRef = useRef<google.maps.MapsEventListener[]>([]);
+  const draftPolylineRef = useRef<google.maps.Polyline | null>(null);
+  const draftMarkersRef = useRef<google.maps.Marker[]>([]);
   const internalSyncRef = useRef<boolean>(false);
   const onPolygonChangeRef = useRef(onPolygonChangeFromDraw);
   const onMapIdleRef = useRef(onMapIdleCenter);
@@ -166,6 +195,16 @@ function MapInstanceController({
       onMapReady?.(null);
     };
   }, [map, onMapReady]);
+
+  // Sync mapTypeId imperatively without remounting the map instance
+  useEffect(() => {
+    if (!map) return;
+    try {
+      map.setMapTypeId(mapTypeId);
+    } catch {
+      // Ignore if map is still initializing
+    }
+  }, [map, mapTypeId]);
 
   // Programmatic pan/zoom sync
   useEffect(() => {
@@ -197,251 +236,172 @@ function MapInstanceController({
     };
   }, [map]);
 
-  // Sync TerraDraw polygon instance when polygon mode is active
-  const hydrateDrawFromPolygon = useCallback(
-    (draw: TerraDraw, points: LatLngPoint[]) => {
-      internalSyncRef.current = true;
-      try {
-        draw.clear();
-        if (points.length >= 3) {
-          const ring: [number, number][] = points.map((p) => [
-            roundCoord(p.lng, 6),
-            roundCoord(p.lat, 6),
-          ]);
-          const first = ring[0];
-          const last = ring[ring.length - 1];
-          if (first[0] !== last[0] || first[1] !== last[1]) {
-            ring.push([first[0], first[1]]);
-          }
-          draw.addFeatures([
-            {
-              type: 'Feature',
-              properties: { mode: 'polygon' },
-              geometry: {
-                type: 'Polygon',
-                coordinates: [ring],
-              },
-            },
-          ]);
-        }
-      } catch {
-        // Ignore transient geometry errors during external clear/re-seed
-      } finally {
-        window.setTimeout(() => {
-          internalSyncRef.current = false;
-        }, 40);
+  // Helper to attach path vertex edit listeners to the persistent Polygon instance
+  const bindPolygonListeners = useCallback((poly: google.maps.Polygon) => {
+    pathListenersRef.current.forEach((l) => l.remove());
+    pathListenersRef.current = [];
+
+    const syncFromGooglePolygon = () => {
+      if (internalSyncRef.current) return;
+      const next = readPolygonPathPoints(poly);
+      if (next.length >= 3 && !arePolygonsEqual(next, boundaryRef.current)) {
+        boundaryRef.current = next;
+        onPolygonChangeRef.current(next, false);
       }
-    },
-    []
-  );
+    };
 
-  useEffect(() => {
-    if (!map || !polygonEnabled) return;
-    if (typeof google === 'undefined' || !google.maps) return;
-
-    let disposed = false;
-    isReadyRef.current = false;
-
-    const adapter = new TerraDrawGoogleMapsAdapter({
-      lib: google.maps,
-      map,
-      coordinatePrecision: 6,
-    });
-
-    const draw = new TerraDraw({
-      adapter,
-      modes: [
-        new TerraDrawPolygonMode({
-          styles: {
-            fillColor: '#10b981',
-            fillOpacity: 0.24,
-            outlineColor: '#059669',
-            outlineWidth: 2.5,
-            closingPointColor: '#059669',
-            closingPointWidth: 5,
-            closingPointOutlineColor: '#ffffff',
-            closingPointOutlineWidth: 2,
-          },
-        }),
-        new TerraDrawSelectMode({
-          flags: {
-            polygon: {
-              feature: {
-                draggable: true,
-                coordinates: {
-                  midpoints: true,
-                  draggable: true,
-                  deletable: true,
-                },
-              },
-            },
-          },
-          styles: {
-            selectedPolygonColor: '#10b981',
-            selectedPolygonFillOpacity: 0.28,
-            selectedPolygonOutlineColor: '#047857',
-            selectedPolygonOutlineWidth: 3,
-            selectionPointColor: '#059669',
-            selectionPointWidth: 6,
-            selectionPointOutlineColor: '#ffffff',
-            selectionPointOutlineWidth: 2,
-            midPointColor: '#34d399',
-            midPointOutlineColor: '#ffffff',
-            midPointWidth: 4,
-            midPointOutlineWidth: 1.5,
-          },
-        }),
-      ],
-    });
-
-    drawRef.current = draw;
-
-    const extractLatestPolygon = (): LatLngPoint[] | null => {
-      const snapshot = draw.getSnapshot();
-      const polys = snapshot.filter(
-        (f) => f.geometry.type === 'Polygon' && !f.properties?.currentlyDrawing
+    const path = poly.getPath();
+    if (path) {
+      pathListenersRef.current.push(
+        path.addListener('set_at', syncFromGooglePolygon),
+        path.addListener('insert_at', syncFromGooglePolygon),
+        path.addListener('remove_at', syncFromGooglePolygon)
       );
-      if (polys.length === 0) return [];
-      const latest = polys[polys.length - 1];
-      if (latest.geometry.type !== 'Polygon') return null;
-      const ring = latest.geometry.coordinates?.[0];
-      if (!Array.isArray(ring) || ring.length < 4) return null;
-      const vertices: LatLngPoint[] = [];
-      for (let i = 0; i < ring.length - 1; i += 1) {
-        const [lng, lat] = ring[i];
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-          vertices.push({ lat: roundCoord(lat, 6), lng: roundCoord(lng, 6) });
-        }
-      }
-      return vertices.length >= 3 ? vertices : null;
-    };
-
-    const syncDrawToParent = () => {
-      if (disposed || internalSyncRef.current) return;
-      const next = extractLatestPolygon();
-      if (next === null) return;
-      if (!arePolygonsEqual(next, boundaryRef.current)) {
-        onPolygonChangeRef.current(next);
-      }
-    };
-
-    draw.on('ready', () => {
-      if (disposed) return;
-      isReadyRef.current = true;
-      const initialPts = boundaryRef.current;
-      if (initialPts.length >= 3) {
-        hydrateDrawFromPolygon(draw, initialPts);
-        draw.setMode(polygonTool === 'select' ? 'select' : 'polygon');
-      } else {
-        draw.setMode('polygon');
-      }
-    });
-
-    draw.on('finish', (finishedId) => {
-      if (disposed || internalSyncRef.current) return;
-      // Keep only the most recent drawn land boundary so plot area stays unambiguous
-      try {
-        const snap = draw.getSnapshot();
-        const extraIds = snap
-          .filter(
-            (f) =>
-              f.geometry.type === 'Polygon' &&
-              String(f.id) !== String(finishedId)
-          )
-          .map((f) => f.id)
-          .filter((id): id is string | number => id !== undefined);
-        if (extraIds.length > 0) {
-          internalSyncRef.current = true;
-          draw.removeFeatures(extraIds);
-          internalSyncRef.current = false;
-        }
-      } catch {
-        // Ignore cleanup errors
-      }
-      syncDrawToParent();
-    });
-
-    draw.on('change', (_ids, type) => {
-      if (disposed || internalSyncRef.current) return;
-      if (type === 'update' || type === 'delete') {
-        syncDrawToParent();
-      }
-    });
-
-    draw.start();
-
-    return () => {
-      disposed = true;
-      isReadyRef.current = false;
-      try {
-        draw.stop();
-      } catch {
-        // Safe unmount cleanup
-      }
-      if (drawRef.current === draw) {
-        drawRef.current = null;
-      }
-    };
-  }, [map, polygonEnabled, hydrateDrawFromPolygon]);
-
-  // Switch active TerraDraw mode when toolbar changes
-  useEffect(() => {
-    const draw = drawRef.current;
-    if (!draw || !isReadyRef.current || !polygonEnabled) return;
-    try {
-      draw.setMode(polygonTool === 'select' ? 'select' : 'polygon');
-    } catch {
-      // Ignore if TerraDraw is reinitializing
     }
-  }, [polygonTool, polygonEnabled]);
+    pathListenersRef.current.push(
+      poly.addListener('dragend', syncFromGooglePolygon)
+    );
+  }, []);
 
-  // Re-hydrate TerraDraw when parent polygon changes externally (Undo / Clear / Starter Box)
+  // v35a: Single persistent google.maps.Polygon ref attached to map — NEVER unmounted on Draw <-> Edit switch
   useEffect(() => {
-    const draw = drawRef.current;
-    if (!draw || !isReadyRef.current || !polygonEnabled) return;
-    try {
-      const snap = draw.getSnapshot().filter(
-        (f) => f.geometry.type === 'Polygon' && !f.properties?.currentlyDrawing
-      );
-      const currentPts: LatLngPoint[] = [];
-      const latestFeature = snap[snap.length - 1];
-      if (latestFeature && latestFeature.geometry.type === 'Polygon') {
-        const ring = latestFeature.geometry.coordinates[0] || [];
-        for (let i = 0; i < ring.length - 1; i += 1) {
-          currentPts.push({
-            lat: roundCoord(ring[i][1], 6),
-            lng: roundCoord(ring[i][0], 6),
-          });
-        }
-      }
-      if (!arePolygonsEqual(currentPts, boundaryPolygon)) {
-        hydrateDrawFromPolygon(draw, boundaryPolygon);
-      }
-    } catch {
-      // Ignore transient snapshot state
-    }
-  }, [boundaryPolygon, polygonEnabled, hydrateDrawFromPolygon]);
+    if (!map || typeof google === 'undefined' || !google.maps) return;
 
-  // Render static non-editable polygon preview when in point mode with an existing plot boundary
-  useEffect(() => {
-    if (!map || polygonEnabled || boundaryPolygon.length < 3) return;
-    if (typeof google === 'undefined' || !google.maps) return;
-
-    const preview = new google.maps.Polygon({
-      paths: boundaryPolygon,
+    const poly = new google.maps.Polygon({
+      paths: boundaryRef.current.length >= 3 ? boundaryRef.current : [],
       strokeColor: '#059669',
-      strokeOpacity: 0.9,
-      strokeWeight: 2,
+      strokeOpacity: 0.95,
+      strokeWeight: 2.5,
       fillColor: '#10b981',
-      fillOpacity: 0.16,
+      fillOpacity: 0.24,
+      editable: false,
+      draggable: false,
       clickable: false,
-      map,
+      zIndex: 20,
+      map: boundaryRef.current.length >= 3 ? map : null,
     });
 
+    polygonRef.current = poly;
+    bindPolygonListeners(poly);
+
     return () => {
-      preview.setMap(null);
+      pathListenersRef.current.forEach((l) => l.remove());
+      pathListenersRef.current = [];
+      poly.setMap(null);
+      if (polygonRef.current === poly) {
+        polygonRef.current = null;
+      }
+    };
+  }, [map, bindPolygonListeners]);
+
+  // Sync vertices & in-place editable/draggable state without clearing or unmounting the polygon
+  useEffect(() => {
+    const poly = polygonRef.current;
+    if (!map || !poly || typeof google === 'undefined' || !google.maps) return;
+
+    const isEditableNow =
+      polygonEnabled && polygonTool === 'select' && boundaryPolygon.length >= 3;
+
+    if (boundaryPolygon.length >= 3) {
+      const currentGooglePts = readPolygonPathPoints(poly);
+      if (!arePolygonsEqual(currentGooglePts, boundaryPolygon)) {
+        internalSyncRef.current = true;
+        try {
+          poly.setPath(boundaryPolygon);
+          bindPolygonListeners(poly);
+        } finally {
+          internalSyncRef.current = false;
+        }
+      }
+      if (poly.getMap() !== map) {
+        poly.setMap(map);
+      }
+      poly.setEditable(isEditableNow);
+      poly.setDraggable(isEditableNow);
+      poly.setOptions({
+        clickable: isEditableNow,
+        strokeColor: isEditableNow ? '#047857' : '#059669',
+        strokeWeight: isEditableNow ? 3 : 2.5,
+        fillOpacity: isEditableNow ? 0.28 : polygonEnabled ? 0.22 : 0.16,
+      });
+    } else {
+      poly.setEditable(false);
+      poly.setDraggable(false);
+      poly.setMap(null);
+    }
+  }, [map, boundaryPolygon, polygonEnabled, polygonTool, bindPolygonListeners]);
+
+  // Render crisp corner markers + connecting line while tracing the first 1-2 corners in Draw mode
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+
+    draftMarkersRef.current.forEach((m) => m.setMap(null));
+    draftMarkersRef.current = [];
+    if (draftPolylineRef.current) {
+      draftPolylineRef.current.setMap(null);
+      draftPolylineRef.current = null;
+    }
+
+    if (!polygonEnabled || boundaryPolygon.length === 0 || boundaryPolygon.length >= 3) {
+      return;
+    }
+
+    if (boundaryPolygon.length === 2) {
+      draftPolylineRef.current = new google.maps.Polyline({
+        path: boundaryPolygon,
+        strokeColor: '#059669',
+        strokeOpacity: 0.95,
+        strokeWeight: 2.5,
+        clickable: false,
+        map,
+      });
+    }
+
+    draftMarkersRef.current = boundaryPolygon.map(
+      (pt) =>
+        new google.maps.Marker({
+          position: pt,
+          map,
+          clickable: false,
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 6,
+            fillColor: '#059669',
+            fillOpacity: 1,
+            strokeColor: '#ffffff',
+            strokeWeight: 2,
+          },
+        })
+    );
+
+    return () => {
+      draftMarkersRef.current.forEach((m) => m.setMap(null));
+      draftMarkersRef.current = [];
+      if (draftPolylineRef.current) {
+        draftPolylineRef.current.setMap(null);
+        draftPolylineRef.current = null;
+      }
     };
   }, [map, polygonEnabled, boundaryPolygon]);
+
+  // Map click handler in Draw mode appends vertices smoothly without wiping existing vertices
+  useEffect(() => {
+    if (!map || !polygonEnabled || polygonTool !== 'draw') return;
+    const listener = map.addListener('click', (ev: google.maps.MapMouseEvent) => {
+      const latLng = ev.latLng;
+      if (!latLng) return;
+      const nextPt: LatLngPoint = {
+        lat: roundCoord(latLng.lat(), 6),
+        lng: roundCoord(latLng.lng(), 6),
+      };
+      const nextPoly = [...boundaryRef.current, nextPt];
+      boundaryRef.current = nextPoly;
+      onPolygonChangeRef.current(nextPoly, false);
+    });
+    return () => {
+      listener.remove();
+    };
+  }, [map, polygonEnabled, polygonTool]);
 
   return null;
 }
@@ -453,7 +413,6 @@ export function MapCoordinatePicker({
   zoom,
   onChangeZoom,
   showZoomControl = false,
-  quickLocalities,
   hubCenter,
   hubLabel,
   localityCenter,
@@ -467,6 +426,7 @@ export function MapCoordinatePicker({
   onChangeShowExactPin,
   submitAttempted = false,
   allowExpand = true,
+  summaryOnly = false,
   label,
   helperText,
   className = '',
@@ -486,7 +446,7 @@ export function MapCoordinatePicker({
     useVectorStylePreview,
   } = useAppStore();
   const { apiKeyAvailable } = useMapsAvailability();
-  const { activeHub, hubLocalities } = useAppConfig();
+  const { activeHub, hubLocalities, localities: configLocalities } = useAppConfig();
 
   const isRealEstate = listingVertical === 'real_estate';
   const supportsPolygon =
@@ -496,15 +456,24 @@ export function MapCoordinatePicker({
 
   const safeCoords = useMemo<LatLngPoint>(
     () => normalizeLatLng(coordinates, CHURACHANDPUR_FALLBACK_CENTER),
-    [coordinates.lat, coordinates.lng]
+    [coordinates]
   );
 
-  const [activeMode, setActiveMode] = useState<MapCoordinatePickerMode>(
-    mode === 'polygon' && supportsPolygon ? 'polygon' : 'point'
+  const initialPickerMode: MapCoordinatePickerMode =
+    mode === 'polygon' && supportsPolygon ? 'polygon' : 'point';
+  const [activeMode, setActiveMode] =
+    useState<MapCoordinatePickerMode>(initialPickerMode);
+  // v35a: Dedicated Map Type Switcher (auto-switches to hybrid in Land Boundary mode, roadmap in Center Pin mode)
+  const [pickerMapType, setPickerMapType] = useState<PickerMapTypeId>(
+    initialPickerMode === 'polygon' ? 'hybrid' : 'roadmap'
   );
+  // Strict polygon tool state machine: if boundaryPolygon.length < 3, force 'draw'
   const [polygonTool, setPolygonTool] = useState<'draw' | 'select'>(
     boundaryPolygon.length >= 3 ? 'select' : 'draw'
   );
+  const effectivePolygonTool: 'draw' | 'select' =
+    boundaryPolygon.length >= 3 ? polygonTool : 'draw';
+
   const [liveCenter, setLiveCenter] = useState<LatLngPoint>(safeCoords);
   const [isPanning, setIsPanning] = useState(false);
   const [cameraZoom, setCameraZoom] = useState<number>(
@@ -526,6 +495,18 @@ export function MapCoordinatePicker({
   const [showManualInputs, setShowManualInputs] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [selectedJumpLocality, setSelectedJumpLocality] = useState<string>(
+    localityLabel || ''
+  );
+
+  // Snapshot when opening the full-screen modal so "Cancel" can revert uncommitted edits cleanly
+  const modalSnapshotRef = useRef<{
+    coords: LatLngPoint;
+    polygon: LatLngPoint[];
+    zoom: number;
+  } | null>(null);
+
+  useModalLock(isExpanded, () => setIsExpanded(false));
 
   // Polygon undo history
   const [polygonHistory, setPolygonHistory] = useState<LatLngPoint[][]>([]);
@@ -540,7 +521,7 @@ export function MapCoordinatePicker({
     zoom: boolean;
   }>({ lat: false, lng: false, zoom: false });
 
-  // Sync external coordinates changes when user is not actively typing invalid drafts
+  // Sync external coordinates changes
   const lastCommittedCoordsRef = useRef<LatLngPoint>(safeCoords);
   useEffect(() => {
     const prev = lastCommittedCoordsRef.current;
@@ -577,17 +558,6 @@ export function MapCoordinatePicker({
     }
   }, [zoom]);
 
-  useEffect(() => {
-    if (!isExpanded) return;
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsExpanded(false);
-      }
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [isExpanded]);
-
   const resolvedCloudConfig = useMemo(
     () =>
       resolveCloudMapConfiguration({
@@ -606,76 +576,21 @@ export function MapCoordinatePicker({
     ]
   );
 
-  // Merge quick-jump localities from explicit prop + hub/locality + AppConfig
-  const localityOptions = useMemo<QuickLocalityOption[]>(() => {
-    const list: QuickLocalityOption[] = [];
-    const seen = new Set<string>();
-    const addOpt = (opt: QuickLocalityOption) => {
-      if (!Number.isFinite(opt.lat) || !Number.isFinite(opt.lng)) return;
-      const key = `${opt.label.toLowerCase()}:${opt.lat.toFixed(4)},${opt.lng.toFixed(4)}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      list.push(opt);
-    };
+  const allLocalitiesList = useMemo(
+    () =>
+      Array.isArray(hubLocalities) && hubLocalities.length > 0
+        ? hubLocalities
+        : configLocalities || [],
+    [hubLocalities, configLocalities]
+  );
 
-    if (localityCenter) {
-      addOpt({
-        id: 'selected-locality',
-        label: localityLabel || 'Selected Locality',
-        lat: localityCenter.lat,
-        lng: localityCenter.lng,
-        zoom: 16,
-      });
-    }
-    if (hubCenter) {
-      addOpt({
-        id: 'selected-hub',
-        label: hubLabel || activeHub?.name || 'Service Hub',
-        lat: hubCenter.lat,
-        lng: hubCenter.lng,
-        zoom: 14,
-      });
-    }
-    if (Array.isArray(quickLocalities)) {
-      for (const item of quickLocalities) {
-        addOpt(item);
-      }
-    }
-    if (Array.isArray(hubLocalities)) {
-      for (const loc of hubLocalities) {
-        if (
-          loc.is_active !== false &&
-          typeof loc.lat === 'number' &&
-          typeof loc.lng === 'number'
-        ) {
-          addOpt({
-            id: loc.id,
-            label: loc.display_name,
-            lat: loc.lat,
-            lng: loc.lng,
-            zoom: 16,
-          });
-        }
-      }
-    }
-    // Always ensure Churachandpur town center is available as a reliable quick-jump
-    addOpt({
-      id: 'fallback-lamka',
-      label: 'Churachandpur (Lamka Center)',
-      lat: CHURACHANDPUR_FALLBACK_CENTER.lat,
-      lng: CHURACHANDPUR_FALLBACK_CENTER.lng,
-      zoom: 15,
+  const localityBreadcrumbText = useMemo(() => {
+    if (!localityLabel) return hubLabel || activeHub?.name || 'Churachandpur';
+    const formatted = formatLocalityBreadcrumb(localityLabel, allLocalitiesList, {
+      includeHubName: hubLabel || activeHub?.name || null,
     });
-    return list;
-  }, [
-    localityCenter,
-    localityLabel,
-    hubCenter,
-    hubLabel,
-    activeHub?.name,
-    quickLocalities,
-    hubLocalities,
-  ]);
+    return formatted || localityLabel;
+  }, [localityLabel, allLocalitiesList, hubLabel, activeHub?.name]);
 
   const polygonMetrics = useMemo(
     () => computePolygonGeometry(boundaryPolygon, safeCoords),
@@ -733,7 +648,7 @@ export function MapCoordinatePicker({
   );
 
   const emitPolygonUpdate = useCallback(
-    (nextPoly: LatLngPoint[], pushUndo = true) => {
+    (nextPoly: LatLngPoint[], pushUndo = true, autoSwitchSelect = false) => {
       if (!onChangeBoundaryPolygon) return;
       if (pushUndo && !arePolygonsEqual(boundaryPolygon, nextPoly)) {
         setPolygonHistory((prev) => [...prev.slice(-19), boundaryPolygon]);
@@ -742,12 +657,52 @@ export function MapCoordinatePicker({
         const metrics = computePolygonGeometry(nextPoly, safeCoords);
         commitCoordinates(metrics.centroid);
         onChangeBoundaryPolygon(nextPoly, metrics.areaSqm, metrics.areaSqft);
+        if (autoSwitchSelect) {
+          setPolygonTool('select');
+        }
       } else {
         onChangeBoundaryPolygon(nextPoly, 0, 0);
+        setPolygonTool('draw');
       }
     },
     [boundaryPolygon, commitCoordinates, onChangeBoundaryPolygon, safeCoords]
   );
+
+  const handleOpenExpandedModal = (initialTabMode?: MapCoordinatePickerMode) => {
+    modalSnapshotRef.current = {
+      coords: { ...safeCoords },
+      polygon: boundaryPolygon.map((pt) => ({ ...pt })),
+      zoom: cameraZoom,
+    };
+    const nextMode = initialTabMode ?? activeMode;
+    setActiveMode(nextMode);
+    setPickerMapType(nextMode === 'polygon' ? 'hybrid' : 'roadmap');
+    if (nextMode === 'polygon') {
+      setPolygonTool(boundaryPolygon.length >= 3 ? 'select' : 'draw');
+    }
+    setIsExpanded(true);
+  };
+
+  const handleCancelExpandedModal = () => {
+    const snap = modalSnapshotRef.current;
+    if (snap) {
+      commitCoordinates(snap.coords);
+      if (onChangeBoundaryPolygon) {
+        if (snap.polygon.length >= 3) {
+          const m = computePolygonGeometry(snap.polygon, snap.coords);
+          onChangeBoundaryPolygon(snap.polygon, m.areaSqm, m.areaSqft);
+          setPolygonTool('select');
+        } else {
+          onChangeBoundaryPolygon([], 0, 0);
+          setPolygonTool('draw');
+        }
+      }
+      if (onChangeZoom) {
+        onChangeZoom(snap.zoom);
+      }
+    }
+    setIsExpanded(false);
+  };
 
   const handleMapIdleCenter = useCallback(
     (idleCenter: LatLngPoint, idleZoom: number) => {
@@ -812,15 +767,28 @@ export function MapCoordinatePicker({
     );
   };
 
-  const handleQuickLocalityJump = (selectedId: string) => {
-    const match = localityOptions.find((o) => o.id === selectedId);
-    if (!match) return;
-    const next = { lat: roundCoord(match.lat, 6), lng: roundCoord(match.lng, 6) };
-    commitCoordinates(next);
-    panMapTo(next, match.zoom ?? 16);
+  const handleLocalityTreeJump = (nextValue: string, node: LocalityNode | null) => {
+    setSelectedJumpLocality(nextValue);
+    const resolved = resolveLocalityCoordinates(
+      node || nextValue,
+      allLocalitiesList,
+      activeHub || {
+        center_lat: hubCenter?.lat ?? CHURACHANDPUR_FALLBACK_CENTER.lat,
+        center_lng: hubCenter?.lng ?? CHURACHANDPUR_FALLBACK_CENTER.lng,
+        default_zoom: 14,
+      }
+    );
+    const nextPt = {
+      lat: roundCoord(resolved.lat, 6),
+      lng: roundCoord(resolved.lng, 6),
+    };
+    const nextZ = Math.round(resolved.zoom || 16);
+    commitCoordinates(nextPt);
+    panMapTo(nextPt, nextZ);
+    const labelStr = node?.breadcrumb || nextValue || activeHub?.name || 'Hub Center';
     setGeoNotice({
       type: 'ok',
-      text: `Jumped to ${match.label}. Pan map under the crosshair to fine-tune.`,
+      text: `Jumped to ${labelStr}. Pan map under the crosshair to fine-tune.`,
     });
   };
 
@@ -844,8 +812,9 @@ export function MapCoordinatePicker({
       { lat: roundCoord(center.lat - dLat, 6), lng: roundCoord(center.lng - dLng, 6) },
     ];
     setActiveMode('polygon');
+    setPickerMapType('hybrid');
     setPolygonTool('select');
-    emitPolygonUpdate(starter, true);
+    emitPolygonUpdate(starter, true, true);
     panMapTo(center, 18);
   };
 
@@ -853,9 +822,10 @@ export function MapCoordinatePicker({
     if (polygonHistory.length > 0) {
       const previous = polygonHistory[polygonHistory.length - 1];
       setPolygonHistory((prev) => prev.slice(0, -1));
-      emitPolygonUpdate(previous, false);
+      emitPolygonUpdate(previous, false, previous.length >= 3);
     } else if (boundaryPolygon.length > 0) {
-      emitPolygonUpdate(boundaryPolygon.slice(0, -1), false);
+      const sliced = boundaryPolygon.slice(0, -1);
+      emitPolygonUpdate(sliced, false, sliced.length >= 3);
     }
   };
 
@@ -897,7 +867,11 @@ export function MapCoordinatePicker({
     polygonMetrics.perimeterMeters,
   ]);
 
-  const renderMapCanvas = (mapInstanceId: string, canvasHeightClass: string) => (
+  const renderMapCanvas = (
+    mapInstanceId: string,
+    canvasHeightClass: string,
+    showFloatingPolygonPill = false
+  ) => (
     <div
       className={`relative w-full touch-none select-none overflow-hidden ${canvasHeightClass}`}
       style={{ backgroundColor: resolvedCloudConfig.backgroundColor }}
@@ -909,7 +883,7 @@ export function MapCoordinatePicker({
           mapId={resolvedCloudConfig.mapId}
           defaultCenter={safeCoords}
           defaultZoom={cameraZoom}
-          mapTypeId={resolvedCloudConfig.mapTypeId}
+          mapTypeId={pickerMapType}
           colorScheme={resolvedCloudConfig.colorScheme}
           backgroundColor={resolvedCloudConfig.backgroundColor}
           gestureHandling="greedy"
@@ -948,11 +922,14 @@ export function MapCoordinatePicker({
         >
           <MapInstanceController
             mapInstanceId={mapInstanceId}
+            mapTypeId={pickerMapType}
             panRequest={panRequest}
             polygonEnabled={activeMode === 'polygon' && supportsPolygon}
-            polygonTool={polygonTool}
+            polygonTool={effectivePolygonTool}
             boundaryPolygon={boundaryPolygon}
-            onPolygonChangeFromDraw={(nextPoly) => emitPolygonUpdate(nextPoly, true)}
+            onPolygonChangeFromDraw={(nextPoly, fromFinish) =>
+              emitPolygonUpdate(nextPoly, true, Boolean(fromFinish && nextPoly.length >= 3))
+            }
             onMapIdleCenter={handleMapIdleCenter}
           />
         </GoogleMap>
@@ -973,7 +950,8 @@ export function MapCoordinatePicker({
           onMapClickLatLng={(pt) => {
             const clean = { lat: roundCoord(pt.lat, 6), lng: roundCoord(pt.lng, 6) };
             if (activeMode === 'polygon' && supportsPolygon) {
-              emitPolygonUpdate([...boundaryPolygon, clean], true);
+              const nextPoly = [...boundaryPolygon, clean];
+              emitPolygonUpdate(nextPoly, true, nextPoly.length >= 4);
             } else {
               commitCoordinates(clean);
               panMapTo(clean);
@@ -996,23 +974,21 @@ export function MapCoordinatePicker({
         />
       )}
 
-      {/* Fixed Exact-Center Crosshair Pin (tip dot is pixel-for-pixel at 50%/50%) */}
+      {/* Fixed Exact-Center Crosshair Pin (tip anchored directly on target lat/lng center) */}
       {activeMode === 'point' && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-20"
         >
-          {/* Exact ground contact dot centered at (50%, 50%) */}
-          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-            <span className="block h-3 w-3 rounded-full bg-rose-500 ring-2 ring-white shadow-md" />
+          <div className="absolute left-1/2 top-1/2 h-0 w-0">
+            <span className="block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-rose-500 ring-2 ring-white shadow-md" />
             <span
-              className={`pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-8 w-8 rounded-full border border-rose-500/45 transition-transform duration-150 ${
+              className={`pointer-events-none absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 h-8 w-8 rounded-full border border-rose-500/45 transition-transform duration-150 ${
                 isPanning ? 'scale-115 opacity-90' : 'scale-100 opacity-50'
               }`}
             />
-            {/* Floating Pin Head & Stem anchored strictly ABOVE the exact center dot */}
             <div
-              className={`absolute bottom-1/2 left-1/2 -translate-x-1/2 flex flex-col items-center transition-transform duration-150 ${
+              className={`absolute bottom-0 left-0 -translate-x-1/2 flex flex-col items-center transition-transform duration-150 ${
                 isPanning ? '-translate-y-2' : 'translate-y-0'
               }`}
             >
@@ -1022,7 +998,7 @@ export function MapCoordinatePicker({
               <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-lg">
                 <Crosshair className="h-4 w-4" />
               </div>
-              <div className="h-2.5 w-0.5 bg-[var(--ps-accent)]" />
+              <div className="h-3 w-0.5 bg-[var(--ps-accent)]" />
             </div>
           </div>
         </div>
@@ -1033,33 +1009,103 @@ export function MapCoordinatePicker({
         <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)]/90 px-2 py-1 text-[10px] font-mono font-semibold text-[var(--ps-text)] backdrop-blur-xs">
           Z{cameraZoom}
         </span>
-        {allowExpand && (
+        {allowExpand && !isExpanded && (
           <button
             type="button"
-            onClick={() => setIsExpanded((prev) => !prev)}
-            aria-label={isExpanded ? 'Exit expanded map' : 'Expand map canvas'}
-            title={isExpanded ? 'Exit expanded map' : 'Expand map canvas'}
+            onClick={() => handleOpenExpandedModal()}
+            aria-label="Expand map canvas"
+            title="Expand map canvas"
             className="pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 text-[var(--ps-text)] shadow-sm backdrop-blur-xs transition-colors hover:border-[var(--ps-accent)] cursor-pointer"
           >
-            {isExpanded ? (
-              <Minimize2 className="h-4 w-4" />
-            ) : (
-              <Maximize2 className="h-4 w-4" />
-            )}
+            <Maximize2 className="h-4 w-4" />
           </button>
         )}
       </div>
+
+      {/* Floating Bottom Action Pill inside Expanded Map (right-14 clearance keeps Google + / - zoom controls unobstructed) */}
+      {showFloatingPolygonPill && activeMode === 'polygon' && supportsPolygon && (
+        <div
+          data-testid="map-floating-polygon-action-pill"
+          className="pointer-events-auto absolute bottom-3 left-3 right-14 z-30 flex justify-center"
+        >
+          <div className="max-w-full overflow-x-auto no-scrollbar rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 p-1.5 shadow-xl backdrop-blur-md flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPolygonTool('draw')}
+            className={`min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl px-3 text-xs font-bold transition-colors cursor-pointer ${
+              effectivePolygonTool === 'draw'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
+          >
+            <PenTool className="h-3.5 w-3.5" />
+            <span>Draw</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (boundaryPolygon.length >= 3) {
+                setPolygonTool('select');
+              }
+            }}
+            disabled={boundaryPolygon.length < 3}
+            className={`min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl px-3 text-xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+              effectivePolygonTool === 'select'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
+          >
+            <MousePointerClick className="h-3.5 w-3.5" />
+            <span>Edit Vertices</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCreateStarterPlotBox}
+            className="min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+          >
+            <span>+ Starter Box</span>
+          </button>
+
+          {(boundaryPolygon.length > 0 || polygonHistory.length > 0) && (
+            <button
+              type="button"
+              onClick={handleUndoPolygon}
+              className="min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Undo</span>
+            </button>
+          )}
+
+          {boundaryPolygon.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirmClearOpen(true)}
+              className="min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Clear</span>
+            </button>
+          )}
+          </div>
+        </div>
+      )}
     </div>
   );
 
-  const renderToolbar = () => (
-    <div className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 space-y-2">
+  const renderToolbar = (compactForExpanded = false) => (
+    <div className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setActiveMode('point')}
-            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
+            onClick={() => {
+              setActiveMode('point');
+              setPickerMapType('roadmap');
+            }}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
               activeMode === 'point'
                 ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
                 : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1072,8 +1118,12 @@ export function MapCoordinatePicker({
           {supportsPolygon && (
             <button
               type="button"
-              onClick={() => setActiveMode('polygon')}
-              className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
+              onClick={() => {
+                setActiveMode('polygon');
+                setPickerMapType('hybrid');
+                setPolygonTool(boundaryPolygon.length >= 3 ? 'select' : 'draw');
+              }}
+              className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 activeMode === 'polygon'
                   ? 'bg-emerald-600 text-white'
                   : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-emerald-700 dark:text-emerald-400 hover:border-emerald-500/50'
@@ -1081,10 +1131,47 @@ export function MapCoordinatePicker({
             >
               <PenTool className="h-3.5 w-3.5" />
               <span>
-                Land Boundary{boundaryPolygon.length > 0 ? ` (${boundaryPolygon.length})` : ''}
+                Land Boundary
+                {boundaryPolygon.length > 0 ? ` (${boundaryPolygon.length})` : ''}
               </span>
             </button>
           )}
+
+          {/* v35a: Crisp Satellite · Hybrid · Map Type Switcher Pill */}
+          <div
+            role="group"
+            aria-label="Map layer type"
+            data-testid="precision-map-type-switcher"
+            className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5"
+          >
+            <span className="hidden sm:inline-flex items-center pl-2 pr-1 text-[var(--ps-text-muted)]">
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+            {(
+              [
+                { id: 'satellite', label: 'Satellite' },
+                { id: 'hybrid', label: 'Hybrid' },
+                { id: 'roadmap', label: 'Map' },
+              ] as Array<{ id: PickerMapTypeId; label: string }>
+            ).map((opt) => {
+              const active = pickerMapType === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setPickerMapType(opt.id)}
+                  className={`min-h-[34px] rounded-lg px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                      : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1093,7 +1180,7 @@ export function MapCoordinatePicker({
             onClick={handleUseCurrentGps}
             disabled={isLocating}
             data-testid="map-picker-gps-btn"
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-[var(--ps-accent)] disabled:opacity-60 cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-[var(--ps-accent)] disabled:opacity-60 cursor-pointer"
           >
             {isLocating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ps-accent)]" />
@@ -1103,80 +1190,66 @@ export function MapCoordinatePicker({
             <span>{isLocating ? 'Locating…' : 'Use GPS'}</span>
           </button>
 
-          {localityOptions.length > 0 && (
-            <div className="relative flex items-center">
-              <Compass
-                aria-hidden="true"
-                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-amber-500"
-              />
-              <select
-                aria-label="Quick jump to locality"
-                defaultValue=""
-                onChange={(e) => {
-                  if (e.target.value) {
-                    handleQuickLocalityJump(e.target.value);
-                    e.target.value = '';
-                  }
-                }}
-                className="min-h-[44px] max-w-[185px] appearance-none rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-8 pr-7 text-xs font-semibold text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] cursor-pointer"
-              >
-                <option value="">Jump to locality…</option>
-                {localityOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[var(--ps-text-muted)]"
-              />
-            </div>
-          )}
+          <div className="w-44 sm:w-52">
+            <LocalityTreeSelect
+              value={selectedJumpLocality}
+              onChange={handleLocalityTreeJump}
+              valueMode="display_name"
+              placeholder="Jump to locality…"
+              hideLabel
+              showSuggestCta={false}
+              triggerClassName="!min-h-[40px] !py-1.5 !px-2.5 !text-xs !bg-[var(--ps-surface)]"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Mode Hint & Polygon Sub-Tools */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ps-text-muted)]">
-        <span>
-          {activeMode === 'point'
-            ? helperText ||
-              'Pan or tap the map to align the center crosshair tip. Exact coordinates lock automatically on idle.'
-            : polygonTool === 'draw'
-              ? 'Click corners around the plot boundary, then click the first corner to close the Patta parcel.'
-              : 'Drag any corner vertex, midpoint, or the parcel body to refine the boundary.'}
-        </span>
+      {!compactForExpanded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ps-text-muted)]">
+          <span>
+            {activeMode === 'point'
+              ? helperText ||
+                'Pan or tap the map to align the center crosshair tip. Exact coordinates lock automatically on idle.'
+              : effectivePolygonTool === 'draw'
+                ? 'Tap corners around the plot boundary, then tap the first corner (or + Starter Box) to close the parcel.'
+                : 'Drag any corner vertex, midpoint, or the parcel body to refine the boundary.'}
+          </span>
 
-        {activeMode === 'polygon' && supportsPolygon && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPolygonTool('draw')}
-              className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold cursor-pointer ${
-                polygonTool === 'draw'
-                  ? 'bg-emerald-600 text-white'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
-              }`}
-            >
-              <PenTool className="h-3 w-3" />
-              Draw
-            </button>
-            <button
-              type="button"
-              onClick={() => setPolygonTool('select')}
-              disabled={boundaryPolygon.length < 3}
-              className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-45 cursor-pointer ${
-                polygonTool === 'select'
-                  ? 'bg-emerald-600 text-white'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
-              }`}
-            >
-              <MousePointerClick className="h-3 w-3" />
-              Edit Vertices
-            </button>
-          </div>
-        )}
-      </div>
+          {activeMode === 'polygon' && supportsPolygon && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPolygonTool('draw')}
+                className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold cursor-pointer ${
+                  effectivePolygonTool === 'draw'
+                    ? 'bg-emerald-600 text-white'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                }`}
+              >
+                <PenTool className="h-3 w-3" />
+                Draw
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (boundaryPolygon.length >= 3) {
+                    setPolygonTool('select');
+                  }
+                }}
+                disabled={boundaryPolygon.length < 3}
+                className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
+                  effectivePolygonTool === 'select'
+                    ? 'bg-emerald-600 text-white'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                }`}
+              >
+                <MousePointerClick className="h-3 w-3" />
+                Edit Vertices
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 
@@ -1184,7 +1257,7 @@ export function MapCoordinatePicker({
     <div className="divide-y divide-[var(--ps-border)] bg-[var(--ps-bg)]">
       {/* Polygon Metrics & Actions */}
       {supportsPolygon && (
-        <div className="space-y-2.5 bg-[var(--ps-surface-alt)] px-3.5 py-3">
+        <div className="space-y-2 bg-[var(--ps-surface-alt)] px-3.5 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 text-xs text-[var(--ps-text)]">
               <span className="font-semibold">Plot Area: </span>
@@ -1199,43 +1272,45 @@ export function MapCoordinatePicker({
               ) : (
                 <span className="text-[var(--ps-text-muted)]">
                   {boundaryPolygon.length === 0
-                    ? 'No land boundary traced yet. Switch to Land Boundary or insert a starter box.'
+                    ? 'No land boundary traced yet. Tap corners in Draw mode or tap "+ Starter Box".'
                     : `${boundaryPolygon.length}/3 corners placed (need ${3 - boundaryPolygon.length} more).`}
                 </span>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {boundaryPolygon.length === 0 && (
-                <button
-                  type="button"
-                  onClick={handleCreateStarterPlotBox}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-emerald-500 cursor-pointer"
-                >
-                  + Starter 4-Corner Box
-                </button>
-              )}
-              {(boundaryPolygon.length > 0 || polygonHistory.length > 0) && (
-                <button
-                  type="button"
-                  onClick={handleUndoPolygon}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Undo
-                </button>
-              )}
-              {boundaryPolygon.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearOpen(true)}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Clear Boundary
-                </button>
-              )}
-            </div>
+            {!isExpanded && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {boundaryPolygon.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={handleCreateStarterPlotBox}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-emerald-500 cursor-pointer"
+                  >
+                    + Starter 4-Corner Box
+                  </button>
+                )}
+                {(boundaryPolygon.length > 0 || polygonHistory.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleUndoPolygon}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Undo
+                  </button>
+                )}
+                {boundaryPolygon.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearOpen(true)}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear Boundary
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {polygonMetrics.isValid && (
@@ -1252,7 +1327,7 @@ export function MapCoordinatePicker({
           )}
 
           {isRealEstate && onChangeShowExactPin && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[var(--ps-text)]">
                   Exact Property Pin Privacy
@@ -1266,7 +1341,7 @@ export function MapCoordinatePicker({
               <button
                 type="button"
                 onClick={() => onChangeShowExactPin(!showExactPin)}
-                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
                   showExactPin
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -1288,11 +1363,11 @@ export function MapCoordinatePicker({
       )}
 
       {/* Exact Coordinates Readout + 1-Click Copy + Collapsible Manual Edit */}
-      <div className="space-y-2.5 px-3.5 py-3">
+      <div className="space-y-2 px-3.5 py-2.5">
         {geoNotice && (
           <div
             role="status"
-            className={`rounded-xl border px-3 py-2 text-xs ${
+            className={`rounded-xl border px-3 py-1.5 text-xs ${
               geoNotice.type === 'ok'
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                 : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
@@ -1315,7 +1390,7 @@ export function MapCoordinatePicker({
               type="button"
               onClick={handleCopyCoordinates}
               data-testid="map-picker-copy-btn"
-              className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] transition-colors hover:border-[var(--ps-accent)] cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] transition-colors hover:border-[var(--ps-accent)] cursor-pointer"
             >
               {copiedCoords ? (
                 <>
@@ -1334,7 +1409,7 @@ export function MapCoordinatePicker({
           <button
             type="button"
             onClick={() => setShowManualInputs((prev) => !prev)}
-            className="min-h-[44px] inline-flex items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface)] hover:text-[var(--ps-text)] cursor-pointer"
+            className="min-h-[38px] inline-flex items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface)] hover:text-[var(--ps-text)] cursor-pointer"
           >
             <span>Manual Lat/Lng{showZoomControl ? ' & Zoom' : ''}</span>
             {showManualInputs ? (
@@ -1488,29 +1563,278 @@ export function MapCoordinatePicker({
     </div>
   );
 
+  // Lightweight Location & Plot Summary Card (Decouples heavy map gesture capture from modal scrolling)
+  const renderSummaryCard = () => (
+    <div
+      data-testid="map-coordinate-summary-card"
+      className="divide-y divide-[var(--ps-border)] bg-[var(--ps-surface)]"
+    >
+      <div className="p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-lg bg-[var(--ps-accent)]/12 px-2.5 py-1 text-xs font-bold text-[var(--ps-accent)]">
+                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                <span>{localityBreadcrumbText}</span>
+              </span>
+              <span
+                data-testid="map-picker-coords-readout"
+                className="font-mono text-xs font-semibold text-[var(--ps-text)]"
+              >
+                {formatCoordinates(liveCenter.lat, liveCenter.lng, 6)}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyCoordinates}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+              >
+                {copiedCoords ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-500" />
+                    <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
+              {helperText ||
+                'Tap "Open Precision Map & Boundary Editor" to fine-tune pin coordinates or trace land boundaries on full-screen satellite view.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleUseCurrentGps}
+              disabled={isLocating}
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-60 cursor-pointer"
+            >
+              {isLocating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ps-accent)]" />
+              ) : (
+                <Navigation className="h-3.5 w-3.5 text-sky-500" />
+              )}
+              <span>{isLocating ? 'Locating…' : 'Use GPS'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                handleOpenExpandedModal(supportsPolygon ? activeMode : 'point')
+              }
+              data-testid="open-precision-map-editor-btn"
+              className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[var(--btn-primary-bg)] px-4 text-xs font-bold text-[var(--btn-primary-fg)] shadow-xs hover:opacity-95 cursor-pointer"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              <span>
+                {supportsPolygon
+                  ? 'Open Precision Map & Boundary Editor'
+                  : 'Open Precision Map Picker'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live Plot Area Summary Strip when Real Estate Polygon is supported */}
+        {supportsPolygon && (
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-[var(--ps-text)]">
+                <span className="font-bold">Plot Area: </span>
+                {polygonMetrics.isValid ? (
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                    {polygonMetrics.areaSqft.toLocaleString('en-IN')} sq.ft ·{' '}
+                    {formatArea(polygonMetrics.areaSqm, 'sqm')} ·{' '}
+                    {polygonMetrics.areaSangam.toFixed(2)} Sangam ·{' '}
+                    {polygonMetrics.areaAcres.toFixed(3)} Acres ·{' '}
+                    {formatLinearDistance(polygonMetrics.perimeterMeters, 'm')} perimeter
+                  </span>
+                ) : (
+                  <span className="text-[var(--ps-text-muted)]">
+                    No land boundary traced yet ({boundaryPolygon.length} corners).
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleOpenExpandedModal('polygon')}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  <PenTool className="h-3.5 w-3.5" />
+                  <span>
+                    {polygonMetrics.isValid
+                      ? `Edit Boundary (${boundaryPolygon.length} pts)`
+                      : 'Trace Land Boundary'}
+                  </span>
+                </button>
+                {boundaryPolygon.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCreateStarterPlotBox();
+                      handleOpenExpandedModal('polygon');
+                    }}
+                    className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                  >
+                    <span>+ Starter 4-Corner Box</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {isRealEstate && onChangeShowExactPin && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--ps-text)]">
+                    Exact Property Pin Privacy
+                  </p>
+                  <p className="text-[11px] text-[var(--ps-text-muted)]">
+                    {showExactPin
+                      ? 'Exact coordinates & plot outline are visible on Explore map.'
+                      : 'Shown as an approximate ±150m locality pin publicly until enquiry.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeShowExactPin(!showExactPin)}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    showExactPin
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {showExactPin ? (
+                    <>
+                      <Eye className="h-3.5 w-3.5" /> Exact Pin Public
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" /> Approx Locality Only
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Manual Lat/Lng accordion inside summary card */}
+      <div className="px-3.5 py-2 bg-[var(--ps-bg)]">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setShowManualInputs((prev) => !prev)}
+            className="min-h-[36px] inline-flex items-center gap-1 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+          >
+            <span>Manual Lat/Lng Coordinates</span>
+            {showManualInputs ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+        {(showManualInputs || showLatError || showLngError) && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 pb-1">
+            <div>
+              <label
+                htmlFor={`${reactId}-sum-lat`}
+                className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]"
+              >
+                Latitude (-90 to 90)
+              </label>
+              <input
+                id={`${reactId}-sum-lat`}
+                type="text"
+                inputMode="decimal"
+                value={latDraft}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setLatDraft(next);
+                  const res = validateLatLngStrings(next, lngDraft);
+                  if (res.isValid && res.parsed) {
+                    commitCoordinates({ lat: res.parsed.lat, lng: res.parsed.lng });
+                  }
+                }}
+                onBlur={() => {
+                  setTouchedFields((prev) => ({ ...prev, lat: true }));
+                  handleManualDraftCommit(latDraft, lngDraft, zoomDraft);
+                }}
+                className="min-h-[42px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-mono text-[var(--ps-text)]"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`${reactId}-sum-lng`}
+                className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]"
+              >
+                Longitude (-180 to 180)
+              </label>
+              <input
+                id={`${reactId}-sum-lng`}
+                type="text"
+                inputMode="decimal"
+                value={lngDraft}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setLngDraft(next);
+                  const res = validateLatLngStrings(latDraft, next);
+                  if (res.isValid && res.parsed) {
+                    commitCoordinates({ lat: res.parsed.lat, lng: res.parsed.lng });
+                  }
+                }}
+                onBlur={() => {
+                  setTouchedFields((prev) => ({ ...prev, lng: true }));
+                  handleManualDraftCommit(latDraft, lngDraft, zoomDraft);
+                }}
+                className="min-h-[42px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-mono text-[var(--ps-text)]"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div
       data-testid="unified-map-coordinate-picker"
       className={`overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] ${className}`}
     >
       {label && (
-        <div className="border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2.5">
+        <div className="border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2.5 flex items-center justify-between gap-2">
           <p className="text-xs font-bold text-[var(--ps-text)]">{label}</p>
+          {summaryOnly && (
+            <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
+              Scroll-safe summary
+            </span>
+          )}
         </div>
       )}
 
-      {!isExpanded && (
-        <>
-          {renderToolbar()}
-          {renderMapCanvas(compactMapId, 'h-[240px] sm:h-[290px]')}
-          {renderFooterControls()}
-        </>
-      )}
+      {!isExpanded &&
+        (summaryOnly ? (
+          renderSummaryCard()
+        ) : (
+          <>
+            {renderToolbar(false)}
+            {renderMapCanvas(compactMapId, 'h-[240px] sm:h-[290px]', false)}
+            {renderFooterControls()}
+          </>
+        ))}
 
       {isExpanded && (
         <div className="flex items-center justify-between gap-2 bg-[var(--ps-bg)] px-4 py-4 text-xs text-[var(--ps-text-muted)]">
           <span>
-            Map picker is open in expanded view ({formatCoordinates(liveCenter.lat, liveCenter.lng, 6)}).
+            Precision Map Editor is open ({formatCoordinates(liveCenter.lat, liveCenter.lng, 6)}).
           </span>
           <button
             type="button"
@@ -1522,46 +1846,63 @@ export function MapCoordinatePicker({
         </div>
       )}
 
-      {/* Expanded Responsive Modal Canvas (Tablet/Desktop split, Mobile full-screen) */}
+      {/* Full-Screen 100dvh Precision Map & Boundary Editor Modal */}
       {mounted &&
         isExpanded &&
         createPortal(
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={label || 'Expanded Map Coordinate Picker'}
-            className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 p-2 sm:p-4 backdrop-blur-xs"
+            aria-label={label || 'Precision Map Coordinate Picker'}
+            data-testid="precision-map-fullscreen-modal"
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/75 p-0 sm:p-3 backdrop-blur-xs"
           >
-            <div className="flex h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl">
-              <div className="flex items-center justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3">
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-bold text-[var(--ps-text)]">
-                    {label || 'Precision Map Coordinate Picker'}
+            <div className="flex h-[100dvh] sm:h-[94dvh] w-full max-w-6xl flex-col overflow-hidden sm:rounded-2xl border-0 sm:border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl">
+              {/* Crisp Header: Cancel on Left, Title Center, Green/White ✓ Done on Right */}
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 sm:px-4 py-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCancelExpandedModal}
+                  data-testid="precision-map-cancel-btn"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <X className="h-4 w-4 text-[var(--ps-text-muted)]" />
+                  <span>Cancel</span>
+                </button>
+
+                <div className="min-w-0 text-center flex-1 px-2">
+                  <h3 className="truncate text-xs sm:text-sm font-bold text-[var(--ps-text)]">
+                    {label || 'Precision Map & Land Boundary Editor'}
                   </h3>
-                  <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  <p className="hidden sm:block truncate text-[11px] text-[var(--ps-text-muted)]">
                     {activeMode === 'polygon'
-                      ? 'Draw or refine land parcel corners with live area calculation.'
-                      : 'Pan the map until the crosshair tip rests directly on your target spot.'}
+                      ? effectivePolygonTool === 'draw'
+                        ? 'Tap parcel corners on the map or tap "+ Starter Box" below.'
+                        : 'Drag any vertex handle to refine plot area & Sangam.'
+                      : 'Pan the map until the center crosshair tip rests on the exact property spot.'}
                   </p>
                 </div>
+
                 <button
                   type="button"
                   onClick={() => setIsExpanded(false)}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-4 text-xs font-bold text-[var(--btn-primary-fg)] cursor-pointer"
+                  data-testid="precision-map-done-btn"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 cursor-pointer"
                 >
-                  <X className="h-4 w-4" />
+                  <Check className="h-4 w-4" />
                   <span>Done</span>
                 </button>
               </div>
 
+              {/* Compact Top Controls Bar */}
+              {renderToolbar(true)}
+
+              {/* Main Body: Map Canvas gets >= 62% vertical height on mobile */}
               <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-                <div className="flex min-h-0 flex-1 flex-col">
-                  {renderToolbar()}
-                  <div className="min-h-[280px] flex-1">
-                    {renderMapCanvas(expandedMapId, 'h-full min-h-[280px]')}
-                  </div>
+                <div className="relative min-h-[60dvh] sm:min-h-[380px] flex-1">
+                  {renderMapCanvas(expandedMapId, 'h-full min-h-[60dvh] sm:min-h-[380px]', true)}
                 </div>
-                <div className="w-full shrink-0 overflow-y-auto border-t border-[var(--ps-border)] lg:w-[360px] lg:border-l lg:border-t-0">
+                <div className="w-full max-h-[26dvh] lg:max-h-none shrink-0 overflow-y-auto border-t border-[var(--ps-border)] lg:w-[360px] lg:border-l lg:border-t-0">
                   {renderFooterControls()}
                 </div>
               </div>
@@ -1581,7 +1922,7 @@ export function MapCoordinatePicker({
         onCancel={() => setConfirmClearOpen(false)}
         onConfirm={() => {
           setConfirmClearOpen(false);
-          emitPolygonUpdate([], true);
+          emitPolygonUpdate([], true, false);
           setPolygonTool('draw');
         }}
       />

@@ -31,6 +31,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
@@ -641,19 +642,19 @@ export function RealEstateDetailClient({
               )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
-                <label className="space-y-1">
-                  <span className="font-semibold text-[var(--ps-text-muted)]">
-                    Preferred Date *
-                  </span>
-                  <input
-                    type="date"
-                    required
-                    min={todayIso}
-                    value={preferredDate}
-                    onChange={(e) => setPreferredDate(e.target.value)}
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
-                  />
-                </label>
+                <CustomDateTimeInput
+                  label="Preferred Date *"
+                  mode="date"
+                  value={preferredDate}
+                  onChange={(val) => {
+                    if (!val) return;
+                    setPreferredDate(
+                      todayIso && val < todayIso ? todayIso : val
+                    );
+                  }}
+                  clearable={false}
+                  testId="real-estate-visit-date"
+                />
 
                 <CustomSelectModal
                   label="Preferred Slot *"

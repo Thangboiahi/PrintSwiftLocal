@@ -19,6 +19,7 @@ import {
   PlayCircle,
   Plus,
   QrCode,
+  Receipt,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -63,6 +64,12 @@ import { getLimit } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import { PosReceiptModal } from '@/components/workspaces/pos/PosReceiptModal';
+import {
+  buildPosReceiptFromOrderRow,
+  formatPosPaymentMethodLabel,
+  type PosCompletedSalePayload,
+} from '@/lib/pos/types';
 
 export interface CommerceListingOption {
   id: string;
@@ -307,6 +314,8 @@ export function OwnerCommerceManager({
   >({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [viewingPosReceipt, setViewingPosReceipt] =
+    useState<PosCompletedSalePayload | null>(null);
   const [cancelReasonModal, setCancelReasonModal] = useState<{
     kind: 'restaurant' | 'shop';
     orderId: string;
@@ -2004,12 +2013,29 @@ export function OwnerCommerceManager({
                           </td>
                         </tr>
                       ) : (
-                        filteredRestaurantOrders.map((order) => (
+                        filteredRestaurantOrders.map((order) => {
+                          const isPosCounter = order.order_source === 'pos_counter';
+                          return (
                           <tr key={order.id} className="align-top">
-                            <td className="py-3 pr-3">
+                            <td className="py-3 pr-3 space-y-1">
                               <p className="font-mono font-bold text-orange-700 dark:text-orange-300">
-                                {order.order_code}
+                                {order.pos_receipt_code || order.order_code}
                               </p>
+                              {isPosCounter && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="inline-flex items-center rounded-md border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)]">
+                                    POS Counter
+                                  </span>
+                                  <span className="inline-flex items-center rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                    {formatPosPaymentMethodLabel(order.pos_payment_method)}
+                                  </span>
+                                </div>
+                              )}
+                              {order.customer_name && (
+                                <p className="text-[10px] font-semibold text-[var(--ps-text)]">
+                                  {order.customer_name}
+                                </p>
+                              )}
                               <p className="text-[10px] text-[var(--ps-text-muted)]">
                                 {new Date(order.created_at).toLocaleTimeString(
                                   'en-IN',
@@ -2019,14 +2045,20 @@ export function OwnerCommerceManager({
                             </td>
                             <td className="py-3 pr-3 max-w-xs">
                               <div className="space-y-0.5">
-                                {order.items_snapshot.map((line, i) => (
-                                  <p key={i} className="font-medium text-[var(--ps-text)]">
-                                    {line.qty}× {line.name}
-                                    {line.variant_label
-                                      ? ` (${line.variant_label})`
-                                      : ''}
-                                  </p>
-                                ))}
+                                {order.items_snapshot.map((line, i) => {
+                                  const displayTitle =
+                                    line.name ||
+                                    (line as unknown as { title?: string }).title ||
+                                    'Counter Item';
+                                  return (
+                                    <p key={i} className="font-medium text-[var(--ps-text)]">
+                                      {line.qty}× {displayTitle}
+                                      {line.variant_label
+                                        ? ` (${line.variant_label})`
+                                        : ''}
+                                    </p>
+                                  );
+                                })}
                               </div>
                               {order.cooking_instructions && (
                                 <p className="mt-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">
@@ -2041,7 +2073,9 @@ export function OwnerCommerceManager({
                               <p className="text-[10px] text-[var(--ps-text-muted)]">
                                 {order.fulfillment_mode === 'pick_n_drop'
                                   ? 'Pick N Drop Hot Food'
-                                  : 'Self-Takeaway'}{' '}
+                                  : order.fulfillment_mode === 'dine_in'
+                                    ? `Dine-In${order.table_or_token_label ? ` (${order.table_or_token_label})` : ''}`
+                                    : `Self-Takeaway${order.table_or_token_label ? ` (${order.table_or_token_label})` : ''}`}{' '}
                                 · {order.payment_status.replace(/_/g, ' ')}
                               </p>
                             </td>
@@ -2052,6 +2086,27 @@ export function OwnerCommerceManager({
                             </td>
                             <td className="py-3 text-right">
                               <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                {isPosCounter && selectedListing && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setViewingPosReceipt(
+                                        buildPosReceiptFromOrderRow(
+                                          'restaurant',
+                                          order as unknown as Record<string, unknown>,
+                                          {
+                                            listingTitle: selectedListing.title,
+                                            listingLocality: selectedListing.locality,
+                                          }
+                                        )
+                                      )
+                                    }
+                                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                  >
+                                    <Receipt className="h-3.5 w-3.5" />
+                                    <span>Receipt</span>
+                                  </button>
+                                )}
                                 {order.kitchen_status === 'new_order' && (
                                   <>
                                     <button
@@ -2157,7 +2212,8 @@ export function OwnerCommerceManager({
                               </div>
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -2876,12 +2932,29 @@ export function OwnerCommerceManager({
                         </td>
                       </tr>
                     ) : (
-                      filteredShopOrders.map((order) => (
+                      filteredShopOrders.map((order) => {
+                        const isPosCounter = order.order_source === 'pos_counter';
+                        return (
                         <tr key={order.id} className="align-top">
-                          <td className="py-3 pr-3">
+                          <td className="py-3 pr-3 space-y-1">
                             <p className="font-mono font-bold text-sky-700 dark:text-sky-300">
-                              {order.order_code}
+                              {order.pos_receipt_code || order.order_code}
                             </p>
+                            {isPosCounter && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="inline-flex items-center rounded-md border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)]">
+                                  POS Counter
+                                </span>
+                                <span className="inline-flex items-center rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  {formatPosPaymentMethodLabel(order.pos_payment_method)}
+                                </span>
+                              </div>
+                            )}
+                            {order.customer_name && (
+                              <p className="text-[10px] font-semibold text-[var(--ps-text)]">
+                                {order.customer_name}
+                              </p>
+                            )}
                             <p className="text-[10px] text-[var(--ps-text-muted)]">
                               {new Date(order.created_at).toLocaleTimeString(
                                 'en-IN',
@@ -2914,6 +2987,27 @@ export function OwnerCommerceManager({
                           </td>
                           <td className="py-3 text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {isPosCounter && selectedListing && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setViewingPosReceipt(
+                                      buildPosReceiptFromOrderRow(
+                                        'shop',
+                                        order as unknown as Record<string, unknown>,
+                                        {
+                                          listingTitle: selectedListing.title,
+                                          listingLocality: selectedListing.locality,
+                                        }
+                                      )
+                                    )
+                                  }
+                                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                >
+                                  <Receipt className="h-3.5 w-3.5" />
+                                  <span>Receipt</span>
+                                </button>
+                              )}
                               {order.order_status === 'confirmed' && (
                                 <button
                                   type="button"
@@ -3003,7 +3097,8 @@ export function OwnerCommerceManager({
                             </div>
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -4288,6 +4383,12 @@ export function OwnerCommerceManager({
           }}
         />
       )}
+      {/* PosReceiptModal for POS Counter Orders (v34b) */}
+      <PosReceiptModal
+        sale={viewingPosReceipt}
+        mode="reprint"
+        onClose={() => setViewingPosReceipt(null)}
+      />
     </div>
   );
 }

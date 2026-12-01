@@ -75,6 +75,15 @@ export const DEFAULT_PAYMENT_POLICIES: PaymentFeaturePolicyRow[] = [
     allow_listing_override: false,
   },
   {
+    scope_key: 'bus_ticket',
+    scope_type: 'feature',
+    label: 'Inter-City Bus & Counter Tickets',
+    upi_enabled: true,
+    manual_enabled: true,
+    escrow_required: true,
+    allow_listing_override: true,
+  },
+  {
     scope_key: 'print_order',
     scope_type: 'feature',
     label: 'Print & Digital Orders',

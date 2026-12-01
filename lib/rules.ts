@@ -21,6 +21,11 @@ import {
   UserAccount,
 } from './types';
 import { generateCoverImageDataUri } from './media-generator';
+import {
+  matchesLocalityFilter,
+  matchesLocalityKeyword,
+  type LocalityInputItem,
+} from './geography/localityTree';
 
 export const CATEGORY_LABELS: Record<ListingCategory, string> = {
   business: 'Businesses & Shops',
@@ -2191,6 +2196,7 @@ export interface DiscoveryFilterParams {
   hubId?: string | null;
   selectedPropertyType?: PropertyType | 'all';
   selectedLocality?: string;
+  localities?: readonly LocalityInputItem[] | null;
   minRating?: number;
   verifiedOnly?: boolean;
   availableOnly?: boolean;
@@ -2221,6 +2227,7 @@ export function filterDiscoveryListings(
     hubId = null,
     selectedPropertyType = 'all',
     selectedLocality = 'all',
+    localities = null,
     minRating = 0,
     verifiedOnly = false,
     availableOnly = false,
@@ -2294,19 +2301,11 @@ export function filterDiscoveryListings(
       return false;
     }
     if (selectedLocality !== 'all') {
-      const targetLocNorm = selectedLocality
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_');
-      const itemLocNorm = (item.locality || '')
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_');
-      const matchesLoc =
-        item.locality === selectedLocality ||
-        item.locality_id === selectedLocality ||
-        (targetLocNorm && itemLocNorm === targetLocNorm);
-      if (!matchesLoc) return false;
+      if (
+        !matchesLocalityFilter(item, selectedLocality, localities || [])
+      ) {
+        return false;
+      }
     }
     if (minRating > 0 && item.rating < minRating) {
       return false;
@@ -2356,7 +2355,12 @@ export function filterDiscoveryListings(
         : '';
       const hay =
         `${item.title} ${item.subcategory} ${item.shortDescription} ${item.description} ${item.locality} ${item.address} ${CATEGORY_LABELS[item.category]} ${customTagsText}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      const matchesHay = hay.includes(q);
+      const matchesLocHierarchy =
+        localities && localities.length > 0
+          ? matchesLocalityKeyword(item, q, localities)
+          : false;
+      if (!matchesHay && !matchesLocHierarchy) return false;
     }
     if (
       searchScope === 'map_area' &&

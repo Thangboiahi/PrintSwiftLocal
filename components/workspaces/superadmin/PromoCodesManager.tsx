@@ -74,11 +74,12 @@ interface PromoDraft {
 const PROMO_MODULES: Array<{ id: string; label: string }> = [
   { id: 'pick_n_drop', label: 'Pick N Drop' },
   { id: 'vehicle_booking', label: 'Vehicle Booking' },
+  { id: 'bus_ticket', label: 'Inter-City Bus Ticket' },
   { id: 'bulletin_subscription', label: 'Bulletin Plan' },
   { id: 'bulletin_post_pass', label: 'Single Post Pass' },
   { id: 'print_order', label: 'Print Order' },
   { id: 'print_pro_subscription', label: 'Print Pro Plan' },
-  { id: 'resource_booking', label: 'Venue & Stay Booking' },
+  { id: 'resource_booking', label: 'Turf, Venue & Stay Booking' },
   { id: 'booking_pro_subscription', label: 'Booking Pro Plan' },
   { id: 'stay_pro_subscription', label: 'Stay Pro Plan' },
   { id: 'shop_order', label: 'Shop Order' },

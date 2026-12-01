@@ -19,6 +19,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import {
+  formatLocalityBreadcrumb,
+  matchesLocalityKeyword,
+} from '@/lib/geography/localityTree';
 import { ExploreListSkeleton } from '@/components/shared/Skeletons';
 import { CivicMapCard } from '@/components/verticals/civic/CivicMapCard';
 import { CivicSummaryModal } from '@/components/verticals/civic/CivicSummaryModal';
@@ -182,7 +186,7 @@ function hydrateOfflineCivicRecords(
 
 export function CivicDirectoryPageClient() {
   const router = useRouter();
-  const { activeHub } = useAppConfig();
+  const { activeHub, hubLocalities } = useAppConfig();
   const activeHubId = activeHub?.id || '';
   const activeHubName = activeHub?.name || 'Churachandpur';
   const activeHubSlug = activeHub?.slug || 'churachandpur';
@@ -251,9 +255,7 @@ export function CivicDirectoryPageClient() {
 
       let query = supabase
         .from('listing_civic_profiles')
-        .select(
-          '*, listings!inner(id, hub_id, title, subcategory, locality, address, lat, lng, short_description, description, contact_phone, phone, whatsapp_number, owner_id, owner_name, cover_image, gallery, tags, featured, verified, status, lifecycle_status, created_at, updated_at)'
-        )
+        .select('*, listings!inner(*)')
         .order('is_24x7', { ascending: false });
 
       if (activeHubId && !activeHubId.startsWith('fallback-')) {
@@ -474,7 +476,13 @@ export function CivicDirectoryPageClient() {
 
       if (q) {
         const inTitle = listing.title.toLowerCase().includes(q);
-        const inLocality = (listing.locality || '').toLowerCase().includes(q);
+        const inLocality =
+          (listing.locality || '').toLowerCase().includes(q) ||
+          matchesLocalityKeyword(
+            { locality_id: listing.locality_id, locality: listing.locality },
+            q,
+            hubLocalities
+          );
         const inDesc = (listing.shortDescription || '')
           .toLowerCase()
           .includes(q);
@@ -490,7 +498,7 @@ export function CivicDirectoryPageClient() {
 
       return true;
     });
-  }, [entries, departmentFilter, only24x7, searchQuery]);
+  }, [entries, departmentFilter, only24x7, searchQuery, hubLocalities]);
 
   const handleCenterOnMap = (item: Listing) => {
     router.push(
@@ -712,21 +720,28 @@ export function CivicDirectoryPageClient() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {filteredEntries.map((entry) => (
-            <CivicMapCard
-              key={entry.listing.id}
-              item={entry.listing}
-              isSaved={isSaved('listing', entry.listing.id)}
-              isHovered={false}
-              isSelected={selectedEntry?.listing.id === entry.listing.id}
-              isMobileLandscape={false}
-              onMouseEnter={() => {}}
-              onMouseLeave={() => {}}
-              onOpenCivicSummary={() => setSelectedEntry(entry)}
-              onCenterOnMap={() => handleCenterOnMap(entry.listing)}
-              onToggleSave={() => void toggleSave('listing', entry.listing.id)}
-            />
-          ))}
+          {filteredEntries.map((entry) => {
+            const formattedLocality =
+              formatLocalityBreadcrumb(
+                entry.listing.locality_id || entry.listing.locality,
+                hubLocalities
+              ) || entry.listing.locality;
+            return (
+              <CivicMapCard
+                key={entry.listing.id}
+                item={{ ...entry.listing, locality: formattedLocality }}
+                isSaved={isSaved('listing', entry.listing.id)}
+                isHovered={false}
+                isSelected={selectedEntry?.listing.id === entry.listing.id}
+                isMobileLandscape={false}
+                onMouseEnter={() => {}}
+                onMouseLeave={() => {}}
+                onOpenCivicSummary={() => setSelectedEntry(entry)}
+                onCenterOnMap={() => handleCenterOnMap(entry.listing)}
+                onToggleSave={() => void toggleSave('listing', entry.listing.id)}
+              />
+            );
+          })}
         </div>
       )}
 

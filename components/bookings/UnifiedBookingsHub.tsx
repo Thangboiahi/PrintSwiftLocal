@@ -7,6 +7,7 @@ import {
   ArrowLeftRight,
   BedDouble,
   Bookmark,
+  Bus,
   Calendar,
   CalendarCheck,
   Car,
@@ -20,13 +21,25 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  Ticket,
   Trophy,
   Truck,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
+import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
+import { InterCityBusTab } from '@/components/verticals/bookings/InterCityBusTab';
+import { MyTicketsPassesTab } from '@/components/verticals/bookings/MyTicketsPassesTab';
+import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
+import {
+  formatLocalityBreadcrumb,
+  matchesLocalityFilter,
+  matchesLocalityKeyword,
+} from '@/lib/geography/localityTree';
 import { ShareButton } from '@/components/ui/ShareButton';
 import { BookingsGridSkeleton } from '@/components/shared/Skeletons';
 import { useLiveNavBadges } from '@/lib/hooks/useLiveNavBadges';
@@ -43,8 +56,10 @@ import type { Listing } from '@/lib/types';
 
 export type BookingsHubTab =
   | 'all'
-  | 'vehicles'
   | 'turfs'
+  | 'buses'
+  | 'my_tickets'
+  | 'vehicles'
   | 'venues'
   | 'stays'
   | 'events'
@@ -69,7 +84,7 @@ interface UnifiedBookingCardItem {
   id: string;
   entityId: string;
   kind: 'vehicle' | 'turf' | 'venue' | 'stay' | 'event' | 'table' | 'visit';
-  tabGroup: Exclude<BookingsHubTab, 'all'>;
+  tabGroup: Exclude<BookingsHubTab, 'all' | 'buses' | 'my_tickets'>;
   title: string;
   isSample: boolean;
   categoryPill: string;
@@ -344,6 +359,8 @@ export function UnifiedBookingsHub({
   const [dateFilter, setDateFilter] = useState<QuickDateFilter>('any');
   const [localityFilter, setLocalityFilter] = useState<string>('all');
   const [sortMode, setSortMode] = useState<SortMode>('featured');
+  const [turfSurfaceFilter, setTurfSurfaceFilter] = useState<string>('all');
+  const [turfDateFilter, setTurfDateFilter] = useState<string>('');
   const [vehicleSubFilter, setVehicleSubFilter] =
     useState<VehicleSubTypeFilter>(() => {
       const clean = (initialType || '').toLowerCase();
@@ -359,6 +376,8 @@ export function UnifiedBookingsHub({
     });
 
   const [items, setItems] = useState<UnifiedBookingCardItem[]>([]);
+  const [quickBookingTarget, setQuickBookingTarget] =
+    useState<UnifiedBookingCardItem | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -997,14 +1016,16 @@ export function UnifiedBookingsHub({
       icon: React.ComponentType<{ className?: string }>;
     }> = [
       { id: 'all', label: 'All', icon: Sparkles },
+      ...(isHubSwitchActive(moduleSwitches, 'booking_venues')
+        ? [{ id: 'turfs' as const, label: 'Sports Turfs & Venues', icon: Trophy }]
+        : []),
+      { id: 'buses', label: 'Inter-City Bus & Counter', icon: Bus },
+      { id: 'my_tickets', label: 'My Tickets & Passes', icon: Ticket },
       ...(isHubSwitchActive(moduleSwitches, 'scheduled_vehicles')
-        ? [{ id: 'vehicles' as const, label: 'Bus & Vehicles', icon: Car }]
+        ? [{ id: 'vehicles' as const, label: 'Vehicles & Cabs', icon: Car }]
         : []),
       ...(isHubSwitchActive(moduleSwitches, 'booking_venues')
-        ? [
-            { id: 'turfs' as const, label: 'Turfs & Sports', icon: Trophy },
-            { id: 'venues' as const, label: 'Halls & Venues', icon: Calendar },
-          ]
+        ? [{ id: 'venues' as const, label: 'Halls & Venues', icon: Calendar }]
         : []),
       ...(isHubSwitchActive(moduleSwitches, 'hotel_stays')
         ? [{ id: 'stays' as const, label: 'Hotels & Stays', icon: BedDouble }]
@@ -1025,8 +1046,10 @@ export function UnifiedBookingsHub({
   const tabCounts = useMemo(() => {
     const counts: Record<BookingsHubTab, number> = {
       all: 0,
-      vehicles: 0,
       turfs: 0,
+      buses: 0,
+      my_tickets: liveBadges.bookingsActive || 0,
+      vehicles: 0,
       venues: 0,
       stays: 0,
       events: 0,
@@ -1038,23 +1061,16 @@ export function UnifiedBookingsHub({
       counts.all += 1;
     }
     return counts;
-  }, [items, visibleTabGroups]);
+  }, [items, visibleTabGroups, liveBadges.bookingsActive]);
 
-  const localityOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const loc of hubLocalities || []) {
-      if (loc.display_name) set.add(loc.display_name);
-    }
-    for (const item of items) {
-      if (item.locality) set.add(item.locality);
-    }
-    return [
-      { value: 'all', label: 'All Localities & Routes' },
-      ...Array.from(set)
-        .sort()
-        .map((loc) => ({ value: loc, label: loc })),
-    ];
-  }, [hubLocalities, items]);
+  const turfSurfaceOptions = [
+    { value: 'all', label: 'All Surfaces & Pitches' },
+    { value: 'futsal', label: '5v5 / 7v7 Futsal Turf' },
+    { value: 'football', label: 'Football / Artificial Grass' },
+    { value: 'cricket', label: 'Box Cricket / Pitch' },
+    { value: 'badminton', label: 'Badminton / Indoor Court' },
+    { value: 'tennis', label: 'Pickleball / Tennis Court' },
+  ];
 
   const sortOptions = [
     { value: 'featured', label: 'Soonest / Featured' },
@@ -1074,12 +1090,25 @@ export function UnifiedBookingsHub({
       ) {
         return false;
       }
-      if (
-        localityFilter !== 'all' &&
-        item.locality.toLowerCase() !== localityFilter.toLowerCase() &&
-        !(item.routeLine || '').toLowerCase().includes(localityFilter.toLowerCase())
-      ) {
-        return false;
+      if (activeTab === 'turfs' && turfSurfaceFilter !== 'all') {
+        const hay =
+          `${item.title} ${item.categoryPill} ${item.scheduleLine}`.toLowerCase();
+        if (!hay.includes(turfSurfaceFilter.toLowerCase())) {
+          return false;
+        }
+      }
+      if (localityFilter !== 'all') {
+        const directOrChildMatch = matchesLocalityFilter(
+          { locality: item.locality },
+          localityFilter,
+          hubLocalities
+        );
+        const routeMatch = (item.routeLine || '')
+          .toLowerCase()
+          .includes(localityFilter.toLowerCase());
+        if (!directOrChildMatch && !routeMatch) {
+          return false;
+        }
       }
       if (!matchesQuickDateFilter(item.dateTimestamp, dateFilter)) {
         return false;
@@ -1087,7 +1116,12 @@ export function UnifiedBookingsHub({
       if (q) {
         const hay =
           `${item.title} ${item.categoryPill} ${item.locality} ${item.routeLine || ''} ${item.scheduleLine}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const localityMatch = matchesLocalityKeyword(
+          { locality: item.locality },
+          q,
+          hubLocalities
+        );
+        if (!hay.includes(q) && !localityMatch) return false;
       }
       return true;
     });
@@ -1102,10 +1136,12 @@ export function UnifiedBookingsHub({
     visibleTabGroups,
     activeTab,
     vehicleSubFilter,
+    turfSurfaceFilter,
     localityFilter,
     dateFilter,
     debouncedQuery,
     sortMode,
+    hubLocalities,
   ]);
 
   const effectiveTab = availableTabs.some((t) => t.id === activeTab)
@@ -1160,56 +1196,37 @@ export function UnifiedBookingsHub({
             </div>
           </div>
 
-          {/* Swipeable Category Tabs with layoutId active pill */}
-          <div
-            role="tablist"
-            aria-label="Bookings categories"
-            data-tour="bookings-tabs"
-            className="flex items-center gap-1.5 overflow-x-auto flex-nowrap no-scrollbar pb-1"
-          >
-            {availableTabs.map((tab) => {
-              const Icon = tab.icon;
-              const isSelected = effectiveTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  data-testid={`bookings-tab-${tab.id}`}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`relative min-h-[44px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'text-[var(--ps-accent-fg)]'
-                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  {isSelected && (
-                    <motion.span
-                      layoutId={
-                        prefersReducedMotion ? undefined : 'bookings-hub-active-tab'
-                      }
-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                      className="absolute inset-0 rounded-xl bg-[var(--ps-accent)] shadow-2xs"
-                    />
-                  )}
-                  <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="relative z-10">{tab.label}</span>
-                  <span
-                    className={`relative z-10 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
-                      isSelected
-                        ? 'bg-white/20 text-[var(--ps-accent-fg)]'
-                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
-                    }`}
-                  >
-                    {tabCounts[tab.id]}
-                  </span>
-                </button>
-              );
-            })}
+          {/* Single-Row Horizontally Scrollable Tab Rail */}
+          <div data-tour="bookings-tabs">
+            <ScrollableTabRail<BookingsHubTab>
+              ariaLabel="Bookings categories"
+              activeId={effectiveTab}
+              onSelect={(id) => setActiveTab(id)}
+              testId="bookings-hub-tab-rail"
+              items={availableTabs.map((tab) => ({
+                id: tab.id,
+                label: tab.label,
+                icon: tab.icon,
+                badge:
+                  tab.id === 'buses'
+                    ? undefined
+                    : tab.id === 'my_tickets'
+                      ? tabCounts.my_tickets > 0
+                        ? tabCounts.my_tickets
+                        : undefined
+                      : tabCounts[tab.id],
+                testId: `bookings-tab-${tab.id}`,
+              }))}
+            />
           </div>
         </header>
 
+        {effectiveTab === 'buses' ? (
+          <InterCityBusTab onViewMyPasses={() => setActiveTab('my_tickets')} />
+        ) : effectiveTab === 'my_tickets' ? (
+          <MyTicketsPassesTab />
+        ) : (
+        <>
         {/* Zero-Overflow Smart Filter Toolbar */}
         <section
           data-tour="bookings-filters"
@@ -1242,13 +1259,18 @@ export function UnifiedBookingsHub({
 
             {/* Route/Locality & Sort CustomSelectModals */}
             <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto min-w-0">
-              <div className="min-w-0 sm:w-48">
-                <CustomSelectModal
-                  options={localityOptions}
+              <div className="min-w-0 sm:w-52">
+                <LocalityTreeSelect
+                  localities={hubLocalities || []}
                   value={localityFilter}
                   onChange={setLocalityFilter}
-                  label=""
-                  placeholder="All Localities"
+                  valueMode="name"
+                  includeAllOption
+                  allOptionValue="all"
+                  allOptionLabel={`All ${activeHubName}`}
+                  hubId={activeHubId || null}
+                  hubName={activeHubName}
+                  compact
                   testId="bookings-locality-select"
                 />
               </div>
@@ -1293,6 +1315,33 @@ export function UnifiedBookingsHub({
                 );
               })}
             </div>
+
+            {effectiveTab === 'turfs' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full sm:w-auto">
+                <div className="min-w-0 sm:w-52">
+                  <CustomSelectModal
+                    options={turfSurfaceOptions}
+                    value={turfSurfaceFilter}
+                    onChange={setTurfSurfaceFilter}
+                    label=""
+                    placeholder="Surface / Pitch Type"
+                    testId="bookings-turf-surface-select"
+                  />
+                </div>
+                <div className="min-w-0 sm:w-44">
+                  <CustomDateTimeInput
+                    label="Play Date"
+                    hideLabel
+                    mode="date"
+                    value={turfDateFilter}
+                    onChange={(v) => setTurfDateFilter(v || '')}
+                    clearable
+                    placeholder="Select play date"
+                    testId="bookings-turf-date-input"
+                  />
+                </div>
+              </div>
+            )}
 
             {effectiveTab === 'vehicles' && (
               <div className="flex items-center gap-1.5 overflow-x-auto flex-nowrap no-scrollbar pb-0.5">
@@ -1465,7 +1514,14 @@ export function UnifiedBookingsHub({
                           <p className="flex items-center gap-1 text-[11px] text-[var(--ps-text-muted)] truncate">
                             <Route className="h-3 w-3 shrink-0 text-[var(--ps-accent)]" />
                             <span className="truncate">
-                              {item.routeLine || item.locality}
+                              {item.kind === 'vehicle'
+                                ? item.routeLine || item.locality
+                                : formatLocalityBreadcrumb(
+                                    item.locality,
+                                    hubLocalities
+                                  ) ||
+                                  item.routeLine ||
+                                  item.locality}
                             </span>
                           </p>
                         </div>
@@ -1550,13 +1606,24 @@ export function UnifiedBookingsHub({
                         )}
                       </div>
 
-                      <Link
-                        href={item.primaryHref}
-                        data-testid={`booking-primary-cta-${item.id}`}
-                        className="flex-1 min-w-[116px] inline-flex min-h-[44px] h-11 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3.5 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap"
-                      >
-                        {item.primaryCtaLabel}
-                      </Link>
+                      {item.kind === 'turf' || item.kind === 'venue' || item.kind === 'stay' ? (
+                        <button
+                          type="button"
+                          onClick={() => setQuickBookingTarget(item)}
+                          data-testid={`booking-primary-cta-${item.id}`}
+                          className="flex-1 min-w-[116px] inline-flex min-h-[44px] h-11 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3.5 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap cursor-pointer"
+                        >
+                          {item.primaryCtaLabel}
+                        </button>
+                      ) : (
+                        <Link
+                          href={item.primaryHref}
+                          data-testid={`booking-primary-cta-${item.id}`}
+                          className="flex-1 min-w-[116px] inline-flex min-h-[44px] h-11 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3.5 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap"
+                        >
+                          {item.primaryCtaLabel}
+                        </Link>
+                      )}
                     </div>
                   </article>
                 );
@@ -1564,7 +1631,28 @@ export function UnifiedBookingsHub({
             </motion.div>
           )}
         </section>
+        </>
+        )}
       </div>
+
+      {quickBookingTarget && (
+        <UniversalBookingModal
+          isOpen={Boolean(quickBookingTarget)}
+          onClose={() => setQuickBookingTarget(null)}
+          listingId={quickBookingTarget.entityId}
+          listingTitle={quickBookingTarget.title}
+          listingVertical={
+            quickBookingTarget.kind === 'stay'
+              ? 'hotel_stay'
+              : 'booking_venue'
+          }
+          initialMode={
+            quickBookingTarget.kind === 'stay'
+              ? 'nightly_stay'
+              : 'slot_hourly'
+          }
+        />
+      )}
     </main>
   );
 }

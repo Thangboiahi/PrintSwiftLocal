@@ -98,31 +98,29 @@ const BASE_LANGUAGE_CATALOG: Array<{
   value: string;
   baseLocale: SupportedLocale;
   label: string;
+  nativeLabel: string;
   aliases: string[];
 }> = [
   {
     value: 'en',
     baseLocale: 'en',
     label: 'English (en)',
+    nativeLabel: 'English',
     aliases: ['en', 'english'],
   },
   {
     value: 'paite',
     baseLocale: 'paite',
-    label: 'Paite (paite)',
+    label: 'Paite — Paite Pau (paite)',
+    nativeLabel: 'Paite Pau',
     aliases: ['paite'],
   },
   {
-    value: 'mni',
-    baseLocale: 'mni',
-    label: 'Manipuri / Meiteilon (mni)',
-    aliases: ['mni', 'manipuri', 'meiteilon'],
-  },
-  {
-    value: 'mizo',
-    baseLocale: 'en',
-    label: 'Mizo (mizo)',
-    aliases: ['mizo', 'lus'],
+    value: 'lus',
+    baseLocale: 'lus',
+    label: 'Mizo — Mizo ṭawng (lus)',
+    nativeLabel: 'Mizo ṭawng',
+    aliases: ['lus', 'mizo'],
   },
 ];
 

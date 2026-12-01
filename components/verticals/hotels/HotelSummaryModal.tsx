@@ -11,6 +11,7 @@ import {
   Phone,
 } from 'lucide-react';
 import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   addDaysToYmd,
   diffYmdDays,
@@ -178,30 +179,29 @@ export function HotelSummaryModal({
       <div className="space-y-3">
         {/* Compact Check-In / Check-Out Selector */}
         <div className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5">
-          <label className="space-y-1">
-            <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-              Check-In
-            </span>
-            <input
-              type="date"
-              min={todayYmd}
-              value={checkIn}
-              onChange={(e) => handleCheckInChange(e.target.value)}
-              className="min-h-[44px] h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-              Check-Out ({nights}n)
-            </span>
-            <input
-              type="date"
-              min={addDaysToYmd(checkIn, 1)}
-              value={checkOut}
-              onChange={(e) => handleCheckOutChange(e.target.value)}
-              className="min-h-[44px] h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-            />
-          </label>
+          <CustomDateTimeInput
+            label="Check-In"
+            mode="date"
+            value={checkIn}
+            onChange={(val) => {
+              if (!val) return;
+              handleCheckInChange(val < todayYmd ? todayYmd : val);
+            }}
+            clearable={false}
+            testId="hotel-summary-checkin"
+          />
+          <CustomDateTimeInput
+            label={`Check-Out (${nights}n)`}
+            mode="date"
+            value={checkOut}
+            onChange={(val) => {
+              if (!val) return;
+              const minOut = addDaysToYmd(checkIn, 1);
+              handleCheckOutChange(val < minOut ? minOut : val);
+            }}
+            clearable={false}
+            testId="hotel-summary-checkout"
+          />
         </div>
 
         {/* Live Rooms Available Strip */}

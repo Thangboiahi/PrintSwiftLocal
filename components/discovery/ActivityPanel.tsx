@@ -386,6 +386,10 @@ const PURPOSE_BADGE_MAP: Record<PaymentPurpose, { label: string; cls: string }> 
     label: 'Agent Pro Plan',
     cls: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
   },
+  bus_ticket: {
+    label: 'Inter-City Bus Ticket',
+    cls: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  },
 };
 
 function getPaymentStatusMeta(status: PaymentIntentRecord['status']): {

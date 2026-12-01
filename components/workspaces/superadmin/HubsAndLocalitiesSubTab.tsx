@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -13,8 +13,15 @@ import {
 } from '@dnd-kit/sortable';
 import {
   Building2,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Compass,
+  CornerDownRight,
+  GitBranch,
   Globe,
+  Layers,
   MapPin,
   Pencil,
   Plus,
@@ -33,12 +40,15 @@ import { toast } from '@/components/ui/ToastProvider';
 import { FormModal } from '@/components/ui/FormModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
-  CustomSelectModal,
+  CustomSelect,
   type CustomSelectOption,
-} from '@/components/ui/CustomSelectModal';
+} from '@/components/ui/CustomSelect';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
-import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import {
+  notifyAppConfigUpdated,
+  useAppConfig,
+} from '@/components/providers/AppConfigProvider';
 import { ModeSwitch } from '@/components/workspaces/shared/PndModeControls';
 import {
   DragHandleButton,
@@ -47,6 +57,10 @@ import {
   useTouchSafeSensors,
 } from '@/components/ui/SortablePreview';
 import { useModalLock } from '@/hooks/useModalLock';
+import {
+  buildHubLocalityTree,
+  type LocalityNode,
+} from '@/lib/geography/localityTree';
 import type {
   ServiceHubRecord,
   ServiceHubStatus,
@@ -54,12 +68,14 @@ import type {
 import type { LatLngPoint } from '@/lib/types';
 
 /**
- * v29b — Tab 2 · Sub-Tab 1: Service Hubs & Localities
+ * Sprint v30c — Unified 3-Tier Expandable Geography Tree (`Hub → L1 Area → L2 Sub-Locality`)
  *
- * Consolidates `service_hubs`, `hub_localities`, `popular_localities`, and
- * default-hub `app_localities` sync under a preview-first card layout with
- * `FormModal` add/edit dialogs, `@dnd-kit` + Up/Down locality ordering, and
- * quick-access modals for Hub Managers & Expansion Requests (zero feature loss).
+ * Consolidates all Service Hub and 2-Level Nested Locality CRUD into ONE expandable tree
+ * mirroring `CategoryBuilder`:
+ * - Expandable Hub Cards -> Expandable L1 Area Cards -> Indented L2 Sub-Locality Rows
+ * - Direct persistence to `public.hub_localities` (`parent_locality_id`, `depth`, `is_popular`, `is_active`, `sort_order`)
+ * - Zero `popular_localities` or `app_localities` drift
+ * - Supports optional `scopedHubIds` + `hubManagerMode` for `/workspace/hub`
  */
 
 interface HubManagerRow {
@@ -101,27 +117,19 @@ interface ProfileCandidate {
   phone?: string | null;
 }
 
-interface PopularLocalityRow {
-  id: string;
-  slug: string;
-  name: string;
-  icon_key: string | null;
-  lat: number;
-  lng: number;
-  default_zoom: number;
-  sort_order: number;
-  is_enabled: boolean;
-}
-
 interface LocalityRow {
   id: string;
   hub_id: string;
+  parent_locality_id: string | null;
+  depth: 1 | 2;
   slug: string;
   display_name: string;
+  aliases: string[];
   lat: number | null;
   lng: number | null;
   status: 'verified' | 'pending' | 'merged';
   is_active: boolean;
+  is_popular: boolean;
   sort_order: number;
   usage_count: number;
 }
@@ -148,15 +156,18 @@ interface HubDraft {
 }
 
 interface LocalityDraft {
+  hub_id: string;
+  parent_locality_id: string; // '__none__' for L1 Area, or L1 UUID for L2 Sub-Locality
   display_name: string;
   slug: string;
+  aliases_csv: string;
   coords: LatLngPoint;
   is_popular: boolean;
   is_active: boolean;
   status: 'verified' | 'pending';
 }
 
-type LocalityStatusFilter = 'all' | 'popular' | 'active' | 'inactive';
+type TreeFilterMode = 'all' | 'popular' | 'active' | 'inactive' | 'l1_only' | 'l2_only';
 
 const HUB_STATUS_OPTIONS: CustomSelectOption[] = [
   { value: 'active', label: 'Active', description: 'Live for customer operations' },
@@ -164,11 +175,13 @@ const HUB_STATUS_OPTIONS: CustomSelectOption[] = [
   { value: 'paused', label: 'Paused', description: 'Temporarily paused' },
 ];
 
-const LOCALITY_FILTER_OPTIONS: CustomSelectOption[] = [
-  { value: 'all', label: 'All Localities' },
-  { value: 'popular', label: 'Popular (Homepage)' },
+const TREE_FILTER_OPTIONS: CustomSelectOption[] = [
+  { value: 'all', label: 'All Areas & Sub-Localities' },
+  { value: 'popular', label: 'Popular Chips Only' },
   { value: 'active', label: 'Active Only' },
-  { value: 'inactive', label: 'Inactive / Hidden' },
+  { value: 'inactive', label: 'Hidden / Inactive' },
+  { value: 'l1_only', label: 'L1 Main Areas Only' },
+  { value: 'l2_only', label: 'L2 Sub-Localities Only' },
 ];
 
 const inputClass =
@@ -180,15 +193,6 @@ function slugifyHyphen(raw: string): string {
     .trim()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
-}
-
-function slugifyUnderscore(raw: string): string {
-  return raw
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
     .slice(0, 64);
 }
 
@@ -246,7 +250,7 @@ function emptyHubDraft(nextSort: number): HubDraft {
     coords: { ...CHURACHANDPUR_FALLBACK_CENTER },
     service_radius_km: '25',
     default_zoom: 14,
-    supported_languages: 'en, paite, manipuri',
+    supported_languages: 'en, paite, lus',
     default_language: 'en',
     status: 'active',
     is_default: false,
@@ -269,38 +273,48 @@ async function revalidateHomepageQuietly(): Promise<void> {
   }
 }
 
-export function HubsAndLocalitiesSubTab() {
+export interface HubsAndLocalitiesSubTabProps {
+  /** Optional list of Hub IDs to scope the tree (used by HubManagerWorkspace) */
+  scopedHubIds?: string[];
+  /** When true, hides superadmin-only Hub creation/deletion & manager modals */
+  hubManagerMode?: boolean;
+}
+
+export function HubsAndLocalitiesSubTab({
+  scopedHubIds,
+  hubManagerMode = false,
+}: HubsAndLocalitiesSubTabProps = {}) {
   const { refreshConfig } = useAppConfig();
   const sensors = useTouchSafeSensors();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
-  const localitiesSectionRef = useRef<HTMLElement | null>(null);
 
-  // Core data
   const [hubs, setHubs] = useState<ServiceHubRecord[]>([]);
-  const [localityCountsByHub, setLocalityCountsByHub] = useState<Record<string, number>>({});
-  const [selectedHubId, setSelectedHubId] = useState<string>('');
   const [localities, setLocalities] = useState<LocalityRow[]>([]);
-  const [popularMap, setPopularMap] = useState<Record<string, PopularLocalityRow>>({});
-  const [hasV28aColumns, setHasV28aColumns] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  // Ancillary zero-feature-loss data (Hub Managers + Expansion Requests)
+  // Unified top-bar search, filter, and expand/collapse state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterMode, setFilterMode] = useState<TreeFilterMode>('all');
+  const [expandedHubIds, setExpandedHubIds] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [expandedL1Ids, setExpandedL1Ids] = useState<Record<string, boolean>>(
+    {}
+  );
+
+  // Superadmin ancillary modals (Hub Managers + Expansion Requests)
   const [managers, setManagers] = useState<HubManagerRow[]>([]);
   const [profiles, setProfiles] = useState<ProfileCandidate[]>([]);
-  const [expansionRequests, setExpansionRequests] = useState<HubRequestRow[]>([]);
+  const [expansionRequests, setExpansionRequests] = useState<HubRequestRow[]>(
+    []
+  );
   const [managersModalOpen, setManagersModalOpen] = useState(false);
   const [requestsModalOpen, setRequestsModalOpen] = useState(false);
   const [assignProfileId, setAssignProfileId] = useState('');
   const [assignHubId, setAssignHubId] = useState('');
   const [assignCanConfirm, setAssignCanConfirm] = useState(false);
   const [assignCanEditRates, setAssignCanEditRates] = useState(false);
-
-  // UI state
-  const [loadingHubs, setLoadingHubs] = useState(true);
-  const [loadingLocalities, setLoadingLocalities] = useState(false);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [hubSearch, setHubSearch] = useState('');
-  const [locSearch, setLocSearch] = useState('');
-  const [locFilter, setLocFilter] = useState<LocalityStatusFilter>('all');
 
   // Hub modal state
   const [editingHub, setEditingHub] = useState<ServiceHubRecord | null>(null);
@@ -310,11 +324,13 @@ export function HubsAndLocalitiesSubTab() {
   const [hubTouched, setHubTouched] = useState<Record<string, boolean>>({});
   const [hubSubmitAttempted, setHubSubmitAttempted] = useState(false);
 
-  // Locality modal state
-  const [editingLoc, setEditingLoc] = useState<LocalityRow | null>(null);
+  // Locality modal state (L1 Area or L2 Sub-Locality)
+  const [editingLoc, setEditingLoc] = useState<LocalityNode | null>(null);
   const [creatingLoc, setCreatingLoc] = useState(false);
   const [locDraft, setLocDraft] = useState<LocalityDraft | null>(null);
-  const [initialLocDraft, setInitialLocDraft] = useState<LocalityDraft | null>(null);
+  const [initialLocDraft, setInitialLocDraft] = useState<LocalityDraft | null>(
+    null
+  );
   const [locTouched, setLocTouched] = useState<Record<string, boolean>>({});
   const [locSubmitAttempted, setLocSubmitAttempted] = useState(false);
 
@@ -323,20 +339,19 @@ export function HubsAndLocalitiesSubTab() {
   useModalLock(managersModalOpen, closeManagersModal);
   useModalLock(requestsModalOpen, closeRequestsModal);
 
-  const selectedHub = useMemo(
-    () => hubs.find((h) => h.id === selectedHubId) || null,
-    [hubs, selectedHubId]
-  );
+  const scopedHubSet = useMemo(() => {
+    if (!Array.isArray(scopedHubIds) || scopedHubIds.length === 0) return null;
+    return new Set(scopedHubIds);
+  }, [scopedHubIds]);
 
-  // Load hubs, counts, popular_localities, managers, requests
-  const loadHubsAndMeta = useCallback(async () => {
+  const loadAllData = useCallback(async () => {
     if (!isSupabaseConfigured()) {
-      setLoadingHubs(false);
+      setLoading(false);
       return;
     }
-    setLoadingHubs(true);
+    setLoading(true);
     try {
-      const [hubsRes, allLocHubsRes, popRes, mgrRes, reqRes, profRes] = await Promise.all([
+      const queries = [
         supabase
           .from('service_hubs')
           .select('*')
@@ -344,67 +359,123 @@ export function HubsAndLocalitiesSubTab() {
           .order('name', { ascending: true }),
         supabase
           .from('hub_localities')
-          .select('hub_id, status'),
-        supabase
-          .from('popular_localities')
           .select('*')
-          .order('sort_order', { ascending: true }),
-        supabase
-          .from('hub_managers')
-          .select('*, profile:profiles(id, full_name, name, email, phone, role), hub:service_hubs(id, name, slug)')
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('hub_requests')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(100),
-        supabase
-          .from('profiles')
-          .select('id, full_name, email, phone')
-          .limit(80),
+          .order('sort_order', { ascending: true })
+          .order('display_name', { ascending: true }),
+      ] as const;
+
+      const [hubsRes, locsRes, mgrRes, reqRes, profRes] = await Promise.all([
+        queries[0],
+        queries[1],
+        !hubManagerMode
+          ? supabase
+              .from('hub_managers')
+              .select(
+                '*, profile:profiles(id, full_name, name, email, phone, role), hub:service_hubs(id, name, slug)'
+              )
+              .order('created_at', { ascending: false })
+          : Promise.resolve({ data: null, error: null }),
+        !hubManagerMode
+          ? supabase
+              .from('hub_requests')
+              .select('*')
+              .order('created_at', { ascending: false })
+              .limit(100)
+          : Promise.resolve({ data: null, error: null }),
+        !hubManagerMode
+          ? supabase
+              .from('profiles')
+              .select('id, full_name, email, phone')
+              .limit(80)
+          : Promise.resolve({ data: null, error: null }),
       ]);
 
+      let fetchedHubs: ServiceHubRecord[] = [];
       if (hubsRes.error) {
         toast.error(`Could not load service hubs: ${hubsRes.error.message}`);
       } else {
-        const fetched = (hubsRes.data || []) as ServiceHubRecord[];
-        setHubs(fetched);
-        setSelectedHubId((prev) => {
-          if (prev && fetched.some((h) => h.id === prev)) return prev;
-          const primary = fetched.find((h) => h.is_default) || fetched[0];
-          return primary?.id || '';
-        });
-        setAssignHubId((prev) => prev || fetched[0]?.id || '');
-      }
-
-      if (!allLocHubsRes.error && Array.isArray(allLocHubsRes.data)) {
-        const counts: Record<string, number> = {};
-        for (const r of allLocHubsRes.data as Array<{ hub_id?: string; status?: string }>) {
-          if (r.hub_id && r.status !== 'merged') {
-            counts[r.hub_id] = (counts[r.hub_id] || 0) + 1;
+        const rawHubs = (hubsRes.data || []) as ServiceHubRecord[];
+        fetchedHubs = scopedHubSet
+          ? rawHubs.filter((h) => scopedHubSet.has(h.id))
+          : rawHubs;
+        setHubs(fetchedHubs);
+        setAssignHubId((prev) => prev || fetchedHubs[0]?.id || '');
+        setExpandedHubIds((prev) => {
+          if (Object.keys(prev).length > 0) return prev;
+          const next: Record<string, boolean> = {};
+          for (const h of fetchedHubs) {
+            next[h.id] = Boolean(h.is_default || fetchedHubs.length <= 3);
           }
-        }
-        setLocalityCountsByHub(counts);
+          if (fetchedHubs[0]) next[fetchedHubs[0].id] = true;
+          return next;
+        });
       }
 
-      if (!popRes.error && Array.isArray(popRes.data)) {
-        const map: Record<string, PopularLocalityRow> = {};
-        for (const r of popRes.data as Array<Record<string, unknown>>) {
-          const slug = String(r.slug || '').trim().toLowerCase();
-          if (!slug) continue;
-          map[slug] = {
-            id: String(r.id),
-            slug,
-            name: String(r.name || ''),
-            icon_key: r.icon_key ? String(r.icon_key) : 'map-pin',
-            lat: Number(r.lat ?? CHURACHANDPUR_FALLBACK_CENTER.lat),
-            lng: Number(r.lng ?? CHURACHANDPUR_FALLBACK_CENTER.lng),
-            default_zoom: Number(r.default_zoom ?? 15),
-            sort_order: Number(r.sort_order ?? 0),
-            is_enabled: r.is_enabled !== false,
-          };
-        }
-        setPopularMap(map);
+      if (locsRes.error) {
+        toast.error(`Could not load localities: ${locsRes.error.message}`);
+      } else {
+        const rawLocs = (locsRes.data || []) as Array<Record<string, unknown>>;
+        const parsedLocs: LocalityRow[] = rawLocs
+          .map((r) => {
+            const parentId = r.parent_locality_id
+              ? String(r.parent_locality_id)
+              : null;
+            const lat =
+              r.lat !== null && r.lat !== undefined && Number.isFinite(Number(r.lat))
+                ? Number(r.lat)
+                : r.latitude !== null &&
+                    r.latitude !== undefined &&
+                    Number.isFinite(Number(r.latitude))
+                  ? Number(r.latitude)
+                  : null;
+            const lng =
+              r.lng !== null && r.lng !== undefined && Number.isFinite(Number(r.lng))
+                ? Number(r.lng)
+                : r.longitude !== null &&
+                    r.longitude !== undefined &&
+                    Number.isFinite(Number(r.longitude))
+                  ? Number(r.longitude)
+                  : null;
+            return {
+              id: String(r.id),
+              hub_id: String(r.hub_id || ''),
+              parent_locality_id: parentId,
+              depth: (parentId ? 2 : 1) as 1 | 2,
+              slug: String(r.slug || ''),
+              display_name: String(r.display_name || ''),
+              aliases: Array.isArray(r.aliases)
+                ? r.aliases.map((a) => String(a).trim()).filter(Boolean)
+                : [],
+              lat,
+              lng,
+              status: (r.status === 'pending' || r.status === 'merged'
+                ? r.status
+                : 'verified') as LocalityRow['status'],
+              is_active: r.is_active !== false,
+              is_popular: Boolean(r.is_popular ?? false),
+              sort_order: Number(r.sort_order ?? 0),
+              usage_count: Number(r.usage_count ?? 0),
+            };
+          })
+          .filter(
+            (r) =>
+              r.status !== 'merged' &&
+              (!scopedHubSet || scopedHubSet.has(r.hub_id))
+          );
+
+        setLocalities(parsedLocs);
+
+        // Auto-expand L1 areas that have children on first load
+        setExpandedL1Ids((prev) => {
+          if (Object.keys(prev).length > 0) return prev;
+          const next: Record<string, boolean> = {};
+          for (const loc of parsedLocs) {
+            if (loc.parent_locality_id) {
+              next[loc.parent_locality_id] = true;
+            }
+          }
+          return next;
+        });
       }
 
       if (!mgrRes.error && Array.isArray(mgrRes.data)) {
@@ -419,138 +490,123 @@ export function HubsAndLocalitiesSubTab() {
     } catch (err) {
       toast.error(err);
     } finally {
-      setLoadingHubs(false);
+      setLoading(false);
     }
-  }, []);
-
-  const loadLocalitiesForHub = useCallback(async (hubId: string) => {
-    if (!hubId || !isSupabaseConfigured()) {
-      setLocalities([]);
-      return;
-    }
-    setLoadingLocalities(true);
-    try {
-      const { data, error } = await supabase
-        .from('hub_localities')
-        .select('*')
-        .eq('hub_id', hubId)
-        .order('display_name', { ascending: true });
-
-      if (error) {
-        toast.error(`Could not load localities: ${error.message}`);
-        return;
-      }
-
-      const list = (data || []) as Array<Record<string, unknown>>;
-      setHasV28aColumns(list.length === 0 || 'is_active' in list[0]);
-      const parsed: LocalityRow[] = list
-        .map((r) => ({
-          id: String(r.id),
-          hub_id: String(r.hub_id),
-          slug: String(r.slug || ''),
-          display_name: String(r.display_name || ''),
-          lat: typeof r.lat === 'number' ? r.lat : r.lat != null ? Number(r.lat) : null,
-          lng: typeof r.lng === 'number' ? r.lng : r.lng != null ? Number(r.lng) : null,
-          status: (r.status === 'pending' || r.status === 'merged'
-            ? r.status
-            : 'verified') as LocalityRow['status'],
-          is_active: r.is_active !== false,
-          sort_order: Number(r.sort_order ?? 0),
-          usage_count: Number(r.usage_count ?? 0),
-        }))
-        .filter((r) => r.status !== 'merged')
-        .sort((a, b) => a.sort_order - b.sort_order || a.display_name.localeCompare(b.display_name));
-
-      setLocalities(parsed);
-      setLocalityCountsByHub((prev) => ({ ...prev, [hubId]: parsed.length }));
-    } catch (err) {
-      toast.error(err);
-    } finally {
-      setLoadingLocalities(false);
-    }
-  }, []);
+  }, [hubManagerMode, scopedHubSet]);
 
   useEffect(() => {
     queueMicrotask(() => {
-      void loadHubsAndMeta();
+      void loadAllData();
     });
-  }, [loadHubsAndMeta]);
+  }, [loadAllData]);
 
-  useEffect(() => {
-    if (!selectedHubId) return;
-    queueMicrotask(() => {
-      void loadLocalitiesForHub(selectedHubId);
-    });
-  }, [selectedHubId, loadLocalitiesForHub]);
-
-  const isLocalityPopular = useCallback(
-    (loc: LocalityRow): boolean => {
-      const pop =
-        popularMap[loc.slug.toLowerCase()] ||
-        popularMap[slugifyHyphen(loc.display_name)] ||
-        popularMap[slugifyUnderscore(loc.display_name)];
-      return Boolean(pop && pop.is_enabled);
-    },
-    [popularMap]
+  // Build canonical 3-tier tree: Hub -> L1 Areas -> L2 Sub-Localities
+  const hubTreeGroups = useMemo(
+    () =>
+      buildHubLocalityTree(hubs, localities, {
+        includeInactive: true,
+      }),
+    [hubs, localities]
   );
 
-  const findPopularEntry = useCallback(
-    (loc: LocalityRow): PopularLocalityRow | null => {
+  const hubById = useMemo(
+    () => new Map(hubs.map((h) => [h.id, h])),
+    [hubs]
+  );
+
+  // Filter tree by searchQuery and filterMode
+  const filteredTreeGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    const matchesFilterMode = (node: LocalityNode): boolean => {
+      if (filterMode === 'popular') return node.is_popular;
+      if (filterMode === 'active') return node.is_active;
+      if (filterMode === 'inactive') return !node.is_active;
+      if (filterMode === 'l1_only') return node.depth === 1;
+      if (filterMode === 'l2_only') return node.depth === 2;
+      return true;
+    };
+
+    const matchesQuery = (node: LocalityNode): boolean => {
+      if (!q) return true;
       return (
-        popularMap[loc.slug.toLowerCase()] ||
-        popularMap[slugifyHyphen(loc.display_name)] ||
-        popularMap[slugifyUnderscore(loc.display_name)] ||
-        null
+        node.display_name.toLowerCase().includes(q) ||
+        node.slug.toLowerCase().includes(q) ||
+        node.breadcrumb.toLowerCase().includes(q) ||
+        node.aliases.some((a) => a.toLowerCase().includes(q))
       );
-    },
-    [popularMap]
-  );
+    };
 
-  // Best-effort legacy `app_localities` sync for the primary/default hub
-  const syncLegacyAppLocality = useCallback(
-    async (
-      mode: 'upsert' | 'delete',
-      loc: { slug: string; display_name: string; lat: number; lng: number; sort_order: number; is_active: boolean }
-    ) => {
-      if (!selectedHub?.is_default) return;
-      try {
-        if (mode === 'delete') {
-          await supabase.from('app_localities').delete().eq('slug', loc.slug);
-        } else {
-          await supabase.from('app_localities').upsert(
-            {
-              slug: loc.slug,
-              display_name: loc.display_name,
-              lat: loc.lat,
-              lng: loc.lng,
-              sort_order: loc.sort_order,
-              is_active: loc.is_active,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'slug' }
-          );
+    return hubTreeGroups
+      .map((group) => {
+        const hubMatchesQuery =
+          !q ||
+          group.hub.name.toLowerCase().includes(q) ||
+          group.hub.slug.toLowerCase().includes(q) ||
+          (group.hub.state || '').toLowerCase().includes(q);
+
+        const visibleL1s: Array<{
+          l1: LocalityNode;
+          visibleChildren: LocalityNode[];
+        }> = [];
+
+        for (const l1 of group.l1Areas) {
+          const l1SelfMatch =
+            (hubMatchesQuery || matchesQuery(l1)) && matchesFilterMode(l1);
+
+          const matchingL2s =
+            filterMode === 'l1_only'
+              ? []
+              : l1.children.filter(
+                  (l2) =>
+                    (hubMatchesQuery ||
+                      matchesQuery(l2) ||
+                      (q && matchesQuery(l1))) &&
+                    matchesFilterMode(l2)
+                );
+
+          if (l1SelfMatch || matchingL2s.length > 0) {
+            visibleL1s.push({
+              l1,
+              visibleChildren: matchingL2s,
+            });
+          }
         }
-      } catch {
-        // Non-fatal fallback table sync
+
+        return {
+          ...group,
+          visibleL1s,
+          keepHub:
+            visibleL1s.length > 0 ||
+            (hubMatchesQuery && filterMode === 'all'),
+        };
+      })
+      .filter((g) => g.keepHub);
+  }, [hubTreeGroups, searchQuery, filterMode]);
+
+  const canReorder = !searchQuery.trim() && filterMode === 'all';
+
+  const handleExpandAll = () => {
+    const nextHubs: Record<string, boolean> = {};
+    const nextL1s: Record<string, boolean> = {};
+    for (const g of hubTreeGroups) {
+      nextHubs[g.hub.id] = true;
+      for (const l1 of g.l1Areas) {
+        nextL1s[l1.id] = true;
       }
-    },
-    [selectedHub?.is_default]
-  );
+    }
+    setExpandedHubIds(nextHubs);
+    setExpandedL1Ids(nextL1s);
+  };
+
+  const handleCollapseAll = () => {
+    setExpandedHubIds({});
+    setExpandedL1Ids({});
+  };
 
   // =========================================================================
-  // HUB CRUD (Modal-driven, zero inline forms)
+  // HUB CRUD (Superadmin Only)
   // =========================================================================
-  const filteredHubs = useMemo(() => {
-    const q = hubSearch.trim().toLowerCase();
-    if (!q) return hubs;
-    return hubs.filter(
-      (h) =>
-        h.name.toLowerCase().includes(q) ||
-        h.slug.toLowerCase().includes(q) ||
-        (h.state || '').toLowerCase().includes(q)
-    );
-  }, [hubs, hubSearch]);
-
   const hubErrors = useMemo(() => {
     const e: Record<string, string> = {};
     if (!hubDraft) return e;
@@ -569,7 +625,8 @@ export function HubsAndLocalitiesSubTab() {
   }, [hubDraft, hubs, editingHub?.id]);
 
   const hubDirty = JSON.stringify(hubDraft) !== JSON.stringify(initialHubDraft);
-  const showHubErr = (k: string) => Boolean(hubTouched[k] || hubSubmitAttempted);
+  const showHubErr = (k: string) =>
+    Boolean(hubTouched[k] || hubSubmitAttempted);
 
   const openCreateHub = () => {
     const d = emptyHubDraft((hubs.length + 1) * 10);
@@ -614,23 +671,28 @@ export function HubsAndLocalitiesSubTab() {
       },
       booking_venues: {
         enabled: hubDraft.booking_venues_enabled,
-        pause_message: editingHub?.module_switches?.booking_venues?.pause_message || '',
+        pause_message:
+          editingHub?.module_switches?.booking_venues?.pause_message || '',
       },
       hotel_stays: {
         enabled: hubDraft.hotel_stays_enabled,
-        pause_message: editingHub?.module_switches?.hotel_stays?.pause_message || '',
+        pause_message:
+          editingHub?.module_switches?.hotel_stays?.pause_message || '',
       },
       shop_orders: {
         enabled: hubDraft.shop_orders_enabled,
-        pause_message: editingHub?.module_switches?.shop_orders?.pause_message || '',
+        pause_message:
+          editingHub?.module_switches?.shop_orders?.pause_message || '',
       },
       food_orders: {
         enabled: hubDraft.food_orders_enabled,
-        pause_message: editingHub?.module_switches?.food_orders?.pause_message || '',
+        pause_message:
+          editingHub?.module_switches?.food_orders?.pause_message || '',
       },
       real_estate: {
         enabled: hubDraft.real_estate_enabled,
-        pause_message: editingHub?.module_switches?.real_estate?.pause_message || '',
+        pause_message:
+          editingHub?.module_switches?.real_estate?.pause_message || '',
       },
     };
 
@@ -658,32 +720,49 @@ export function HubsAndLocalitiesSubTab() {
     }
 
     const query = editingHub?.id
-      ? supabase.from('service_hubs').update(payload).eq('id', editingHub.id).select('id')
+      ? supabase
+          .from('service_hubs')
+          .update(payload)
+          .eq('id', editingHub.id)
+          .select('id')
       : supabase.from('service_hubs').insert(payload).select('id');
 
     const { error } = await guardWrite(query, `Service hub "${name}"`);
     if (error) throw new Error(error.message);
 
     closeHubModal();
-    await loadHubsAndMeta();
+    await loadAllData();
+    notifyAppConfigUpdated();
     await refreshConfig(true).catch(() => null);
   };
 
   const handleToggleHubStatus = async (hub: ServiceHubRecord) => {
-    const next: ServiceHubStatus = hub.status === 'active' ? 'paused' : 'active';
+    const next: ServiceHubStatus =
+      hub.status === 'active' ? 'paused' : 'active';
     if (next === 'paused' && hub.is_default) {
-      toast.warning('The default hub cannot be paused. Set another hub as default first.');
+      toast.warning(
+        'The default hub cannot be paused. Set another hub as default first.'
+      );
       return;
     }
     setBusyKey(`hub-status:${hub.id}`);
     try {
       const { error } = await guardWrite(
-        supabase.from('service_hubs').update({ status: next }).eq('id', hub.id).select('id'),
+        supabase
+          .from('service_hubs')
+          .update({ status: next })
+          .eq('id', hub.id)
+          .select('id'),
         `Hub "${hub.name}"`
       );
       if (error) throw error;
-      setHubs((prev) => prev.map((h) => (h.id === hub.id ? { ...h, status: next } : h)));
-      toast.success(`${hub.name} is now ${next === 'active' ? 'active' : 'paused'}.`);
+      setHubs((prev) =>
+        prev.map((h) => (h.id === hub.id ? { ...h, status: next } : h))
+      );
+      toast.success(
+        `${hub.name} is now ${next === 'active' ? 'active' : 'paused'}.`
+      );
+      notifyAppConfigUpdated();
       await refreshConfig(true).catch(() => null);
     } catch (err) {
       toast.error(err);
@@ -721,7 +800,8 @@ export function HubsAndLocalitiesSubTab() {
         throw error;
       }
       toast.success(`Deleted service hub "${hub.name}".`);
-      await loadHubsAndMeta();
+      await loadAllData();
+      notifyAppConfigUpdated();
       await refreshConfig(true).catch(() => null);
     } catch (err) {
       toast.error(err);
@@ -730,59 +810,19 @@ export function HubsAndLocalitiesSubTab() {
     }
   };
 
-  const handleManageLocalities = (hubId: string) => {
-    setSelectedHubId(hubId);
-    setLocSearch('');
-    setLocFilter('all');
-    setTimeout(() => {
-      localitiesSectionRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      });
-    }, 60);
-  };
-
   // =========================================================================
-  // LOCALITY CRUD, POPULAR SYNC & DRAG-AND-DROP ORDERING
+  // 2-LEVEL LOCALITY CRUD (L1 Area & L2 Sub-Locality)
   // =========================================================================
-  const filteredLocalities = useMemo(() => {
-    const q = locSearch.trim().toLowerCase();
-    return localities.filter((row) => {
-      if (q && !row.display_name.toLowerCase().includes(q) && !row.slug.toLowerCase().includes(q)) {
-        return false;
-      }
-      if (locFilter === 'popular') return isLocalityPopular(row);
-      if (locFilter === 'active') return row.is_active;
-      if (locFilter === 'inactive') return !row.is_active;
-      return true;
-    });
-  }, [localities, locSearch, locFilter, isLocalityPopular]);
-
-  const canReorderLocalities = !locSearch.trim() && locFilter === 'all' && hasV28aColumns;
-
-  const locErrors = useMemo(() => {
-    const e: Record<string, string> = {};
-    if (!locDraft) return e;
-    if (!locDraft.display_name.trim()) e.display_name = 'Locality name is required.';
-    const slug = slugifyUnderscore(locDraft.slug || locDraft.display_name);
-    if (!slug) e.slug = 'Slug is required.';
-    else if (localities.some((r) => r.slug === slug && r.id !== editingLoc?.id)) {
-      e.slug = 'This hub already has a locality with that slug.';
-    }
-    return e;
-  }, [locDraft, localities, editingLoc?.id]);
-
-  const locDirty = JSON.stringify(locDraft) !== JSON.stringify(initialLocDraft);
-  const showLocErr = (k: string) => Boolean(locTouched[k] || locSubmitAttempted);
-
-  const openCreateLocality = () => {
-    if (!selectedHub) return;
+  const openCreateAreaL1 = (hub: ServiceHubRecord) => {
     const d: LocalityDraft = {
+      hub_id: hub.id,
+      parent_locality_id: '__none__',
       display_name: '',
       slug: '',
+      aliases_csv: '',
       coords: {
-        lat: Number(selectedHub.center_lat) || CHURACHANDPUR_FALLBACK_CENTER.lat,
-        lng: Number(selectedHub.center_lng) || CHURACHANDPUR_FALLBACK_CENTER.lng,
+        lat: Number(hub.center_lat) || CHURACHANDPUR_FALLBACK_CENTER.lat,
+        lng: Number(hub.center_lng) || CHURACHANDPUR_FALLBACK_CENTER.lng,
       },
       is_popular: false,
       is_active: true,
@@ -794,22 +834,63 @@ export function HubsAndLocalitiesSubTab() {
     setInitialLocDraft(d);
     setLocTouched({});
     setLocSubmitAttempted(false);
+    setExpandedHubIds((prev) => ({ ...prev, [hub.id]: true }));
   };
 
-  const openEditLocality = (row: LocalityRow) => {
+  const openCreateSubLocalityL2 = (
+    hub: ServiceHubRecord,
+    parentL1: LocalityNode
+  ) => {
     const d: LocalityDraft = {
-      display_name: row.display_name,
-      slug: row.slug,
+      hub_id: hub.id,
+      parent_locality_id: parentL1.id,
+      display_name: '',
+      slug: '',
+      aliases_csv: '',
       coords: {
-        lat: row.lat ?? Number(selectedHub?.center_lat ?? CHURACHANDPUR_FALLBACK_CENTER.lat),
-        lng: row.lng ?? Number(selectedHub?.center_lng ?? CHURACHANDPUR_FALLBACK_CENTER.lng),
+        lat:
+          parentL1.lat ??
+          Number(hub.center_lat || CHURACHANDPUR_FALLBACK_CENTER.lat),
+        lng:
+          parentL1.lng ??
+          Number(hub.center_lng || CHURACHANDPUR_FALLBACK_CENTER.lng),
       },
-      is_popular: isLocalityPopular(row),
-      is_active: row.is_active,
-      status: row.status === 'pending' ? 'pending' : 'verified',
+      is_popular: false,
+      is_active: true,
+      status: 'verified',
+    };
+    setEditingLoc(null);
+    setCreatingLoc(true);
+    setLocDraft(d);
+    setInitialLocDraft(d);
+    setLocTouched({});
+    setLocSubmitAttempted(false);
+    setExpandedHubIds((prev) => ({ ...prev, [hub.id]: true }));
+    setExpandedL1Ids((prev) => ({ ...prev, [parentL1.id]: true }));
+  };
+
+  const openEditLocality = (node: LocalityNode) => {
+    const hub = hubById.get(node.hub_id);
+    const d: LocalityDraft = {
+      hub_id: node.hub_id,
+      parent_locality_id: node.parent_locality_id || '__none__',
+      display_name: node.display_name,
+      slug: node.slug,
+      aliases_csv: node.aliases.join(', '),
+      coords: {
+        lat:
+          node.lat ??
+          Number(hub?.center_lat ?? CHURACHANDPUR_FALLBACK_CENTER.lat),
+        lng:
+          node.lng ??
+          Number(hub?.center_lng ?? CHURACHANDPUR_FALLBACK_CENTER.lng),
+      },
+      is_popular: node.is_popular,
+      is_active: node.is_active,
+      status: node.status === 'pending' ? 'pending' : 'verified',
     };
     setCreatingLoc(false);
-    setEditingLoc(row);
+    setEditingLoc(node);
     setLocDraft(d);
     setInitialLocDraft(d);
     setLocTouched({});
@@ -822,186 +903,162 @@ export function HubsAndLocalitiesSubTab() {
     setLocDraft(null);
   };
 
-  const syncPopularLocality = useCallback(
-    async (
-      loc: {
-        slug: string;
-        display_name: string;
-        lat: number;
-        lng: number;
-        sort_order: number;
-      },
-      makePopular: boolean,
-      existingPop: PopularLocalityRow | null
-    ) => {
-      if (makePopular) {
-        const popSlug = existingPop?.slug || loc.slug;
-        const { data, error } = await guardWrite(
-          supabase
-            .from('popular_localities')
-            .upsert(
-              {
-                slug: popSlug,
-                name: loc.display_name,
-                icon_key: existingPop?.icon_key || 'map-pin',
-                lat: loc.lat,
-                lng: loc.lng,
-                default_zoom: existingPop?.default_zoom || 15,
-                sort_order: loc.sort_order,
-                is_enabled: true,
-              },
-              { onConflict: 'slug' }
-            )
-            .select('*'),
-          `Popular locality "${loc.display_name}"`
-        );
-        if (error) throw error;
-        const saved = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
-        if (saved) {
-          setPopularMap((prev) => ({
-            ...prev,
-            [popSlug.toLowerCase()]: {
-              id: String(saved.id),
-              slug: popSlug,
-              name: loc.display_name,
-              icon_key: String(saved.icon_key || 'map-pin'),
-              lat: loc.lat,
-              lng: loc.lng,
-              default_zoom: Number(saved.default_zoom ?? 15),
-              sort_order: loc.sort_order,
-              is_enabled: true,
-            },
-          }));
-        }
-      } else if (existingPop) {
-        const { error } = await guardWrite(
-          supabase
-            .from('popular_localities')
-            .update({ is_enabled: false })
-            .eq('id', existingPop.id)
-            .select('id'),
-          `Popular locality "${loc.display_name}"`
-        );
-        if (error) throw error;
-        setPopularMap((prev) => ({
-          ...prev,
-          [existingPop.slug.toLowerCase()]: {
-            ...existingPop,
-            is_enabled: false,
-          },
-        }));
-      }
-      await revalidateHomepageQuietly();
-    },
-    []
-  );
+  // Eligible L1 Parent options in the modal's active Hub
+  const modalParentL1Options = useMemo<CustomSelectOption[]>(() => {
+    const baseOption: CustomSelectOption = {
+      value: '__none__',
+      label: 'None — L1 Main Area (Top-Level under Hub)',
+      description: 'Top-level Area or Sector that can contain L2 Sub-Localities',
+    };
+    if (!locDraft?.hub_id) return [baseOption];
+    const group = hubTreeGroups.find((g) => g.hub.id === locDraft.hub_id);
+    if (!group) return [baseOption];
+
+    // If editing an L1 Area that already has L2 children, it cannot be demoted to L2
+    if (editingLoc && editingLoc.children.length > 0) {
+      return [baseOption];
+    }
+
+    const areaOptions = group.l1Areas
+      .filter((l1) => l1.id !== editingLoc?.id)
+      .map((l1) => ({
+        value: l1.id,
+        label: `${l1.display_name} (L2 Sub-Locality under ${l1.display_name})`,
+        description: `${l1.children.length} existing sub-localities`,
+      }));
+
+    return [baseOption, ...areaOptions];
+  }, [locDraft, hubTreeGroups, editingLoc]);
+
+  const locErrors = useMemo(() => {
+    const e: Record<string, string> = {};
+    if (!locDraft) return e;
+    if (!locDraft.hub_id) e.hub_id = 'Service hub is required.';
+    if (!locDraft.display_name.trim()) {
+      e.display_name = 'Locality name is required.';
+    }
+    const slug = slugifyHyphen(locDraft.slug || locDraft.display_name);
+    if (!slug) {
+      e.slug = 'Slug is required.';
+    } else if (
+      localities.some(
+        (r) =>
+          r.hub_id === locDraft.hub_id &&
+          r.slug.toLowerCase() === slug.toLowerCase() &&
+          r.id !== editingLoc?.id
+      )
+    ) {
+      e.slug = 'This hub already has a locality with that slug.';
+    }
+    if (
+      editingLoc &&
+      editingLoc.children.length > 0 &&
+      locDraft.parent_locality_id !== '__none__'
+    ) {
+      e.parent_locality_id =
+        'An L1 Area that already has L2 Sub-Localities cannot be demoted to L2.';
+    }
+    return e;
+  }, [locDraft, localities, editingLoc]);
+
+  const locDirty =
+    JSON.stringify(locDraft) !== JSON.stringify(initialLocDraft);
+  const showLocErr = (k: string) =>
+    Boolean(locTouched[k] || locSubmitAttempted);
 
   const handleSubmitLocality = async () => {
-    if (!locDraft || !selectedHubId) return;
+    if (!locDraft) return;
     const name = locDraft.display_name.trim();
-    const slug = slugifyUnderscore(locDraft.slug || name);
-    const nextSortOrder = editingLoc
-      ? editingLoc.sort_order
-      : (localities.reduce((m, r) => Math.max(m, r.sort_order), 0) || 0) + 10;
+    const slug = slugifyHyphen(locDraft.slug || name);
+    const parentId =
+      locDraft.parent_locality_id &&
+      locDraft.parent_locality_id !== '__none__'
+        ? locDraft.parent_locality_id
+        : null;
+    const aliases = locDraft.aliases_csv
+      .split(',')
+      .map((a) => a.trim())
+      .filter(Boolean);
+
+    const siblingMaxSort = localities
+      .filter(
+        (r) =>
+          r.hub_id === locDraft.hub_id &&
+          (r.parent_locality_id || null) === parentId
+      )
+      .reduce((m, r) => Math.max(m, r.sort_order), 0);
+
+    const nextSortOrder =
+      editingLoc &&
+      (editingLoc.parent_locality_id || null) === parentId &&
+      editingLoc.hub_id === locDraft.hub_id
+        ? editingLoc.sort_order
+        : siblingMaxSort + 10;
 
     const payload: Record<string, unknown> = {
-      hub_id: selectedHubId,
+      hub_id: locDraft.hub_id,
+      parent_locality_id: parentId,
       display_name: name,
       slug,
+      aliases,
       lat: locDraft.coords.lat,
       lng: locDraft.coords.lng,
+      latitude: locDraft.coords.lat,
+      longitude: locDraft.coords.lng,
       status: locDraft.status,
+      is_active: locDraft.is_active,
+      is_popular: locDraft.is_popular,
+      sort_order: nextSortOrder,
     };
-    if (hasV28aColumns) {
-      payload.is_active = locDraft.is_active;
-      payload.sort_order = nextSortOrder;
-    }
+
     if (!editingLoc) {
-      payload.source = 'admin';
+      payload.source = 'admin_seed';
     }
 
     const q = editingLoc
-      ? supabase.from('hub_localities').update(payload).eq('id', editingLoc.id).select('id')
+      ? supabase
+          .from('hub_localities')
+          .update(payload)
+          .eq('id', editingLoc.id)
+          .select('id')
       : supabase.from('hub_localities').insert(payload).select('id');
+
     const { error } = await guardWrite(q, `Locality "${name}"`);
     if (error) throw new Error(error.message);
 
-    // Sync popular_localities & legacy app_localities (for default hub)
-    const existingPop = editingLoc
-      ? findPopularEntry(editingLoc)
-      : popularMap[slug.toLowerCase()] || null;
-    if (locDraft.is_popular || existingPop) {
-      await syncPopularLocality(
-        {
-          slug,
-          display_name: name,
-          lat: locDraft.coords.lat,
-          lng: locDraft.coords.lng,
-          sort_order: nextSortOrder,
-        },
-        locDraft.is_popular && locDraft.is_active,
-        existingPop
-      );
+    if (parentId) {
+      setExpandedL1Ids((prev) => ({ ...prev, [parentId]: true }));
     }
 
-    await syncLegacyAppLocality('upsert', {
-      slug,
-      display_name: name,
-      lat: locDraft.coords.lat,
-      lng: locDraft.coords.lng,
-      sort_order: nextSortOrder,
-      is_active: locDraft.is_active,
-    });
-
     closeLocModal();
-    await loadLocalitiesForHub(selectedHubId);
+    await loadAllData();
+    notifyAppConfigUpdated();
+    await revalidateHomepageQuietly();
     await refreshConfig(true).catch(() => null);
   };
 
-  const handleToggleLocalityActive = async (row: LocalityRow) => {
-    if (!hasV28aColumns) {
-      toast.warning('Run the v28a migration to enable locality active switches.');
-      return;
-    }
-    const next = !row.is_active;
-    setBusyKey(`loc-active:${row.id}`);
+  const handleToggleLocalityActive = async (node: LocalityNode) => {
+    const next = !node.is_active;
+    setBusyKey(`loc-active:${node.id}`);
     try {
       const { error } = await guardWrite(
-        supabase.from('hub_localities').update({ is_active: next }).eq('id', row.id).select('id'),
-        `Locality "${row.display_name}"`
+        supabase
+          .from('hub_localities')
+          .update({ is_active: next })
+          .eq('id', node.id)
+          .select('id'),
+        `Locality "${node.display_name}"`
       );
       if (error) throw error;
 
       setLocalities((prev) =>
-        prev.map((r) => (r.id === row.id ? { ...r, is_active: next } : r))
+        prev.map((r) => (r.id === node.id ? { ...r, is_active: next } : r))
       );
-
-      // If turning inactive and it was popular, also hide from popular_localities
-      const existingPop = findPopularEntry(row);
-      if (!next && existingPop?.is_enabled) {
-        await syncPopularLocality(
-          {
-            slug: row.slug,
-            display_name: row.display_name,
-            lat: row.lat ?? selectedHub?.center_lat ?? CHURACHANDPUR_FALLBACK_CENTER.lat,
-            lng: row.lng ?? selectedHub?.center_lng ?? CHURACHANDPUR_FALLBACK_CENTER.lng,
-            sort_order: row.sort_order,
-          },
-          false,
-          existingPop
-        );
-      }
-
-      await syncLegacyAppLocality('upsert', {
-        slug: row.slug,
-        display_name: row.display_name,
-        lat: row.lat ?? selectedHub?.center_lat ?? CHURACHANDPUR_FALLBACK_CENTER.lat,
-        lng: row.lng ?? selectedHub?.center_lng ?? CHURACHANDPUR_FALLBACK_CENTER.lng,
-        sort_order: row.sort_order,
-        is_active: next,
-      });
-
-      toast.success(`${row.display_name} is now ${next ? 'active' : 'hidden'}.`);
+      toast.success(
+        `${node.breadcrumb} is now ${next ? 'active' : 'hidden'}.`
+      );
+      notifyAppConfigUpdated();
+      await revalidateHomepageQuietly();
       await refreshConfig(true).catch(() => null);
     } catch (err) {
       toast.error(err);
@@ -1010,32 +1067,38 @@ export function HubsAndLocalitiesSubTab() {
     }
   };
 
-  const handleToggleLocalityPopular = async (row: LocalityRow) => {
-    const currentlyPop = isLocalityPopular(row);
-    const nextPop = !currentlyPop;
-    if (nextPop && !row.is_active) {
-      toast.warning('Activate this locality before marking it as Popular on the homepage.');
+  const handleToggleLocalityPopular = async (node: LocalityNode) => {
+    const nextPop = !node.is_popular;
+    if (nextPop && !node.is_active) {
+      toast.warning(
+        'Activate this locality before marking it as Popular on the homepage.'
+      );
       return;
     }
-    setBusyKey(`loc-popular:${row.id}`);
+    setBusyKey(`loc-popular:${node.id}`);
     try {
-      const existingPop = findPopularEntry(row);
-      await syncPopularLocality(
-        {
-          slug: row.slug,
-          display_name: row.display_name,
-          lat: row.lat ?? selectedHub?.center_lat ?? CHURACHANDPUR_FALLBACK_CENTER.lat,
-          lng: row.lng ?? selectedHub?.center_lng ?? CHURACHANDPUR_FALLBACK_CENTER.lng,
-          sort_order: row.sort_order,
-        },
-        nextPop,
-        existingPop
+      const { error } = await guardWrite(
+        supabase
+          .from('hub_localities')
+          .update({ is_popular: nextPop })
+          .eq('id', node.id)
+          .select('id'),
+        `Popular locality "${node.display_name}"`
+      );
+      if (error) throw error;
+
+      setLocalities((prev) =>
+        prev.map((r) =>
+          r.id === node.id ? { ...r, is_popular: nextPop } : r
+        )
       );
       toast.success(
         nextPop
-          ? `"${row.display_name}" pinned to Popular Localities.`
-          : `"${row.display_name}" removed from Popular Localities.`
+          ? `"${node.breadcrumb}" pinned to Popular Localities.`
+          : `"${node.breadcrumb}" removed from Popular Localities.`
       );
+      notifyAppConfigUpdated();
+      await revalidateHomepageQuietly();
       await refreshConfig(true).catch(() => null);
     } catch (err) {
       toast.error(err);
@@ -1044,52 +1107,45 @@ export function HubsAndLocalitiesSubTab() {
     }
   };
 
-  const handleDeleteLocality = async (row: LocalityRow) => {
+  const handleDeleteLocality = async (node: LocalityNode) => {
+    const hasChildren = node.children.length > 0;
     const ok = await confirm({
-      title: `Delete "${row.display_name}"?`,
-      description:
-        row.usage_count > 0
-          ? `Referenced ${row.usage_count} time(s). Existing listings keep their saved text, but this locality will be removed from pickers & Popular chips.`
-          : 'Permanently removes this locality from this hub and Popular Localities.',
-      confirmLabel: 'Delete Locality',
+      title: `Delete ${node.depth === 1 ? 'L1 Area' : 'L2 Sub-Locality'} "${node.display_name}"?`,
+      description: hasChildren
+        ? `"${node.display_name}" currently contains ${node.children.length} L2 Sub-Localit${
+            node.children.length === 1 ? 'y' : 'ies'
+          } (${node.children
+            .slice(0, 4)
+            .map((c) => c.display_name)
+            .join(', ')}${
+            node.children.length > 4 ? '…' : ''
+          }). Deleting this parent Area will automatically promote its child sub-localities to L1 Areas (ON DELETE SET NULL).`
+        : node.usage_count > 0
+          ? `Referenced ${node.usage_count} time(s). Existing records keep their saved text, and their locality_id foreign key will be safely cleared.`
+          : `Permanently removes "${node.breadcrumb}" from this service hub.`,
+      confirmLabel: hasChildren
+        ? 'Delete Area & Promote Children'
+        : 'Delete Locality',
       variant: 'danger',
     });
     if (!ok) return;
 
-    setBusyKey(`loc-delete:${row.id}`);
+    setBusyKey(`loc-delete:${node.id}`);
     try {
       const { error } = await guardWrite(
-        supabase.from('hub_localities').delete().eq('id', row.id).select('id'),
-        `Locality "${row.display_name}"`
+        supabase
+          .from('hub_localities')
+          .delete()
+          .eq('id', node.id)
+          .select('id'),
+        `Locality "${node.display_name}"`
       );
       if (error) throw error;
 
-      const existingPop = findPopularEntry(row);
-      if (existingPop) {
-        await supabase.from('popular_localities').delete().eq('id', existingPop.id);
-        setPopularMap((prev) => {
-          const copy = { ...prev };
-          delete copy[existingPop.slug.toLowerCase()];
-          return copy;
-        });
-        await revalidateHomepageQuietly();
-      }
-
-      await syncLegacyAppLocality('delete', {
-        slug: row.slug,
-        display_name: row.display_name,
-        lat: row.lat ?? 0,
-        lng: row.lng ?? 0,
-        sort_order: row.sort_order,
-        is_active: false,
-      });
-
-      setLocalities((prev) => {
-        const next = prev.filter((r) => r.id !== row.id);
-        setLocalityCountsByHub((c) => ({ ...c, [row.hub_id]: next.length }));
-        return next;
-      });
-      toast.success(`Deleted locality "${row.display_name}".`);
+      toast.success(`Deleted "${node.breadcrumb}".`);
+      await loadAllData();
+      notifyAppConfigUpdated();
+      await revalidateHomepageQuietly();
       await refreshConfig(true).catch(() => null);
     } catch (err) {
       toast.error(err);
@@ -1098,80 +1154,108 @@ export function HubsAndLocalitiesSubTab() {
     }
   };
 
-  const persistLocalityOrder = useCallback(
-    async (nextOrdered: LocalityRow[], previous: LocalityRow[]) => {
-      const normalized = nextOrdered.map((item, idx) => ({
-        ...item,
+  // =========================================================================
+  // SIBLING REORDERING (L1 Areas within Hub, L2 Sub-Localities within Parent L1)
+  // =========================================================================
+  const persistSiblingOrder = useCallback(
+    async (reorderedNodes: LocalityNode[], scopeKey: string) => {
+      const updates = reorderedNodes.map((n, idx) => ({
+        id: n.id,
+        display_name: n.display_name,
         sort_order: (idx + 1) * 10,
+        prev_sort_order: n.sort_order,
       }));
-      setLocalities(normalized);
-      setBusyKey('loc-reorder');
+
+      // Optimistically update local state
+      const orderById = new Map(updates.map((u) => [u.id, u.sort_order]));
+      setLocalities((prev) =>
+        prev.map((r) =>
+          orderById.has(r.id) ? { ...r, sort_order: orderById.get(r.id)! } : r
+        )
+      );
+
+      setBusyKey(`reorder:${scopeKey}`);
       try {
-        for (const item of normalized) {
-          const prevItem = previous.find((p) => p.id === item.id);
-          if (prevItem && prevItem.sort_order === item.sort_order) continue;
+        for (const item of updates) {
+          if (item.prev_sort_order === item.sort_order) continue;
           const { error } = await guardWrite(
             supabase
               .from('hub_localities')
               .update({ sort_order: item.sort_order })
               .eq('id', item.id)
               .select('id'),
-            `Locality "${item.display_name}" order`
+            `Reorder "${item.display_name}"`
           );
           if (error) throw error;
-
-          const pop = findPopularEntry(item);
-          if (pop) {
-            await supabase
-              .from('popular_localities')
-              .update({ sort_order: item.sort_order })
-              .eq('id', pop.id);
-          }
-          await syncLegacyAppLocality('upsert', {
-            slug: item.slug,
-            display_name: item.display_name,
-            lat: item.lat ?? selectedHub?.center_lat ?? CHURACHANDPUR_FALLBACK_CENTER.lat,
-            lng: item.lng ?? selectedHub?.center_lng ?? CHURACHANDPUR_FALLBACK_CENTER.lng,
-            sort_order: item.sort_order,
-            is_active: item.is_active,
-          });
         }
-        toast.success('Locality display order updated.');
+        toast.success('Display order updated.');
+        notifyAppConfigUpdated();
         await revalidateHomepageQuietly();
         await refreshConfig(true).catch(() => null);
       } catch (err) {
-        setLocalities(previous);
         toast.error(err);
+        await loadAllData();
       } finally {
         setBusyKey(null);
       }
     },
-    [findPopularEntry, refreshConfig, selectedHub, syncLegacyAppLocality]
+    [loadAllData, refreshConfig]
   );
 
-  const handleLocalityDragEnd = (event: DragEndEvent) => {
-    if (!canReorderLocalities) return;
+  const handleL1DragEnd = (hubId: string, l1Nodes: LocalityNode[]) => (
+    event: DragEndEvent
+  ) => {
+    if (!canReorder) return;
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const oldIndex = localities.findIndex((r) => r.id === String(active.id));
-    const newIndex = localities.findIndex((r) => r.id === String(over.id));
+    const oldIndex = l1Nodes.findIndex((n) => n.id === String(active.id));
+    const newIndex = l1Nodes.findIndex((n) => n.id === String(over.id));
     if (oldIndex < 0 || newIndex < 0) return;
-    const prev = [...localities];
-    const reordered = arrayMove(prev, oldIndex, newIndex);
-    void persistLocalityOrder(reordered, prev);
+    const reordered = arrayMove(l1Nodes, oldIndex, newIndex);
+    void persistSiblingOrder(reordered, `l1:${hubId}`);
   };
 
-  const handleMoveLocality = (index: number, delta: -1 | 1) => {
-    if (!canReorderLocalities) return;
+  const handleMoveL1 = (
+    hubId: string,
+    l1Nodes: LocalityNode[],
+    index: number,
+    delta: -1 | 1
+  ) => {
+    if (!canReorder) return;
     const target = index + delta;
-    if (target < 0 || target >= localities.length) return;
-    const prev = [...localities];
-    const reordered = arrayMove(prev, index, target);
-    void persistLocalityOrder(reordered, prev);
+    if (target < 0 || target >= l1Nodes.length) return;
+    const reordered = arrayMove(l1Nodes, index, target);
+    void persistSiblingOrder(reordered, `l1:${hubId}`);
+  };
+
+  const handleL2DragEnd = (parentL1Id: string, l2Nodes: LocalityNode[]) => (
+    event: DragEndEvent
+  ) => {
+    if (!canReorder) return;
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = l2Nodes.findIndex((n) => n.id === String(active.id));
+    const newIndex = l2Nodes.findIndex((n) => n.id === String(over.id));
+    if (oldIndex < 0 || newIndex < 0) return;
+    const reordered = arrayMove(l2Nodes, oldIndex, newIndex);
+    void persistSiblingOrder(reordered, `l2:${parentL1Id}`);
+  };
+
+  const handleMoveL2 = (
+    parentL1Id: string,
+    l2Nodes: LocalityNode[],
+    index: number,
+    delta: -1 | 1
+  ) => {
+    if (!canReorder) return;
+    const target = index + delta;
+    if (target < 0 || target >= l2Nodes.length) return;
+    const reordered = arrayMove(l2Nodes, index, target);
+    void persistSiblingOrder(reordered, `l2:${parentL1Id}`);
   };
 
   // =========================================================================
-  // HUB MANAGERS (Zero-feature-loss modal)
+  // HUB MANAGERS (Superadmin Modal)
   // =========================================================================
   const handleAssignManager = async () => {
     if (!assignProfileId || !assignHubId) {
@@ -1203,11 +1287,16 @@ export function HubsAndLocalitiesSubTab() {
         .select('role')
         .eq('id', assignProfileId)
         .maybeSingle();
-      if (String(targetProfile?.role || 'visitor').toLowerCase() === 'visitor') {
-        const { error: roleErr } = await supabase.rpc('superadmin_set_user_role', {
-          p_target_user_id: assignProfileId,
-          p_new_role: 'hub_manager',
-        });
+      if (
+        String(targetProfile?.role || 'visitor').toLowerCase() === 'visitor'
+      ) {
+        const { error: roleErr } = await supabase.rpc(
+          'superadmin_set_user_role',
+          {
+            p_target_user_id: assignProfileId,
+            p_new_role: 'hub_manager',
+          }
+        );
         if (roleErr) throw roleErr;
       }
 
@@ -1215,7 +1304,7 @@ export function HubsAndLocalitiesSubTab() {
       setAssignProfileId('');
       setAssignCanConfirm(false);
       setAssignCanEditRates(false);
-      await loadHubsAndMeta();
+      await loadAllData();
     } catch (err) {
       toast.error(err);
     } finally {
@@ -1254,7 +1343,9 @@ export function HubsAndLocalitiesSubTab() {
   const handleRemoveManager = async (mgr: HubManagerRow) => {
     const ok = await confirm({
       title: 'Remove Hub Manager?',
-      description: `Remove ${mgr.profile?.full_name || mgr.profile?.email || 'this manager'} from ${mgr.hub?.name || 'their hub'}?`,
+      description: `Remove ${
+        mgr.profile?.full_name || mgr.profile?.email || 'this manager'
+      } from ${mgr.hub?.name || 'their hub'}?`,
       confirmLabel: 'Remove Manager',
       variant: 'danger',
     });
@@ -1281,9 +1372,9 @@ export function HubsAndLocalitiesSubTab() {
       hubs.map((h) => ({
         value: h.id,
         label: h.name,
-        description: `${h.state} · ${localityCountsByHub[h.id] || 0} localities${h.is_default ? ' · Primary' : ''}`,
+        description: `${h.state}${h.is_default ? ' · Primary' : ''}`,
       })),
-    [hubs, localityCountsByHub]
+    [hubs]
   );
 
   const profileOptions: CustomSelectOption[] = useMemo(
@@ -1296,289 +1387,131 @@ export function HubsAndLocalitiesSubTab() {
     [profiles]
   );
 
-  const popularCount = useMemo(
-    () => localities.filter((r) => isLocalityPopular(r)).length,
-    [localities, isLocalityPopular]
+  const totalL1Count = useMemo(
+    () => hubTreeGroups.reduce((acc, g) => acc + g.totalAreasCount, 0),
+    [hubTreeGroups]
+  );
+  const totalL2Count = useMemo(
+    () => hubTreeGroups.reduce((acc, g) => acc + g.totalSubLocalitiesCount, 0),
+    [hubTreeGroups]
+  );
+  const totalPopularCount = useMemo(
+    () => localities.filter((r) => r.is_popular).length,
+    [localities]
   );
 
   return (
-    <div className="space-y-5" data-testid="hubs-and-localities-subtab">
+    <div className="space-y-4" data-testid="hubs-and-localities-subtab">
       {/* ================================================================= */}
-      {/* SECTION 1: SERVICE HUBS (Preview-First Cards + Modal CRUD)        */}
+      {/* TOP BAR: Unified 3-Tier Tree Search, Filter & Global Actions      */}
       {/* ================================================================= */}
-      <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-2xs space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-2xs space-y-3.5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Building2 className="h-4 w-4 text-[var(--ps-accent)]" />
               <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                Service Hubs ({hubs.length})
+                {hubManagerMode
+                  ? 'Hub Localities Hierarchy (L1 Areas & L2 Sub-Localities)'
+                  : `Service Hubs & 2-Level Localities (${hubs.length} Hubs)`}
               </h3>
-            </div>
-            <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Manage regional hubs, geofence centers, module switches, and launch states. Click <strong>Manage Localities</strong> on any hub below to edit its neighborhoods.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setManagersModalOpen(true)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-            >
-              <Users className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>Managers ({managers.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRequestsModalOpen(true)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-            >
-              <Compass className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>Requests ({expansionRequests.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void loadHubsAndMeta()}
-              aria-label="Refresh hubs"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-            >
-              <RefreshCw className={`h-4 w-4 ${loadingHubs ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={openCreateHub}
-              data-testid="add-hub-btn"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add Hub</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Search Hubs */}
-        <label className="relative block">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
-          <input
-            type="text"
-            value={hubSearch}
-            onChange={(e) => setHubSearch(e.target.value)}
-            placeholder="Search service hubs by name, slug, or state…"
-            className={`${inputClass} pl-9 pr-9`}
-          />
-          {hubSearch && (
-            <button
-              type="button"
-              aria-label="Clear hub search"
-              onClick={() => setHubSearch('')}
-              className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </label>
-
-        {/* Service Hub Preview Cards */}
-        {loadingHubs && hubs.length === 0 ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="dd-shimmer h-44 rounded-2xl" />
-            ))}
-          </div>
-        ) : filteredHubs.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--ps-border)] px-4 py-8 text-center text-xs text-[var(--ps-text-muted)]">
-            {hubs.length === 0
-              ? 'No service hubs configured yet. Click "+ Add Hub" to provision your first hub.'
-              : 'No service hubs match your search.'}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {filteredHubs.map((hub) => {
-              const isSelected = hub.id === selectedHubId;
-              const locCount = localityCountsByHub[hub.id] || 0;
-              const isActive = hub.status === 'active';
-              return (
-                <article
-                  key={hub.id}
-                  data-testid={`service-hub-card-${hub.slug}`}
-                  className={`flex flex-col gap-3 rounded-2xl border p-3.5 transition ${
-                    isSelected
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-bg)] ring-1 ring-[var(--ps-accent)]/30'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
-                  } ${!isActive ? 'opacity-80' : ''}`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h4 className="truncate text-sm font-bold text-[var(--ps-text)]">
-                          {hub.name}
-                        </h4>
-                        {hub.is_default && (
-                          <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                            <Star className="h-2.5 w-2.5 fill-current" />
-                            Primary
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 truncate text-[11px] text-[var(--ps-text-muted)]">
-                        <span className="font-mono">{hub.slug}</span> · {hub.state}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                          hub.status === 'active'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                            : hub.status === 'coming_soon'
-                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                        }`}
-                      >
-                        {hub.status.replace(/_/g, ' ')}
-                      </span>
-                      <ModeSwitch
-                        checked={isActive}
-                        disabled={busyKey === `hub-status:${hub.id}` || (hub.is_default && isActive)}
-                        onChange={() => void handleToggleHubStatus(hub)}
-                        label={`Toggle ${hub.name} active`}
-                        testId={`hub-active-switch-${hub.slug}`}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Metadata Strip */}
-                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ps-border)]/70 bg-[var(--ps-surface)] px-2.5 py-2 text-[11px] text-[var(--ps-text-muted)]">
-                    <span className="inline-flex items-center gap-1 font-mono">
-                      <Globe className="h-3 w-3 text-[var(--ps-accent)]" />
-                      {Number(hub.center_lat).toFixed(4)}, {Number(hub.center_lng).toFixed(4)}
-                    </span>
-                    <span className="opacity-40">·</span>
-                    <span>Zoom {hub.default_zoom || 14}</span>
-                    <span className="opacity-40">·</span>
-                    <span>{hub.service_radius_km} km</span>
-                    <span className="ml-auto inline-flex items-center gap-1 rounded-md bg-[var(--ps-surface-alt)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                      <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
-                      {locCount} {locCount === 1 ? 'locality' : 'localities'}
-                    </span>
-                  </div>
-
-                  {/* Action Row (44px+ targets) */}
-                  <div className="mt-auto flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleManageLocalities(hub.id)}
-                      data-testid={`manage-localities-btn-${hub.slug}`}
-                      className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
-                        isSelected
-                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
-                      }`}
-                    >
-                      <MapPin className="h-3.5 w-3.5" />
-                      <span>Manage Localities</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditHub(hub)}
-                      aria-label={`Edit ${hub.name}`}
-                      data-testid={`edit-hub-btn-${hub.slug}`}
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteHub(hub)}
-                      disabled={hub.is_default || busyKey === `hub-delete:${hub.id}`}
-                      aria-label={`Delete ${hub.name}`}
-                      title={hub.is_default ? 'Primary hub cannot be deleted' : `Delete ${hub.name}`}
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-500/35 text-rose-600 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer dark:text-rose-400"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* ================================================================= */}
-      {/* SECTION 2: SCOPED HUB LOCALITIES (DnD + Popular + Active + Modal) */}
-      {/* ================================================================= */}
-      <section
-        ref={localitiesSectionRef}
-        data-testid="scoped-hub-localities-panel"
-        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-2xs space-y-4"
-      >
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <MapPin className="h-4 w-4 text-[var(--ps-accent)]" />
-              <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                {selectedHub ? `${selectedHub.name} Localities` : 'Hub Localities'} ({localities.length})
-              </h3>
+              <span className="rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                {totalL1Count} L1 Areas
+              </span>
+              <span className="rounded-md bg-indigo-500/12 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                {totalL2Count} L2 Sub-Localities
+              </span>
               <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                {popularCount} Popular
+                {totalPopularCount} Popular
               </span>
             </div>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Synced to <code className="font-mono">hub_localities</code> (onboarding &amp; <code className="font-mono">/explore</code> pickers) and <code className="font-mono">popular_localities</code> (homepage chips). Drag cards or tap Up/Down to set public display order.
+              Expand any Service Hub to manage its <strong>L1 Main Areas</strong> and nested{' '}
+              <strong>L2 Sub-Localities (Vengs)</strong>. Single source of truth in{' '}
+              <code className="font-mono">public.hub_localities</code>.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-[12rem] flex-1 sm:flex-none">
-              <CustomSelectModal
-                label="Select Hub for Localities"
-                hideLabel
-                value={selectedHubId}
-                onChange={setSelectedHubId}
-                options={hubSelectOptions}
-                placeholder="Choose hub…"
-                testId="localities-hub-selector"
-              />
-            </div>
             <button
               type="button"
-              onClick={() => selectedHubId && void loadLocalitiesForHub(selectedHubId)}
-              aria-label="Refresh localities"
+              onClick={handleExpandAll}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+              <span>Expand All</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCollapseAll}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <ChevronsDownUp className="h-3.5 w-3.5 text-[var(--ps-text-muted)]" />
+              <span>Collapse All</span>
+            </button>
+
+            {!hubManagerMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setManagersModalOpen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <Users className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Managers ({managers.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRequestsModalOpen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <Compass className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Requests ({expansionRequests.length})</span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void loadAllData()}
+              aria-label="Refresh geography tree"
               className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
-              <RefreshCw className={`h-4 w-4 ${loadingLocalities ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
+              />
             </button>
-            <button
-              type="button"
-              onClick={openCreateLocality}
-              disabled={!selectedHub}
-              data-testid="add-locality-btn"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 disabled:opacity-45 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add Locality</span>
-            </button>
+
+            {!hubManagerMode && (
+              <button
+                type="button"
+                onClick={openCreateHub}
+                data-testid="add-hub-btn"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                <span>+ Add Hub</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Search + Filter Toolbar */}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+        {/* Search + Filter Row */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
           <label className="relative block sm:col-span-8">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
             <input
               type="text"
-              value={locSearch}
-              onChange={(e) => setLocSearch(e.target.value)}
-              placeholder="Search localities by name or slug…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search hubs, L1 areas (New Lamka), or L2 sub-localities (Dorcas Veng)…"
               className={`${inputClass} pl-9 pr-9`}
             />
-            {locSearch && (
+            {searchQuery && (
               <button
                 type="button"
-                aria-label="Clear locality search"
-                onClick={() => setLocSearch('')}
+                aria-label="Clear search"
+                onClick={() => setSearchQuery('')}
                 className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
@@ -1586,188 +1519,708 @@ export function HubsAndLocalitiesSubTab() {
             )}
           </label>
           <div className="sm:col-span-4">
-            <CustomSelectModal
-              label="Filter Localities"
-              hideLabel
-              value={locFilter}
-              onChange={(v) => setLocFilter(v as LocalityStatusFilter)}
-              options={LOCALITY_FILTER_OPTIONS}
-              placeholder="All Localities"
+            <CustomSelect
+              ariaLabel="Filter Geography Tree"
+              value={filterMode}
+              onChange={(v) => setFilterMode(v as TreeFilterMode)}
+              options={TREE_FILTER_OPTIONS}
+              placeholder="All Areas & Sub-Localities"
+              testId="geography-tree-filter"
             />
           </div>
         </div>
 
-        {!canReorderLocalities && localities.length > 1 && (
+        {!canReorder && (
           <p className="text-[11px] text-[var(--ps-text-muted)]">
-            Clear search and filter (&ldquo;All Localities&rdquo;) to drag-and-drop sort order.
+            Clear search and filter (&ldquo;All Areas &amp; Sub-Localities&rdquo;) to drag-and-drop or move items Up/Down.
           </p>
-        )}
-
-        {/* Localities List */}
-        {loadingLocalities && localities.length === 0 ? (
-          <div className="space-y-2">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="dd-shimmer h-20 rounded-2xl" />
-            ))}
-          </div>
-        ) : filteredLocalities.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--ps-border)] px-4 py-8 text-center text-xs text-[var(--ps-text-muted)]">
-            {localities.length === 0
-              ? `No localities added for ${selectedHub?.name || 'this hub'} yet.`
-              : 'No localities match your search or filter.'}
-          </div>
-        ) : (
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleLocalityDragEnd}
-          >
-            <SortableContext
-              items={filteredLocalities.map((r) => r.id)}
-              strategy={verticalListSortingStrategy}
-            >
-              <div className="space-y-2">
-                {filteredLocalities.map((row, idx) => {
-                  const popular = isLocalityPopular(row);
-                  return (
-                    <SortablePreviewItem
-                      key={row.id}
-                      id={row.id}
-                      disabled={!canReorderLocalities || busyKey === 'loc-reorder'}
-                      dragLabel={`Drag ${row.display_name} to reorder`}
-                    >
-                      {({ dragHandleProps }) => (
-                        <article
-                          data-testid={`locality-card-${row.slug}`}
-                          className={`flex flex-col gap-2.5 rounded-2xl border p-3 sm:flex-row sm:items-center sm:justify-between ${
-                            row.is_active
-                              ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
-                              : 'border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] opacity-70'
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            {canReorderLocalities && (
-                              <DragHandleButton
-                                handleProps={dragHandleProps}
-                                compact
-                              />
-                            )}
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
-                              <MapPin className="h-4 w-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <h4 className="truncate text-sm font-bold text-[var(--ps-text)]">
-                                  {row.display_name}
-                                </h4>
-                                {popular && (
-                                  <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                                    <Star className="h-2.5 w-2.5 fill-current" />
-                                    Popular
-                                  </span>
-                                )}
-                                {row.status === 'pending' && (
-                                  <span className="rounded-md bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                                    Pending
-                                  </span>
-                                )}
-                                {!row.is_active && (
-                                  <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
-                                    Hidden
-                                  </span>
-                                )}
-                              </div>
-                              <p className="mt-0.5 truncate text-[11px] text-[var(--ps-text-muted)]">
-                                <span className="font-mono">{row.slug}</span>
-                                {row.lat != null && row.lng != null && (
-                                  <>
-                                    {' · '}
-                                    <span className="font-mono">
-                                      {row.lat.toFixed(4)}, {row.lng.toFixed(4)}
-                                    </span>
-                                  </>
-                                )}
-                                {' · '}#{row.sort_order}
-                              </p>
-                            </div>
-                          </div>
-
-                          {/* Controls: Popular + Active + Up/Down + Edit + Delete */}
-                          <div className="flex flex-wrap items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              aria-pressed={popular}
-                              disabled={busyKey === `loc-popular:${row.id}`}
-                              onClick={() => void handleToggleLocalityPopular(row)}
-                              title="Toggle Popular on Homepage"
-                              className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
-                                popular
-                                  ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                              }`}
-                            >
-                              <Star className={`h-3.5 w-3.5 ${popular ? 'fill-current' : ''}`} />
-                              <span>Popular</span>
-                            </button>
-
-                            <div className="flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-2.5 pr-1">
-                              <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                                Active
-                              </span>
-                              <ModeSwitch
-                                checked={row.is_active}
-                                disabled={busyKey === `loc-active:${row.id}`}
-                                onChange={() => void handleToggleLocalityActive(row)}
-                                label={`Toggle ${row.display_name} active`}
-                              />
-                            </div>
-
-                            {canReorderLocalities && (
-                              <MobileOrderButtons
-                                canMoveUp={idx > 0 && busyKey !== 'loc-reorder'}
-                                canMoveDown={idx < filteredLocalities.length - 1 && busyKey !== 'loc-reorder'}
-                                onMoveUp={() => handleMoveLocality(idx, -1)}
-                                onMoveDown={() => handleMoveLocality(idx, 1)}
-                              />
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => openEditLocality(row)}
-                              aria-label={`Edit ${row.display_name}`}
-                              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteLocality(row)}
-                              disabled={busyKey === `loc-delete:${row.id}`}
-                              aria-label={`Delete ${row.display_name}`}
-                              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-rose-500/35 text-rose-600 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer dark:text-rose-400"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </article>
-                      )}
-                    </SortablePreviewItem>
-                  );
-                })}
-              </div>
-            </SortableContext>
-          </DndContext>
         )}
       </section>
 
       {/* ================================================================= */}
+      {/* EXPANDABLE 3-TIER TREE: HUB -> L1 AREA -> L2 SUB-LOCALITY         */}
+      {/* ================================================================= */}
+      {loading && hubs.length === 0 ? (
+        <div className="space-y-3" aria-busy="true">
+          {[0, 1].map((i) => (
+            <div key={i} className="dd-shimmer h-40 rounded-2xl" />
+          ))}
+        </div>
+      ) : filteredTreeGroups.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-10 text-center text-xs text-[var(--ps-text-muted)]">
+          {hubs.length === 0
+            ? 'No service hubs configured yet.'
+            : 'No hubs, areas, or sub-localities match your current search/filter.'}
+        </div>
+      ) : (
+        <div className="space-y-3.5">
+          {filteredTreeGroups.map((group) => {
+            const hub = group.hub;
+            const isHubActive = hub.status === 'active';
+            const isHubExpanded =
+              Boolean(searchQuery.trim()) ||
+              filterMode !== 'all' ||
+              Boolean(expandedHubIds[hub.id]);
+            const l1ListForDnd = group.visibleL1s.map((item) => item.l1);
+
+            return (
+              <section
+                key={hub.id}
+                data-testid={`service-hub-card-${hub.slug}`}
+                className={`rounded-2xl border transition overflow-hidden ${
+                  isHubExpanded
+                    ? 'border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xs'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)]/90'
+                }`}
+              >
+                {/* TIER 1: EXPANDABLE HUB HEADER CARD */}
+                <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedHubIds((prev) => ({
+                          ...prev,
+                          [hub.id]: !isHubExpanded,
+                        }))
+                      }
+                      aria-expanded={isHubExpanded}
+                      aria-label={`Toggle ${hub.name} tree`}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                    >
+                      {isHubExpanded ? (
+                        <ChevronDown className="h-4 w-4 text-[var(--ps-accent)]" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 text-[var(--ps-text-muted)]" />
+                      )}
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedHubIds((prev) => ({
+                              ...prev,
+                              [hub.id]: !isHubExpanded,
+                            }))
+                          }
+                          className="text-left text-sm font-bold text-[var(--ps-text)] hover:text-[var(--ps-accent)] cursor-pointer"
+                        >
+                          {hub.name}
+                        </button>
+                        {hub.is_default && (
+                          <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                            <Star className="h-2.5 w-2.5 fill-current" />
+                            Primary
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            hub.status === 'active'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : hub.status === 'coming_soon'
+                                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {hub.status.replace(/_/g, ' ')}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ps-text)]">
+                          <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
+                          {group.totalAreasCount}{' '}
+                          {group.totalAreasCount === 1 ? 'Area' : 'Areas'} ·{' '}
+                          {group.totalSubLocalitiesCount}{' '}
+                          {group.totalSubLocalitiesCount === 1
+                            ? 'Sub-Locality'
+                            : 'Sub-Localities'}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ps-text-muted)]">
+                        <span className="font-mono">{hub.slug}</span>
+                        <span>·</span>
+                        <span>{hub.state}</span>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <Globe className="h-3 w-3 text-[var(--ps-accent)]" />
+                          {Number(hub.center_lat).toFixed(4)},{' '}
+                          {Number(hub.center_lng).toFixed(4)}
+                        </span>
+                        <span>·</span>
+                        <span>{hub.service_radius_km} km</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Hub Actions */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openCreateAreaL1(hub)}
+                      data-testid={`add-area-btn-${hub.slug}`}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>+ Area (L1)</span>
+                    </button>
+
+                    {!hubManagerMode && (
+                      <>
+                        <div className="flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-2.5 pr-1">
+                          <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                            Active
+                          </span>
+                          <ModeSwitch
+                            checked={isHubActive}
+                            disabled={
+                              busyKey === `hub-status:${hub.id}` ||
+                              (hub.is_default && isHubActive)
+                            }
+                            onChange={() => void handleToggleHubStatus(hub)}
+                            label={`Toggle ${hub.name} active`}
+                            testId={`hub-active-switch-${hub.slug}`}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openEditHub(hub)}
+                          aria-label={`Edit ${hub.name}`}
+                          data-testid={`edit-hub-btn-${hub.slug}`}
+                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteHub(hub)}
+                          disabled={
+                            hub.is_default ||
+                            busyKey === `hub-delete:${hub.id}`
+                          }
+                          aria-label={`Delete ${hub.name}`}
+                          title={
+                            hub.is_default
+                              ? 'Primary hub cannot be deleted'
+                              : `Delete ${hub.name}`
+                          }
+                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-500/35 text-rose-600 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer dark:text-rose-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* TIER 2 & TIER 3: L1 AREAS & L2 SUB-LOCALITIES */}
+                {isHubExpanded && (
+                  <div className="border-t border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/30 p-3.5 space-y-2.5">
+                    {group.visibleL1s.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-6 text-center text-xs text-[var(--ps-text-muted)]">
+                        No L1 Areas found in {hub.name}. Click{' '}
+                        <strong>+ Area (L1)</strong> above to add one.
+                      </div>
+                    ) : (
+                      <DndContext
+                        sensors={sensors}
+                        collisionDetection={closestCenter}
+                        onDragEnd={handleL1DragEnd(hub.id, l1ListForDnd)}
+                      >
+                        <SortableContext
+                          items={l1ListForDnd.map((n) => n.id)}
+                          strategy={verticalListSortingStrategy}
+                        >
+                          <div className="space-y-2.5">
+                            {group.visibleL1s.map(
+                              ({ l1, visibleChildren }, l1Idx) => {
+                                const isL1Expanded =
+                                  Boolean(searchQuery.trim()) ||
+                                  filterMode !== 'all' ||
+                                  Boolean(expandedL1Ids[l1.id]);
+
+                                return (
+                                  <SortablePreviewItem
+                                    key={l1.id}
+                                    id={l1.id}
+                                    disabled={
+                                      !canReorder ||
+                                      busyKey === `reorder:l1:${hub.id}`
+                                    }
+                                    dragLabel={`Drag L1 Area ${l1.display_name} to reorder`}
+                                  >
+                                    {({ dragHandleProps }) => (
+                                      <div
+                                        data-testid={`l1-area-card-${l1.slug}`}
+                                        className={`rounded-2xl border transition overflow-hidden ${
+                                          l1.is_active
+                                            ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+                                            : 'border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)]/70 opacity-75'
+                                        }`}
+                                      >
+                                        {/* TIER 2: L1 AREA ROW */}
+                                        <div className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between">
+                                          <div className="flex min-w-0 items-center gap-2">
+                                            {canReorder && (
+                                              <DragHandleButton
+                                                handleProps={dragHandleProps}
+                                                compact
+                                              />
+                                            )}
+
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setExpandedL1Ids((prev) => ({
+                                                  ...prev,
+                                                  [l1.id]: !isL1Expanded,
+                                                }))
+                                              }
+                                              aria-expanded={isL1Expanded}
+                                              aria-label={`Toggle ${l1.display_name} sub-localities`}
+                                              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                                            >
+                                              {isL1Expanded ? (
+                                                <ChevronDown className="h-4 w-4 text-[var(--ps-accent)]" />
+                                              ) : (
+                                                <ChevronRight className="h-4 w-4 text-[var(--ps-text-muted)]" />
+                                              )}
+                                            </button>
+
+                                            <div className="min-w-0">
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                                  <Layers className="h-2.5 w-2.5" />
+                                                  L1 Area
+                                                </span>
+                                                <h4 className="truncate text-sm font-bold text-[var(--ps-text)]">
+                                                  {l1.display_name}
+                                                </h4>
+                                                <span className="rounded-full bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                                                  {l1.children.length}{' '}
+                                                  {l1.children.length === 1
+                                                    ? 'Sub-Locality'
+                                                    : 'Sub-Localities'}
+                                                </span>
+                                                {l1.is_popular && (
+                                                  <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                                    <Star className="h-2.5 w-2.5 fill-current" />
+                                                    Popular
+                                                  </span>
+                                                )}
+                                                {!l1.is_active && (
+                                                  <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                                                    Hidden
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <p className="mt-0.5 truncate text-[11px] text-[var(--ps-text-muted)]">
+                                                <span className="font-mono">
+                                                  {l1.slug}
+                                                </span>
+                                                {l1.lat != null &&
+                                                  l1.lng != null && (
+                                                    <>
+                                                      {' · '}
+                                                      <span className="font-mono">
+                                                        {l1.lat.toFixed(4)},{' '}
+                                                        {l1.lng.toFixed(4)}
+                                                      </span>
+                                                    </>
+                                                  )}
+                                              </p>
+                                            </div>
+                                          </div>
+
+                                          {/* L1 Area Controls */}
+                                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openCreateSubLocalityL2(hub, l1)
+                                              }
+                                              data-testid={`add-sublocality-btn-${l1.slug}`}
+                                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-bold text-indigo-700 hover:bg-indigo-500/15 dark:text-indigo-300 cursor-pointer"
+                                            >
+                                              <Plus className="h-3.5 w-3.5" />
+                                              <span>+ Sub-Locality</span>
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              aria-pressed={l1.is_popular}
+                                              disabled={
+                                                busyKey ===
+                                                `loc-popular:${l1.id}`
+                                              }
+                                              onClick={() =>
+                                                void handleToggleLocalityPopular(
+                                                  l1
+                                                )
+                                              }
+                                              title="Toggle Popular Chip"
+                                              className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
+                                                l1.is_popular
+                                                  ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                              }`}
+                                            >
+                                              <Star
+                                                className={`h-3.5 w-3.5 ${
+                                                  l1.is_popular
+                                                    ? 'fill-current'
+                                                    : ''
+                                                }`}
+                                              />
+                                              <span>Popular</span>
+                                            </button>
+
+                                            <div className="flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-2.5 pr-1">
+                                              <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                                                Active
+                                              </span>
+                                              <ModeSwitch
+                                                checked={l1.is_active}
+                                                disabled={
+                                                  busyKey ===
+                                                  `loc-active:${l1.id}`
+                                                }
+                                                onChange={() =>
+                                                  void handleToggleLocalityActive(
+                                                    l1
+                                                  )
+                                                }
+                                                label={`Toggle ${l1.display_name} active`}
+                                              />
+                                            </div>
+
+                                            {canReorder && (
+                                              <MobileOrderButtons
+                                                canMoveUp={
+                                                  l1Idx > 0 &&
+                                                  busyKey !==
+                                                    `reorder:l1:${hub.id}`
+                                                }
+                                                canMoveDown={
+                                                  l1Idx <
+                                                    l1ListForDnd.length - 1 &&
+                                                  busyKey !==
+                                                    `reorder:l1:${hub.id}`
+                                                }
+                                                onMoveUp={() =>
+                                                  handleMoveL1(
+                                                    hub.id,
+                                                    l1ListForDnd,
+                                                    l1Idx,
+                                                    -1
+                                                  )
+                                                }
+                                                onMoveDown={() =>
+                                                  handleMoveL1(
+                                                    hub.id,
+                                                    l1ListForDnd,
+                                                    l1Idx,
+                                                    1
+                                                  )
+                                                }
+                                              />
+                                            )}
+
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openEditLocality(l1)
+                                              }
+                                              aria-label={`Edit ${l1.display_name}`}
+                                              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                                            >
+                                              <Pencil className="h-4 w-4" />
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                void handleDeleteLocality(l1)
+                                              }
+                                              disabled={
+                                                busyKey ===
+                                                `loc-delete:${l1.id}`
+                                              }
+                                              aria-label={`Delete ${l1.display_name}`}
+                                              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-rose-500/35 text-rose-600 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer dark:text-rose-400"
+                                            >
+                                              <Trash2 className="h-4 w-4" />
+                                            </button>
+                                          </div>
+                                        </div>
+
+                                        {/* TIER 3: INDENTED L2 SUB-LOCALITY ROWS */}
+                                        {isL1Expanded &&
+                                          visibleChildren.length > 0 && (
+                                            <div className="border-t border-[var(--ps-border)]/70 bg-[var(--ps-surface)]/80 pl-4 pr-2.5 py-2 sm:pl-10 space-y-1.5">
+                                              <DndContext
+                                                sensors={sensors}
+                                                collisionDetection={
+                                                  closestCenter
+                                                }
+                                                onDragEnd={handleL2DragEnd(
+                                                  l1.id,
+                                                  visibleChildren
+                                                )}
+                                              >
+                                                <SortableContext
+                                                  items={visibleChildren.map(
+                                                    (c) => c.id
+                                                  )}
+                                                  strategy={
+                                                    verticalListSortingStrategy
+                                                  }
+                                                >
+                                                  {visibleChildren.map(
+                                                    (l2, l2Idx) => (
+                                                      <SortablePreviewItem
+                                                        key={l2.id}
+                                                        id={l2.id}
+                                                        disabled={
+                                                          !canReorder ||
+                                                          busyKey ===
+                                                            `reorder:l2:${l1.id}`
+                                                        }
+                                                        dragLabel={`Drag L2 Sub-Locality ${l2.display_name} to reorder`}
+                                                      >
+                                                        {({
+                                                          dragHandleProps:
+                                                            l2DragProps,
+                                                        }) => (
+                                                          <div
+                                                            data-testid={`l2-sublocality-row-${l2.slug}`}
+                                                            className={`flex flex-col gap-2 rounded-xl border p-2.5 sm:flex-row sm:items-center sm:justify-between ${
+                                                              l2.is_active
+                                                                ? 'border-[var(--ps-border)]/80 bg-[var(--ps-bg)]'
+                                                                : 'border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)]/60 opacity-70'
+                                                            }`}
+                                                          >
+                                                            <div className="flex min-w-0 items-center gap-2">
+                                                              {canReorder && (
+                                                                <DragHandleButton
+                                                                  handleProps={
+                                                                    l2DragProps
+                                                                  }
+                                                                  compact
+                                                                />
+                                                              )}
+                                                              <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                                                              <div className="min-w-0">
+                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                  <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/12 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 dark:text-indigo-300">
+                                                                    <GitBranch className="h-2.5 w-2.5" />
+                                                                    L2
+                                                                  </span>
+                                                                  <span className="truncate text-xs font-bold text-[var(--ps-text)]">
+                                                                    {
+                                                                      l2.display_name
+                                                                    }
+                                                                  </span>
+                                                                  {l2.is_popular && (
+                                                                    <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                                                                      <Star className="h-2.5 w-2.5 fill-current" />
+                                                                      Popular
+                                                                    </span>
+                                                                  )}
+                                                                  {!l2.is_active && (
+                                                                    <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--ps-text-muted)]">
+                                                                      Hidden
+                                                                    </span>
+                                                                  )}
+                                                                </div>
+                                                                <p className="mt-0.5 truncate text-[10px] text-[var(--ps-text-muted)]">
+                                                                  <span>
+                                                                    {
+                                                                      l2.breadcrumb
+                                                                    }
+                                                                  </span>
+                                                                  {' · '}
+                                                                  <span className="font-mono">
+                                                                    {l2.slug}
+                                                                  </span>
+                                                                  {l2.lat !=
+                                                                    null &&
+                                                                    l2.lng !=
+                                                                      null && (
+                                                                      <>
+                                                                        {' · '}
+                                                                        <span className="font-mono">
+                                                                          {l2.lat.toFixed(
+                                                                            4
+                                                                          )}
+                                                                          ,{' '}
+                                                                          {l2.lng.toFixed(
+                                                                            4
+                                                                          )}
+                                                                        </span>
+                                                                      </>
+                                                                    )}
+                                                                </p>
+                                                              </div>
+                                                            </div>
+
+                                                            {/* L2 Sub-Locality Controls (No + Sub button: strict 2-level cap) */}
+                                                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                                              <button
+                                                                type="button"
+                                                                aria-pressed={
+                                                                  l2.is_popular
+                                                                }
+                                                                disabled={
+                                                                  busyKey ===
+                                                                  `loc-popular:${l2.id}`
+                                                                }
+                                                                onClick={() =>
+                                                                  void handleToggleLocalityPopular(
+                                                                    l2
+                                                                  )
+                                                                }
+                                                                title="Toggle Popular Chip"
+                                                                className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
+                                                                  l2.is_popular
+                                                                    ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                                                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                                                }`}
+                                                              >
+                                                                <Star
+                                                                  className={`h-3.5 w-3.5 ${
+                                                                    l2.is_popular
+                                                                      ? 'fill-current'
+                                                                      : ''
+                                                                  }`}
+                                                                />
+                                                                <span>
+                                                                  Popular
+                                                                </span>
+                                                              </button>
+
+                                                              <div className="flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-2.5 pr-1">
+                                                                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                                                                  Active
+                                                                </span>
+                                                                <ModeSwitch
+                                                                  checked={
+                                                                    l2.is_active
+                                                                  }
+                                                                  disabled={
+                                                                    busyKey ===
+                                                                    `loc-active:${l2.id}`
+                                                                  }
+                                                                  onChange={() =>
+                                                                    void handleToggleLocalityActive(
+                                                                      l2
+                                                                    )
+                                                                  }
+                                                                  label={`Toggle ${l2.display_name} active`}
+                                                                />
+                                                              </div>
+
+                                                              {canReorder && (
+                                                                <MobileOrderButtons
+                                                                  canMoveUp={
+                                                                    l2Idx > 0 &&
+                                                                    busyKey !==
+                                                                      `reorder:l2:${l1.id}`
+                                                                  }
+                                                                  canMoveDown={
+                                                                    l2Idx <
+                                                                      visibleChildren.length -
+                                                                        1 &&
+                                                                    busyKey !==
+                                                                      `reorder:l2:${l1.id}`
+                                                                  }
+                                                                  onMoveUp={() =>
+                                                                    handleMoveL2(
+                                                                      l1.id,
+                                                                      visibleChildren,
+                                                                      l2Idx,
+                                                                      -1
+                                                                    )
+                                                                  }
+                                                                  onMoveDown={() =>
+                                                                    handleMoveL2(
+                                                                      l1.id,
+                                                                      visibleChildren,
+                                                                      l2Idx,
+                                                                      1
+                                                                    )
+                                                                  }
+                                                                />
+                                                              )}
+
+                                                              <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                  openEditLocality(
+                                                                    l2
+                                                                  )
+                                                                }
+                                                                aria-label={`Edit ${l2.display_name}`}
+                                                                className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                                                              >
+                                                                <Pencil className="h-4 w-4" />
+                                                              </button>
+
+                                                              <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                  void handleDeleteLocality(
+                                                                    l2
+                                                                  )
+                                                                }
+                                                                disabled={
+                                                                  busyKey ===
+                                                                  `loc-delete:${l2.id}`
+                                                                }
+                                                                aria-label={`Delete ${l2.display_name}`}
+                                                                className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-rose-500/35 text-rose-600 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer dark:text-rose-400"
+                                                              >
+                                                                <Trash2 className="h-4 w-4" />
+                                                              </button>
+                                                            </div>
+                                                          </div>
+                                                        )}
+                                                      </SortablePreviewItem>
+                                                    )
+                                                  )}
+                                                </SortableContext>
+                                              </DndContext>
+                                            </div>
+                                          )}
+                                      </div>
+                                    )}
+                                  </SortablePreviewItem>
+                                );
+                              }
+                            )}
+                          </div>
+                        </SortableContext>
+                      </DndContext>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ================================================================= */}
       {/* MODAL 1: ADD / EDIT SERVICE HUB                                   */}
       {/* ================================================================= */}
-      {hubDraft && (
+      {hubDraft && !hubManagerMode && (
         <FormModal
           isOpen={creatingHub || Boolean(editingHub)}
-          title={editingHub ? `Edit Hub — ${editingHub.name}` : 'Add Service Hub'}
+          title={
+            editingHub ? `Edit Hub — ${editingHub.name}` : 'Add Service Hub'
+          }
           subtitle="Configure hub coordinates, geofence radius, languages, and active vertical switches."
           hints={[
             'The Primary hub acts as the default fallback center for visitors outside known hub geofences.',
@@ -1778,7 +2231,11 @@ export function HubsAndLocalitiesSubTab() {
           validationSummary={hubSubmitAttempted ? Object.values(hubErrors) : []}
           onSubmitAttempt={() => setHubSubmitAttempted(true)}
           submitLabel={editingHub ? 'Save Hub' : 'Create Hub'}
-          confirmSubmitTitle={editingHub ? `Save "${hubDraft.name.trim()}"?` : `Create "${hubDraft.name.trim()}"?`}
+          confirmSubmitTitle={
+            editingHub
+              ? `Save "${hubDraft.name.trim()}"?`
+              : `Create "${hubDraft.name.trim()}"?`
+          }
           confirmSubmitDescription="Updates service_hubs and refreshes public hub routing immediately."
           successToastMessage={
             editingHub
@@ -1804,7 +2261,9 @@ export function HubsAndLocalitiesSubTab() {
                           ...prev,
                           name,
                           slug:
-                            !editingHub && (!prev.slug || prev.slug === slugifyHyphen(prev.name))
+                            !editingHub &&
+                            (!prev.slug ||
+                              prev.slug === slugifyHyphen(prev.name))
                               ? slugifyHyphen(name)
                               : prev.slug,
                         }
@@ -1815,7 +2274,9 @@ export function HubsAndLocalitiesSubTab() {
                 placeholder="e.g. Churachandpur"
               />
               {showHubErr('name') && hubErrors.name && (
-                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{hubErrors.name}</p>
+                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                  {hubErrors.name}
+                </p>
               )}
             </label>
 
@@ -1826,13 +2287,17 @@ export function HubsAndLocalitiesSubTab() {
                 className={`${inputClass} mt-1 font-mono`}
                 value={hubDraft.slug}
                 onChange={(e) =>
-                  setHubDraft((prev) => (prev ? { ...prev, slug: e.target.value.toLowerCase() } : prev))
+                  setHubDraft((prev) =>
+                    prev ? { ...prev, slug: e.target.value.toLowerCase() } : prev
+                  )
                 }
                 onBlur={() => setHubTouched((t) => ({ ...t, slug: true }))}
                 placeholder="e.g. churachandpur"
               />
               {showHubErr('slug') && hubErrors.slug && (
-                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{hubErrors.slug}</p>
+                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                  {hubErrors.slug}
+                </p>
               )}
             </label>
 
@@ -1843,26 +2308,29 @@ export function HubsAndLocalitiesSubTab() {
                 className={`${inputClass} mt-1`}
                 value={hubDraft.state}
                 onChange={(e) =>
-                  setHubDraft((prev) => (prev ? { ...prev, state: e.target.value } : prev))
+                  setHubDraft((prev) =>
+                    prev ? { ...prev, state: e.target.value } : prev
+                  )
                 }
                 onBlur={() => setHubTouched((t) => ({ ...t, state: true }))}
                 placeholder="e.g. Manipur"
               />
               {showHubErr('state') && hubErrors.state && (
-                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{hubErrors.state}</p>
+                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                  {hubErrors.state}
+                </p>
               )}
             </label>
 
             <div>
-              <span className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                Operational Status
-              </span>
-              <CustomSelectModal
+              <CustomSelect
                 label="Operational Status"
-                hideLabel
+                ariaLabel="Operational Status"
                 value={hubDraft.status}
                 onChange={(v) =>
-                  setHubDraft((prev) => (prev ? { ...prev, status: v as ServiceHubStatus } : prev))
+                  setHubDraft((prev) =>
+                    prev ? { ...prev, status: v as ServiceHubStatus } : prev
+                  )
                 }
                 options={HUB_STATUS_OPTIONS}
               />
@@ -1877,15 +2345,20 @@ export function HubsAndLocalitiesSubTab() {
                 className={`${inputClass} mt-1`}
                 value={hubDraft.service_radius_km}
                 onChange={(e) =>
-                  setHubDraft((prev) => (prev ? { ...prev, service_radius_km: e.target.value } : prev))
+                  setHubDraft((prev) =>
+                    prev ? { ...prev, service_radius_km: e.target.value } : prev
+                  )
                 }
-                onBlur={() => setHubTouched((t) => ({ ...t, service_radius_km: true }))}
+                onBlur={() =>
+                  setHubTouched((t) => ({ ...t, service_radius_km: true }))
+                }
               />
-              {showHubErr('service_radius_km') && hubErrors.service_radius_km && (
-                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
-                  {hubErrors.service_radius_km}
-                </p>
-              )}
+              {showHubErr('service_radius_km') &&
+                hubErrors.service_radius_km && (
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                    {hubErrors.service_radius_km}
+                  </p>
+                )}
             </label>
 
             <label className="block text-xs font-semibold text-[var(--ps-text)]">
@@ -1896,10 +2369,12 @@ export function HubsAndLocalitiesSubTab() {
                 value={hubDraft.supported_languages}
                 onChange={(e) =>
                   setHubDraft((prev) =>
-                    prev ? { ...prev, supported_languages: e.target.value } : prev
+                    prev
+                      ? { ...prev, supported_languages: e.target.value }
+                      : prev
                   )
                 }
-                placeholder="en, paite, manipuri"
+                placeholder="en, paite, lus"
               />
             </label>
 
@@ -1915,7 +2390,9 @@ export function HubsAndLocalitiesSubTab() {
                   setHubDraft((prev) => (prev ? { ...prev, coords } : prev))
                 }
                 onChangeZoom={(zoom) =>
-                  setHubDraft((prev) => (prev ? { ...prev, default_zoom: Math.round(zoom) } : prev))
+                  setHubDraft((prev) =>
+                    prev ? { ...prev, default_zoom: Math.round(zoom) } : prev
+                  )
                 }
                 submitAttempted={hubSubmitAttempted}
               />
@@ -1924,7 +2401,9 @@ export function HubsAndLocalitiesSubTab() {
             {/* Primary Hub Toggle */}
             <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] px-3 py-1 sm:col-span-2">
               <div>
-                <p className="text-xs font-semibold text-[var(--ps-text)]">Primary Fallback Hub</p>
+                <p className="text-xs font-semibold text-[var(--ps-text)]">
+                  Primary Fallback Hub
+                </p>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
                   Default city shown to visitors outside other geofences.
                 </p>
@@ -1932,7 +2411,9 @@ export function HubsAndLocalitiesSubTab() {
               <ModeSwitch
                 checked={hubDraft.is_default}
                 onChange={(next) =>
-                  setHubDraft((prev) => (prev ? { ...prev, is_default: next } : prev))
+                  setHubDraft((prev) =>
+                    prev ? { ...prev, is_default: next } : prev
+                  )
                 }
                 label="Set as primary fallback hub"
               />
@@ -1959,11 +2440,15 @@ export function HubsAndLocalitiesSubTab() {
                     key={key}
                     className="flex items-center justify-between rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-0.5"
                   >
-                    <span className="text-xs font-medium text-[var(--ps-text)]">{label}</span>
+                    <span className="text-xs font-medium text-[var(--ps-text)]">
+                      {label}
+                    </span>
                     <ModeSwitch
                       checked={hubDraft[key]}
                       onChange={(next) =>
-                        setHubDraft((prev) => (prev ? { ...prev, [key]: next } : prev))
+                        setHubDraft((prev) =>
+                          prev ? { ...prev, [key]: next } : prev
+                        )
                       }
                       label={`Toggle ${label}`}
                     />
@@ -1979,7 +2464,12 @@ export function HubsAndLocalitiesSubTab() {
                     value={hubDraft.print_orders_pause_message}
                     onChange={(e) =>
                       setHubDraft((prev) =>
-                        prev ? { ...prev, print_orders_pause_message: e.target.value } : prev
+                        prev
+                          ? {
+                              ...prev,
+                              print_orders_pause_message: e.target.value,
+                            }
+                          : prev
                       )
                     }
                     placeholder="e.g. Temporarily paused due to local power outage"
@@ -1992,17 +2482,28 @@ export function HubsAndLocalitiesSubTab() {
       )}
 
       {/* ================================================================= */}
-      {/* MODAL 2: ADD / EDIT LOCALITY                                      */}
+      {/* MODAL 2: ADD / EDIT L1 AREA OR L2 SUB-LOCALITY                    */}
       {/* ================================================================= */}
       {locDraft && (
         <FormModal
           isOpen={creatingLoc || Boolean(editingLoc)}
           title={
             editingLoc
-              ? `Edit Locality — ${editingLoc.display_name}`
-              : `Add Locality to ${selectedHub?.name || 'Hub'}`
+              ? `Edit ${
+                  locDraft.parent_locality_id !== '__none__'
+                    ? 'L2 Sub-Locality'
+                    : 'L1 Area'
+                } — ${editingLoc.display_name}`
+              : locDraft.parent_locality_id !== '__none__'
+                ? 'Add L2 Sub-Locality (Veng)'
+                : 'Add L1 Main Area'
           }
-          subtitle="Updates hub_localities and syncs Popular Localities when enabled."
+          subtitle="Persists directly to public.hub_localities with strict 2-level hierarchy validation."
+          hints={[
+            'L1 Areas are top-level neighborhoods or sectors (e.g. New Lamka, Rengkai, Tuibong).',
+            'L2 Sub-Localities are specific vengs or colonies nested under an L1 Area (e.g. Dorcas Veng under New Lamka).',
+            'You can promote an L2 Sub-Locality to an L1 Area or move it to another L1 Area in the same Hub at any time.',
+          ]}
           isDirty={locDirty}
           isValid={Object.keys(locErrors).length === 0}
           validationSummary={locSubmitAttempted ? Object.values(locErrors) : []}
@@ -2011,10 +2512,43 @@ export function HubsAndLocalitiesSubTab() {
           successToastMessage={`Locality "${locDraft.display_name.trim()}" saved.`}
           onSubmit={handleSubmitLocality}
           onClose={closeLocModal}
+          maxWidthClassName="max-w-xl"
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <CustomSelect
+                label="Parent Area (L1)"
+                ariaLabel="Parent Area (L1)"
+                value={locDraft.parent_locality_id || '__none__'}
+                onChange={(val) =>
+                  setLocDraft((prev) =>
+                    prev ? { ...prev, parent_locality_id: val } : prev
+                  )
+                }
+                options={modalParentL1Options}
+                disabled={Boolean(
+                  editingLoc && editingLoc.children.length > 0
+                )}
+                testId="locality-modal-parent-select"
+              />
+              {editingLoc && editingLoc.children.length > 0 && (
+                <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+                  This L1 Area has {editingLoc.children.length} child
+                  sub-localities and cannot be nested under another L1 Area.
+                </p>
+              )}
+              {showLocErr('parent_locality_id') &&
+                locErrors.parent_locality_id && (
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                    {locErrors.parent_locality_id}
+                  </p>
+                )}
+            </div>
+
             <label className="block text-xs font-semibold text-[var(--ps-text)]">
-              Locality Name *
+              {locDraft.parent_locality_id !== '__none__'
+                ? 'Sub-Locality / Veng Name *'
+                : 'Main Area Name *'}
               <input
                 type="text"
                 className={`${inputClass} mt-1`}
@@ -2028,15 +2562,22 @@ export function HubsAndLocalitiesSubTab() {
                           display_name: name,
                           slug:
                             !editingLoc &&
-                            (!prev.slug || prev.slug === slugifyUnderscore(prev.display_name))
-                              ? slugifyUnderscore(name)
+                            (!prev.slug ||
+                              prev.slug === slugifyHyphen(prev.display_name))
+                              ? slugifyHyphen(name)
                               : prev.slug,
                         }
                       : prev
                   );
                 }}
-                onBlur={() => setLocTouched((t) => ({ ...t, display_name: true }))}
-                placeholder="e.g. New Lamka"
+                onBlur={() =>
+                  setLocTouched((t) => ({ ...t, display_name: true }))
+                }
+                placeholder={
+                  locDraft.parent_locality_id !== '__none__'
+                    ? 'e.g. Dorcas Veng'
+                    : 'e.g. New Lamka'
+                }
               />
               {showLocErr('display_name') && locErrors.display_name && (
                 <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
@@ -2046,34 +2587,57 @@ export function HubsAndLocalitiesSubTab() {
             </label>
 
             <label className="block text-xs font-semibold text-[var(--ps-text)]">
-              Slug *
+              Canonical Slug *
               <input
                 type="text"
                 className={`${inputClass} mt-1 font-mono`}
                 value={locDraft.slug}
                 onChange={(e) =>
-                  setLocDraft((prev) => (prev ? { ...prev, slug: e.target.value } : prev))
+                  setLocDraft((prev) =>
+                    prev ? { ...prev, slug: e.target.value } : prev
+                  )
                 }
                 onBlur={() => setLocTouched((t) => ({ ...t, slug: true }))}
-                placeholder="new_lamka"
+                placeholder="e.g. dorcas-veng"
               />
               {showLocErr('slug') && locErrors.slug && (
-                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{locErrors.slug}</p>
+                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                  {locErrors.slug}
+                </p>
               )}
+            </label>
+
+            <label className="block text-xs font-semibold text-[var(--ps-text)] sm:col-span-2">
+              Alternate Spellings / Aliases (comma-separated, optional)
+              <input
+                type="text"
+                className={`${inputClass} mt-1`}
+                value={locDraft.aliases_csv}
+                onChange={(e) =>
+                  setLocDraft((prev) =>
+                    prev ? { ...prev, aliases_csv: e.target.value } : prev
+                  )
+                }
+                placeholder="e.g. Dorcas Road, Upper Dorcas Veng"
+              />
             </label>
 
             <div className="sm:col-span-2">
               <MapCoordinatePicker
                 mode="point"
                 label="Locality Center Coordinates"
-                helperText="Pan the map or tap GPS to pin this neighborhood."
+                helperText="Pan the map or tap GPS to pin this area or veng."
                 coordinates={locDraft.coords}
-                hubCenter={
-                  selectedHub
-                    ? { lat: Number(selectedHub.center_lat), lng: Number(selectedHub.center_lng) }
-                    : null
-                }
-                hubLabel={selectedHub?.name}
+                hubCenter={(() => {
+                  const hub = hubById.get(locDraft.hub_id);
+                  return hub
+                    ? {
+                        lat: Number(hub.center_lat),
+                        lng: Number(hub.center_lng),
+                      }
+                    : null;
+                })()}
+                hubLabel={hubById.get(locDraft.hub_id)?.name}
                 onChangeCoordinates={(coords) =>
                   setLocDraft((prev) => (prev ? { ...prev, coords } : prev))
                 }
@@ -2089,7 +2653,11 @@ export function HubsAndLocalitiesSubTab() {
                     key={s}
                     type="button"
                     aria-pressed={locDraft.status === s}
-                    onClick={() => setLocDraft((prev) => (prev ? { ...prev, status: s } : prev))}
+                    onClick={() =>
+                      setLocDraft((prev) =>
+                        prev ? { ...prev, status: s } : prev
+                      )
+                    }
                     className={`min-h-[44px] rounded-lg text-xs font-bold capitalize transition cursor-pointer ${
                       locDraft.status === s
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
@@ -2104,13 +2672,19 @@ export function HubsAndLocalitiesSubTab() {
 
             <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] px-3 py-1">
               <div>
-                <p className="text-xs font-semibold text-[var(--ps-text)]">Popular on Homepage</p>
-                <p className="text-[10px] text-[var(--ps-text-muted)]">Shown in quick locality chips</p>
+                <p className="text-xs font-semibold text-[var(--ps-text)]">
+                  Popular on Homepage
+                </p>
+                <p className="text-[10px] text-[var(--ps-text-muted)]">
+                  Shown in quick locality chips
+                </p>
               </div>
               <ModeSwitch
                 checked={locDraft.is_popular}
                 onChange={(next) =>
-                  setLocDraft((prev) => (prev ? { ...prev, is_popular: next } : prev))
+                  setLocDraft((prev) =>
+                    prev ? { ...prev, is_popular: next } : prev
+                  )
                 }
                 label="Popular on homepage"
               />
@@ -2118,13 +2692,19 @@ export function HubsAndLocalitiesSubTab() {
 
             <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] px-3 py-1">
               <div>
-                <p className="text-xs font-semibold text-[var(--ps-text)]">Active in Pickers</p>
-                <p className="text-[10px] text-[var(--ps-text-muted)]">Visible in forms &amp; filters</p>
+                <p className="text-xs font-semibold text-[var(--ps-text)]">
+                  Active in Pickers
+                </p>
+                <p className="text-[10px] text-[var(--ps-text-muted)]">
+                  Visible in forms &amp; filters
+                </p>
               </div>
               <ModeSwitch
                 checked={locDraft.is_active}
                 onChange={(next) =>
-                  setLocDraft((prev) => (prev ? { ...prev, is_active: next } : prev))
+                  setLocDraft((prev) =>
+                    prev ? { ...prev, is_active: next } : prev
+                  )
                 }
                 label="Active in pickers"
               />
@@ -2134,9 +2714,9 @@ export function HubsAndLocalitiesSubTab() {
       )}
 
       {/* ================================================================= */}
-      {/* MODAL 3: HUB MANAGERS (Zero-feature-loss drawer/modal)            */}
+      {/* MODAL 3: HUB MANAGERS (Superadmin Only)                           */}
       {/* ================================================================= */}
-      {managersModalOpen && (
+      {managersModalOpen && !hubManagerMode && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2156,7 +2736,8 @@ export function HubsAndLocalitiesSubTab() {
                   Hub Managers ({managers.length})
                 </h3>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Assign branch managers and control rate-edit &amp; manual payment permissions.
+                  Assign branch managers and control rate-edit &amp; manual
+                  payment permissions.
                 </p>
               </div>
               <button
@@ -2170,24 +2751,21 @@ export function HubsAndLocalitiesSubTab() {
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
-              {/* Assign New Manager */}
               <div className="space-y-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
                 <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
                   <UserCheck className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                   <span>Assign Hub Manager</span>
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <CustomSelectModal
-                    label="Select User"
-                    hideLabel
+                  <CustomSelect
+                    ariaLabel="Select User"
                     value={assignProfileId}
                     onChange={setAssignProfileId}
                     options={profileOptions}
                     placeholder="Choose user…"
                   />
-                  <CustomSelectModal
-                    label="Select Hub"
-                    hideLabel
+                  <CustomSelect
+                    ariaLabel="Select Hub"
                     value={assignHubId}
                     onChange={setAssignHubId}
                     options={hubSelectOptions}
@@ -2209,7 +2787,9 @@ export function HubsAndLocalitiesSubTab() {
                       <input
                         type="checkbox"
                         checked={assignCanEditRates}
-                        onChange={(e) => setAssignCanEditRates(e.target.checked)}
+                        onChange={(e) =>
+                          setAssignCanEditRates(e.target.checked)
+                        }
                         className="h-4 w-4 accent-[var(--ps-accent)]"
                       />
                       <span>Can edit hub rates</span>
@@ -2217,7 +2797,11 @@ export function HubsAndLocalitiesSubTab() {
                   </div>
                   <button
                     type="button"
-                    disabled={!assignProfileId || !assignHubId || busyKey === 'assign-mgr'}
+                    disabled={
+                      !assignProfileId ||
+                      !assignHubId ||
+                      busyKey === 'assign-mgr'
+                    }
                     onClick={() => void handleAssignManager()}
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] disabled:opacity-45 cursor-pointer"
                   >
@@ -2227,7 +2811,6 @@ export function HubsAndLocalitiesSubTab() {
                 </div>
               </div>
 
-              {/* Assigned Managers List */}
               {managers.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-[var(--ps-border)] py-6 text-center text-xs text-[var(--ps-text-muted)]">
                   No Hub Managers assigned yet.
@@ -2241,16 +2824,23 @@ export function HubsAndLocalitiesSubTab() {
                     >
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-[var(--ps-text)]">
-                          {m.profile?.full_name || m.profile?.name || m.profile?.email || m.profile_id.slice(0, 8)}
+                          {m.profile?.full_name ||
+                            m.profile?.name ||
+                            m.profile?.email ||
+                            m.profile_id.slice(0, 8)}
                         </p>
                         <p className="truncate text-[11px] text-[var(--ps-text-muted)]">
-                          {m.hub?.name || 'Hub'} · {m.profile?.email || m.profile?.phone || 'No contact'}
+                          {m.hub?.name || 'Hub'} ·{' '}
+                          {m.profile?.email || m.profile?.phone || 'No contact'}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          disabled={busyKey === `mgr:${m.id}:can_confirm_manual_payments`}
+                          disabled={
+                            busyKey ===
+                            `mgr:${m.id}:can_confirm_manual_payments`
+                          }
                           onClick={() =>
                             void handleToggleManagerPerm(
                               m,
@@ -2264,13 +2854,18 @@ export function HubsAndLocalitiesSubTab() {
                               : 'border-[var(--ps-border)] text-[var(--ps-text-muted)]'
                           }`}
                         >
-                          Manual Pay: {m.can_confirm_manual_payments ? 'On' : 'Off'}
+                          Manual Pay:{' '}
+                          {m.can_confirm_manual_payments ? 'On' : 'Off'}
                         </button>
                         <button
                           type="button"
                           disabled={busyKey === `mgr:${m.id}:can_edit_rates`}
                           onClick={() =>
-                            void handleToggleManagerPerm(m, 'can_edit_rates', m.can_edit_rates)
+                            void handleToggleManagerPerm(
+                              m,
+                              'can_edit_rates',
+                              m.can_edit_rates
+                            )
                           }
                           className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-semibold cursor-pointer ${
                             m.can_edit_rates
@@ -2283,7 +2878,13 @@ export function HubsAndLocalitiesSubTab() {
                         <ModeSwitch
                           checked={m.is_active}
                           disabled={busyKey === `mgr:${m.id}:is_active`}
-                          onChange={() => void handleToggleManagerPerm(m, 'is_active', m.is_active)}
+                          onChange={() =>
+                            void handleToggleManagerPerm(
+                              m,
+                              'is_active',
+                              m.is_active
+                            )
+                          }
                           label="Toggle manager active"
                         />
                         <button
@@ -2306,9 +2907,9 @@ export function HubsAndLocalitiesSubTab() {
       )}
 
       {/* ================================================================= */}
-      {/* MODAL 4: CITY EXPANSION REQUESTS (Zero-feature-loss modal)        */}
+      {/* MODAL 4: CITY EXPANSION REQUESTS (Superadmin Only)                */}
       {/* ================================================================= */}
-      {requestsModalOpen && (
+      {requestsModalOpen && !hubManagerMode && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2328,7 +2929,8 @@ export function HubsAndLocalitiesSubTab() {
                   City Expansion Requests ({expansionRequests.length})
                 </h3>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Incoming visitor requests for launching DD oodle in new cities.
+                  Incoming visitor requests for launching DD oodle in new
+                  cities.
                 </p>
               </div>
               <button
@@ -2366,7 +2968,9 @@ export function HubsAndLocalitiesSubTab() {
                       </p>
                     )}
                     {req.note && (
-                      <p className="mt-1 text-[11px] text-[var(--ps-text)]">{req.note}</p>
+                      <p className="mt-1 text-[11px] text-[var(--ps-text)]">
+                        {req.note}
+                      </p>
                     )}
                   </div>
                 ))

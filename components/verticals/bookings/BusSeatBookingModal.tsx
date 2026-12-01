@@ -1,0 +1,1243 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertCircle,
+  Armchair,
+  Bus,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  KeyRound,
+  Loader2,
+  MapPin,
+  Minus,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Ticket,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
+import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
+import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import {
+  CustomSelectModal,
+  type CustomSelectOption,
+} from '@/components/ui/CustomSelectModal';
+import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
+import { toast } from '@/components/ui/ToastProvider';
+import { useAuth } from '@/lib/store';
+import { supabase } from '@/lib/supabase/client';
+import type { PaymentIntentRecord } from '@/lib/payments/types';
+import {
+  BUS_SEAT_LAYOUT_LABELS,
+  BUS_VEHICLE_CATEGORY_LABELS,
+  buildBusSeatLayoutGrid,
+  computeSelectedSeatsFare,
+  formatClockTime12h,
+  getMatrixDimensions,
+  normalizeBusRoutePoints,
+  normalizeSeatMatrix,
+  type BusScheduleRecord,
+  type BusTicketBookingRecord,
+  type SeatMatrixCell,
+  type SeatPricingMode,
+} from '@/lib/bookings/bus-types';
+
+export interface BusSeatBookingModalProps {
+  open: boolean;
+  schedule: BusScheduleRecord | null;
+  onClose: () => void;
+  onBooked?: (booking: BusTicketBookingRecord) => void;
+  onViewMyPasses?: () => void;
+}
+
+interface SeatMapRpcPayload {
+  ok?: boolean;
+  booked_seats?: string[];
+  blocked_seats?: string[];
+  total_seats?: number;
+  booked_count?: number;
+  available_count?: number;
+  seat_pricing_mode?: SeatPricingMode;
+  seat_matrix_snapshot?: SeatMatrixCell[];
+}
+
+export function BusSeatBookingModal({
+  open,
+  schedule,
+  onClose,
+  onBooked,
+  onViewMyPasses,
+}: BusSeatBookingModalProps) {
+  const isHydrated = useHydrated();
+  const { user, fullName } = useAuth();
+
+  useModalLock(open, onClose);
+
+  const [bookedSeats, setBookedSeats] = useState<string[]>([]);
+  const [blockedSeats, setBlockedSeats] = useState<string[]>([]);
+  const [selectedSeats, setSelectedSeats] = useState<string[]>([]);
+  const [passengerCount, setPassengerCount] = useState<number>(1);
+  const [liveAvailableCount, setLiveAvailableCount] = useState<number | null>(null);
+  const [livePricingMode, setLivePricingMode] = useState<SeatPricingMode | null>(null);
+  const [liveMatrixCells, setLiveMatrixCells] = useState<SeatMatrixCell[]>([]);
+  const [isLoadingSeats, setIsLoadingSeats] = useState(false);
+  const [seatLoadError, setSeatLoadError] = useState<string | null>(null);
+
+  const [boardingPoint, setBoardingPoint] = useState('');
+  const [droppingPoint, setDroppingPoint] = useState('');
+  const [passengerName, setPassengerName] = useState('');
+  const [passengerPhone, setPassengerPhone] = useState('');
+  const [passengerAge, setPassengerAge] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const [activeIntent, setActiveIntent] = useState<PaymentIntentRecord | null>(null);
+  const [pendingBooking, setPendingBooking] = useState<BusTicketBookingRecord | null>(null);
+  const [confirmedBooking, setConfirmedBooking] = useState<BusTicketBookingRecord | null>(null);
+  const [copiedOtp, setCopiedOtp] = useState(false);
+
+  const route = schedule?.route;
+  const farePerSeat = Number(schedule?.fare_inr ?? route?.base_fare_inr ?? 0);
+
+  const effectivePricingMode: SeatPricingMode = useMemo(() => {
+    if (livePricingMode) return livePricingMode;
+    if (schedule?.seat_pricing_mode === 'per_person') return 'per_person';
+    if (route?.seat_pricing_mode === 'per_person') return 'per_person';
+    if (route?.seat_layout === 'counter_quota') return 'per_person';
+    return 'per_seat';
+  }, [livePricingMode, schedule, route]);
+
+  const activeMatrixCells = useMemo<SeatMatrixCell[]>(() => {
+    if (liveMatrixCells.length > 0) return liveMatrixCells;
+    if (schedule?.seat_matrix_snapshot && schedule.seat_matrix_snapshot.length > 0) {
+      return schedule.seat_matrix_snapshot;
+    }
+    if (route?.seat_matrix_json && route.seat_matrix_json.length > 0) {
+      return route.seat_matrix_json;
+    }
+    return [];
+  }, [liveMatrixCells, schedule, route]);
+
+  const customMatrixInfo = useMemo(() => {
+    if (activeMatrixCells.length === 0) return null;
+    const dims = getMatrixDimensions(activeMatrixCells);
+    if (dims.rows <= 0 || dims.cols <= 0) return null;
+    const byCoord = new Map<string, SeatMatrixCell>();
+    for (const cell of activeMatrixCells) {
+      byCoord.set(`${cell.row}:${cell.col}`, cell);
+    }
+    return { rows: dims.rows, cols: dims.cols, byCoord };
+  }, [activeMatrixCells]);
+
+  const maxPerPersonSelectable = useMemo(() => {
+    const avail =
+      liveAvailableCount ??
+      schedule?.available_seats_count ??
+      schedule?.total_seats ??
+      6;
+    return Math.max(0, Math.min(6, avail));
+  }, [liveAvailableCount, schedule?.available_seats_count, schedule?.total_seats]);
+
+  const boardingOptions = useMemo<CustomSelectOption[]>(() => {
+    const pts = normalizeBusRoutePoints(route?.boarding_points);
+    if (pts.length === 0) {
+      const origin = route?.origin_city || 'Churachandpur (Lamka) Bus Counter';
+      return [{ value: origin, label: origin, description: 'Main departure point' }];
+    }
+    return pts.map((pt) => ({
+      value: pt.name,
+      label: pt.name,
+      description: pt.landmark
+        ? `${pt.landmark}${pt.time_offset_mins ? ` · +${pt.time_offset_mins}m` : ''}`
+        : pt.time_offset_mins
+          ? `+${pt.time_offset_mins} mins after departure`
+          : undefined,
+    }));
+  }, [route?.boarding_points, route?.origin_city]);
+
+  const droppingOptions = useMemo<CustomSelectOption[]>(() => {
+    const pts = normalizeBusRoutePoints(route?.dropping_points);
+    if (pts.length === 0) {
+      const dest = route?.destination_city || 'Destination Stand';
+      return [{ value: dest, label: dest, description: 'Final drop point' }];
+    }
+    return pts.map((pt) => ({
+      value: pt.name,
+      label: pt.name,
+      description: pt.landmark || undefined,
+    }));
+  }, [route?.dropping_points, route?.destination_city]);
+
+  const seatGrid = useMemo(() => {
+    const layout = route?.seat_layout || '2x2_32';
+    return buildBusSeatLayoutGrid(layout, schedule?.total_seats || route?.total_seats || 32);
+  }, [route?.seat_layout, route?.total_seats, schedule?.total_seats]);
+
+  const loadLiveSeatMap = useCallback(async () => {
+    if (!schedule?.id) return;
+    setIsLoadingSeats(true);
+    setSeatLoadError(null);
+    try {
+      const { data, error } = await supabase.rpc('get_bus_schedule_seat_map', {
+        p_schedule_id: schedule.id,
+      });
+      if (error) throw error;
+      const payload = (data || {}) as SeatMapRpcPayload;
+      setBookedSeats(
+        Array.isArray(payload.booked_seats)
+          ? payload.booked_seats.map((s) => String(s).toUpperCase())
+          : []
+      );
+      setBlockedSeats(
+        Array.isArray(payload.blocked_seats)
+          ? payload.blocked_seats.map((s) => String(s).toUpperCase())
+          : Array.isArray(schedule.blocked_seats)
+            ? schedule.blocked_seats.map((s) => String(s).toUpperCase())
+            : []
+      );
+      if (typeof payload.available_count === 'number') {
+        setLiveAvailableCount(payload.available_count);
+      }
+      if (
+        payload.seat_pricing_mode === 'per_person' ||
+        payload.seat_pricing_mode === 'per_seat'
+      ) {
+        setLivePricingMode(payload.seat_pricing_mode);
+      }
+      if (Array.isArray(payload.seat_matrix_snapshot)) {
+        setLiveMatrixCells(
+          normalizeSeatMatrix(payload.seat_matrix_snapshot, schedule.fare_inr)
+        );
+      }
+    } catch (err) {
+      setSeatLoadError(
+        err instanceof Error ? err.message : 'Unable to load live seat availability.'
+      );
+      setBlockedSeats(
+        Array.isArray(schedule.blocked_seats)
+          ? schedule.blocked_seats.map((s) => String(s).toUpperCase())
+          : []
+      );
+    } finally {
+      setIsLoadingSeats(false);
+    }
+  }, [schedule]);
+
+  // Reset modal state on open / schedule switch
+  useEffect(() => {
+    if (!open || !schedule) return;
+    setSelectedSeats([]);
+    setPassengerCount(1);
+    setLiveAvailableCount(schedule.available_seats_count ?? null);
+    setLivePricingMode(schedule.seat_pricing_mode ?? null);
+    setLiveMatrixCells(schedule.seat_matrix_snapshot ?? []);
+    setTouched({});
+    setSubmitAttempted(false);
+    setSubmitError(null);
+    setActiveIntent(null);
+    setPendingBooking(null);
+    setConfirmedBooking(null);
+    setBoardingPoint(boardingOptions[0]?.value || '');
+    setDroppingPoint(droppingOptions[0]?.value || '');
+    setPassengerName((prev) => prev || fullName || '');
+    void loadLiveSeatMap();
+  }, [open, schedule, boardingOptions, droppingOptions, fullName, loadLiveSeatMap]);
+
+  // Prefill phone from signed-in profile
+  useEffect(() => {
+    if (!open || !user?.id) return;
+    let active = true;
+    supabase
+      .from('profiles')
+      .select('full_name, phone')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        const row = data as { full_name?: string | null; phone?: string | null };
+        if (row.full_name) setPassengerName((prev) => prev || row.full_name || '');
+        if (row.phone) setPassengerPhone((prev) => prev || row.phone || '');
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, user?.id]);
+
+  const bookedSet = useMemo(() => new Set(bookedSeats), [bookedSeats]);
+  const blockedSet = useMemo(() => new Set(blockedSeats), [blockedSeats]);
+
+  const toggleSeat = (seatNo: string) => {
+    const upper = seatNo.toUpperCase();
+    if (bookedSet.has(upper) || blockedSet.has(upper)) return;
+    setSelectedSeats((prev) => {
+      if (prev.includes(upper)) {
+        return prev.filter((s) => s !== upper);
+      }
+      if (prev.length >= 6) {
+        toast.info('Maximum 6 seats per online booking.');
+        return prev;
+      }
+      return [...prev, upper];
+    });
+  };
+
+  const totalFare = useMemo(() => {
+    if (effectivePricingMode === 'per_person') {
+      return Math.round(farePerSeat * passengerCount * 100) / 100;
+    }
+    if (activeMatrixCells.length > 0) {
+      return (
+        Math.round(
+          computeSelectedSeatsFare(selectedSeats, activeMatrixCells, farePerSeat) *
+            100
+        ) / 100
+      );
+    }
+    return Math.round(farePerSeat * selectedSeats.length * 100) / 100;
+  }, [
+    effectivePricingMode,
+    farePerSeat,
+    passengerCount,
+    activeMatrixCells,
+    selectedSeats,
+  ]);
+
+  const effectiveSeatCount =
+    effectivePricingMode === 'per_person' ? passengerCount : selectedSeats.length;
+
+  const fieldErrors = useMemo(() => {
+    const errs: Record<string, string> = {};
+    if (effectivePricingMode === 'per_person') {
+      if (maxPerPersonSelectable < 1) {
+        errs.seats = 'No seats remaining on this departure.';
+      } else if (passengerCount < 1 || passengerCount > maxPerPersonSelectable) {
+        errs.seats = `Choose between 1 and ${maxPerPersonSelectable} passenger(s).`;
+      }
+    } else if (selectedSeats.length === 0) {
+      errs.seats = 'Select at least 1 available seat on the cabin map.';
+    }
+    if (passengerName.trim().length < 2) {
+      errs.passengerName = 'Enter passenger full name (at least 2 characters).';
+    }
+    if (!passengerPhone.trim() || !isValidCountryPhone(passengerPhone)) {
+      errs.passengerPhone = 'Enter a valid 10-digit mobile number (+91).';
+    }
+    if (!boardingPoint.trim()) {
+      errs.boardingPoint = 'Choose a boarding point.';
+    }
+    if (passengerAge.trim()) {
+      const ageNum = Number(passengerAge);
+      if (!Number.isFinite(ageNum) || ageNum < 1 || ageNum > 110) {
+        errs.passengerAge = 'Enter a valid passenger age (1–110).';
+      }
+    }
+    return errs;
+  }, [
+    effectivePricingMode,
+    maxPerPersonSelectable,
+    passengerCount,
+    selectedSeats.length,
+    passengerName,
+    passengerPhone,
+    boardingPoint,
+    passengerAge,
+  ]);
+
+  const showError = (field: string) =>
+    (touched[field] || submitAttempted) && Boolean(fieldErrors[field]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitAttempted(true);
+    setSubmitError(null);
+
+    if (!user) {
+      setSubmitError('Please sign in to reserve inter-city bus seats.');
+      toast.error('Please sign in to book bus seats.');
+      return;
+    }
+    if (!schedule) return;
+
+    if (Object.keys(fieldErrors).length > 0) {
+      setSubmitError('Please review the highlighted fields before continuing.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const ageVal = passengerAge.trim() ? Math.floor(Number(passengerAge)) : null;
+      const seatPayload =
+        effectivePricingMode === 'per_person'
+          ? Array.from({ length: passengerCount }, (_, i) => `PAX-${i + 1}`)
+          : selectedSeats;
+
+      const { data, error } = await supabase.rpc('create_bus_ticket_booking', {
+        p_schedule_id: schedule.id,
+        p_seat_numbers: seatPayload,
+        p_passenger_name: passengerName.trim(),
+        p_passenger_phone: passengerPhone.trim(),
+        p_boarding_point: boardingPoint.trim(),
+        p_dropping_point: droppingPoint.trim() || null,
+        p_passenger_age: ageVal,
+        p_booking_source: 'online',
+        p_notes: notes.trim() || null,
+      });
+
+      if (error) throw error;
+      const res = (data || {}) as {
+        ok?: boolean;
+        booking?: BusTicketBookingRecord;
+        payment_intent?: PaymentIntentRecord | null;
+      };
+
+      if (!res.booking) {
+        throw new Error('Could not create bus ticket booking. Please try again.');
+      }
+
+      const hydratedBooking: BusTicketBookingRecord = {
+        ...res.booking,
+        route_name: route?.route_name,
+        origin_city: route?.origin_city,
+        destination_city: route?.destination_city,
+        travel_date: schedule.travel_date,
+        departure_time: schedule.departure_time,
+        arrival_time: schedule.arrival_time,
+        vehicle_category: route?.vehicle_category,
+        operator_name: route?.listing_title,
+      };
+
+      if (res.payment_intent) {
+        setPendingBooking(hydratedBooking);
+        setActiveIntent(res.payment_intent);
+      } else {
+        setConfirmedBooking(hydratedBooking);
+        toast.success(`Seats ${selectedSeats.join(', ')} reserved!`);
+        onBooked?.(hydratedBooking);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to reserve selected seats.';
+      setSubmitError(msg);
+      toast.error(msg);
+      void loadLiveSeatMap();
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCopyOtp = async (otp: string) => {
+    try {
+      await navigator.clipboard.writeText(otp);
+      setCopiedOtp(true);
+      toast.success('4-digit Boarding OTP copied.');
+      window.setTimeout(() => setCopiedOtp(false), 1800);
+    } catch {
+      toast.error('Unable to copy OTP.');
+    }
+  };
+
+  if (!isHydrated || !open || !schedule) return null;
+
+  return createPortal(
+    <>
+      <AnimatePresence>
+        <div
+          className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bus-seat-modal-title"
+          data-testid="bus-seat-booking-modal"
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.98 }}
+            transition={{ duration: 0.18 }}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+          >
+            {/* Sticky Compact Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3.5 sm:px-6">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                    <Bus className="h-3 w-3" />
+                    {route?.vehicle_category
+                      ? BUS_VEHICLE_CATEGORY_LABELS[route.vehicle_category]
+                      : 'Inter-City Coach'}
+                  </span>
+                  {route?.listing_verified && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <ShieldCheck className="h-3 w-3" />
+                      Verified Operator
+                    </span>
+                  )}
+                </div>
+                <h2
+                  id="bus-seat-modal-title"
+                  className="text-sm sm:text-base font-extrabold text-[var(--ps-text)] truncate"
+                >
+                  {route?.origin_city || 'Churachandpur (Lamka)'} →{' '}
+                  {route?.destination_city || 'Destination'}
+                </h2>
+                <p className="text-[11px] text-[var(--ps-text-muted)] flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                  <span>{route?.listing_title || route?.route_name}</span>
+                  <span>·</span>
+                  <span className="font-semibold text-[var(--ps-text)]">
+                    {schedule.travel_date} · {formatClockTime12h(schedule.departure_time)}
+                  </span>
+                  <span>·</span>
+                  <span className="font-mono font-extrabold text-[var(--ps-accent)]">
+                    ₹{farePerSeat.toLocaleString('en-IN')}/seat
+                  </span>
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close seat booking modal"
+                className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+              {confirmedBooking ? (
+                /* DIGITAL BOARDING PASS CONFIRMATION */
+                <div
+                  data-testid="bus-boarding-pass-confirmed"
+                  className="mx-auto max-w-xl space-y-4 py-2"
+                >
+                  <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/8 p-5 space-y-4">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white">
+                        <CheckCircle2 className="h-6 w-6" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-200">
+                          {confirmedBooking.status === 'confirmed'
+                            ? 'Digital Boarding Pass Confirmed'
+                            : 'Payment Submitted · Pending Verification'}
+                        </span>
+                        <h3 className="mt-1 text-base font-extrabold text-[var(--ps-text)]">
+                          {confirmedBooking.origin_city} → {confirmedBooking.destination_city}
+                        </h3>
+                        <p className="text-xs text-[var(--ps-text-muted)]">
+                          PNR:{' '}
+                          <span className="font-mono font-extrabold text-[var(--ps-text)]">
+                            {confirmedBooking.booking_code}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 text-xs">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                          Seats
+                        </p>
+                        <p className="font-mono font-extrabold text-[var(--ps-text)]">
+                          {confirmedBooking.seat_numbers.join(', ')}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                          Departure
+                        </p>
+                        <p className="font-bold text-[var(--ps-text)]">
+                          {confirmedBooking.travel_date} ·{' '}
+                          {formatClockTime12h(confirmedBooking.departure_time)}
+                        </p>
+                      </div>
+                      <div className="col-span-2 sm:col-span-1">
+                        <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                          Boarding Point
+                        </p>
+                        <p className="font-bold text-[var(--ps-text)] truncate">
+                          {confirmedBooking.boarding_point}
+                        </p>
+                      </div>
+                    </div>
+
+                    {confirmedBooking.boarding_otp && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-[var(--ps-surface)] p-3.5">
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                            <KeyRound className="h-5 w-5" />
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                              4-Digit Boarding OTP
+                            </p>
+                            <p className="font-mono text-2xl font-black tracking-[0.25em] text-[var(--ps-text)]">
+                              {confirmedBooking.boarding_otp}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyOtp(confirmedBooking.boarding_otp!)}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 text-xs font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                        >
+                          {copiedOtp ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copy OTP</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {onViewMyPasses && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onViewMyPasses();
+                          }}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                        >
+                          <Ticket className="h-4 w-4" />
+                          <span>Open My Tickets &amp; Passes</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <form
+                  id="bus-seat-booking-form"
+                  onSubmit={handleSubmit}
+                  className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+                >
+                  {/* LEFT: Interactive Cabin Seat Map OR Per-Person Counter */}
+                  <div className="lg:col-span-6 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          {effectivePricingMode === 'per_person'
+                            ? '1. Choose Passengers'
+                            : '1. Select Seats'}
+                        </h3>
+                        <p className="text-[11px] text-[var(--ps-text-muted)]">
+                          {effectivePricingMode === 'per_person'
+                            ? 'Open Seating · Flat fare per passenger'
+                            : customMatrixInfo
+                              ? `Custom ${customMatrixInfo.rows}×${customMatrixInfo.cols} Cabin Matrix · Per-Seat Pricing`
+                              : route?.seat_layout
+                                ? BUS_SEAT_LAYOUT_LABELS[route.seat_layout]
+                                : 'Cabin Layout'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void loadLiveSeatMap()}
+                        disabled={isLoadingSeats}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${isLoadingSeats ? 'animate-spin' : ''}`}
+                        />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+
+                    {seatLoadError && (
+                      <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>{seatLoadError}</span>
+                      </div>
+                    )}
+
+                    {effectivePricingMode === 'per_person' ? (
+                      <div
+                        data-testid="bus-per-person-selector"
+                        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-5 space-y-4"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                              <Users className="h-5 w-5" />
+                            </div>
+                            <div>
+                              <p className="text-sm font-extrabold text-[var(--ps-text)]">
+                                Number of Passengers
+                              </p>
+                              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                                ₹{farePerSeat.toLocaleString('en-IN')} / person ·{' '}
+                                <strong className="text-emerald-700 dark:text-emerald-300">
+                                  {liveAvailableCount ??
+                                    schedule.available_seats_count ??
+                                    schedule.total_seats}{' '}
+                                  seats available
+                                </strong>
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <button
+                            type="button"
+                            aria-label="Decrease passengers"
+                            disabled={passengerCount <= 1}
+                            onClick={() =>
+                              setPassengerCount((c) => Math.max(1, c - 1))
+                            }
+                            data-testid="bus-pax-minus-btn"
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                          >
+                            <Minus className="h-4 w-4" />
+                          </button>
+
+                          <div className="text-center">
+                            <p
+                              data-testid="bus-pax-count"
+                              className="font-mono text-2xl font-black text-[var(--ps-text)] tabular-nums"
+                            >
+                              {passengerCount}
+                            </p>
+                            <p className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                              ₹{farePerSeat.toLocaleString('en-IN')} × {passengerCount} ={' '}
+                              <strong className="font-mono text-[var(--ps-text)]">
+                                ₹{totalFare.toLocaleString('en-IN')}
+                              </strong>
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            aria-label="Increase passengers"
+                            disabled={passengerCount >= maxPerPersonSelectable}
+                            onClick={() =>
+                              setPassengerCount((c) =>
+                                Math.min(maxPerPersonSelectable, c + 1)
+                              )
+                            }
+                            data-testid="bus-pax-plus-btn"
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <p className="text-[11px] text-[var(--ps-text-muted)]">
+                          Open seating — seats are assigned smoothly at boarding upon verifying your 4-digit Boarding OTP.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Seat Legend */}
+                        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-3.5 w-3.5 rounded border border-emerald-500/60 bg-emerald-500/12" />
+                            Available
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-3.5 w-3.5 rounded bg-[var(--ps-accent)]" />
+                            Selected
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-3.5 w-3.5 rounded bg-slate-300 dark:bg-slate-700" />
+                            Booked
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-3.5 w-3.5 rounded border border-amber-500/60 bg-amber-500/20" />
+                            Counter Hold
+                          </span>
+                        </div>
+
+                        {/* Cabin Frame */}
+                        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2 overflow-x-auto">
+                          {isLoadingSeats ? (
+                            <div className="grid grid-cols-4 gap-2 py-4">
+                              {Array.from({ length: 12 }).map((_, idx) => (
+                                <div
+                                  key={idx}
+                                  className="dd-shimmer h-11 rounded-xl border border-[var(--ps-border)]"
+                                />
+                              ))}
+                            </div>
+                          ) : customMatrixInfo ? (
+                            <div
+                              data-testid="bus-custom-2d-matrix"
+                              className="grid gap-1.5 min-w-fit"
+                              style={{
+                                gridTemplateColumns: `repeat(${customMatrixInfo.cols}, minmax(54px, 1fr))`,
+                              }}
+                            >
+                              {Array.from({ length: customMatrixInfo.rows }).map((_, rIdx) =>
+                                Array.from({ length: customMatrixInfo.cols }).map((__, cIdx) => {
+                                  const cell = customMatrixInfo.byCoord.get(`${rIdx}:${cIdx}`);
+                                  if (!cell || cell.cell_type === 'pathway') {
+                                    return (
+                                      <div
+                                        key={`path-${rIdx}-${cIdx}`}
+                                        className="min-h-[50px] flex items-center justify-center text-[9px] font-bold text-[var(--ps-text-muted)]/35 select-none"
+                                      >
+                                        ·
+                                      </div>
+                                    );
+                                  }
+                                  if (cell.cell_type === 'driver') {
+                                    return (
+                                      <div
+                                        key={`drv-${rIdx}-${cIdx}`}
+                                        className="flex min-h-[50px] items-center justify-center rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]"
+                                      >
+                                        Driver
+                                      </div>
+                                    );
+                                  }
+
+                                  const seatLabel = cell.seat_label.trim();
+                                  const seatNo = seatLabel.toUpperCase();
+                                  const seatPrice =
+                                    Number.isFinite(cell.price_inr) && cell.price_inr >= 0
+                                      ? cell.price_inr
+                                      : farePerSeat;
+                                  const isBooked = bookedSet.has(seatNo);
+                                  const isHeld = blockedSet.has(seatNo);
+                                  const isSelected = selectedSeats.includes(seatNo);
+                                  const disabled = isBooked || isHeld;
+
+                                  return (
+                                    <button
+                                      key={`${rIdx}-${cIdx}-${seatNo}`}
+                                      type="button"
+                                      disabled={disabled}
+                                      onClick={() => toggleSeat(seatNo)}
+                                      data-testid={`bus-seat-${seatNo}`}
+                                      title={
+                                        isBooked
+                                          ? `Seat ${seatLabel} — Booked`
+                                          : isHeld
+                                            ? `Seat ${seatLabel} — Held at Counter`
+                                            : `Seat ${seatLabel} — ₹${seatPrice}`
+                                      }
+                                      className={`min-h-[50px] rounded-xl border px-1 py-1 text-xs font-extrabold transition-all flex flex-col items-center justify-center leading-none gap-0.5 ${
+                                        isSelected
+                                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs cursor-pointer'
+                                          : isHeld
+                                            ? 'border-amber-500/45 bg-amber-500/15 text-amber-800 dark:text-amber-300 cursor-not-allowed opacity-80'
+                                            : isBooked
+                                              ? 'border-[var(--ps-border)] bg-slate-200/80 dark:bg-slate-800/80 text-[var(--ps-text-muted)] cursor-not-allowed opacity-55'
+                                              : 'border-emerald-500/45 bg-emerald-500/10 text-[var(--ps-text)] hover:border-emerald-600 hover:bg-emerald-500/20 cursor-pointer'
+                                      }`}
+                                    >
+                                      <span className="font-mono text-[11px] font-black truncate max-w-full">
+                                        {seatLabel}
+                                      </span>
+                                      <span
+                                        className={`font-mono text-[9px] font-bold tabular-nums ${
+                                          isSelected
+                                            ? 'text-[var(--ps-accent-fg)]/90'
+                                            : 'text-[var(--ps-text-muted)]'
+                                        }`}
+                                      >
+                                        ₹{seatPrice}
+                                      </span>
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {seatGrid.rows.map((row, rowIdx) => (
+                                <div
+                                  key={rowIdx}
+                                  className="grid gap-1.5 items-center"
+                                  style={{
+                                    gridTemplateColumns:
+                                      seatGrid.columns === 5
+                                        ? 'repeat(2, minmax(0, 1fr)) 22px repeat(2, minmax(0, 1fr))'
+                                        : 'repeat(4, minmax(0, 1fr))',
+                                  }}
+                                >
+                                  {row.map((cell, colIdx) => {
+                                    if (cell.kind === 'aisle') {
+                                      return (
+                                        <div
+                                          key={`aisle-${rowIdx}-${colIdx}`}
+                                          className="h-9 flex items-center justify-center text-[9px] font-bold text-[var(--ps-text-muted)]/50 select-none"
+                                        >
+                                          ·
+                                        </div>
+                                      );
+                                    }
+                                    if (cell.kind === 'empty') {
+                                      return (
+                                        <div key={`empty-${rowIdx}-${colIdx}`} className="h-11" />
+                                      );
+                                    }
+                                    if (cell.kind === 'driver') {
+                                      return (
+                                        <div
+                                          key={`driver-${rowIdx}-${colIdx}`}
+                                          className="flex h-11 items-center justify-center rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]"
+                                        >
+                                          Driver
+                                        </div>
+                                      );
+                                    }
+
+                                    const seatNo = (cell.seatNo || '').toUpperCase();
+                                    const isBooked = bookedSet.has(seatNo);
+                                    const isHeld = blockedSet.has(seatNo);
+                                    const isSelected = selectedSeats.includes(seatNo);
+                                    const disabled = isBooked || isHeld;
+
+                                    return (
+                                      <button
+                                        key={seatNo}
+                                        type="button"
+                                        disabled={disabled}
+                                        onClick={() => toggleSeat(seatNo)}
+                                        data-testid={`bus-seat-${seatNo}`}
+                                        title={
+                                          isBooked
+                                            ? `Seat ${seatNo} — Booked`
+                                            : isHeld
+                                              ? `Seat ${seatNo} — Held at Counter`
+                                              : `Seat ${seatNo} — ₹${farePerSeat}`
+                                        }
+                                        className={`min-h-[44px] h-11 rounded-xl border text-xs font-extrabold transition-all flex flex-col items-center justify-center leading-none gap-0.5 ${
+                                          isSelected
+                                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs cursor-pointer'
+                                            : isHeld
+                                              ? 'border-amber-500/45 bg-amber-500/15 text-amber-800 dark:text-amber-300 cursor-not-allowed opacity-80'
+                                              : isBooked
+                                                ? 'border-[var(--ps-border)] bg-slate-200/80 dark:bg-slate-800/80 text-[var(--ps-text-muted)] cursor-not-allowed opacity-55'
+                                                : 'border-emerald-500/45 bg-emerald-500/10 text-[var(--ps-text)] hover:border-emerald-600 hover:bg-emerald-500/20 cursor-pointer'
+                                        }`}
+                                      >
+                                        <Armchair className="h-3 w-3 opacity-80" />
+                                        <span className="font-mono text-[11px]">{seatNo}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {showError('seats') && (
+                      <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                        {fieldErrors.seats}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* RIGHT: Boarding Point & Passenger Details */}
+                  <div className="lg:col-span-6 space-y-3.5">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      2. Boarding &amp; Passenger Details
+                    </h3>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <CustomSelectModal
+                          label="Boarding Point *"
+                          value={boardingPoint}
+                          onChange={(val) => {
+                            setBoardingPoint(val);
+                            setTouched((t) => ({ ...t, boardingPoint: true }));
+                          }}
+                          options={boardingOptions}
+                          placeholder="Select Lamka boarding point"
+                          testId="bus-boarding-point-select"
+                        />
+                        {showError('boardingPoint') && (
+                          <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                            {fieldErrors.boardingPoint}
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <CustomSelectModal
+                          label="Dropping Point"
+                          value={droppingPoint}
+                          onChange={setDroppingPoint}
+                          options={droppingOptions}
+                          placeholder="Select drop point"
+                          testId="bus-dropping-point-select"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5">
+                      <div>
+                        <label
+                          htmlFor="bus-passenger-name"
+                          className="mb-1 block text-[11px] font-bold text-[var(--ps-text-muted)]"
+                        >
+                          Passenger Full Name *
+                        </label>
+                        <div className="relative">
+                          <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+                          <input
+                            id="bus-passenger-name"
+                            type="text"
+                            value={passengerName}
+                            onChange={(e) => setPassengerName(e.target.value)}
+                            onBlur={() => setTouched((t) => ({ ...t, passengerName: true }))}
+                            placeholder="e.g. Manglian Guite"
+                            className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-9 pr-3 text-xs font-medium text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                          />
+                        </div>
+                        {showError('passengerName') && (
+                          <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                            {fieldErrors.passengerName}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="sm:col-span-2">
+                          <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text-muted)]">
+                            Mobile Number *
+                          </label>
+                          <PhoneInput
+                            value={passengerPhone}
+                            onChange={(v) => {
+                              setPassengerPhone(v);
+                              setTouched((t) => ({ ...t, passengerPhone: true }));
+                            }}
+                          />
+                          {showError('passengerPhone') && (
+                            <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              {fieldErrors.passengerPhone}
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="bus-passenger-age"
+                            className="mb-1 block text-[11px] font-bold text-[var(--ps-text-muted)]"
+                          >
+                            Age (Optional)
+                          </label>
+                          <input
+                            id="bus-passenger-age"
+                            type="number"
+                            min={1}
+                            max={110}
+                            value={passengerAge}
+                            onChange={(e) => setPassengerAge(e.target.value)}
+                            onBlur={() => setTouched((t) => ({ ...t, passengerAge: true }))}
+                            placeholder="28"
+                            className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-medium text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                          />
+                          {showError('passengerAge') && (
+                            <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              {fieldErrors.passengerAge}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="bus-passenger-notes"
+                          className="mb-1 block text-[11px] font-bold text-[var(--ps-text-muted)]"
+                        >
+                          Luggage / Pickup Note (Optional)
+                        </label>
+                        <input
+                          id="bus-passenger-notes"
+                          type="text"
+                          value={notes}
+                          onChange={(e) => setNotes(e.target.value)}
+                          placeholder="e.g. Waiting near Lamka Police Station Gate"
+                          className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-medium text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Fare Summary Box */}
+                    <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/50 p-3.5 space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--ps-text-muted)]">
+                          {effectivePricingMode === 'per_person'
+                            ? 'Passengers'
+                            : 'Selected Seats'}
+                        </span>
+                        <span className="font-mono font-extrabold text-[var(--ps-text)]">
+                          {effectivePricingMode === 'per_person'
+                            ? `${passengerCount} passenger${passengerCount === 1 ? '' : 's'} (Open Seating)`
+                            : selectedSeats.length > 0
+                              ? selectedSeats.join(', ')
+                              : 'None yet'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--ps-text-muted)]">
+                          {effectivePricingMode === 'per_person'
+                            ? `Fare (${passengerCount} × ₹${farePerSeat.toLocaleString('en-IN')})`
+                            : activeMatrixCells.length > 0
+                              ? `Per-Seat Matrix Total (${selectedSeats.length} seat${selectedSeats.length === 1 ? '' : 's'})`
+                              : `Fare (${selectedSeats.length} × ₹${farePerSeat.toLocaleString('en-IN')})`}
+                        </span>
+                        <span className="font-mono text-sm font-black text-[var(--ps-text)]">
+                          ₹{totalFare.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)] pt-1 border-t border-[var(--ps-border)]/70">
+                        <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+                        <span>
+                          Instant Digital Boarding Pass &amp; 4-digit OTP issued on checkout.
+                        </span>
+                      </div>
+                    </div>
+
+                    {submitAttempted && submitError && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-start gap-2"
+                      >
+                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                        <span>{submitError}</span>
+                      </div>
+                    )}
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* Sticky Footer */}
+            {!confirmedBooking && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3 sm:px-6">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                    Total Payable
+                  </p>
+                  <p className="font-mono text-base font-black text-[var(--ps-text)] tabular-nums">
+                    ₹{totalFare.toLocaleString('en-IN')}{' '}
+                    <span className="text-xs font-semibold text-[var(--ps-text-muted)]">
+                      ({effectiveSeatCount}{' '}
+                      {effectivePricingMode === 'per_person'
+                        ? effectiveSeatCount === 1
+                          ? 'passenger'
+                          : 'passengers'
+                        : effectiveSeatCount === 1
+                          ? 'seat'
+                          : 'seats'}
+                      )
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    form="bus-seat-booking-form"
+                    disabled={
+                      isSubmitting ||
+                      effectiveSeatCount === 0 ||
+                      (effectivePricingMode === 'per_person' &&
+                        maxPerPersonSelectable < 1)
+                    }
+                    data-testid="bus-seat-proceed-payment-btn"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-extrabold text-[var(--ps-accent-fg)] shadow-xs disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Reserving…</span>
+                      </>
+                    ) : (
+                      <>
+                        <MapPin className="h-4 w-4" />
+                        <span>Proceed to Pay ₹{totalFare.toLocaleString('en-IN')}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </motion.div>
+        </div>
+      </AnimatePresence>
+
+      {/* Universal Payment Checkout Modal */}
+      {activeIntent && (
+        <UniversalPaymentModal
+          open={Boolean(activeIntent)}
+          intent={activeIntent}
+          title={`${route?.origin_city || 'Lamka'} → ${route?.destination_city || 'Bus Ticket'}`}
+          subtitle={
+            effectivePricingMode === 'per_person'
+              ? `${passengerCount} Passenger(s) · ${schedule.travel_date} · ${formatClockTime12h(schedule.departure_time)}`
+              : `Seats ${selectedSeats.join(', ')} · ${schedule.travel_date} · ${formatClockTime12h(schedule.departure_time)}`
+          }
+          onSubmitted={(updatedIntent) => {
+            setActiveIntent(null);
+            if (pendingBooking) {
+              const finalStatus =
+                updatedIntent.status === 'succeeded' ? 'confirmed' : pendingBooking.status;
+              const nextBooking: BusTicketBookingRecord = {
+                ...pendingBooking,
+                status: finalStatus,
+              };
+              setConfirmedBooking(nextBooking);
+              toast.success(
+                finalStatus === 'confirmed'
+                  ? `Boarding Pass ${nextBooking.booking_code} confirmed!`
+                  : `Payment proof submitted for ${nextBooking.booking_code}.`
+              );
+              onBooked?.(nextBooking);
+            }
+          }}
+          onClose={() => {
+            setActiveIntent(null);
+            void loadLiveSeatMap();
+          }}
+        />
+      )}
+    </>,
+    document.body
+  );
+}

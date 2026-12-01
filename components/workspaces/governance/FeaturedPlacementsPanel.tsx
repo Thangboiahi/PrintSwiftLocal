@@ -645,6 +645,12 @@ export function FeaturedPlacementsPanel({
           slot_section: modalDraft.slotSection,
           entity_type: picked.entityType,
           entity_id: picked.id,
+          linked_entity_type:
+            picked.entityType === 'product'
+              ? 'product'
+              : 'listing',
+          linked_listing_id: picked.entityType === 'listing' ? picked.id : null,
+          linked_product_id: picked.entityType === 'product' ? picked.id : null,
           priority: nextPriority,
           badge_label: modalDraft.badgeLabel.trim() || 'Featured',
           starts_at: new Date().toISOString(),
@@ -665,7 +671,7 @@ export function FeaturedPlacementsPanel({
         );
         if (
           error &&
-          /(target_scope|target_hub_ids|target_category_ids|target_listing_ids|target_product_ids)/i.test(
+          /(target_scope|target_hub_ids|target_category_ids|target_listing_ids|target_product_ids|linked_entity_type|linked_listing_id|linked_product_id)/i.test(
             error.message
           )
         ) {
@@ -674,6 +680,9 @@ export function FeaturedPlacementsPanel({
           delete upsertPayload.target_category_ids;
           delete upsertPayload.target_listing_ids;
           delete upsertPayload.target_product_ids;
+          delete upsertPayload.linked_entity_type;
+          delete upsertPayload.linked_listing_id;
+          delete upsertPayload.linked_product_id;
           const retry = await guardWrite(
             supabase
               .from('featured_slots')

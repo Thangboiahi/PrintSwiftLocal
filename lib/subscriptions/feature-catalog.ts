@@ -58,6 +58,7 @@ export type SubscriptionLimitKey =
   | 'max_monthly_bulletins'
   | 'max_gallery_photos'
   | 'max_360_panoramas'
+  | 'max_360_views'
   | 'max_featured_requests_per_month'
   | 'max_vehicle_listings'
   // Backwards-compatible legacy aliases
@@ -80,6 +81,8 @@ export const LIMIT_KEY_ALIASES: Partial<
 > = {
   max_gallery_photos: 'max_media_per_listing',
   max_media_per_listing: 'max_gallery_photos',
+  max_360_views: 'max_360_panoramas',
+  max_360_panoramas: 'max_360_views',
   max_featured_requests_per_month: 'active_boost_slots',
   active_boost_slots: 'max_featured_requests_per_month',
 };
@@ -353,14 +356,14 @@ export const SUBSCRIPTION_LIMIT_CATALOG: readonly SubscriptionLimitMeta[] = [
   {
     key: 'max_gallery_photos',
     label: 'Max Gallery Photos per Listing',
-    defaultValue: 8,
+    defaultValue: 4,
     unitLabel: 'photos',
-    description: 'Maximum cropped gallery images permitted per listing in ListingMediaEditor.',
+    description: 'Maximum cropped 4:3 gallery images permitted per listing in ListingMediaEditor.',
   },
   {
     key: 'max_360_panoramas',
     label: 'Max 360° Panoramas per Listing',
-    defaultValue: 1,
+    defaultValue: 0,
     unitLabel: 'panoramas',
     description: 'Optional equirectangular 2:1 360° walkthrough scenes per listing.',
   },

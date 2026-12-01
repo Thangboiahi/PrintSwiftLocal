@@ -45,7 +45,9 @@ import {
   type ServiceHubManualUpiOverride,
   type ServiceHubRecord,
   type ServiceHubStatus,
+  type TargetScopeType,
 } from '@/lib/config/types';
+import { normalizeLocalityNodes } from '@/lib/geography/localityTree';
 
 const PLATFORM_CONFIG_KEYS = [
   'app_identity',
@@ -543,7 +545,6 @@ export async function fetchPublicAppConfig(
     nestedCategoriesRes,
     legacyCategoriesRes,
     hubLocalitiesRes,
-    legacyLocalitiesRes,
     faqsRes,
     announcementsRes,
     bannersRes,
@@ -589,25 +590,28 @@ export async function fetchPublicAppConfig(
       ? Promise.resolve(
           supabase
             .from('hub_localities')
-            // v28a: `*` so the new `is_active` / `sort_order` columns are honoured once migrated
+            // v30c: single 2-level source of truth (`parent_locality_id`, `depth`, `is_popular`, `is_active`, `sort_order`)
             .select('*')
             .eq('hub_id', activeHub.id)
             .eq('status', 'verified')
+            .order('sort_order', { ascending: true })
             .order('usage_count', { ascending: false })
             .order('display_name', { ascending: true })
         ).catch(() => ({
           data: null,
           error: { message: 'hub_localities_unavailable' },
         }))
-      : Promise.resolve({ data: null, error: null }),
-    supabase
-      .from('app_localities')
-      .select(
-        'slug, display_name, lat, lng, sort_order, is_active, updated_at'
-      )
-      .eq('is_active', true)
-      .order('sort_order', { ascending: true })
-      .order('display_name', { ascending: true }),
+      : Promise.resolve(
+          supabase
+            .from('hub_localities')
+            .select('*')
+            .eq('status', 'verified')
+            .order('sort_order', { ascending: true })
+            .order('display_name', { ascending: true })
+        ).catch(() => ({
+          data: null,
+          error: { message: 'hub_localities_unavailable' },
+        })),
     supabase
       .from('helpbot_faqs')
       .select(
@@ -937,42 +941,23 @@ export async function fetchPublicAppConfig(
             is_active: c.is_active,
           }));
 
-  const legacyLocalities: AppLocalityRecord[] =
-    !legacyLocalitiesRes.error && Array.isArray(legacyLocalitiesRes.data)
-      ? legacyLocalitiesRes.data.map((row) => ({
-          slug: String(row.slug),
-          display_name: String(row.display_name || row.slug),
-          lat: Number(row.lat),
-          lng: Number(row.lng),
-          sort_order: Number(row.sort_order ?? 0),
-          is_active: Boolean(row.is_active ?? true),
-          updated_at: row.updated_at ? String(row.updated_at) : undefined,
-        }))
-      : [];
-
   let hubLocalities: HubLocalityItem[] = [];
   if (
     !hubLocalitiesRes.error &&
     Array.isArray(hubLocalitiesRes.data) &&
     hubLocalitiesRes.data.length > 0
   ) {
-    hubLocalities = (hubLocalitiesRes.data as Array<Record<string, unknown>>)
-      // v28a: hidden (inactive) localities never reach public pickers
-      .filter((row) => row.is_active !== false)
-      .sort(
-        (a, b) =>
-          Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) ||
-          Number(b.usage_count ?? 0) - Number(a.usage_count ?? 0)
-      )
-      .map((row) => {
-      const rawStatus = String(row.status || 'verified').toLowerCase();
-      const status: HubLocalityStatus =
-        rawStatus === 'pending' || rawStatus === 'merged'
-          ? rawStatus
-          : 'verified';
-      return {
+    const rawRows = (
+      hubLocalitiesRes.data as Array<Record<string, unknown>>
+    ).filter((row) => row.is_active !== false);
+
+    const { allNodes } = normalizeLocalityNodes(
+      rawRows.map((row) => ({
         id: String(row.id),
         hub_id: String(row.hub_id || activeHub.id),
+        parent_locality_id: row.parent_locality_id
+          ? String(row.parent_locality_id)
+          : null,
         slug: String(row.slug),
         display_name: String(row.display_name || row.slug),
         aliases: Array.isArray(row.aliases)
@@ -983,43 +968,70 @@ export async function fetchPublicAppConfig(
           row.lat !== undefined &&
           Number.isFinite(Number(row.lat))
             ? Number(row.lat)
-            : null,
+            : row.latitude !== null &&
+                row.latitude !== undefined &&
+                Number.isFinite(Number(row.latitude))
+              ? Number(row.latitude)
+              : null,
         lng:
           row.lng !== null &&
           row.lng !== undefined &&
           Number.isFinite(Number(row.lng))
             ? Number(row.lng)
-            : null,
-        status,
+            : row.longitude !== null &&
+                row.longitude !== undefined &&
+                Number.isFinite(Number(row.longitude))
+              ? Number(row.longitude)
+              : null,
+        status: String(row.status || 'verified'),
         usage_count: Number(row.usage_count ?? 0),
-      };
-    });
-  } else if (legacyLocalities.length > 0) {
-    hubLocalities = legacyLocalities.map((loc) => ({
-      id: `legacy_${activeHub.slug}_${loc.slug}`,
-      hub_id: activeHub.id,
-      slug: loc.slug,
-      display_name: loc.display_name,
-      aliases: [],
-      lat: Number.isFinite(loc.lat) ? loc.lat : null,
-      lng: Number.isFinite(loc.lng) ? loc.lng : null,
-      status: 'verified',
-      usage_count: 0,
+        sort_order: Number(row.sort_order ?? 0),
+        is_active: row.is_active !== false,
+        is_popular: Boolean(row.is_popular ?? false),
+      }))
+    );
+
+    hubLocalities = allNodes.map((n) => ({
+      id: n.id,
+      hub_id: n.hub_id,
+      parent_locality_id: n.parent_locality_id,
+      depth: n.depth,
+      slug: n.slug,
+      display_name: n.display_name,
+      aliases: n.aliases,
+      lat: n.lat,
+      lng: n.lng,
+      latitude: n.latitude,
+      longitude: n.longitude,
+      status: n.status as HubLocalityStatus,
+      usage_count: n.usage_count,
+      sort_order: n.sort_order,
+      is_active: n.is_active,
+      is_popular: n.is_popular,
+      parent_display_name: n.parent_display_name,
+      breadcrumb: n.breadcrumb,
     }));
   }
 
-  // Keep `localities` mapped cleanly from active hub's verified pool so zero existing UI breaks
-  const localities: AppLocalityRecord[] =
-    hubLocalities.length > 0
-      ? hubLocalities.map((hl, idx) => ({
-          slug: hl.slug,
-          display_name: hl.display_name,
-          lat: hl.lat ?? activeHub.center_lat,
-          lng: hl.lng ?? activeHub.center_lng,
-          sort_order: idx * 10,
-          is_active: true,
-        }))
-      : legacyLocalities;
+  // Keep `localities` mapped cleanly from active hub's verified 2-level pool so zero existing UI breaks
+  const localities: AppLocalityRecord[] = hubLocalities.map((hl, idx) => ({
+    id: hl.id,
+    hub_id: hl.hub_id,
+    parent_locality_id: hl.parent_locality_id ?? null,
+    depth: hl.depth ?? 1,
+    slug: hl.slug,
+    display_name: hl.display_name,
+    aliases: hl.aliases,
+    lat: hl.lat ?? activeHub.center_lat,
+    lng: hl.lng ?? activeHub.center_lng,
+    latitude: hl.lat ?? activeHub.center_lat,
+    longitude: hl.lng ?? activeHub.center_lng,
+    sort_order: hl.sort_order ?? idx * 10,
+    is_active: hl.is_active !== false,
+    is_popular: Boolean(hl.is_popular),
+    parent_display_name: hl.parent_display_name ?? null,
+    breadcrumb: hl.breadcrumb ?? hl.display_name,
+  }));
 
   const helpbot_faqs: HelpbotFaqRecord[] =
     !faqsRes.error && Array.isArray(faqsRes.data)
@@ -1049,10 +1061,11 @@ export async function fetchPublicAppConfig(
     rawScope: unknown,
     isGlobal: unknown,
     hubIds: unknown
-  ): 'all' | 'hubs' | 'categories' | 'listings' | 'products' => {
+  ): TargetScopeType => {
     const s = String(rawScope || '').toLowerCase();
     if (
       s === 'hubs' ||
+      s === 'localities' ||
       s === 'categories' ||
       s === 'listings' ||
       s === 'products'
@@ -1112,6 +1125,7 @@ export async function fetchPublicAppConfig(
               is_active: Boolean(row.is_active ?? true),
               target_scope: targetScope,
               target_hub_ids: toIdArr(row.target_hub_ids),
+              target_locality_ids: toIdArr(row.target_locality_ids),
               target_category_ids: toIdArr(row.target_category_ids),
               target_listing_ids: toIdArr(row.target_listing_ids),
               target_product_ids: toIdArr(row.target_product_ids),
@@ -1189,6 +1203,7 @@ export async function fetchPublicAppConfig(
               is_active: Boolean(row.is_active ?? true),
               target_scope: targetScope,
               target_hub_ids: toIdArr(row.target_hub_ids),
+              target_locality_ids: toIdArr(row.target_locality_ids),
               target_category_ids: toIdArr(row.target_category_ids),
               target_listing_ids: toIdArr(row.target_listing_ids),
               target_product_ids: toIdArr(row.target_product_ids),

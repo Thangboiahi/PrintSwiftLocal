@@ -23,6 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -1633,30 +1634,22 @@ export function VehicleFleetCalendarManager({
                       testId="block-vehicle-select"
                     />
                   )}
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                      Start Date &amp; Time
-                    </label>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={blockStart}
-                      onChange={(e) => setBlockStart(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs text-[var(--ps-text)]"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                      End Date &amp; Time
-                    </label>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={blockEnd}
-                      onChange={(e) => setBlockEnd(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs text-[var(--ps-text)]"
-                    />
-                  </div>
+                  <CustomDateTimeInput
+                    label="Start Date & Time"
+                    mode="datetime"
+                    value={blockStart}
+                    onChange={(val) => setBlockStart(val)}
+                    clearable={false}
+                    testId="fleet-block-start"
+                  />
+                  <CustomDateTimeInput
+                    label="End Date & Time"
+                    mode="datetime"
+                    value={blockEnd}
+                    onChange={(val) => setBlockEnd(val)}
+                    clearable={false}
+                    testId="fleet-block-end"
+                  />
                   <CustomSelectModal
                     label="Reason"
                     options={BLOCK_REASON_OPTIONS}

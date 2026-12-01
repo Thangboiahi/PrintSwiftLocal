@@ -18,6 +18,10 @@ import {
   X,
 } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import {
+  formatLocalityBreadcrumb,
+  matchesLocalityKeyword,
+} from '@/lib/geography/localityTree';
 import { ModulePausedGuard } from '@/components/shared/ModulePausedGuard';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import type {
@@ -116,7 +120,7 @@ function formatStartingPrice(item: EnrichedVehicleItem): string {
 }
 
 export function VehiclesDirectoryClient() {
-  const { activeHub, hubs } = useAppConfig();
+  const { activeHub, hubs, hubLocalities } = useAppConfig();
   const activeHubId = activeHub?.id || '';
   const activeHubName = activeHub?.name || 'Churachandpur';
   const activeHubSlug = activeHub?.slug || 'churachandpur';
@@ -357,12 +361,17 @@ export function VehiclesDirectoryClient() {
           .join(' ');
         const haystack =
           `${item.title} ${item.stand_locality} ${item.vehicleTypeName} ${item.description || ''} ${routeText} ${(item.features || []).join(' ')}`.toLowerCase();
-        if (!haystack.includes(q)) return false;
+        const localityMatch = matchesLocalityKeyword(
+          { locality_id: item.locality_id, locality: item.stand_locality },
+          q,
+          hubLocalities
+        );
+        if (!haystack.includes(q) && !localityMatch) return false;
       }
 
       return true;
     });
-  }, [vehicles, activeHubId, typeFilter, scopeFilter, searchQuery]);
+  }, [vehicles, activeHubId, typeFilter, scopeFilter, searchQuery, hubLocalities]);
 
   return (
     <ModulePausedGuard module="vehicle_bookings">
@@ -641,7 +650,12 @@ export function VehiclesDirectoryClient() {
                           </h2>
                           <p className="text-[11px] text-[var(--ps-text-muted)] flex items-center gap-1 mt-0.5 truncate">
                             <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span className="truncate">{item.stand_locality}</span>
+                            <span className="truncate">
+                              {formatLocalityBreadcrumb(
+                                item.locality_id || item.stand_locality,
+                                hubLocalities
+                              ) || item.stand_locality}
+                            </span>
                           </p>
                         </div>
                         <div className="text-right shrink-0">

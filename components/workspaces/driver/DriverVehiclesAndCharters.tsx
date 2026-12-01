@@ -21,6 +21,10 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { FormModal } from '@/components/ui/FormModal';
 import {
+  LocalityCombobox,
+  type LocalitySelection,
+} from '@/components/ui/LocalityCombobox';
+import {
   PhoneInput,
   isValidCountryPhone,
   normalizePhoneToE164,
@@ -88,6 +92,7 @@ interface VehicleFormState {
   title: string;
   description: string;
   vehicle_type_id: string;
+  locality_id: string | null;
   stand_locality: string;
   lat: number;
   lng: number;
@@ -121,6 +126,7 @@ function createInitialForm(
     title: '',
     description: '',
     vehicle_type_id: vehicleTypes[0]?.id || '',
+    locality_id: null,
     stand_locality: 'Central Lamka Stand',
     lat: DEFAULT_LAMKA_COORDS.lat,
     lng: DEFAULT_LAMKA_COORDS.lng,
@@ -195,6 +201,7 @@ export function DriverVehiclesAndCharters({
       title: listing.title || '',
       description: listing.description || '',
       vehicle_type_id: listing.vehicle_type_id || vehicleTypes[0]?.id || '',
+      locality_id: listing.locality_id || null,
       stand_locality: listing.stand_locality || '',
       lat: Number.isFinite(listing.lat) ? listing.lat : DEFAULT_LAMKA_COORDS.lat,
       lng: Number.isFinite(listing.lng) ? listing.lng : DEFAULT_LAMKA_COORDS.lng,
@@ -293,6 +300,7 @@ export function DriverVehiclesAndCharters({
         owner_id: authUserId,
         driver_id: driver?.id || null,
         origin_hub_id: hubId || driver?.hub_id || null,
+        locality_id: form.locality_id || null,
         vehicle_type_id: form.vehicle_type_id,
         title: form.title.trim(),
         description: form.description.trim() || null,
@@ -1185,34 +1193,46 @@ export function DriverVehiclesAndCharters({
             </div>
           )}
 
-          {/* Stand Locality & Contact Phone (+91 PhoneInput) */}
+          {/* Stand Locality (2-Level LocalityCombobox + Stand Quick-Picks) & Contact Phone */}
           <div className="space-y-1.5">
-            <label
-              htmlFor="veh-stand"
-              className="block text-xs font-bold text-[var(--ps-text)]"
-            >
-              Stand / Boarding Locality *
-            </label>
-            <input
+            <LocalityCombobox
               id="veh-stand"
-              type="text"
-              list="veh-stand-locality-presets"
-              value={form.stand_locality}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, stand_locality: e.target.value }))
+              hubId={hubId || driver?.hub_id || undefined}
+              label="Stand / Boarding Locality *"
+              value={
+                form.stand_locality
+                  ? {
+                      id: form.locality_id,
+                      display_name: form.stand_locality,
+                    }
+                  : null
               }
-              onBlur={() => setTouched((p) => ({ ...p, stand_locality: true }))}
-              placeholder="e.g., Tuibong Bus Stand"
-              className="w-full min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs text-[var(--ps-text)]"
+              onSelect={(loc: LocalitySelection) => {
+                setForm((p) => ({
+                  ...p,
+                  locality_id: loc.id,
+                  stand_locality: loc.breadcrumb || loc.display_name,
+                  lat:
+                    typeof loc.lat === 'number' && Number.isFinite(loc.lat)
+                      ? loc.lat
+                      : p.lat,
+                  lng:
+                    typeof loc.lng === 'number' && Number.isFinite(loc.lng)
+                      ? loc.lng
+                      : p.lng,
+                }));
+                setTouched((p) => ({ ...p, stand_locality: true }));
+              }}
+              onClear={() => {
+                setForm((p) => ({
+                  ...p,
+                  locality_id: null,
+                  stand_locality: '',
+                }));
+                setTouched((p) => ({ ...p, stand_locality: true }));
+              }}
+              placeholder="Search L1 Area, L2 Veng, or type stand name..."
             />
-            <datalist id="veh-stand-locality-presets">
-              <option value="New Lamka Stand" />
-              <option value="Tuibong Bus Stand" />
-              <option value="IB Road Stand" />
-              <option value="Hill Town Stand" />
-              <option value="Rengkai Stand" />
-              <option value="Zenhang Lamka Stand" />
-            </datalist>
             <div className="flex flex-wrap items-center gap-1 pt-0.5">
               {[
                 'New Lamka Stand',

@@ -22,6 +22,8 @@ import {
 import {
   ArrowUpRight,
   BotMessageSquare,
+  ChevronDown,
+  ChevronRight,
   HelpCircle,
   MessageCircle,
   RotateCcw,
@@ -36,6 +38,7 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import {
   OVERLAY_STATE_EVENT,
   getActiveModalLockCount,
+  useModalLock,
 } from '@/hooks/useModalLock';
 import type { HelpbotFaqRecord } from '@/lib/config/types';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
@@ -52,6 +55,7 @@ export interface AssistantFaqTopic {
   id: string;
   category?: string;
   label: string;
+  shortHint: string;
   keywords: string[];
   response: string;
   deepLinkUrl?: string | null;
@@ -69,22 +73,63 @@ interface AssistantMessage {
 
 type DockSide = 'left' | 'right';
 
-/** v27b: the launcher snaps into one of 4 safe viewport corners. */
-type LauncherCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+interface PersistedDockState {
+  edge: DockSide;
+  yRatio: number; // 0..1 within safe vertical bounds (1 = bottom above mobile nav)
+}
 
-const CORNER_STORAGE_KEY = 'ddoodle_assistant_corner_v27b';
-const DEFAULT_CORNER: LauncherCorner = 'bottom-right';
+const DOCK_STORAGE_KEY = 'ddoodle_assistant_edge_dock_v31a';
+const LEGACY_CORNER_STORAGE_KEY = 'ddoodle_assistant_corner_v27b';
+const DEFAULT_DOCK_STATE: PersistedDockState = {
+  edge: 'right',
+  yRatio: 1,
+};
 const LAUNCHER_SIZE = 44;
-const EDGE_MARGIN = 16;
-const CORNER_SPRING = { type: 'spring', stiffness: 420, damping: 32 } as const;
+const EDGE_MARGIN = 12;
+const EDGE_SPRING = { type: 'spring', stiffness: 420, damping: 32 } as const;
 const DRAG_THRESHOLD_PX = 6;
 
+function buildConciseHintLabel(question: string, category?: string): string {
+  const q = question.trim();
+  const lower = q.toLowerCase();
+  if (lower.includes('sign in') || lower.includes('kyc')) return 'Login & KYC';
+  if (lower.includes('sangam') || lower.includes('site visit')) return 'Map & Plots';
+  if (lower.includes('pick n drop') || lower.includes('escrow') || lower.includes('handover otp'))
+    return 'Pick N Drop OTP';
+  if (lower.includes('print') || lower.includes('pdf')) return 'Print & Upload';
+  if (lower.includes('trial') || lower.includes('pay-per') || lower.includes('default free'))
+    return 'Plans & Trials';
+  if (lower.includes('guide') || lower.includes('checklist')) return 'Role Guides';
+  if (lower.includes('vehicle') || lower.includes('hire')) return 'Vehicle Hire';
+  if (lower.includes('bulletin') || lower.includes('classified')) return 'Post Bulletin';
+  if (lower.includes('table') || lower.includes('menu') || lower.includes('food'))
+    return 'Food & Tables';
+  if (lower.includes('turf') || lower.includes('hotel') || lower.includes('stay'))
+    return 'Stays & Venues';
+
+  // Fallback: take 2-3 clean meaningful words from category or question
+  const cleaned = q
+    .replace(/^(how do i|how does|how do|what is|what are|where can i|can i)\s+/i, '')
+    .replace(/[?!.,;:()]/g, ' ')
+    .trim();
+  const words = cleaned
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !['the', 'and', 'for', 'with', 'work'].includes(w.toLowerCase()));
+  if (words.length >= 2) {
+    return words.slice(0, 3).join(' ');
+  }
+  if (category && category.trim()) {
+    return category.trim().split(/\s+/).slice(0, 3).join(' ');
+  }
+  return q.slice(0, 22);
+}
 
 export const DETERMINISTIC_FAQ_TOPICS: AssistantFaqTopic[] = [
   {
     id: 'auth-google-email',
     category: 'Account & Onboarding',
     label: 'How do I sign in or complete Partner/Driver KYC?',
+    shortHint: 'Login & KYC',
     keywords: [
       'login',
       'sign in',
@@ -107,6 +152,7 @@ export const DETERMINISTIC_FAQ_TOPICS: AssistantFaqTopic[] = [
     id: 'map-filters-realestate',
     category: 'Explore & Real Estate',
     label: 'How do Map Filters, Sangam Land Units & Site Visits work?',
+    shortHint: 'Map & Plots',
     keywords: [
       'map',
       'filter',
@@ -131,6 +177,7 @@ export const DETERMINISTIC_FAQ_TOPICS: AssistantFaqTopic[] = [
     id: 'pnd-escrow-otp',
     category: 'Pick N Drop & Fleet',
     label: 'How do Pick N Drop Escrow, 5 Fleet Tiers & Handover OTPs work?',
+    shortHint: 'Pick N Drop OTP',
     keywords: [
       'pick n drop',
       'delivery',
@@ -157,6 +204,7 @@ export const DETERMINISTIC_FAQ_TOPICS: AssistantFaqTopic[] = [
     id: 'print-upload-how',
     category: 'Print & Digital',
     label: 'How do I upload and print PDF documents safely?',
+    shortHint: 'Print & Upload',
     keywords: [
       'print',
       'upload',
@@ -180,6 +228,7 @@ export const DETERMINISTIC_FAQ_TOPICS: AssistantFaqTopic[] = [
     id: 'plans-trials-payper',
     category: 'Plans & Pay-Per',
     label: 'How do Default Free, Free Trials & Pay-Per Soft-Expiry work?',
+    shortHint: 'Plans & Trials',
     keywords: [
       'plan',
       'subscription',
@@ -216,12 +265,71 @@ function sanitizeLegacyBrandCopy(text: string): string {
     .replace(/Official\s+PrintSwift/gi, 'Official DD oodle');
 }
 
+function buildRouteContextualPrompts(pathname: string): AssistantFaqTopic[] {
+  const p = (pathname || '/').toLowerCase();
+  const extras: AssistantFaqTopic[] = [];
+
+  if (p.startsWith('/explore') || p.startsWith('/listing')) {
+    extras.push({
+      id: 'ctx-explore-nearby',
+      category: 'Current Page',
+      label: 'How do I filter nearby places or view 360° plots on this map?',
+      shortHint: 'Filter Map',
+      keywords: ['explore', 'nearby', 'filter', 'plot'],
+      response:
+        'Use the top locality tree filter (Hub → Area → Sub-Locality) and category pills to narrow markers. Tap any Real Estate pin and zoom to 16+ to inspect Sangam/Sq.Ft plot boundaries and request a Site Visit.',
+      deepLinkUrl: '/explore',
+    });
+  } else if (p.startsWith('/pick-n-drop')) {
+    extras.push({
+      id: 'ctx-pnd-booking',
+      category: 'Current Page',
+      label: 'How do I dispatch a Pick N Drop courier or ride?',
+      shortHint: 'Book Courier',
+      keywords: ['dispatch', 'courier', 'pickup', 'dropoff'],
+      response:
+        'Select your Pickup (A) and Dropoff (B) pins on the map, pick a vehicle tier, and pay via UPI UTR. Your private Pickup & Dropoff handover OTPs are generated immediately.',
+      deepLinkUrl: '/pick-n-drop',
+    });
+  } else if (p.startsWith('/marketplace')) {
+    extras.push({
+      id: 'ctx-marketplace-order',
+      category: 'Current Page',
+      label: 'How do I order from local shops, kitchens, or print hubs?',
+      shortHint: 'Order Local',
+      keywords: ['shop', 'kitchen', 'order', 'basket'],
+      response:
+        'Browse verified local shops, restaurants, and print desks in Marketplace. Add items to your basket, choose self-pickup or Pick N Drop delivery, and track live order milestones.',
+      deepLinkUrl: '/marketplace',
+    });
+  } else if (p.startsWith('/workspace') || p.startsWith('/admin')) {
+    extras.push({
+      id: 'ctx-workspace-listing',
+      category: 'Current Page',
+      label: 'How do I create or verify a multi-vertical listing?',
+      shortHint: 'New Listing',
+      keywords: ['create listing', 'wizard', 'verify'],
+      response:
+        'Tap "+ New Listing" in your Owner Workspace to launch the 3-step wizard: 1. Core & Location (with Precision Map & Plot Boundary editor), 2. Vertical Setup, and 3. Cropped WebP Media & Hours.',
+      deepLinkUrl: '/workspace/owner',
+    });
+  }
+
+  return extras;
+}
+
 function mapHelpbotRecordsToTopics(
   records: HelpbotFaqRecord[],
   allowedRoles: readonly RoleGuideId[],
-  roleOrHat?: string | null
+  roleOrHat?: string | null,
+  pathname = '/'
 ): AssistantFaqTopic[] {
-  const roleTopics = getAssistantTopicsForAllowedRoles(allowedRoles, roleOrHat);
+  const roleTopics = getAssistantTopicsForAllowedRoles(allowedRoles, roleOrHat).map(
+    (rt) => ({
+      ...rt,
+      shortHint: buildConciseHintLabel(rt.label, rt.category),
+    })
+  );
   const allowedRoleTitles = allowedRoles
     .map((id) => getRoleGuideById(id).shortTitle)
     .join(', ');
@@ -234,6 +342,7 @@ function mapHelpbotRecordsToTopics(
         : allowedRoles.length > 1
           ? `Interactive Guides & Checklists (${allowedRoles.length} Active Roles)`
           : 'User Guide & Quick-Start Checklist',
+    shortHint: 'Role Guides',
     keywords: ['guide', 'guides', 'help', 'tutorial', 'checklist', 'how to'],
     response: `Open /guides to explore step-by-step interactive checklists, workflows, and safety tips tailored to your account${
       allowedRoles.some((r) => r !== 'visitor') ? ` (${allowedRoleTitles})` : ''
@@ -245,22 +354,28 @@ function mapHelpbotRecordsToTopics(
     (item) => item.is_active && item.question.trim() && item.answer.trim()
   );
 
-  const dbTopics: AssistantFaqTopic[] = active.map((item) => ({
-    id: item.id,
-    category: item.category,
-    label: sanitizeLegacyBrandCopy(item.question.trim()),
-    keywords: Array.isArray(item.keywords)
-      ? item.keywords.map((kw) => kw.trim().toLowerCase()).filter(Boolean)
-      : [],
-    response: sanitizeLegacyBrandCopy(item.answer.trim()),
-    deepLinkUrl: item.deep_link_url?.trim() || null,
-  }));
+  const dbTopics: AssistantFaqTopic[] = active.map((item) => {
+    const cleanQ = sanitizeLegacyBrandCopy(item.question.trim());
+    return {
+      id: item.id,
+      category: item.category,
+      label: cleanQ,
+      shortHint: buildConciseHintLabel(cleanQ, item.category),
+      keywords: Array.isArray(item.keywords)
+        ? item.keywords.map((kw) => kw.trim().toLowerCase()).filter(Boolean)
+        : [],
+      response: sanitizeLegacyBrandCopy(item.answer.trim()),
+      deepLinkUrl: item.deep_link_url?.trim() || null,
+    };
+  });
 
-  // Combine role-scoped guide overview + deterministic core topics + authorized role topics + live DB FAQs
+  const routeTopics = buildRouteContextualPrompts(pathname);
+
   const seenLabels = new Set<string>();
   const combined: AssistantFaqTopic[] = [];
 
   for (const t of [
+    ...routeTopics,
     scopedGuideOverview,
     ...DETERMINISTIC_FAQ_TOPICS,
     ...roleTopics,
@@ -288,7 +403,9 @@ function resolveDynamicReply(
   const normalized = query.trim().toLowerCase();
 
   const exactTopic = topics.find(
-    (t) => t.label.toLowerCase() === normalized
+    (t) =>
+      t.label.toLowerCase() === normalized ||
+      t.shortHint.toLowerCase() === normalized
   );
   if (exactTopic) {
     return {
@@ -362,24 +479,28 @@ function resolveDynamicReply(
 
   const sampleSuggestions = topics
     .slice(0, 3)
-    .map((t) => `"${t.label}"`)
+    .map((t) => `"${t.shortHint}"`)
     .join(', ');
 
   return {
     topicLabel: 'Local Knowledge Base',
-    text: `I am your DD oodle Assistant. Tap one of the FAQ topics below—such as ${sampleSuggestions || 'Explore, Pick N Drop, or Payments'}—or reach our local support desk for assistance.`,
+    text: `I am your DD oodle Assistant. Tap one of the quick hints below—such as ${sampleSuggestions || 'Explore, Pick N Drop, or Payments'}—or reach our local support desk for assistance.`,
     deepLinkUrl: '/contact',
     matchedFaq: false,
   };
 }
 
-function detectOverlayOpen(): boolean {
+function detectExternalOverlayOpen(isSelfMobileModalLocked: boolean): boolean {
   if (typeof document === 'undefined') return false;
-  if (getActiveModalLockCount() > 0) return true;
-  if (document.documentElement.getAttribute('data-modal-open') === 'true') {
-    return true;
-  }
-  return Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+  const activeCount = getActiveModalLockCount();
+  const externalLockCount = isSelfMobileModalLocked
+    ? Math.max(0, activeCount - 1)
+    : activeCount;
+  if (externalLockCount > 0) return true;
+  const externalDialogs = document.querySelectorAll(
+    '[role="dialog"][aria-modal="true"]:not([data-testid="assistant-widget-panel"])'
+  );
+  return externalDialogs.length > 0;
 }
 
 function detectPndDrawerOpen(): boolean {
@@ -389,36 +510,66 @@ function detectPndDrawerOpen(): boolean {
   );
 }
 
-function readHeaderHeightPx(): number {
-  if (typeof document === 'undefined') return 56;
-  const raw = getComputedStyle(document.documentElement)
-    .getPropertyValue('--app-header-height')
-    .trim();
-  const n = Number.parseFloat(raw);
-  return Number.isFinite(n) && n > 0 ? n : 56;
-}
-
+/**
+ * Dynamically measures top safe clearance (sticky header + announcement bar + workspace switcher + 12px)
+ * and bottom safe clearance (mobile bottom nav + 12px) so the launcher never collides with chrome.
+ */
 function computeLauncherBounds() {
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
     return {
       viewportW: 1280,
       viewportH: 720,
       leftX: EDGE_MARGIN,
       rightX: 1280 - LAUNCHER_SIZE - EDGE_MARGIN,
-      topY: 120,
+      topY: 84,
       bottomY: 720 - 24 - LAUNCHER_SIZE,
       bottomClearance: 24,
-      headerHeight: 56,
+      topClearance: 84,
     };
   }
 
   const viewportW = window.innerWidth;
   const viewportH = window.innerHeight;
-  // Mobile BottomNav clearance (84px) below md; slim desktop inset otherwise
-  const bottomClearance = viewportW < 768 ? 84 : 24;
-  const headerHeight = readHeaderHeightPx();
-  // Inset cleanly below Header + Announcement bar (never less than 120px)
-  const topY = Math.max(120, Math.round(headerHeight + 16));
+
+  const rawHeaderVar = getComputedStyle(document.documentElement)
+    .getPropertyValue('--app-header-height')
+    .trim();
+  const parsedHeader = Number.parseFloat(rawHeaderVar);
+  let maxTopChromeBottom =
+    Number.isFinite(parsedHeader) && parsedHeader > 0 ? parsedHeader : 56;
+
+  // Measure live sticky top chrome (header, announcement bar, workspace route header bar)
+  const topSelectors = [
+    'header',
+    '[data-testid="announcement-banner"]',
+    '[data-testid="workspace-route-header-bar"]',
+  ];
+  for (const sel of topSelectors) {
+    const el = document.querySelector(sel);
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0 && rect.top <= 120 && rect.bottom > maxTopChromeBottom) {
+        maxTopChromeBottom = Math.min(rect.bottom, 220);
+      }
+    }
+  }
+
+  // Measure live mobile bottom navigation bar
+  let bottomNavHeight = viewportW < 768 ? 68 : 12;
+  const bottomNavEl = document.querySelector(
+    '.nav-bottom-responsive, [data-testid="bottom-nav"]'
+  );
+  if (bottomNavEl) {
+    const rect = bottomNavEl.getBoundingClientRect();
+    if (rect.height > 0 && rect.top >= viewportH - 140) {
+      bottomNavHeight = Math.max(bottomNavHeight, viewportH - rect.top);
+    }
+  }
+
+  const topClearance = Math.round(maxTopChromeBottom + 12);
+  const bottomClearance = Math.round(bottomNavHeight + 12);
+
+  const topY = Math.max(68, topClearance);
   const bottomY = Math.max(topY, viewportH - bottomClearance - LAUNCHER_SIZE);
 
   return {
@@ -429,49 +580,67 @@ function computeLauncherBounds() {
     topY,
     bottomY,
     bottomClearance,
-    headerHeight,
+    topClearance,
   };
 }
 
-function cornerToCoords(corner: LauncherCorner): { x: number; y: number } {
+function dockStateToCoords(state: PersistedDockState): { x: number; y: number } {
   const b = computeLauncherBounds();
+  const clampedRatio = Math.min(1, Math.max(0, Number.isFinite(state.yRatio) ? state.yRatio : 1));
+  const span = Math.max(0, b.bottomY - b.topY);
   return {
-    x: corner.endsWith('left') ? b.leftX : b.rightX,
-    y: corner.startsWith('top') ? b.topY : b.bottomY,
+    x: state.edge === 'left' ? b.leftX : b.rightX,
+    y: Math.round(b.topY + clampedRatio * span),
   };
 }
 
-function nearestCorner(x: number, y: number): LauncherCorner {
+function resolveNearestHorizontalEdgeDock(x: number, y: number): PersistedDockState {
   const b = computeLauncherBounds();
   const cx = x + LAUNCHER_SIZE / 2;
-  const cy = y + LAUNCHER_SIZE / 2;
-  const vertical = cy < b.viewportH / 2 ? 'top' : 'bottom';
-  const horizontal = cx < b.viewportW / 2 ? 'left' : 'right';
-  return `${vertical}-${horizontal}` as LauncherCorner;
+  const edge: DockSide = cx < b.viewportW / 2 ? 'left' : 'right';
+  const clampedY = Math.min(b.bottomY, Math.max(b.topY, y));
+  const span = b.bottomY - b.topY;
+  const yRatio = span > 0 ? (clampedY - b.topY) / span : 1;
+  return {
+    edge,
+    yRatio: Math.min(1, Math.max(0, Number(yRatio.toFixed(4)))),
+  };
 }
 
-function readPersistedCorner(): LauncherCorner {
-  if (typeof window === 'undefined') return DEFAULT_CORNER;
+function readPersistedDockState(): PersistedDockState {
+  if (typeof window === 'undefined') return DEFAULT_DOCK_STATE;
   try {
-    const raw = window.localStorage.getItem(CORNER_STORAGE_KEY);
-    if (
-      raw === 'top-left' ||
-      raw === 'top-right' ||
-      raw === 'bottom-left' ||
-      raw === 'bottom-right'
-    ) {
-      return raw;
+    const raw = window.localStorage.getItem(DOCK_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedDockState>;
+      if (
+        (parsed.edge === 'left' || parsed.edge === 'right') &&
+        typeof parsed.yRatio === 'number' &&
+        Number.isFinite(parsed.yRatio)
+      ) {
+        return {
+          edge: parsed.edge,
+          yRatio: Math.min(1, Math.max(0, parsed.yRatio)),
+        };
+      }
+    }
+    const legacyCorner = window.localStorage.getItem(LEGACY_CORNER_STORAGE_KEY);
+    if (legacyCorner) {
+      return {
+        edge: legacyCorner.endsWith('left') ? 'left' : 'right',
+        yRatio: legacyCorner.startsWith('top') ? 0 : 1,
+      };
     }
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_CORNER;
+  return DEFAULT_DOCK_STATE;
 }
 
-function savePersistedCorner(corner: LauncherCorner) {
+function savePersistedDockState(state: PersistedDockState) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(CORNER_STORAGE_KEY, corner);
+    window.localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore storage quota / private mode restrictions
   }
@@ -580,6 +749,7 @@ export function AssistantWidget() {
       : allowedRoles.find((r) => r !== 'visitor') || 'visitor';
     return getRoleGuideById(safeId);
   }, [authRole, realRole, allowedRoles]);
+
   const appName = identity.app_name?.trim() || 'DD oodle';
   const shortName = identity.short_name?.trim() || 'DD oodle';
   const companyWhatsApp =
@@ -594,29 +764,30 @@ export function AssistantWidget() {
   const [isPndDrawerOpen, setIsPndDrawerOpen] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const [history, setHistory] = useState<AssistantMessage[]>([]);
+  const [isPopularTopicsExpanded, setIsPopularTopicsExpanded] = useState(false);
   const counterRef = useRef(1);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // v27b: corner-snapping draggable launcher (framer-motion drag + spring snap)
-  const [corner, setCorner] = useState<LauncherCorner>(DEFAULT_CORNER);
-  const cornerRef = useRef<LauncherCorner>(DEFAULT_CORNER);
+  // v31a: nearest horizontal edge-snapping draggable launcher with safe Y ratio
+  const [dockState, setDockState] = useState<PersistedDockState>(DEFAULT_DOCK_STATE);
+  const dockStateRef = useRef<PersistedDockState>(DEFAULT_DOCK_STATE);
   const launcherX = useMotionValue(0);
   const launcherY = useMotionValue(0);
   const launcherPosRef = useRef<{ x: number; y: number }>({ x: 12, y: 500 });
   const [isLauncherReady, setIsLauncherReady] = useState(false);
   const [isDraggingLauncher, setIsDraggingLauncher] = useState(false);
   const dragMovedRef = useRef(false);
-  const dockSide: DockSide = corner.endsWith('left') ? 'left' : 'right';
+  const dockSide: DockSide = dockState.edge;
 
   const [panelPos, setPanelPos] = useState<{ x: number; y: number }>({
     x: 12,
     y: 72,
   });
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(false);
-  const [mobileVp, setMobileVp] = useState<{ top: number; height: number }>({
-    top: 0,
-    height: 720,
-  });
+
+  // Ref-counted useModalLock when HelpBot opens as a mobile bottom drawer
+  const isMobileDrawerLocked = Boolean(isOpen && isMobileViewport);
+  useModalLock(isMobileDrawerLocked, () => setIsOpen(false));
 
   const panelDragControls = useDragControls();
 
@@ -633,7 +804,7 @@ export function AssistantWidget() {
     }
     const bounds = computeLauncherBounds();
     const margin = EDGE_MARGIN;
-    const topSafe = 64;
+    const topSafe = bounds.topClearance;
     const bottomSafe = bounds.bottomClearance + 4;
 
     const panelW = Math.min(bounds.viewportW - margin * 2, 380);
@@ -650,50 +821,31 @@ export function AssistantWidget() {
     return { x, y, panelW, panelH };
   }, []);
 
-  // Pass V8: Track visualViewport on mobile (< md) so soft keyboard opening shrinks the modal cleanly above the keyboard
   useEffect(() => {
     if (!mounted || typeof window === 'undefined') return;
 
-    const syncVisualViewport = () => {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const nextIsMobile = vw < 768;
+    const syncViewportMode = () => {
+      const nextIsMobile = window.innerWidth < 768;
       setIsMobileViewport(nextIsMobile);
-
-      const vv = window.visualViewport;
-      const vpHeight = Math.round(vv ? vv.height : vh);
-      const vpTop = Math.round(vv ? vv.offsetTop : 0);
-      setMobileVp((prev) =>
-        prev.top === vpTop && prev.height === vpHeight
-          ? prev
-          : { top: vpTop, height: vpHeight }
-      );
       if (nextIsMobile && isOpen) {
         window.requestAnimationFrame(scrollMessagesToBottom);
       }
     };
 
-    syncVisualViewport();
-    const vv = window.visualViewport;
-    window.addEventListener('resize', syncVisualViewport);
-    vv?.addEventListener('resize', syncVisualViewport);
-    vv?.addEventListener('scroll', syncVisualViewport);
-
+    syncViewportMode();
+    window.addEventListener('resize', syncViewportMode);
     return () => {
-      window.removeEventListener('resize', syncVisualViewport);
-      vv?.removeEventListener('resize', syncVisualViewport);
-      vv?.removeEventListener('scroll', syncVisualViewport);
+      window.removeEventListener('resize', syncViewportMode);
     };
   }, [mounted, isOpen, scrollMessagesToBottom]);
 
-  // v27b: hydrate the persisted corner and re-clamp on resize / orientation change
   const snapLauncherTo = useCallback(
-    (target: LauncherCorner, withSpring: boolean) => {
-      const pos = cornerToCoords(target);
+    (target: PersistedDockState, withSpring: boolean) => {
+      const pos = dockStateToCoords(target);
       launcherPosRef.current = pos;
       if (withSpring) {
-        void animate(launcherX, pos.x, CORNER_SPRING);
-        void animate(launcherY, pos.y, CORNER_SPRING);
+        void animate(launcherX, pos.x, EDGE_SPRING);
+        void animate(launcherY, pos.y, EDGE_SPRING);
       } else {
         launcherX.set(pos.x);
         launcherY.set(pos.y);
@@ -705,9 +857,9 @@ export function AssistantWidget() {
   useEffect(() => {
     if (!mounted || typeof window === 'undefined') return;
 
-    const initial = readPersistedCorner();
-    cornerRef.current = initial;
-    setCorner(initial);
+    const initial = readPersistedDockState();
+    dockStateRef.current = initial;
+    setDockState(initial);
     snapLauncherTo(initial, false);
     setIsLauncherReady(true);
     setPanelPos((prev) => {
@@ -716,7 +868,7 @@ export function AssistantWidget() {
     });
 
     const handleViewportChange = () => {
-      snapLauncherTo(cornerRef.current, true);
+      snapLauncherTo(dockStateRef.current, true);
       setPanelPos((prev) => {
         const clamped = clampPanelPosition(prev.x, prev.y);
         return { x: clamped.x, y: clamped.y };
@@ -731,7 +883,12 @@ export function AssistantWidget() {
     };
   }, [mounted, clampPanelPosition, pathname, snapLauncherTo]);
 
-  // Pass V2: Automatically detect any open Drawer or Modal and hide/dim AssistantWidget
+  // Automatically detect any external open Drawer or Modal and hide AssistantWidget
+  const isMobileDrawerLockedRef = useRef(isMobileDrawerLocked);
+  useEffect(() => {
+    isMobileDrawerLockedRef.current = isMobileDrawerLocked;
+  }, [isMobileDrawerLocked]);
+
   useEffect(() => {
     if (
       !mounted ||
@@ -742,7 +899,7 @@ export function AssistantWidget() {
     }
 
     const syncOverlay = () => {
-      const next = detectOverlayOpen();
+      const next = detectExternalOverlayOpen(isMobileDrawerLockedRef.current);
       setIsOverlayOpen(next);
       setIsPndDrawerOpen(detectPndDrawerOpen());
       if (next) {
@@ -780,20 +937,21 @@ export function AssistantWidget() {
     const margin = EDGE_MARGIN;
     const panelW = Math.min(bounds.viewportW - margin * 2, 380);
     const panelH = Math.min(
-      bounds.viewportH - (bounds.headerHeight + 8) - (bounds.bottomClearance + 4),
+      bounds.viewportH - bounds.topClearance - (bounds.bottomClearance + 4),
       500
     );
 
-    const side: DockSide = cornerRef.current.endsWith('left') ? 'left' : 'right';
+    const side: DockSide = dockStateRef.current.edge;
     const openX =
-      side === 'left' ? margin : Math.max(margin, bounds.viewportW - panelW - margin);
+      side === 'left'
+        ? margin
+        : Math.max(margin, bounds.viewportW - panelW - margin);
     const preferredBottomY = launcherPosRef.current.y + LAUNCHER_SIZE - panelH;
     const clamped = clampPanelPosition(openX, preferredBottomY);
     setPanelPos({ x: clamped.x, y: clamped.y });
     setIsOpen(true);
   }, [clampPanelPosition]);
 
-  // v27b: free drag → snap to the nearest of 4 safe corners; < 6px movement = tap (opens)
   const handleLauncherDragStart = () => {
     dragMovedRef.current = true;
     setIsDraggingLauncher(true);
@@ -806,19 +964,20 @@ export function AssistantWidget() {
     setIsDraggingLauncher(false);
     const distance = Math.hypot(info.offset.x, info.offset.y);
     if (distance < DRAG_THRESHOLD_PX) {
-      // Treated as a tap: let the trailing click open the assistant
       dragMovedRef.current = false;
-      snapLauncherTo(cornerRef.current, true);
+      snapLauncherTo(dockStateRef.current, true);
       return;
     }
-    // Swallow the synthetic click that follows a real drag
     window.setTimeout(() => {
       dragMovedRef.current = false;
     }, 200);
-    const next = nearestCorner(launcherX.get(), launcherY.get());
-    cornerRef.current = next;
-    setCorner(next);
-    savePersistedCorner(next);
+    const next = resolveNearestHorizontalEdgeDock(
+      launcherX.get(),
+      launcherY.get()
+    );
+    dockStateRef.current = next;
+    setDockState(next);
+    savePersistedDockState(next);
     snapLauncherTo(next, true);
   };
 
@@ -829,8 +988,13 @@ export function AssistantWidget() {
 
   const activeTopics = useMemo(
     () =>
-      mapHelpbotRecordsToTopics(helpbotFaqs, allowedRoles, activeRoleGuide.id),
-    [helpbotFaqs, allowedRoles, activeRoleGuide.id]
+      mapHelpbotRecordsToTopics(
+        helpbotFaqs,
+        allowedRoles,
+        activeRoleGuide.id,
+        pathname || '/'
+      ),
+    [helpbotFaqs, allowedRoles, activeRoleGuide.id, pathname]
   );
 
   const welcomeMessage = useMemo<AssistantMessage>(
@@ -840,8 +1004,8 @@ export function AssistantWidget() {
       topicLabel: `${shortName} Assistant • ${activeRoleGuide.shortTitle} Guide`,
       text:
         allowedRoles.length >= 8
-          ? `Hello! I am your ${shortName} Assistant (tailored for ${activeRoleGuide.shortTitle}). Tap any quick topic below, ask about Explore, Pick N Drop, Vehicle Bookings, Escrow OTPs, or open the full 8-Role Interactive Guides.`
-          : `Hello! I am your ${shortName} Assistant (tailored for ${activeRoleGuide.shortTitle}). Tap any quick topic below, ask about Explore, Pick N Drop, Vehicle Bookings, or open your Interactive Guide.`,
+          ? `Hello! I am your ${shortName} Assistant (tailored for ${activeRoleGuide.shortTitle}). Tap any quick hint below, ask about Explore, Pick N Drop, Vehicle Bookings, Escrow OTPs, or open the full 8-Role Interactive Guides.`
+          : `Hello! I am your ${shortName} Assistant (tailored for ${activeRoleGuide.shortTitle}). Tap any quick hint below, ask about Explore, Pick N Drop, Vehicle Bookings, or open your Interactive Guide.`,
       deepLinkUrl: `/guides?role=${encodeURIComponent(activeRoleGuide.id)}`,
       timestamp: 'Just now',
     }),
@@ -852,6 +1016,7 @@ export function AssistantWidget() {
     () => [welcomeMessage, ...history],
     [welcomeMessage, history]
   );
+  const isEmptyConversation = history.length === 0;
 
   const appendInteraction = (questionText: string, isCustomMessage = false) => {
     const trimmed = questionText.trim();
@@ -922,6 +1087,7 @@ export function AssistantWidget() {
 
     setHistory((prev) => [...prev, ...nextMessages]);
     setInputValue('');
+    setIsPopularTopicsExpanded(false);
 
     setTimeout(() => {
       if (scrollContainerRef.current) {
@@ -960,11 +1126,6 @@ export function AssistantWidget() {
     >
       <AnimatePresence mode="wait">
         {!isOpen ? (
-          // ===================================================================
-          // COLLAPSED LAUNCHER: MAGNETIC DRAGGABLE & EDGE-DOCKED (z-[55])
-          // Smooth pointer/touch dragging with 6px tap threshold, strict
-          // viewport clamping & horizontal edge snapping on release.
-          // ===================================================================
           isLauncherReady && (
             <motion.div
               key="assistant-dock"
@@ -981,8 +1142,8 @@ export function AssistantWidget() {
               exit={{ opacity: 0, scale: 0.85 }}
               transition={{ duration: 0.16 }}
               style={{ x: launcherX, y: launcherY, touchAction: 'none' }}
-              data-dock-corner={corner}
               data-dock-side={dockSide}
+              data-dock-y-ratio={dockState.yRatio}
               className={`fixed left-0 top-0 select-none ${
                 isLauncherHidden ? 'pointer-events-none' : 'pointer-events-auto'
               } ${isDraggingLauncher ? 'cursor-grabbing' : 'cursor-grab'}`}
@@ -991,7 +1152,7 @@ export function AssistantWidget() {
                 type="button"
                 onClick={handleLauncherClick}
                 aria-label={`Open ${shortName} Assistant (drag to move)`}
-                title={`Open ${shortName} Assistant · drag to any corner`}
+                title={`Open ${shortName} Assistant · drag to snap left or right edge`}
                 data-testid="assistant-docked-tab"
                 className="relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md select-none transition-transform hover:scale-105 active:scale-95"
               >
@@ -1004,250 +1165,344 @@ export function AssistantWidget() {
             </motion.div>
           )
         ) : (
-          // ===================================================================
-          // EXPANDED PANEL: KEYBOARD-SAFE VISUAL VIEWPORT ON MOBILE (< md),
-          // DRAGGABLE & CLAMPED ON DESKTOP (>= md) AT z-[85]
-          // ===================================================================
-          <motion.div
-            key="assistant-panel"
-            drag={!isMobileViewport}
-            dragControls={panelDragControls}
-            dragListener={false}
-            dragMomentum={false}
-            onDragEnd={handlePanelDragEnd}
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-            style={
-              isMobileViewport
-                ? {
-                    left: 0,
-                    right: 0,
-                    top: mobileVp.top,
-                    height: Math.max(220, mobileVp.height),
-                    maxHeight: Math.max(220, mobileVp.height),
-                  }
-                : {
-                    left: panelPos.x,
-                    top: panelPos.y,
-                    height: 'min(520px, calc(100dvh - 5.5rem))',
-                    maxHeight: 'calc(100dvh - 5.5rem)',
-                    transformOrigin:
-                      dockSide === 'left' ? 'bottom left' : 'bottom right',
-                  }
-            }
-            role="dialog"
-            aria-modal="false"
-            aria-label={`${shortName} Assistant`}
-            data-testid="assistant-widget-panel"
-            className={`pointer-events-auto fixed shadow-2xl bg-white dark:bg-slate-900 flex flex-col z-[85] ${
-              isMobileViewport
-                ? 'inset-0 w-full max-w-full overflow-x-hidden overflow-y-hidden rounded-none border-0'
-                : 'w-[min(380px,calc(100vw-24px))] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            {/* Header-only drag handle bar (desktop only) */}
-            {!isMobileViewport && (
-              <div
-                onPointerDown={(e) => panelDragControls.start(e)}
-                className="w-full h-6 cursor-grab active:cursor-grabbing bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center shrink-0 border-b border-slate-200 dark:border-slate-800 select-none touch-none hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
-                title="Drag assistant window"
-              >
-                <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
-              </div>
+          <>
+            {/* Mobile bottom drawer backdrop */}
+            {isMobileViewport && (
+              <motion.div
+                key="assistant-mobile-backdrop"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setIsOpen(false)}
+                className="pointer-events-auto fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-[84]"
+              />
             )}
 
-            {/* Header Bar */}
-            <div className="flex items-center justify-between gap-2 bg-theme-primary px-3.5 py-2.5 text-theme-primary-foreground select-none shrink-0 shadow-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/20">
-                  <BotMessageSquare className="h-4 w-4 text-theme-primary-foreground" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs font-bold tracking-tight truncate block leading-tight">
-                    {shortName} Assistant
-                  </span>
-                  <span className="text-[10px] opacity-85 block leading-none">
-                    Your Daily Discovery Guide
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleResetChat}
-                  title="Reset conversation"
-                  aria-label="Reset conversation"
-                  data-testid="assistant-widget-reset-btn"
-                  className="inline-flex min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsOpen(false)}
-                  title={`Close ${shortName} Assistant`}
-                  aria-label={`Close ${shortName} Assistant`}
-                  data-testid="assistant-widget-close-btn"
-                  className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1.5 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Security / Knowledge Banner */}
-            <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span className="truncate">
-                Local knowledge base &amp; FAQs — instant &amp; offline ready.
-              </span>
-            </div>
-
-            {/* Chat Message History */}
-            <div
-              ref={scrollContainerRef}
-              data-testid="assistant-widget-messages"
-              style={{ overscrollBehavior: 'contain' }}
-              onWheel={(e) => e.stopPropagation()}
-              onTouchMove={(e) => e.stopPropagation()}
-              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2.5 bg-slate-50/70 dark:bg-slate-950/70 p-3.5 select-text"
+            <motion.div
+              key="assistant-panel"
+              drag={!isMobileViewport}
+              dragControls={panelDragControls}
+              dragListener={false}
+              dragMomentum={false}
+              onDragEnd={handlePanelDragEnd}
+              initial={
+                isMobileViewport
+                  ? { opacity: 0, y: 40 }
+                  : { opacity: 0, scale: 0.96, y: 8 }
+              }
+              animate={
+                isMobileViewport
+                  ? { opacity: 1, y: 0 }
+                  : { opacity: 1, scale: 1, y: 0 }
+              }
+              exit={
+                isMobileViewport
+                  ? { opacity: 0, y: 40 }
+                  : { opacity: 0, scale: 0.96, y: 8 }
+              }
+              transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+              style={
+                isMobileViewport
+                  ? undefined
+                  : {
+                      left: panelPos.x,
+                      top: panelPos.y,
+                      height: 'min(520px, calc(100dvh - 5.5rem))',
+                      maxHeight: 'calc(100dvh - 5.5rem)',
+                      transformOrigin:
+                        dockSide === 'left' ? 'bottom left' : 'bottom right',
+                    }
+              }
+              role="dialog"
+              aria-modal={isMobileViewport ? 'true' : 'false'}
+              aria-label={`${shortName} Assistant`}
+              data-testid="assistant-widget-panel"
+              className={`pointer-events-auto fixed shadow-2xl bg-white dark:bg-slate-900 flex flex-col z-[85] ${
+                isMobileViewport
+                  ? 'inset-x-0 bottom-0 w-full max-w-full max-h-[82dvh] h-[78dvh] overflow-hidden rounded-t-3xl border-t border-slate-200 dark:border-slate-800'
+                  : 'w-[min(380px,calc(100vw-24px))] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800'
+              }`}
             >
-              {messages.map((msg) => {
-                const safeUrl = isSafeDeepLink(msg.deepLinkUrl)
-                  ? msg.deepLinkUrl.trim()
-                  : null;
-                const isInternal = Boolean(safeUrl && safeUrl.startsWith('/'));
+              {/* Drag / Drawer Handle Bar */}
+              {isMobileViewport ? (
+                <div className="w-full pt-2 pb-1 bg-theme-primary flex items-center justify-center shrink-0 select-none">
+                  <div className="w-10 h-1 rounded-full bg-white/40" />
+                </div>
+              ) : (
+                <div
+                  onPointerDown={(e) => panelDragControls.start(e)}
+                  className="w-full h-6 cursor-grab active:cursor-grabbing bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center shrink-0 border-b border-slate-200 dark:border-slate-800 select-none touch-none hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+                  title="Drag assistant window"
+                >
+                  <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
+                </div>
+              )}
 
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex ${
-                      msg.sender === 'user' ? 'justify-end' : 'justify-start'
-                    }`}
-                  >
-                    <div
-                      className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs space-y-2 break-words ${
-                        msg.sender === 'user'
-                          ? 'bg-theme-primary text-theme-primary-foreground rounded-br-xs'
-                          : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 rounded-bl-xs'
-                      }`}
-                    >
-                      {msg.sender === 'assistant' && msg.topicLabel && (
-                        <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-theme-primary">
-                          <Sparkles className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{msg.topicLabel}</span>
-                        </div>
-                      )}
-                      <p className="whitespace-pre-wrap">{msg.text}</p>
-                      {msg.sender === 'assistant' && msg.whatsappUrl && (
-                        <div className="pt-1">
-                          <a
-                            href={msg.whatsappUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            data-testid="assistant-whatsapp-handoff-link"
-                            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-emerald-700"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                            <span>Open in WhatsApp →</span>
-                          </a>
-                        </div>
-                      )}
-                      {msg.sender === 'assistant' && safeUrl && (
-                        <div className="pt-0.5">
-                          {isInternal ? (
-                            <Link
-                              href={safeUrl}
-                              onClick={() => setIsOpen(false)}
-                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-theme-primary/10 border border-theme-primary/30 text-[11px] font-bold text-theme-primary hover:bg-theme-primary hover:text-theme-primary-foreground transition-colors"
-                            >
-                              <span>Open Page</span>
-                              <ArrowUpRight className="h-3 w-3" />
-                            </Link>
-                          ) : (
-                            <a
-                              href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-theme-primary/10 border border-theme-primary/30 text-[11px] font-bold text-theme-primary hover:bg-theme-primary hover:text-theme-primary-foreground transition-colors"
-                            >
-                              <span>Open Link</span>
-                              <ArrowUpRight className="h-3 w-3" />
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
+              {/* Header Bar */}
+              <div className="flex items-center justify-between gap-2 bg-theme-primary px-3.5 py-2.5 text-theme-primary-foreground select-none shrink-0 shadow-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/20">
+                    <BotMessageSquare className="h-4 w-4 text-theme-primary-foreground" />
                   </div>
-                );
-              })}
-            </div>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold tracking-tight truncate block leading-tight">
+                      {shortName} Assistant
+                    </span>
+                    <span className="text-[10px] opacity-85 block leading-none">
+                      Your Daily Discovery Guide
+                    </span>
+                  </div>
+                </div>
 
-            {/* Dynamic Clickable Topic Chips */}
-            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-2 shrink-0 w-full max-w-full overflow-hidden">
-              <div className="mb-1.5 px-3.5 flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                <HelpCircle className="h-3 w-3 text-theme-primary shrink-0" />
-                <span>Quick FAQ Topics</span>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResetChat}
+                    title="Reset conversation"
+                    aria-label="Reset conversation"
+                    data-testid="assistant-widget-reset-btn"
+                    className="inline-flex min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsOpen(false)}
+                    title={`Close ${shortName} Assistant`}
+                    aria-label={`Close ${shortName} Assistant`}
+                    data-testid="assistant-widget-close-btn"
+                    className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1.5 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
+
+              {/* Security / Knowledge Banner */}
+              <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span className="truncate">
+                  Local knowledge base &amp; FAQs — instant &amp; offline ready.
+                </span>
+              </div>
+
+              {/* Chat Message History + Empty-State Topic Discovery */}
               <div
-                data-testid="assistant-widget-topic-chips"
+                ref={scrollContainerRef}
+                data-testid="assistant-widget-messages"
                 style={{ overscrollBehavior: 'contain' }}
                 onWheel={(e) => e.stopPropagation()}
                 onTouchMove={(e) => e.stopPropagation()}
-                className={`flex gap-1.5 px-3.5 overscroll-contain custom-scrollbar ${
-                  isMobileViewport
-                    ? 'flex-nowrap overflow-x-auto overflow-y-hidden pb-1.5 pr-5'
-                    : 'flex-wrap overflow-y-auto max-h-24 pb-1'
-                }`}
+                className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2.5 bg-slate-50/70 dark:bg-slate-950/70 p-3.5 select-text"
               >
-                {activeTopics.map((topic) => (
-                  <button
-                    key={topic.id}
-                    type="button"
-                    data-testid={`assistant-topic-chip-${topic.id}`}
-                    onClick={() => appendInteraction(topic.label, false)}
-                    className="shrink-0 whitespace-nowrap rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-700 dark:text-slate-300 transition hover:border-theme-primary hover:text-theme-primary hover:bg-theme-primary/5 cursor-pointer"
-                  >
-                    {topic.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+                {messages.map((msg) => {
+                  const safeUrl = isSafeDeepLink(msg.deepLinkUrl)
+                    ? msg.deepLinkUrl.trim()
+                    : null;
+                  const isInternal = Boolean(safeUrl && safeUrl.startsWith('/'));
 
-            {/* Input Bar (Keyboard-Safe Bottom Composer) */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                appendInteraction(inputValue, true);
-              }}
-              className="flex items-center gap-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shrink-0 w-full max-w-full"
-            >
-              <input
-                type="text"
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                onFocus={() => {
-                  window.setTimeout(scrollMessagesToBottom, 60);
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex ${
+                        msg.sender === 'user' ? 'justify-end' : 'justify-start'
+                      }`}
+                    >
+                      <div
+                        className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs space-y-2 break-words ${
+                          msg.sender === 'user'
+                            ? 'bg-theme-primary text-theme-primary-foreground rounded-br-xs'
+                            : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 rounded-bl-xs'
+                        }`}
+                      >
+                        {msg.sender === 'assistant' && msg.topicLabel && (
+                          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-theme-primary">
+                            <Sparkles className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{msg.topicLabel}</span>
+                          </div>
+                        )}
+                        <p className="whitespace-pre-wrap">{msg.text}</p>
+                        {msg.sender === 'assistant' && msg.whatsappUrl && (
+                          <div className="pt-1">
+                            <a
+                              href={msg.whatsappUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid="assistant-whatsapp-handoff-link"
+                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-emerald-700"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                              <span>Open in WhatsApp →</span>
+                            </a>
+                          </div>
+                        )}
+                        {msg.sender === 'assistant' && safeUrl && (
+                          <div className="pt-0.5">
+                            {isInternal ? (
+                              <Link
+                                href={safeUrl}
+                                onClick={() => setIsOpen(false)}
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-theme-primary/10 border border-theme-primary/30 text-[11px] font-bold text-theme-primary hover:bg-theme-primary hover:text-theme-primary-foreground transition-colors"
+                              >
+                                <span>Open Page</span>
+                                <ArrowUpRight className="h-3 w-3" />
+                              </Link>
+                            ) : (
+                              <a
+                                href={safeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-theme-primary/10 border border-theme-primary/30 text-[11px] font-bold text-theme-primary hover:bg-theme-primary hover:text-theme-primary-foreground transition-colors"
+                              >
+                                <span>Open Link</span>
+                                <ArrowUpRight className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* EMPTY STATE DISCOVERY:
+                    - Mobile: Collapsible "Popular Topics" accordion
+                    - Desktop: Crisp 2-column Quick Hints grid */}
+                {isEmptyConversation && (
+                  <div className="pt-1">
+                    {isMobileViewport ? (
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-2xs">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setIsPopularTopicsExpanded((prev) => !prev)
+                          }
+                          aria-expanded={isPopularTopicsExpanded}
+                          data-testid="assistant-popular-topics-accordion-btn"
+                          className="flex w-full min-h-[44px] items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <HelpCircle className="h-3.5 w-3.5 text-theme-primary shrink-0" />
+                            <span>Popular Topics ({activeTopics.length})</span>
+                          </span>
+                          {isPopularTopicsExpanded ? (
+                            <ChevronDown className="h-4 w-4 text-slate-400" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 text-slate-400" />
+                          )}
+                        </button>
+                        {isPopularTopicsExpanded && (
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
+                            {activeTopics.slice(0, 8).map((topic) => (
+                              <button
+                                key={`acc-${topic.id}`}
+                                type="button"
+                                onClick={() =>
+                                  appendInteraction(topic.label, false)
+                                }
+                                className="flex w-full min-h-[44px] items-center justify-between gap-2 px-3.5 py-2 text-left text-xs text-slate-700 dark:text-slate-300 hover:bg-theme-primary/5 hover:text-theme-primary transition-colors cursor-pointer"
+                              >
+                                <span className="line-clamp-2 font-medium">
+                                  {topic.label}
+                                </span>
+                                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="assistant-desktop-quick-hints-grid"
+                        className="space-y-1.5"
+                      >
+                        <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-0.5">
+                          <HelpCircle className="h-3 w-3 text-theme-primary shrink-0" />
+                          <span>Quick Hints</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {activeTopics.slice(0, 6).map((topic) => (
+                            <button
+                              key={`grid-${topic.id}`}
+                              type="button"
+                              data-testid={`assistant-grid-hint-${topic.id}`}
+                              onClick={() =>
+                                appendInteraction(topic.label, false)
+                              }
+                              className="flex flex-col justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 text-left transition hover:border-theme-primary hover:bg-theme-primary/5 cursor-pointer group"
+                            >
+                              <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 group-hover:text-theme-primary truncate">
+                                {topic.shortHint}
+                              </span>
+                              <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
+                                {topic.label}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Single-Row Horizontally Scrollable Quick Hints Chip Rail directly above composer */}
+              <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-2 shrink-0 w-full max-w-full overflow-hidden">
+                <div
+                  data-testid="assistant-widget-topic-chips"
+                  style={{ overscrollBehavior: 'contain' }}
+                  onWheel={(e) => e.stopPropagation()}
+                  onTouchMove={(e) => e.stopPropagation()}
+                  className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden px-3.5 pb-0.5 no-scrollbar"
+                >
+                  {activeTopics.map((topic) => (
+                    <button
+                      key={topic.id}
+                      type="button"
+                      title={topic.label}
+                      data-testid={`assistant-topic-chip-${topic.id}`}
+                      onClick={() => appendInteraction(topic.label, false)}
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition hover:border-theme-primary hover:text-theme-primary hover:bg-theme-primary/5 cursor-pointer"
+                    >
+                      <Sparkles className="h-2.5 w-2.5 text-theme-primary shrink-0" />
+                      <span>{topic.shortHint}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Input Bar (Keyboard-Safe Bottom Composer) */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  appendInteraction(inputValue, true);
                 }}
-                placeholder="Type a question to send to WhatsApp support..."
-                aria-label={`Ask ${shortName} Assistant or message WhatsApp support`}
-                data-testid="assistant-widget-input"
-                className="min-h-[44px] h-11 flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary"
-              />
-              <button
-                type="submit"
-                disabled={!inputValue.trim()}
-                aria-label="Send to WhatsApp support"
-                data-testid="assistant-widget-send-btn"
-                className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-theme-primary text-theme-primary-foreground transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer shadow-xs"
+                className="flex items-center gap-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shrink-0 w-full max-w-full"
               >
-                <Send className="h-4 w-4" />
-              </button>
-            </form>
-          </motion.div>
+                <input
+                  type="text"
+                  value={inputValue}
+                  onChange={(e) => setInputValue(e.target.value)}
+                  onFocus={() => {
+                    window.setTimeout(scrollMessagesToBottom, 60);
+                  }}
+                  placeholder="Type a question to send to WhatsApp support..."
+                  aria-label={`Ask ${shortName} Assistant or message WhatsApp support`}
+                  data-testid="assistant-widget-input"
+                  className="min-h-[44px] h-11 flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary"
+                />
+                <button
+                  type="submit"
+                  disabled={!inputValue.trim()}
+                  aria-label="Send to WhatsApp support"
+                  data-testid="assistant-widget-send-btn"
+                  className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-theme-primary text-theme-primary-foreground transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer shadow-xs"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              </form>
+            </motion.div>
+          </>
         )}
       </AnimatePresence>
     </div>

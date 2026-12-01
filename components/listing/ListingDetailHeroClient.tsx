@@ -5,8 +5,10 @@ import Link from 'next/link';
 import {
   BadgeCheck,
   Bookmark,
+  CalendarDays,
   Mail,
   MapPin,
+  Megaphone,
   MessageCircle,
   Navigation,
   Phone,
@@ -15,8 +17,11 @@ import {
   Truck,
 } from 'lucide-react';
 import { ListingMediaGallery } from '@/components/discovery/ListingMediaGallery';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import type { PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { useShare } from '@/components/ui/ShareSheetModal';
+import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
+import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { stripRawCoordinates } from '@/lib/utils/location-text';
 import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
@@ -52,6 +57,8 @@ export interface ListingDetailHeroClientProps {
   panoramaScenes: PublicPanorama360Scene[];
   canShow360?: boolean;
   canDispatchPnd?: boolean;
+  bookingEnabled?: boolean;
+  bookingMode?: string | null;
 }
 
 const VERTICAL_BADGE_LABELS: Record<string, string> = {
@@ -79,8 +86,8 @@ function getInitials(name: string | null | undefined): string {
 }
 
 /**
- * v27b — Canonical `/listing/[id]` hero: gallery FIRST, then ONE identity header
- * (category · verified · rating · title · locality · price) and ONE action strip
+ * v27b / v30c — Canonical `/listing/[id]` hero: gallery FIRST, then ONE identity header
+ * (category · verified · rating · title · 2-level locality breadcrumb · price) and ONE action strip
  * (Call · WhatsApp · Pick N Drop · Directions · Save · Share).
  */
 export function ListingDetailHeroClient({
@@ -105,12 +112,22 @@ export function ListingDetailHeroClient({
   panoramaScenes,
   canShow360 = true,
   canDispatchPnd = true,
+  bookingEnabled,
+  bookingMode,
 }: ListingDetailHeroClientProps) {
-  const { openShareSheet } = useShare();
+  const { openShareSheet, openShareToBulletin } = useShare();
   const { isSaved, toggleSave } = useSavedInterests();
+  const { hubLocalities } = useAppConfig();
   const saved = isSaved('listing', listingId);
 
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+
+  const isBookable =
+    bookingEnabled ??
+    (Boolean(bookingMode && bookingMode !== 'none') ||
+      verticalRootKey === 'booking_venue' ||
+      verticalRootKey === 'hotel_stay');
 
   const validGallery = useMemo(
     () =>
@@ -132,10 +149,15 @@ export function ListingDetailHeroClient({
     [canShow360, panoramaScenes]
   );
 
-  const cleanLocality = stripRawCoordinates(locality);
+  const rawCleanLocality = stripRawCoordinates(locality);
+  const cleanLocality =
+    formatLocalityBreadcrumb(rawCleanLocality, hubLocalities) ||
+    rawCleanLocality;
   const cleanAddress = stripRawCoordinates(address);
   const locationLine =
-    cleanAddress && cleanAddress.toLowerCase() !== cleanLocality.toLowerCase()
+    cleanAddress &&
+    cleanAddress.toLowerCase() !== rawCleanLocality.toLowerCase() &&
+    cleanAddress.toLowerCase() !== cleanLocality.toLowerCase()
       ? [cleanAddress, cleanLocality].filter(Boolean).join(' • ')
       : cleanLocality;
   const showPrice = typeof priceLabel === 'string' && /[1-9]/.test(priceLabel);
@@ -311,6 +333,24 @@ export function ListingDetailHeroClient({
         data-testid="listing-detail-action-strip"
         className="flex flex-wrap items-center gap-2 px-4 py-3.5 sm:px-5"
       >
+        {isBookable && (
+          <button
+            type="button"
+            onClick={() => setBookingModalOpen(true)}
+            data-testid="listing-detail-book-now-btn"
+            className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-black text-white shadow-xs transition cursor-pointer"
+          >
+            <CalendarDays className="h-4 w-4" aria-hidden="true" />
+            <span>
+              {bookingMode === 'per_seat_matrix' || bookingMode === 'per_person'
+                ? 'Book Seat'
+                : verticalRootKey === 'hotel_stay'
+                  ? 'Book Room'
+                  : 'Book Now'}
+            </span>
+          </button>
+        )}
+
         {sanitizedTel && (
           <a
             href={`tel:${sanitizedTel}`}
@@ -379,6 +419,34 @@ export function ListingDetailHeroClient({
           <Share2 className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
           <span>Share</span>
         </button>
+
+        <button
+          type="button"
+          data-testid="listing-hero-post-to-bulletin-btn"
+          onClick={() =>
+            openShareToBulletin({
+              entityType: 'listing',
+              entityId: listingId,
+              listingId,
+              localityName: cleanLocality || null,
+              title,
+              subtitle:
+                [categoryLabel, cleanLocality].filter(Boolean).join(' · ') ||
+                null,
+              priceLabel: showPrice ? priceLabel : null,
+              categoryLabel:
+                categoryLabel ||
+                VERTICAL_BADGE_LABELS[verticalRootKey] ||
+                'Local Listing',
+              imageUrl: validGallery[0]?.url || null,
+              url: `/listing/${encodeURIComponent(listingId)}`,
+            })
+          }
+          className={ACTION_BTN}
+        >
+          <Megaphone className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+          <span>Post to Bulletin</span>
+        </button>
       </div>
 
       {ownerName && (
@@ -404,6 +472,17 @@ export function ListingDetailHeroClient({
             Listed by <span className="font-bold text-[var(--ps-text)]">{ownerName}</span>
           </p>
         </div>
+      )}
+
+      {bookingModalOpen && (
+        <UniversalBookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => setBookingModalOpen(false)}
+          listingId={listingId}
+          listingTitle={title}
+          listingVertical={verticalRootKey}
+          initialMode={bookingMode}
+        />
       )}
     </section>
   );

@@ -46,10 +46,35 @@ export interface HelpbotFaqsManagerProps {
 }
 
 type StatusFilter = 'all' | 'active' | 'inactive';
+type FaqLocale = 'all' | 'en' | 'lus' | 'paite';
+
+const FAQ_LOCALE_OPTIONS = [
+  { value: 'all', label: 'All Languages (Default)' },
+  { value: 'en', label: 'English (en)' },
+  { value: 'lus', label: 'Mizo (lus)' },
+  { value: 'paite', label: 'Paite (paite)' },
+];
+
+function extractFaqLocale(keywords: string[]): {
+  locale: FaqLocale;
+  cleanKeywords: string[];
+} {
+  let locale: FaqLocale = 'all';
+  const cleanKeywords: string[] = [];
+  for (const kw of keywords) {
+    const low = kw.trim().toLowerCase();
+    if (low === 'lang:en') locale = 'en';
+    else if (low === 'lang:lus' || low === 'lang:mizo') locale = 'lus';
+    else if (low === 'lang:paite') locale = 'paite';
+    else if (low) cleanKeywords.push(low);
+  }
+  return { locale, cleanKeywords };
+}
 
 interface FaqDraft {
   id: string | null;
   category: string;
+  locale: FaqLocale;
   question: string;
   answer: string;
   keywords: string[];
@@ -73,6 +98,7 @@ function createEmptyFaqDraft(nextSortOrder: number): FaqDraft {
   return {
     id: null,
     category: 'general',
+    locale: 'en',
     question: '',
     answer: '',
     keywords: [],
@@ -409,12 +435,14 @@ export function HelpbotFaqsManager({ onNotice }: HelpbotFaqsManagerProps) {
   };
 
   const openEditModal = (faq: HelpbotFaqRecord) => {
+    const { locale, cleanKeywords } = extractFaqLocale(faq.keywords);
     const next: FaqDraft = {
       id: faq.id,
       category: faq.category || 'general',
+      locale,
       question: faq.question,
       answer: faq.answer,
-      keywords: [...faq.keywords],
+      keywords: cleanKeywords,
       deep_link_url: faq.deep_link_url || '',
       sort_order: Number(faq.sort_order) || 0,
       is_active: faq.is_active,
@@ -459,14 +487,18 @@ export function HelpbotFaqsManager({ onNotice }: HelpbotFaqsManagerProps) {
     setSubmitAttempted(true);
     if (validationSummary.length > 0) return;
 
-    // Fold any un-committed keyword text before saving
+    // Fold any un-committed keyword text before saving (plus optional lang:<locale> tag)
+    const localeTag = draft.locale !== 'all' ? [`lang:${draft.locale}`] : [];
     const finalKeywords = Array.from(
       new Set([
-        ...draft.keywords.map((k) => k.trim().toLowerCase()).filter(Boolean),
+        ...localeTag,
+        ...draft.keywords
+          .map((k) => k.trim().toLowerCase())
+          .filter((k) => k && !k.startsWith('lang:')),
         ...keywordInput
           .split(',')
           .map((k) => k.trim().toLowerCase())
-          .filter(Boolean),
+          .filter((k) => k && !k.startsWith('lang:')),
       ])
     );
 
@@ -873,6 +905,18 @@ export function HelpbotFaqsManager({ onNotice }: HelpbotFaqsManagerProps) {
                 }
                 placeholder="/explore or /bookings"
                 className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <CustomSelectModal
+                label="Language (English / Mizo / Paite)"
+                value={draft.locale}
+                onChange={(val) =>
+                  setDraft((p) => ({ ...p, locale: val as FaqLocale }))
+                }
+                options={FAQ_LOCALE_OPTIONS}
+                testId="helpbot-faq-locale-select"
               />
             </div>
           </div>

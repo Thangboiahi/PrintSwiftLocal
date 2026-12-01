@@ -12,6 +12,7 @@ import {
   Edit3,
   Eye,
   MapPin,
+  Megaphone,
   Plus,
   RefreshCw,
   Search,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { useShare } from '@/components/ui/ShareSheetModal';
 import { CompletenessIndicator } from '@/components/shared/CompletenessIndicator';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -33,6 +35,7 @@ import {
   getCategoryBreadcrumbPath,
   resolveListingRootKey,
 } from '@/lib/taxonomy/categories';
+import { deriveListingPriceLabel } from '@/lib/utils/share';
 import type { Listing, ListingStatus } from '@/lib/types';
 
 export interface OwnerListingsPortfolioPanelProps {
@@ -201,6 +204,28 @@ export function OwnerListingsPortfolioPanel({
 }: OwnerListingsPortfolioPanelProps) {
   const { config } = useAppConfig();
   const { confirm, dialog: confirmDialogNode } = useConfirmDialogState();
+  const { openShareToBulletin } = useShare();
+
+  const handlePostListingToBulletin = (listing: Listing, breadcrumb: string) => {
+    const coverImg =
+      listing.coverImage ||
+      (Array.isArray(listing.galleryImages) && listing.galleryImages[0]) ||
+      null;
+    openShareToBulletin({
+      entityType: 'listing',
+      entityId: listing.id,
+      listingId: listing.id,
+      hubId: listing.hub_id || config.activeHub?.id || null,
+      localityId: listing.locality_id || null,
+      localityName: listing.locality || null,
+      title: listing.title,
+      subtitle: listing.shortDescription || listing.description || breadcrumb,
+      priceLabel: deriveListingPriceLabel(listing),
+      categoryLabel: breadcrumb,
+      imageUrl: coverImg,
+      url: `/listing/${listing.id}`,
+    });
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -513,7 +538,7 @@ export function OwnerListingsPortfolioPanel({
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
-                <span>Add New Listing</span>
+                <span>New Listing</span>
               </button>
             )}
           </div>
@@ -776,6 +801,18 @@ export function OwnerListingsPortfolioPanel({
                           )}
                           <button
                             type="button"
+                            onClick={() =>
+                              handlePostListingToBulletin(listing, breadcrumb)
+                            }
+                            title="Post to Community Bulletin"
+                            aria-label={`Post ${listing.title} to Community Bulletin`}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-2.5 text-xs font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+                          >
+                            <Megaphone className="h-3.5 w-3.5" />
+                            <span>Bulletin</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => onPreviewListing(listing)}
                             title="Preview Public Page"
                             aria-label={`Preview ${listing.title}`}
@@ -975,6 +1012,16 @@ export function OwnerListingsPortfolioPanel({
                             <span>Edit Listing</span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handlePostListingToBulletin(listing, breadcrumb)
+                          }
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <Megaphone className="h-3.5 w-3.5" />
+                          <span>Post to Bulletin</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => onPreviewListing(listing)}

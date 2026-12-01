@@ -808,4 +808,166 @@ Depth uses **`1..3`** (`CHECK (depth BETWEEN 1 AND 3)`): **L1 (`depth=1`, `is_sy
     - **Promo checkout:** `lib/payments/promo-validation.ts` + authenticated `POST /api/payments/apply-promo` (ownership + status + expiry + wildcard-safe lookup + `matchTargetScope`) wired into `UniversalPaymentModal`; `POST /api/commerce/shop-orders/create` and `POST /api/commerce/restaurant-orders/create` enforce `validatePromoCodeAgainstContext` server-side across both escrow and direct payment rails.
     - **Announcements, Banners & Featured Slots:** `GlobalAnnouncementBar`, `PromoBannerSlot` (including scoped storefront slot on `/listing/[id]` with `requireScopedTarget`), and `app/page.tsx` (`featured_slots`) strictly filter active records through `matchTargetScope` against the active hub, category hierarchy, listing, and product context.
 
+### 17.9 Sprint `v30c` — 2-Level Nested Localities (`Hub → L1 Area → L2 Sub-Locality`), Unified Geography Tree & Full-App Integration
+- **Migration #74 (`20261130_pass_v30c_nested_localities_2level.sql`):**
+  - Upgrades `public.hub_localities` to a strict 2-level hierarchy: `parent_locality_id uuid REFERENCES public.hub_localities(id) ON DELETE SET NULL`, `depth smallint GENERATED ALWAYS AS (CASE WHEN parent_locality_id IS NULL THEN 1 ELSE 2 END) STORED`, `is_popular`, `is_active`, `sort_order`, `latitude`, `longitude`, composite/partial hierarchy indexes, and `trg_hub_localities_enforce_2level` (`enforce_hub_localities_2level_v30c()`) prohibiting self-parenting, cross-hub parents, depth > 2 (attaching to an L2 row), demoting a parent that already has L2 children, or moving a parent across hubs without cascading its L2 children.
+  - Creates `public.expand_locality_ids(p_locality_id uuid) RETURNS uuid[]` (`STABLE`) returning `p_locality_id` plus all L2 child IDs.
+  - Upgrades `public.locality_suggestions` with `parent_locality_id` and `suggested_level` (`1 | 2`) + `trg_locality_suggestions_normalize_v30c`.
+  - Adds `locality_id uuid REFERENCES public.hub_localities(id) ON DELETE SET NULL` + indexes on `listings`, `profiles`, `bulletins`, and `vehicle_listings` (with automatic backfill from text locality names), and widens `promo_codes`, `app_announcements`, `app_banners`, and `featured_slots` with `target_locality_ids uuid[]` (GIN-indexed) and `target_scope` CHECK including `'localities'`.
+- **Canonical Geography Tree & Unified `<LocalityTreeSelect />`:**
+  - `lib/geography/localityTree.ts`: authoritative 2-level helpers (`normalizeLocalityNodes`, `buildHubLocalityTree`, `findLocalityNode`, `formatLocalityBreadcrumb` → `"Dorcas Veng, New Lamka"`, `expandLocalityMatchSet`, `matchesLocalityFilter` with L1→L2 roll-up, `matchesLocalityKeyword` so searching `"New Lamka"` matches records in `"Dorcas Veng"`, and `resolveLocalityCoordinates` with smart zoom `13` Hub / `14.5` L1 / `16` L2).
+  - Retires legacy `app_localities` and `popular_localities` readers across `lib/config/server.ts`, `app/page.tsx`, and `HomepageBuilder.tsx` so `public.hub_localities` is the single locality source of truth across the entire app.
+  - `components/ui/LocalityTreeSelect.tsx`: portal-rendered (`z-[98]`), `useModalLock`-protected, theme-aware hierarchical selector with L1 Area bold headers (`+N sub-areas`), indented `↳ L2 Sub-Locality` rows, instant search across L1 & L2, optional `"All <Hub>"` filter item, and footer CTA opening `<SuggestLocalityModal />`.
+- **Superadmin & Hub Manager 3-Tier Tree (`Hub → L1 Area → L2 Sub-Locality`):**
+  - `HubsAndLocalitiesSubTab.tsx`: unified expandable 3-tier tree with top search, Hub filter, L1/L2 level filter, Status filter, `Expand All` / `Collapse All`, `+ Area (L1)` on Hub cards, `+ Sub-Locality` on L1 Area rows, `@dnd-kit` drag-and-drop + Up/Down sorting within L1 and within each L1's L2 children, `Popular` & `Active` switches, and promotion/re-parenting in the Edit modal.
+  - Reused in `/workspace/hub` (`HubManagerWorkspace.tsx` → `Localities`) scoped to the hub manager's assigned Hub(s) alongside hub-scoped `LocalitySuggestionsSubTab` (supporting L1 and L2 suggestion approval with pre-filled `parent_locality_id`).
+- **Full-App 2-Level Wiring:**
+  - `/explore` (`DiscoveryWorkspace`, `FilterDrawerModal`, `FilterBar`), `/bookings` (`UnifiedBookingsHub`), `/marketplace`, `/bulletin`, `/civic`, `/vehicles`, and `UniversalAppSearch` support 2-level L1→L2 roll-up filtering, 1-tap L2 Sub-Locality drill-down chips on `/explore`, `resolveLocalityCoordinates` map camera centering/zoom, parent L1 keyword matching (`matchesLocalityKeyword`), and `"Dorcas Veng, New Lamka"` breadcrumb display (`CardLocalityWithDistance`, `SelectedListingCard`, `ListingDetailHeroClient`).
+  - Creation & edit flows (`/onboarding`, `/profile/edit`, `ListingEditorModal`, `BulletinComposerModal`, `DriverVehiclesAndCharters`, `PickNDropPanel`) use 2-level `<LocalityCombobox />` / `<LocalityTreeSelect />` and persist `locality_id`.
+  - `routeParamRegistry.ts` (`HomepageBuilder`) and `TargetingScopeSelector.tsx` + `matchTargetScope.ts` + `useActiveTargetContext.ts` support 2-level locality options and `target_scope = 'localities'` (`target_locality_ids`) with automatic L1→L2 roll-up.
+
+### 17.10 Sprint `v31a` — Multi-Vertical Listing Wizard Renovation, Real Estate Boundary Editor Fix, Storage-Safe Media Cropping/Caps, Mizo Language & Chatbot Edge-Snap
+- **Multi-Vertical Listing Wizard (`ListingEditorModal.tsx` & `ListingVerticalFieldsSection.tsx`):**
+  - Compact mobile-first sticky header leaving ≥68% vertical viewport height, inline completion progress pill, clickable `N required left ⌄` missing-fields popover, 3-step `<ScrollableTabRail />`, `<LocalityTreeSelect />` + `"Suggest a Locality"` in Step 1, compact **Owner Plan Strip** in Steps 2/3, and a clean sticky footer that removes `Save & Next →` on final Step 3 in favor of `← Back` + `Submit for Verification` (and `Publish Live (Admin)`).
+  - Deduped all 8 vertical field setups (single authoritative `Print & Digital Hub` card, multi-select `<LocalityTreeSelect />` service area chips, tag chip builder for `Key Highlights`).
+- **Standardized Aspect-Ratio Cropping & Subscription Media Caps (`ListingMediaEditor.tsx`):**
+  - Enforces `1:1` Logo (≤256×256 WebP ≤80KB), `16:9` Cover (≤1280×720 WebP ≤180KB), `4:3` Gallery (≤1200×900 WebP ≤180KB with sequential pre-stage Crop & Zoom modals), and `2:1` 360° Views (≤2048×1024 WebP ≤350KB) plus plan quantity caps (`max_gallery_photos` & `max_360_views`: Free `4/0`, Starter `8/2`, Pro `12/5`, Admin `15/8`).
+- **Full-Screen Precision Map & Boundary Editor (`MapCoordinatePicker.tsx`), Mizo (`lus`) & Edge-Snapping Assistant (`AssistantWidget.tsx`):**
+  - `summaryOnly={true}` inline summary card in Step 1 opening a full-screen `100dvh` Precision Map & Boundary Editor modal with `Cancel` / green-white `✓ Done`, `<LocalityTreeSelect />` jump (`resolveLocalityCoordinates`), ≥60% mobile map height, floating bottom polygon action pill, and strict `Draw` / `Edit Vertices` state machine.
+  - Replaced Manipuri (`mni`) with Mizo (`lus` — `Mizo (Mizo ṭawng)`) across `/messages/lus.json`, `/settings`, `useSettings`, `lib/supabase/translations.ts`, and `TranslationsManager.tsx`.
+  - Upgraded `AssistantWidget.tsx` with horizontal edge-snapping (`left` or `right`, 12px inset) on any safe vertical Y position persisted in `localStorage`.
+
+### 17.11 Sprint `v31b` — Ad/Banner Spacing & Entity Linking, Universal Share-to-Bulletin, Retire Separate Bulletin Subscriptions & Public Pricing Comparisons
+- **Migration #75 (`20261201_pass_v31b_entity_links_bulletin_shares_and_pricing.sql`):**
+  - Adds structured entity destination columns (`linked_entity_type`, `linked_listing_id`, `linked_product_id`, `linked_bulletin_id`) to `app_announcements`, `app_banners`, and `featured_slots`, and (`linked_entity_type`, `linked_listing_id`, `linked_product_id`, `linked_banner_id`, `linked_url`, `locality_id`) + indexes on `bulletins`.
+  - Upgrades `subscription_plans` with `is_featured boolean NOT NULL DEFAULT false`, `is_public_comparison boolean NOT NULL DEFAULT true`, `monthly_bulletin_posts integer NOT NULL DEFAULT 0`, `max_gallery_photos integer NOT NULL DEFAULT 4`, and `max_360_views integer NOT NULL DEFAULT 0`, backfills `entitlements`, retires standalone bulletin-only plans (`is_active = false, is_public_comparison = false, is_featured = false`) while migrating active subscriber entitlements, and updates `get_effective_entitlements(uuid, uuid)`.
+- **Ad/Banner Spacing, Entity Linking & Cross-Post to Bulletin (`FormModal.tsx`, `StructuredDestinationLinker.tsx`, `BannersOffersTab.tsx`, `FeaturedPlacementsPanel.tsx`):**
+  - `FormModal.tsx` footer stacks status above a 2-column `gap-3` button grid on `< sm` viewports and uses `gap-3 px-5 py-2.5` on `>= sm`.
+  - `<StructuredDestinationLinker />` lets Superadmins link announcements, banners, and featured slots directly to an App Route, Published Listing (`/listing/<id>`), Published Product (`/listing/<shop_id>?product=<id>`), Community Bulletin (`/bulletin?post=<id>`), or External URL, with an **"Also publish to Community Bulletin"** switch and 1-tap `Post to Bulletin` / `Sync Bulletin` action on banner cards.
+- **Universal Subscription-Gated `<ShareToBulletinModal />` (`components/shared/ShareToBulletinModal.tsx`):**
+  - Wired into `ShareSheetModal`, `/listing/[id]` (`ListingDetailHeroClient`), `/workspace/owner` (`OwnerListingsPortfolioPanel` & `MarketplaceCatalogueManager`), and `/vehicles/[id]` (`VehicleDetailClient`), enforcing monthly bulletin quotas (`monthly_bulletin_posts`) with direct **Use Pay-Per Bulletin Pass** or **Upgrade Plan (`/pricing`)** paths when quota is 0.
+  - `/bulletin` and homepage bulletin cards render embedded linked entity preview chips (`View Listing →`, `View Product →`, `View Offer →`).
+- **Unified Business Plans & Public Pricing Comparison (`/pricing`):**
+  - Retired separate bulletin-only subscription plans across `/bulletin`, `BulletinComposerModal`, `AdvertiserWorkspace`, `SubscriptionPlansBuilder`, and `POST /api/payments/create-intent` (which also resolves `billingCycle` overrides from `subscription_plan_prices`).
+  - Dedicated `/pricing` page (`app/pricing/page.tsx` & `PricingComparisonClient.tsx`) with Billing cycle toggle (`Monthly` / `Quarterly` / `Yearly` + live % savings badges), Role filter pills via `ScrollableTabRail`, responsive plan cards, Side-by-Side Feature Comparison Matrix, and direct checkout/trial CTAs, paired with the conditional **"Grow Your Business on DD oodle"** featured plans strip on `/`.
+
+### 17.12 Sprint `v32a` — `v31b` Closeout, Playwright Simulation Fixes & Full-Platform Gap Audit
+- **API & Hub Hydration Fixes:**
+  - `app/api/config/public/route.ts` now returns `pndModes: config.pndModes` so `AppConfigProvider` and `PickNDropPanel` immediately receive live hub Pick N Drop mode availability.
+  - `lib/config/types.ts` aligns `DEFAULT_SERVICE_HUB.id` to `'fallback-churachandpur'` and exports `isRealHubUuid(id)` (applied in `components/home/LandingClient.tsx` `resyncForHub()`), eliminating 20+ initial-mount HTTP 400 non-UUID PostgREST queries across `/`, `/bulletin`, `/bookings`, `/civic`, `/marketplace`, `/explore`, and `PickNDropPanel`.
+  - `components/verticals/civic/CivicDirectoryPageClient.tsx` switches `listing_civic_profiles` join to `listings!inner(*)`, fixing the `/civic` HTTP 400 PostgREST error caused by nonexistent legacy column names (`phone`, `whatsapp_number`, `owner_name`, `tags`, `featured`, `verified`).
+- **2-Level Geography Deduplication & Slug Resilience (`lib/geography/localityTree.ts`):**
+  - `normalizeLocalityNodes()` merges same-hub legacy hyphen vs `v30c` underscore duplicates (e.g., `new-lamka` vs `new_lamka`, `hiangtam-lamka` vs `hiangtam_lamka`) into the richest canonical node while preserving merged `alternate_ids` / `alternate_slugs` and registering both hyphenated and underscored slug variants in `bySlug` and `expandLocalityMatchSet()`.
+- **Zero Native Form Controls Platform-Wide:**
+  - Replaced the last native `<select>` in `components/monetization/PayPerCheckoutModal.tsx` with `<CustomSelectModal />`.
+  - Replaced all 14 remaining native `<input type="date">` / `<input type="datetime-local">` controls across `BulletinComposerModal.tsx`, `HotelSummaryModal.tsx`, `RealEstateDetailClient.tsx`, `RestaurantMenuClient.tsx`, `BookingFlowClient.tsx`, `VehicleDetailClient.tsx`, `OwnerBookingManager.tsx`, and `VehicleFleetCalendarManager.tsx` with portal-rendered `<CustomDateTimeInput />`.
+- **Superadmin Console Polish:**
+  - Added English / Mizo (`lus`) / Paite language selector (`lang:<locale>` keyword tagging) to `HelpbotFaqsManager.tsx` (zero schema migration required) and updated stale `/bulletin?plans=1` hint copy in `SubscriptionPlansBuilder.tsx` to `/pricing`.
+
+### 17.13 Sprint `v33a` — Phase 2 (`/bookings`): Sports Turf Hourly Slot Booking & Inter-City Bus / Counter Ticketing
+- **Migration #76 (`20261202_pass_v33a_bookings_turf_and_intercity_bus.sql`):**
+  - Upgrades `public.listing_booking_resources` with `resource_type`, `surface_type`, `team_size_label`, `base_hourly_rate_inr`, `peak_hourly_rate_inr`, `peak_end_hour`, `deposit_percent`, and `floodlight_included`; upgrades `public.resource_bookings` with `team_name`, `player_count`, `slot_label`, `deposit_paid_inr`, `balance_due_inr`, and `checkin_otp`.
+  - Creates `public.bus_routes`, `public.bus_schedules`, and `public.bus_ticket_bookings` with strict owner/staff/customer RLS, widens `payment_intents` (`purpose = 'bus_ticket'`, `bus_ticket_booking_id`), seeds the `bus_ticket` `payment_feature_policies` row, and installs `trg_bus_ticket_confirm_on_intent_paid_v33a`.
+  - Adds 5 zero-trust `SECURITY DEFINER` RPCs (all using `auth.jwt() ->> 'role'`, `REVOKE EXECUTE FROM PUBLIC`, and hosted-Supabase-safe ownership): `get_bus_schedule_seat_map`, `get_bus_schedules_seat_counts`, `create_bus_ticket_booking` (atomic `FOR UPDATE` schedule locking + **15-minute `pending_payment` seat-hold expiry**), `toggle_bus_schedule_blocked_seats`, and `verify_bus_boarding_otp`.
+- **Payments, Promos & Activity Parity:**
+  - Wired `bus_ticket` into `lib/payments/types.ts`, `lib/payments/resolver.ts`, `lib/payments/promo-validation.ts`, `UniversalPaymentModal.tsx`, `ActivityPanel.tsx`, `PaymentMethodsMatrix.tsx`, and `PromoCodesManager.tsx`.
+- **Public `/bookings` Hub (`app/bookings/page.tsx`, `UnifiedBookingsHub.tsx`):**
+  - Upgraded top tabs to `<ScrollableTabRail />` with deep-link support (`?tab=buses`, `?tab=my_tickets`), turf surface & travel-date filters, and explicit `Off-Peak` vs `Peak` slot badges + Team Name / Player Count inputs in `BookingFlowClient.tsx` (`POST /api/bookings/create`).
+  - Added `InterCityBusTab.tsx` (Origin/Destination/Coach Type `<CustomSelectModal />`, Travel Date `<CustomDateTimeInput />`, Boarding Locality `<LocalityTreeSelect />`), `BusSeatBookingModal.tsx` (interactive cabin seat engine `lib/bookings/bus-types.ts`, `useModalLock`, `UniversalPaymentModal`, digital `DD-BUS-XXXXXX` Boarding Pass), and `MyTicketsPassesTab.tsx` (digital bus passes + turf bookings with 4-digit OTPs).
+- **Owner & Delegated Staff Desk (`OwnerBookingManager.tsx`, `OwnerBusRoutesManager.tsx`):**
+  - Replaced inline sub-tabs with `<ScrollableTabRail />`, added `v33a` turf pitch fields (`resource_type`, `surface_type`, `team_size_label`, `peak_end_hour`, `floodlight_included`) to the resource modal, and exposed `Bus Routes & Schedules` (`OwnerBusRoutesManager.tsx`) to both owners and delegated counter staff for route CRUD (tied to 2-level Lamka localities), daily schedule publishing, ref-counted `useModalLock` offline counter seat blocking, walk-in counter ticket issuance (`booking_source = 'counter_walkin'`), and 4-digit Boarding OTP verification.
+
+### 17.14 Sprint `v34a` & `v34b` — Unified Multi-Vertical Point-of-Sale (POS) System
+- **Migration #77 (`20261203_pass_v34a_unified_pos_system.sql`):**
+  - Creates `public.pos_register_shifts` (partial unique index ensuring at most one `open` register shift per `listing_id`, `can_operate_pos_listing_v34a` owner/staff/admin RLS) and extends `shop_orders`, `restaurant_orders` (widening `fulfillment_mode` to include `dine_in`), and `print_orders` with counter POS columns (`order_source`, `pos_receipt_code`, `pos_payment_method`, `pos_cash_inr`, `pos_digital_inr`, `pos_discount_inr`, `pos_tax_inr`, `pos_shift_id`, `cashier_user_id`, `customer_name`, `customer_phone`, `table_or_token_label`) and indexes.
+  - Adds atomic `SECURITY DEFINER` RPC `create_pos_counter_sale(...)` (JWT role check, `REVOKE EXECUTE FROM PUBLIC`, row-level `FOR UPDATE` locking on `marketplace_products` to validate & deduct `stock_quantity`/`stock_count`, `DD-POS-XXXXXX` receipt issuance across Shop/Restaurant/Print, open register shift accumulation, exact `change_due_inr` computation, and immutable `audit_logs` write).
+- **Full-Screen `/workspace/pos` Billing Terminal (`app/workspace/pos/page.tsx`, `PosWorkspaceRouteClient.tsx`, `PosTerminalClient.tsx`):**
+  - Server-authenticated route with lazy-loaded (`next/dynamic({ ssr: false })`) POS client preserving `v23b` public bundle isolation.
+  - Split-pane terminal with Business Switcher (`<CustomSelect />`), Vertical Mode `<ScrollableTabRail />` (`Retail Shop` with vault-draft toggle & stock caps, `Restaurant & Café` with Dine-In/Takeaway + Table/Token, `Print Desk` with fast print job calculator & presets), `+ Custom Item` `<FormModal />`, sticky desktop cart & `useModalLock` mobile Cart Sheet, flat/`%` discounts + GST toggles, and ref-counted `useModalLock` Payment Tender Modal (`Cash`, dynamic `UPI QR`, `Card`, auto-balancing `Split`).
+- **80mm Thermal & WhatsApp Receipts (`PosReceiptModal.tsx`, `lib/pos/types.ts`, `app/globals.css`):**
+  - Ref-counted `useModalLock` modal auto-opened from `PosTerminalClient`'s `onSaleCompleted` callback and re-openable from any POS order/receipt row via `buildPosReceiptFromOrderRow()`.
+  - Crisp 80mm thermal receipt preview (`DD-POS-XXXXXX`, business name/locality/phone, timestamp, cashier, dining/table/token, customer details, itemized lines, subtotal/discount/GST/total, payment breakdown, cash tendered & change returned), `Print 80mm Receipt` (`body[data-pos-receipt-printing="true"]` `@media print` isolation), `Share via WhatsApp` (`https://wa.me/91...`), `Copy Text`, and `New Sale` focusing the catalog search bar.
+- **Cash Register Shift Reconciliation & Recent POS Receipts (`PosShiftModal.tsx`, `PosRecentReceiptsDrawer.tsx`):**
+  - `PosShiftModal` handles Open Shift (float presets + note → verified `.insert().select().single()`), Close & Reconcile Shift (Opening Cash, Cash/UPI/Card sales, Expected Drawer Cash, Total Receipts, `Actual Cash Counted` input, live Over/Short variance pill, `<ConfirmDialog />` confirmation → verified `.update().select().single()`), and recent closed shifts history strip.
+  - `PosRecentReceiptsDrawer` slides over with `useModalLock`, merges `order_source = 'pos_counter'` records across `shop_orders`, `restaurant_orders`, and `print_orders`, supports search + `<ScrollableTabRail />` payment filters, and offers 1-tap `View / Reprint Receipt`.
+- **Workspace Switcher, Owner/Staff Desk & Order Lists (`WorkspaceRouteHeaderBar.tsx`, `app/workspace/page.tsx`, `OwnerStaffWorkspace.tsx`, `OwnerPosLauncherPanel.tsx`, `OwnerCommerceManager.tsx`, `OwnerPrintManager.tsx`):**
+  - Prominent `POS Counter` quick-launch link in `WorkspaceRouteHeaderBar` (desktop + mobile switcher) and `/workspace` launcher for `owner`, `staff`, and `master_control` hats.
+  - Lazy-loaded `POS Counter` tab (`OwnerPosLauncherPanel`) in `/workspace/owner` and `/workspace/staff` with 1-tap full-screen launch per mode, live shift status, and direct Shift/Receipts drawers.
+  - `OwnerCommerceManager` (Shop & Restaurant orders) and `OwnerPrintManager` (Print queue) surface `POS Counter` badges, payment method pills, walk-in customer labels, and 1-tap `Receipt` buttons opening `PosReceiptModal`.
+
+### 17.15 Sprint `v35a` — Console Sticky-Nav Fix, Explore Map Top-Left Controls, Precision Polygon & Map-Type Fix, Daywise Opening Hours & Subscription Feature Gating
+- **Migration #78 (`20261204_pass_v35a_daywise_hours_and_booking_modes.sql`):**
+  - Adds `public.listings.daywise_hours jsonb NOT NULL DEFAULT '{}'::jsonb` + `public.listing_hour_suggestions` (with `can_manage_listing_hours_v35a(uuid)` helper and least-privilege RLS allowing authenticated users to submit timing suggestions and owners/staff/admins/hub managers to review/approve).
+  - Adds `can_post_bulletin`, `can_accept_bookings`, `can_use_seat_builder`, and `max_bookable_resources` to `public.subscription_plans`, backfills sensible defaults for Free vs Paid/Pro/Transport plans, re-applies column-level `GRANT SELECT` (excluding `target_user_ids`), and refreshes `superadmin_list_subscription_plans()`.
+  - Adds `public.listings.booking_mode` (`'none' | 'slot_hourly' | 'day_hall' | 'nightly_stay' | 'per_seat_matrix' | 'per_person' | 'appointment_slot'`) and `booking_enabled` with non-destructive backfill and audit log entry.
+- **Console Side Tab vs. Sticky Nav Fix (`Header.tsx`, `AppShell.tsx`, `WorkspaceNavShell.tsx`, `SuperadminNavShell.tsx`, `MasterControlConsole.tsx`):**
+  - Added `dd:console-nav-interact` 750ms scroll-reveal suppression, `data-console-nav="true"` / `data-console-drawer="true"` capture-scroll exclusions in `Header.tsx`, `data-console-drawer-open` z-index coordination in `AppShell.tsx`, and `--header-visible-height` sticky offsets across all workspace shells (`SuperadminNavShell`, `WorkspaceNavShell` [Owner, Staff, Hub Manager, Driver, Mediator, Advertiser], `MasterControlConsole`).
+- **Explore Map Top-Left Default Controls (`lib/map/floating-dock.ts`, `DraggablePickNDropHandle.tsx`, `FloatingMapToolbar.tsx`):**
+  - Anchored Pick N Drop launcher and Map Settings / Filters gear cleanly at the top-left corner (`minTopOffset` safely below header bar inside `mapOverlayFrameRef`) with Map Settings/Filters collapsed by default on initial load (`v9` storage key).
+- **Precision Map Polygon Editor & Map Type Switcher (`components/maps/MapCoordinatePicker.tsx`):**
+  - Replaced TerraDraw inside `MapInstanceController` with a single persistent native `google.maps.Polygon` ref toggling `setEditable` / `setDraggable` in place without clearing vertices on `Draw` ↔ `Edit Vertices` switch; added `Satellite · Hybrid · Map` toolbar toggle (auto-switching `hybrid` in Land Boundary mode and `roadmap` in Center Pin mode); gave the bottom floating draw pill `right-14` clearance over Google zoom buttons and aligned the crosshair pin tip accurately on target lat/lng.
+- **Daywise Opening Hours & Listing Step 2/3 Cleanup (`lib/hours/daywise.ts`, `DaywiseHoursEditor.tsx`, `DaywiseHoursSheet.tsx`, `app/listing/[id]/page.tsx`, `lib/verticals/filter-catalog.ts`, `DiscoveryWorkspace.tsx`, `ListingEditorModal.tsx`, `ListingVerticalFieldsSection.tsx`, `listingVerticalProfiles.ts`):**
+  - Shipped `DaywiseHoursEditor` (presets `Mon–Sat 9 AM – 6 PM`, `Daily 8 AM – 9 PM`, `24×7`, per-day `MON`–`SUN` Open/Closed toggle, `<CustomSelect />` times, 1-tap `Copy Mon to Tue–Sat`) replacing Step 3's single hours text field, plus single-row non-wrapping Step 3 modal footer buttons.
+  - Shipped `DaywiseHoursSheet` on `/listing/[id]` with live IST status (`Asia/Kolkata`), expandable 7-day table highlighting `Today`, and ref-counted `useModalLock` `"Suggest New Timings"` modal writing to `public.listing_hour_suggestions`.
+  - Wired `/explore?openNow=true` (and `open_now` filter) to evaluate `daywise_hours` in `Asia/Kolkata`.
+  - Upgraded Turf/Venue Step 2 `Opening Hour`/`Closing Hour` to formatted `<CustomSelectModal />` (`06:00 AM`–`11:00 PM`) + `Peak Hourly Rate (₹)` & `Deposit %`, and upgraded Restaurant Step 2 `Cuisines` to interactive chips with custom add/remove.
+- **Subscription Feature Gating (`SubscriptionPlansBuilder.tsx`, `ShareToBulletinModal.tsx`, `OwnerBookingManager.tsx`):**
+  - Exposed `Can Post to Community Bulletin`, `Online Booking Engine`, `2D Seat Matrix Builder`, and `Max Bookable Resources` in `SubscriptionPlansBuilder` and synced them across `ShareToBulletinModal` and `OwnerBookingManager` (resource quota cap + 2D Seat Matrix Builder / Inter-City Bus upgrade gate linking to `/pricing`).
+
+### 17.16 Sprint `v35b` — 2D Matrix Vehicle Seat Builder & Ecosystem-Wide Universal Booking Modal
+- **Migration #79 (`20261205_pass_v35b_2d_seat_matrix_and_universal_bookings.sql`):**
+  - Upgrades `public.bus_routes` with `seat_pricing_mode` (`per_seat` vs `per_person`), `seat_matrix_rows` (default 10), `seat_matrix_cols` (default 5), and `seat_matrix` (jsonb array of cells with `{ row, col, seat_id, label, cell_type, price_inr, tier_label }`).
+  - Upgrades `public.bus_schedules` with `seat_pricing_mode` and `seat_matrix_override`.
+  - Upgrades `get_bus_schedule_seat_map` to return `seat_pricing_mode`, `seat_matrix_rows`, `seat_matrix_cols`, and resolved `seat_matrix` (merging route blueprint and schedule overrides).
+  - Upgrades `create_bus_ticket_booking` to support both `per_seat` mode (strictly validating selected seats against the active 2D matrix, rejecting driver/pathway/empty cells, and charging individual per-seat prices) and `per_person` open seating mode (generating unique collision-safe seat identifiers e.g. `PAX-<suffix>-1`, `PAX-<suffix>-2`, incrementing booked seat count against total capacity, and charging uniform base fare).
+  - Audits operations with immutable `audit_logs` records.
+- **Visual 2D Matrix Vehicle Seat Builder (`SeatMatrixBuilder.tsx`, `OwnerBusRoutesManager.tsx`, `lib/bookings/bus-types.ts`):**
+  - Interactive grid editor for bus/transport operators supporting configurable rows (1..20) and columns (2..8), quick presets (`2+2 Luxury Coach`, `2+1 Sleeper / Semi-Sleeper`, `Winger / Cruiser 10-seater`, `Bolero / Sumo 9-seater`), cell types (`seat`, `pathway`, `driver`, `empty`), per-seat price & tier label (`Premium`, `Standard`, `Front Row`, `Sleeper Lower`, `Sleeper Upper`), bulk row/column tools, live seat count and revenue preview.
+  - Gated by `can_use_seat_builder` subscription entitlement (direct `/pricing` upgrade prompt for lower plans), while keeping uniform `Per-Person (Open Seating)` accessible on all plans.
+- **Upgraded Customer Bus Seat Selection Modal (`BusSeatBookingModal.tsx`, `InterCityBusTab.tsx`):**
+  - Dynamically renders interactive 2D cabin layout with exact driver cabin, pathway alignment, per-seat tier badges, live price calculation, multi-seat selection, and boarding/dropoff points, or compact quantity counter with price calculation when schedule operates in `per_person` mode.
+  - Seamless handoff to `<UniversalPaymentModal />` for escrow payment and digital boarding pass generation.
+- **Listing Wizard & Owner Booking Mode Management (`ListingEditorModal.tsx`, `OwnerBookingManager.tsx`):**
+  - Step 2 in Listing Wizard includes the Universal Booking Mode configuration card (`Online Booking Engine` toggle + booking mode selector across `slot_hourly`, `day_hall`, `nightly_stay`, `per_seat_matrix`, `per_person`, `appointment_slot`), gated by `can_accept_bookings`.
+  - `OwnerBookingManager.tsx` exposes the dedicated `Bus Routes & Schedules` tab to listing operators with active transport/seat builder entitlements and allows configuring default booking modes in the `Setup & Policies` tab.
+- **Universal Booking Modal (`components/bookings/UniversalBookingModal.tsx`):**
+  - Single ref-counted `useModalLock` booking gateway supporting all 6 modes (`slot_hourly`, `day_hall`, `nightly_stay`, `per_seat_matrix`, `per_person`, `appointment_slot`), automatic entity detail and pricing hydration, date/time pickers (`<CustomDateTimeInput />`), guest/participant counters, deposit & balance computation, promo code application, `<UniversalPaymentModal />` escrow checkout, and 4-digit Check-In OTP confirmation.
+- **Ecosystem-Wide Public Surfaces Integration:**
+  - `/listing/[id]` (`ListingDetailHeroClient.tsx`, `app/listing/[id]/page.tsx`): Primary action strip and sticky bottom CTA feature "Book Now" / "Reserve Slot" / "Book Seat" opening `UniversalBookingModal`.
+  - `/explore` (`SelectedListingCard.tsx`): Selected listing drawer card features contextual "Book Now" CTA when `booking_enabled` is true.
+  - `/vehicles/[id]` (`VehicleDetailClient.tsx`): Subnav and booking card feature "Book Seat / Schedule" opening `UniversalBookingModal`.
+  - `/bulletin` (`app/bulletin/page.tsx`): Linked entity chips and modal detail footer include "Book Now →" opening `UniversalBookingModal`.
+  
+### 17.17 Sprint `v36a` — POS Hardware Integration (Global HID Barcode Scanner, Silent ESC/POS Thermal Printing + RJ11 Cash Drawer Kick, and Customer-Facing Second Display)
+- **Global HID Barcode Scanner & Web Audio Feedback (`lib/pos/barcodeScanner.ts`, `components/workspaces/pos/PosTerminalClient.tsx`):**
+  - Global keyboard-wedge scanner hook (`usePosBarcodeScanner`) detecting rapid alphanumeric/dash keystroke bursts (`interKeyDelay <= 45ms`, `>=4` chars, terminated by `Enter` or `Tab`) anywhere in `/workspace/pos` without requiring manual search bar focus.
+  - Matches barcodes against product SKU or catalog ID with instant 1-tap addition or quantity increment; warns with amber toast if item is out of stock.
+  - Built-in Web Audio API synthesizer for crisp acoustic feedback:
+    - `success`: 1760Hz double pip on item scan.
+    - `alert`: 330Hz sawtooth buzz on out-of-stock scan.
+    - `unknown`: 440Hz gentle tone opening the `+ Custom Item` form modal pre-filled with the scanned barcode.
+  - Sound mute toggle with localStorage persistence (`dd_pos_sound_muted`) and top action bar indicator pill (`Scanner Ready` / `Scanner Off`).
+- **Silent ESC/POS Thermal Printing & RJ11 Cash Drawer Kick (`lib/pos/escposPrinter.ts`, `components/workspaces/pos/PosHardwareModal.tsx`):**
+  - Pure TypeScript ESC/POS thermal command encoder supporting both 80mm (48 columns) and 58mm (32 columns) paper formats with text alignment, bold headings, tabular line items, totals breakdown, and clean paper feed & partial cut (`GS V 66 0`).
+  - RJ11 cash drawer kick pulse command (`ESC p 0 25 250` — pin 2, 50ms on, 500ms off) fired directly to hardware solenoids.
+  - 4 connection drivers:
+    1. `browser_print`: Universal styled `@media print` sheet.
+    2. `bluetooth_escpos`: WebBluetooth API (`navigator.bluetooth.requestDevice` with serial/printer service UUIDs e.g. `000018f0-...`).
+    3. `usb_escpos`: WebUSB API (`navigator.usb.requestDevice` with printer class `0x07` or vendor filters).
+    4. `rawbt_intent`: Android RawBT print intent URI (`intent:base64#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`).
+  - Configurable automation flags: `autoPrintReceipt` (automatically dispatches thermal print upon completed sale) and `autoOpenDrawerOnCash` (automatically kicks cash drawer on cash or split cash tenders).
+  - `PosHardwareModal`: Ref-counted `useModalLock` settings dialog with connection mode selection, paper width toggle (80mm vs 58mm), auto-print / auto-drawer toggles, Test Slip print, and manual Kick Drawer test.
+- **Hardware Integration across POS Modals (`PosReceiptModal.tsx`, `PosShiftModal.tsx`):**
+  - `PosReceiptModal`: Added "Print Thermal" (invoking ESC/POS driver based on hardware preferences) and "Open Drawer" alongside existing "Print Slip" (browser) and WhatsApp sharing.
+  - `PosShiftModal`: Added "Open Drawer" action in the cash counting & reconciliation section to allow cashiers to open the physical till during float checks or shift closing.
+- **Customer-Facing Second Display (`lib/pos/displayChannel.ts`, `app/workspace/pos/display/page.tsx`, `components/workspaces/pos/PosCustomerDisplayClient.tsx`):**
+  - Dedicated fullscreen route `/workspace/pos/display?listingId=...` for dual-screen POS terminals, external HDMI monitors, or secondary counter tablets.
+  - Real-time cross-window synchronization via `BroadcastChannel('dd_pos_display_' + listingId)` with `localStorage` event fallback.
+  - 3 dynamic display states:
+    1. `idle`: Clean welcome screen with store branding, locality, and optional static store UPI QR.
+    2. `cart_update`: Live scrolling line items, item counts, subtotal, discount, GST, and bold final total, paired with dynamic live-amount UPI QR for contactless customer scanning.
+    3. `sale_completed`: Prominent celebration screen showing "Payment Successful", receipt code (`DD-POS-XXXXXX`), total paid, payment method, change returned (if cash), and 8-second countdown progress bar auto-returning to idle.
+  - 1-tap "Customer Screen" launch button (`<a target="_blank">`) in `/workspace/pos` header bar.
+
+
 

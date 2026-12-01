@@ -2,12 +2,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import {
   ArrowLeft,
   Building2,
   Check,
   ChevronDown,
   Megaphone,
+  Receipt,
   Shield,
   ShieldCheck,
   Store,
@@ -98,12 +100,22 @@ export function WorkspaceRouteHeaderBar({
   focusListingId,
 }: WorkspaceRouteHeaderBarProps) {
   const { user } = useAuth();
+  const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   const orderedHats = DISPLAY_ORDER.filter(
     (hat) => authorizedHats.includes(hat) || hat === activeHat
   );
+
+  const canAccessPos =
+    authorizedHats.includes('owner') ||
+    authorizedHats.includes('staff') ||
+    authorizedHats.includes('master_control');
+  const isOnPosRoute = Boolean(pathname && pathname.startsWith('/workspace/pos'));
+  const posHref = focusListingId
+    ? `/workspace/pos?listing=${encodeURIComponent(focusListingId)}`
+    : '/workspace/pos';
 
   const liveBadges = useLiveNavBadges({
     userId: user?.id,
@@ -198,17 +210,24 @@ export function WorkspaceRouteHeaderBar({
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             className="inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] shadow-2xs transition hover:border-[var(--ps-accent)] cursor-pointer"
           >
-            <ActiveHatIcon
-              className="h-4 w-4 shrink-0 text-[var(--ps-accent)]"
-              aria-hidden="true"
-            />
+            {isOnPosRoute ? (
+              <Receipt
+                className="h-4 w-4 shrink-0 text-[var(--ps-accent)]"
+                aria-hidden="true"
+              />
+            ) : (
+              <ActiveHatIcon
+                className="h-4 w-4 shrink-0 text-[var(--ps-accent)]"
+                aria-hidden="true"
+              />
+            )}
             <span className="truncate">
               <span className="font-semibold text-[var(--ps-text-muted)]">
                 Workspace:{' '}
               </span>
-              <span>{activeMeta.label}</span>
+              <span>{isOnPosRoute ? 'POS Counter' : activeMeta.label}</span>
             </span>
-            {activeCount > 0 && (
+            {!isOnPosRoute && activeCount > 0 && (
               <span className="shrink-0 rounded-full bg-[var(--ps-accent)] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[var(--ps-accent-fg)] tabular-nums">
                 {activeCount}
               </span>
@@ -235,7 +254,7 @@ export function WorkspaceRouteHeaderBar({
                 {orderedHats.map((hatKey) => {
                   const meta = HAT_META[hatKey];
                   const Icon = meta.icon;
-                  const isSelected = activeHat === hatKey;
+                  const isSelected = !isOnPosRoute && activeHat === hatKey;
                   const count = getCountForHat(hatKey);
                   return (
                     <Link
@@ -274,6 +293,28 @@ export function WorkspaceRouteHeaderBar({
                     </Link>
                   );
                 })}
+                {canAccessPos && (
+                  <Link
+                    href={posHref}
+                    role="menuitem"
+                    aria-current={isOnPosRoute ? 'page' : undefined}
+                    data-testid="workspace-hat-mobile-item-pos"
+                    onClick={closeMenu}
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 text-xs font-bold transition-colors ${
+                      isOnPosRoute
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                    }`}
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2.5">
+                      <Receipt className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">POS Counter</span>
+                    </span>
+                    {isOnPosRoute && (
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                  </Link>
+                )}
               </div>
             </div>
           )}
@@ -289,7 +330,7 @@ export function WorkspaceRouteHeaderBar({
           {orderedHats.map((hatKey) => {
             const meta = HAT_META[hatKey];
             const Icon = meta.icon;
-            const isSelected = activeHat === hatKey;
+            const isSelected = !isOnPosRoute && activeHat === hatKey;
             const count = getCountForHat(hatKey);
 
             return (
@@ -323,6 +364,21 @@ export function WorkspaceRouteHeaderBar({
         </nav>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {canAccessPos && (
+            <Link
+              href={posHref}
+              aria-current={isOnPosRoute ? 'page' : undefined}
+              data-testid="workspace-pos-quick-launch-btn"
+              className={`h-11 min-h-[44px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                isOnPosRoute
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                  : 'border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]'
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>POS Counter</span>
+            </Link>
+          )}
           <WorkspaceHelpButton
             roleId={activeHat === 'master_control' ? 'super_admin' : activeHat}
             authorizedRoles={authorizedGuideRoles}

@@ -31,12 +31,15 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   Store,
   UserCheck,
   UserPlus,
   X,
+  CalendarDays,
 } from 'lucide-react';
+import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
 import {
   BulletinContentRenderer,
   YouTubeEmbedPlayer,
@@ -61,6 +64,10 @@ import { ModulePausedGuard } from '@/components/shared/ModulePausedGuard';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { markBulletinsSeenNow } from '@/lib/badges/badge-bus';
 import type { NestedCategoryNode } from '@/lib/config/types';
+import {
+  formatLocalityBreadcrumb,
+  matchesLocalityKeyword,
+} from '@/lib/geography/localityTree';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 const BulletinComposerModal = dynamic(
@@ -102,12 +109,28 @@ interface LinkedListingRef {
   id: string;
   title?: string | null;
   locality?: string | null;
+  booking_enabled?: boolean | null;
+  booking_mode?: string | null;
+  listing_vertical?: string | null;
+}
+
+interface LinkedProductRef {
+  id: string;
+  title?: string | null;
+  price?: number | null;
+  unit?: string | null;
+  listing_id?: string | null;
 }
 
 interface BulletinSummary {
   id: string;
   author_id: string;
+  linked_entity_type?: 'listing' | 'product' | 'vehicle' | 'banner' | 'none' | null;
   linked_listing_id: string | null;
+  linked_product_id?: string | null;
+  linked_banner_id?: string | null;
+  linked_url?: string | null;
+  locality_id?: string | null;
   category: BulletinCategory;
   category_id?: string | null;
   custom_tags?: string[];
@@ -129,12 +152,18 @@ interface BulletinSummary {
   content_json?: TiptapDoc | null;
   contact_channels?: ContactChannels | null;
   linkedListing?: LinkedListingRef | null;
+  linkedProduct?: LinkedProductRef | null;
 }
 
 interface RawBulletinRow {
   id: string;
   author_id: string;
+  linked_entity_type?: 'listing' | 'product' | 'vehicle' | 'banner' | 'none' | null;
   linked_listing_id?: string | null;
+  linked_product_id?: string | null;
+  linked_banner_id?: string | null;
+  linked_url?: string | null;
+  locality_id?: string | null;
   category: BulletinCategory;
   category_id?: string | null;
   custom_tags?: string[] | null;
@@ -256,7 +285,12 @@ function normalizeBulletinRow(row: RawBulletinRow): BulletinSummary {
   return {
     id: row.id,
     author_id: row.author_id,
+    linked_entity_type: row.linked_entity_type ?? null,
     linked_listing_id: row.linked_listing_id ?? null,
+    linked_product_id: row.linked_product_id ?? null,
+    linked_banner_id: row.linked_banner_id ?? null,
+    linked_url: row.linked_url ?? null,
+    locality_id: row.locality_id ?? null,
     category: row.category,
     category_id: row.category_id ?? null,
     custom_tags: Array.isArray(row.custom_tags)
@@ -289,6 +323,7 @@ function normalizeBulletinRow(row: RawBulletinRow): BulletinSummary {
     content_json: row.content_json ?? null,
     contact_channels: row.contact_channels ?? null,
     linkedListing: listingObj ?? null,
+    linkedProduct: null,
   };
 }
 
@@ -341,6 +376,7 @@ export default function BulletinPage() {
   const { isSaved, toggleSave, isFollowing, toggleFollow } = useSavedInterests();
   const {
     activeHub,
+    hubLocalities,
     categories: appConfigCategories,
     categoriesByEntity,
     getCategorySubtreeSlugsOrIds,
@@ -463,6 +499,8 @@ export default function BulletinPage() {
 
   // Detail Modal state
   const [activeBulletin, setActiveBulletin] = useState<BulletinSummary | null>(null);
+  const [activeBookingListing, setActiveBookingListing] =
+    useState<LinkedListingRef | null>(null);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [pendingDeepLinkPostId, setPendingDeepLinkPostId] = useState<string | null>(null);
@@ -572,14 +610,29 @@ export default function BulletinPage() {
         const inTags = (item.custom_tags || []).some((t) =>
           t.toLowerCase().includes(q)
         );
-        if (!inTitle && !inExcerpt && !inAuthor && !inTags) {
+        const inLocality = matchesLocalityKeyword(
+          {
+            locality:
+              item.linkedListing?.locality ||
+              (item.custom_tags || []).join(' '),
+          },
+          q,
+          hubLocalities
+        );
+        if (!inTitle && !inExcerpt && !inAuthor && !inTags && !inLocality) {
           return false;
         }
       }
 
       return true;
     },
-    [activeHubId, activeBulletinSubtreeSet, selectedSubcategoryId, debouncedSearch]
+    [
+      activeHubId,
+      activeBulletinSubtreeSet,
+      selectedSubcategoryId,
+      debouncedSearch,
+      hubLocalities,
+    ]
   );
 
   const fetchBulletinsPage = useCallback(
@@ -606,13 +659,17 @@ export default function BulletinPage() {
         const nowIso = new Date().toISOString();
         const runBulletinQuery = async (
           includeMultiHubCols: boolean,
-          includeMonetizationCols: boolean
+          includeMonetizationCols: boolean,
+          includeEntityLinkCols = true
         ) => {
           const monetizationCols = includeMonetizationCols
             ? ', paid_until, is_verified'
             : '';
+          const entityLinkCols = includeEntityLinkCols
+            ? ', linked_entity_type, linked_product_id, linked_banner_id, linked_url, locality_id'
+            : '';
           const selectCols = includeMultiHubCols
-            ? `id, author_id, linked_listing_id, category, category_id, custom_tags, hub_id, target_hub_ids, is_global, title, excerpt, image_urls, youtube_video_id, is_pinned, expires_at${monetizationCols}, created_at`
+            ? `id, author_id, linked_listing_id${entityLinkCols}, category, category_id, custom_tags, hub_id, target_hub_ids, is_global, title, excerpt, image_urls, youtube_video_id, is_pinned, expires_at${monetizationCols}, created_at`
             : `id, author_id, linked_listing_id, category, title, excerpt, image_urls, youtube_video_id, is_pinned, expires_at${monetizationCols}, created_at`;
 
           let query = supabase
@@ -644,7 +701,17 @@ export default function BulletinPage() {
           return query;
         };
 
-        let { data, error } = await runBulletinQuery(true, true);
+        let { data, error } = await runBulletinQuery(true, true, true);
+        if (
+          error &&
+          /(linked_entity_type|linked_product_id|linked_banner_id|linked_url|locality_id)/i.test(
+            error.message || ''
+          )
+        ) {
+          const retryNoEntity = await runBulletinQuery(true, true, false);
+          data = retryNoEntity.data;
+          error = retryNoEntity.error;
+        }
         if (
           error &&
           /(category_id|custom_tags|hub_id|target_hub_ids|is_global|paid_until|is_verified)/i.test(
@@ -654,7 +721,7 @@ export default function BulletinPage() {
           const hasMonetizationErr = /(paid_until|is_verified)/i.test(
             error.message || ''
           );
-          const retry = await runBulletinQuery(false, !hasMonetizationErr);
+          const retry = await runBulletinQuery(false, !hasMonetizationErr, false);
           data = retry.data;
           error = retry.error;
         }
@@ -684,6 +751,57 @@ export default function BulletinPage() {
         const nowMs = Date.now();
         const rawRows = (data || []) as unknown as RawBulletinRow[];
         const mappedAll = rawRows.map(normalizeBulletinRow);
+
+        // Hydrate linked listings and linked products in batch so cards render crisp preview chips
+        const listingIds = Array.from(
+          new Set(
+            mappedAll
+              .map((b) => b.linked_listing_id)
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+        const productIds = Array.from(
+          new Set(
+            mappedAll
+              .map((b) => b.linked_product_id)
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+
+        const [listingsMap, productsMap] = await Promise.all([
+          listingIds.length > 0
+            ? supabase
+                .from('listings')
+                .select('id, title, locality, booking_enabled, booking_mode, listing_vertical')
+                .in('id', listingIds)
+                .then(({ data: rows }) =>
+                  new Map(
+                    ((rows || []) as LinkedListingRef[]).map((r) => [r.id, r])
+                  )
+                )
+            : Promise.resolve(new Map<string, LinkedListingRef>()),
+          productIds.length > 0
+            ? supabase
+                .from('marketplace_products')
+                .select('id, title, price, unit, listing_id')
+                .in('id', productIds)
+                .then(({ data: rows }) =>
+                  new Map(
+                    ((rows || []) as LinkedProductRef[]).map((r) => [r.id, r])
+                  )
+                )
+            : Promise.resolve(new Map<string, LinkedProductRef>()),
+        ]);
+
+        for (const b of mappedAll) {
+          if (b.linked_listing_id && !b.linkedListing) {
+            b.linkedListing = listingsMap.get(b.linked_listing_id) || null;
+          }
+          if (b.linked_product_id && !b.linkedProduct) {
+            b.linkedProduct = productsMap.get(b.linked_product_id) || null;
+          }
+        }
+
         const mapped = mappedAll
           .filter((b) => !(hideSampleData && isSampleTitle(b.title)))
           .filter((b) => {
@@ -764,7 +882,7 @@ export default function BulletinPage() {
       const { data, error } = await supabase
         .from('bulletins')
         .select(
-          'id, content_json, contact_channels, image_urls, youtube_video_id, linked_listing_id, listings:linked_listing_id(id, title, locality)'
+          'id, content_json, contact_channels, image_urls, youtube_video_id, linked_listing_id, listings:linked_listing_id(id, title, locality, booking_enabled, booking_mode, listing_vertical)'
         )
         .eq('id', item.id)
         .maybeSingle();
@@ -979,16 +1097,11 @@ export default function BulletinPage() {
             className="grid w-full grid-flow-col auto-cols-fr items-center gap-1.5 sm:flex sm:w-auto"
           >
             <Link
-              href="/bulletin?plans=1"
-              onClick={(e) => {
-                e.preventDefault();
-                setComposerInitialMode('plans');
-                setIsComposerOpen(true);
-              }}
+              href="/pricing"
               data-testid="bulletin-plans-link"
               className="min-h-[44px] min-w-0 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)]/50 transition-colors whitespace-nowrap"
             >
-              <span>Plans &amp; Trials</span>
+              <span>Plans &amp; Pricing</span>
             </Link>
             {canOpenAdvertiserConsole && (
               <Link
@@ -1306,6 +1419,103 @@ export default function BulletinPage() {
                         />
                       )}
                     </div>
+
+                    {/* v31b: Embedded Linked Entity Preview Chip + Primary CTA */}
+                    {(item.linked_product_id ||
+                      item.linked_listing_id ||
+                      item.linked_url) && (() => {
+                      const hasProduct = Boolean(item.linked_product_id);
+                      const hasListing = Boolean(item.linked_listing_id);
+                      const ctaHref = hasProduct
+                        ? item.linkedProduct?.listing_id || item.linked_listing_id
+                          ? `/listing/${encodeURIComponent(
+                              item.linkedProduct?.listing_id ||
+                                item.linked_listing_id ||
+                                ''
+                            )}#product-${encodeURIComponent(
+                              item.linked_product_id || ''
+                            )}`
+                          : item.linked_url ||
+                            `/marketplace?q=${encodeURIComponent(
+                              item.linkedProduct?.title || item.title
+                            )}`
+                        : hasListing
+                          ? `/listing/${encodeURIComponent(
+                              item.linked_listing_id || ''
+                            )}`
+                          : item.linked_url || '/explore';
+                      const ctaLabel = hasProduct
+                        ? 'View Product →'
+                        : hasListing
+                          ? 'View Listing →'
+                          : 'View Offer →';
+                      const chipTitle = hasProduct
+                        ? item.linkedProduct?.title || 'Featured Product'
+                        : hasListing
+                          ? item.linkedListing?.title || 'Verified Local Storefront'
+                          : item.title;
+                      const chipSub = hasProduct
+                        ? item.linkedProduct?.price != null
+                          ? `₹${Number(item.linkedProduct.price).toLocaleString('en-IN')}/${item.linkedProduct.unit || 'item'}`
+                          : item.linkedListing?.title || 'Marketplace Catalog'
+                        : hasListing
+                          ? item.linkedListing?.locality || activeHubName
+                          : item.linked_url;
+
+                      return (
+                        <div
+                          data-testid={`bulletin-linked-entity-chip-${item.id}`}
+                          className="flex items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent-soft)]/35 px-3 py-2"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            {hasProduct ? (
+                              <ShoppingBag className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                            ) : (
+                              <Store className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-bold text-[var(--ps-text)]">
+                                {chipTitle}
+                              </p>
+                              {chipSub && (
+                                <p className="truncate text-[10px] font-medium text-[var(--ps-text-muted)]">
+                                  {chipSub}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {hasListing &&
+                              (item.linkedListing?.booking_enabled ||
+                                item.linkedListing?.listing_vertical === 'booking_venue' ||
+                                item.linkedListing?.listing_vertical === 'hotel_stay' ||
+                                (item.linkedListing?.booking_mode &&
+                                  item.linkedListing.booking_mode !== 'none')) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveBookingListing(item.linkedListing || null);
+                                  }}
+                                  data-testid={`bulletin-quick-book-btn-${item.id}`}
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-emerald-700 transition cursor-pointer"
+                                >
+                                  <CalendarDays className="h-3.5 w-3.5" />
+                                  <span>Book Now →</span>
+                                </button>
+                              )}
+                            <Link
+                              href={ctaHref}
+                              onClick={(e) => e.stopPropagation()}
+                              data-testid={`bulletin-linked-entity-cta-${item.id}`}
+                              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+                            >
+                              <span>{ctaLabel}</span>
+                            </Link>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Footer: Author Accountability Badge + Follow Toggle + Linked Listing + Expiry */}
@@ -1680,36 +1890,93 @@ export default function BulletinPage() {
                   />
                 )}
 
-                {/* Optional Linked Listing Deep Link */}
-                {activeBulletin.linked_listing_id && (
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/50 p-3 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Store
-                        className="w-4 h-4 text-[var(--ps-accent)] shrink-0"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--ps-text)] truncate">
-                          {activeBulletin.linkedListing?.title || 'Linked Local Business'}
-                        </p>
-                        {activeBulletin.linkedListing?.locality && (
-                          <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                            {activeBulletin.linkedListing.locality}
-                          </p>
+                {/* Optional Linked Entity Deep Link (Listing / Product / Offer) */}
+                {(activeBulletin.linked_product_id ||
+                  activeBulletin.linked_listing_id ||
+                  activeBulletin.linked_url) && (() => {
+                  const hasProduct = Boolean(activeBulletin.linked_product_id);
+                  const hasListing = Boolean(activeBulletin.linked_listing_id);
+                  const ctaHref = hasProduct
+                    ? activeBulletin.linkedProduct?.listing_id ||
+                      activeBulletin.linked_listing_id
+                      ? `/listing/${encodeURIComponent(
+                          activeBulletin.linkedProduct?.listing_id ||
+                            activeBulletin.linked_listing_id ||
+                            ''
+                        )}#product-${encodeURIComponent(
+                          activeBulletin.linked_product_id || ''
+                        )}`
+                      : activeBulletin.linked_url ||
+                        `/marketplace?q=${encodeURIComponent(
+                          activeBulletin.linkedProduct?.title ||
+                            activeBulletin.title
+                        )}`
+                    : hasListing
+                      ? `/listing/${encodeURIComponent(
+                          activeBulletin.linked_listing_id || ''
+                        )}`
+                      : activeBulletin.linked_url || '/explore';
+                  const ctaLabel = hasProduct
+                    ? 'View Product →'
+                    : hasListing
+                      ? 'View Listing →'
+                      : 'View Offer →';
+                  return (
+                    <div className="rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)]/35 p-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {hasProduct ? (
+                          <ShoppingBag
+                            className="w-4 h-4 text-[var(--ps-accent)] shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Store
+                            className="w-4 h-4 text-[var(--ps-accent)] shrink-0"
+                            aria-hidden="true"
+                          />
                         )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[var(--ps-text)] truncate">
+                            {hasProduct
+                              ? activeBulletin.linkedProduct?.title ||
+                                'Linked Marketplace Product'
+                              : hasListing
+                                ? activeBulletin.linkedListing?.title ||
+                                  'Linked Local Business'
+                                : activeBulletin.title}
+                          </p>
+                          {hasProduct &&
+                            activeBulletin.linkedProduct?.price != null && (
+                              <p className="text-[11px] font-bold text-[var(--ps-accent)] truncate">
+                                ₹
+                                {Number(
+                                  activeBulletin.linkedProduct.price
+                                ).toLocaleString('en-IN')}
+                                /{activeBulletin.linkedProduct.unit || 'item'}
+                              </p>
+                            )}
+                          {!hasProduct &&
+                            activeBulletin.linkedListing?.locality && (
+                              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                                {formatLocalityBreadcrumb(
+                                  activeBulletin.linkedListing.locality,
+                                  hubLocalities
+                                ) || activeBulletin.linkedListing.locality}
+                              </p>
+                            )}
+                        </div>
                       </div>
+                      <Link
+                        href={ctaHref}
+                        data-testid="bulletin-view-linked-listing"
+                        onClick={() => setActiveBulletin(null)}
+                        className="h-9 px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity shrink-0"
+                      >
+                        <span>{ctaLabel}</span>
+                      </Link>
                     </div>
-                    <Link
-                      href={`/listing/${encodeURIComponent(activeBulletin.linked_listing_id)}`}
-                      data-testid="bulletin-view-linked-listing"
-                      onClick={() => setActiveBulletin(null)}
-                      className="h-8 px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity shrink-0"
-                    >
-                      <span>View Linked Listing</span>
-                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                    </Link>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Inline Report Form */}
                 {isReportOpen && (
@@ -1858,6 +2125,24 @@ export default function BulletinPage() {
                       No external response channels listed.
                     </span>
                   )}
+                  {activeBulletin.linkedListing &&
+                    (activeBulletin.linkedListing.booking_enabled ||
+                      activeBulletin.linkedListing.listing_vertical === 'booking_venue' ||
+                      activeBulletin.linkedListing.listing_vertical === 'hotel_stay' ||
+                      (activeBulletin.linkedListing.booking_mode &&
+                        activeBulletin.linkedListing.booking_mode !== 'none')) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveBookingListing(activeBulletin.linkedListing || null)
+                        }
+                        data-testid="bulletin-detail-book-now-btn"
+                        className="h-8 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-700 transition cursor-pointer"
+                      >
+                        <CalendarDays className="w-3.5 h-3.5" />
+                        <span>Book Now</span>
+                      </button>
+                    )}
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -1959,6 +2244,17 @@ export default function BulletinPage() {
             }
           }}
           onPublished={() => void fetchBulletinsPage(0, false)}
+        />
+      )}
+
+      {activeBookingListing && (
+        <UniversalBookingModal
+          isOpen={Boolean(activeBookingListing)}
+          onClose={() => setActiveBookingListing(null)}
+          listingId={activeBookingListing.id}
+          listingTitle={activeBookingListing.title}
+          listingVertical={activeBookingListing.listing_vertical}
+          initialMode={activeBookingListing.booking_mode}
         />
       )}
     </div>

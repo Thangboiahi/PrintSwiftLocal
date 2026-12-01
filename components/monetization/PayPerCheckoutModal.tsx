@@ -15,6 +15,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { FormModal } from '@/components/ui/FormModal';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import {
   calculateClientPayPerQuote,
@@ -606,26 +607,20 @@ export function PayPerCheckoutModal({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[var(--ps-text-secondary)]">
-                    Area Unit
-                  </label>
-                  <select
+                  <CustomSelectModal
+                    label="Area Unit"
                     value={areaUnit}
-                    onChange={(e) =>
-                      setAreaUnit(e.target.value as PayPerAreaUnit)
-                    }
-                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs font-semibold text-[var(--ps-text-primary)] focus:border-[var(--ps-accent)] focus:outline-none"
-                  >
-                    {(
+                    onChange={(val) => setAreaUnit(val as PayPerAreaUnit)}
+                    options={(
                       Object.keys(
                         PAY_PER_AREA_UNIT_LABELS
                       ) as PayPerAreaUnit[]
-                    ).map((u) => (
-                      <option key={u} value={u}>
-                        {PAY_PER_AREA_UNIT_LABELS[u]}
-                      </option>
-                    ))}
-                  </select>
+                    ).map((u) => ({
+                      value: u,
+                      label: PAY_PER_AREA_UNIT_LABELS[u],
+                    }))}
+                    testId="pay-per-area-unit-select"
+                  />
                 </div>
               </div>
 

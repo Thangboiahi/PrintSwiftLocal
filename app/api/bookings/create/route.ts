@@ -358,12 +358,40 @@ export async function POST(req: NextRequest) {
     }
 
     const bookingId = String(createdBooking.id);
+    const teamName = String(body.teamName ?? body.team_name ?? '').trim() || null;
+    const rawPlayerCount = Number(body.playerCount ?? body.player_count ?? 0);
+    const playerCount =
+      Number.isFinite(rawPlayerCount) && rawPlayerCount >= 1
+        ? Math.min(100, Math.floor(rawPlayerCount))
+        : null;
+    const slotLabel = String(body.slotLabel ?? body.slot_label ?? '').trim() || null;
+
+    // Best-effort v33a enrichment (safe even if v33a columns are not yet migrated)
+    if (teamName || playerCount || slotLabel || checkinOtp) {
+      await actor.supabaseAdmin
+        .from('resource_bookings')
+        .update({
+          team_name: teamName,
+          player_count: playerCount,
+          slot_label: slotLabel,
+          deposit_paid_inr: quote.advance_amount_inr,
+          balance_due_inr: quote.balance_at_venue_inr,
+          checkin_otp: checkinOtp,
+        })
+        .eq('id', bookingId)
+        .then(() => undefined, () => undefined);
+    }
 
     // Direct counter confirmed immediately when advance_amount_inr === 0
     if (!requiresEscrow) {
       return NextResponse.json(
         {
-          booking: createdBooking,
+          booking: {
+            ...createdBooking,
+            team_name: teamName,
+            player_count: playerCount,
+            slot_label: slotLabel,
+          },
           checkinOtp,
           quote,
           remainingUnits: rpcPayload.remaining_units,

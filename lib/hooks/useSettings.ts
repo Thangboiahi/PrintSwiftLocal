@@ -70,9 +70,10 @@ function readInitialLocaleFromStorage(): SupportedLocale {
   if (typeof window === 'undefined') return 'en';
   try {
     const saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (saved === 'en' || saved === 'mni' || saved === 'paite') {
+    if (saved === 'en' || saved === 'paite' || saved === 'lus') {
       return saved;
     }
+    if (saved === 'mizo') return 'lus';
   } catch {
     // ignore storage errors
   }
@@ -212,10 +213,12 @@ export function useSettings() {
         const savedLocale = window.localStorage.getItem(LOCALE_STORAGE_KEY);
         if (
           savedLocale === 'en' ||
-          savedLocale === 'mni' ||
-          savedLocale === 'paite'
+          savedLocale === 'paite' ||
+          savedLocale === 'lus'
         ) {
           setLocaleState((prev) => (prev === savedLocale ? prev : savedLocale));
+        } else if (savedLocale === 'mizo') {
+          setLocaleState((prev) => (prev === 'lus' ? prev : 'lus'));
         }
       } catch {
         // ignore storage errors

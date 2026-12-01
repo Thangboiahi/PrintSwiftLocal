@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { createClient } from '@supabase/supabase-js';
 import LandingClient, {
   type LandingBulletinPreview,
+  type LandingFeaturedPlanPreview,
   type LandingListingPreview,
   type LandingMarketPreview,
   type LandingSnapshot,
@@ -118,6 +119,9 @@ interface RawBulletinRow {
   category: string | null;
   is_pinned: boolean | null;
   youtube_video_id: string | null;
+  linked_listing_id?: string | null;
+  linked_product_id?: string | null;
+  linked_url?: string | null;
   created_at: string | null;
   profiles?:
     | { full_name?: string | null; name?: string | null }
@@ -264,6 +268,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
     homepageQuickJumps: DEFAULT_HOMEPAGE_QUICK_JUMPS,
     homepageBanners: DEFAULT_HOMEPAGE_BANNERS,
     popularLocalities: DEFAULT_POPULAR_LOCALITIES,
+    featuredPlans: [],
   };
 
   const { url: supabaseUrl, anonKey: supabaseAnonKey } =
@@ -347,7 +352,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       .from('bulletins')
       .select(
         // v21a (P0-16): profiles is no longer public — bylines come from public_profiles
-        'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, created_at'
+        'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, linked_listing_id, linked_product_id, linked_url, created_at'
       )
       .in('status', ['published', 'active'])
       .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
@@ -652,17 +657,20 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       popularLocalitiesRes.value.data.length > 0
         ? (
             popularLocalitiesRes.value.data as Array<Record<string, unknown>>
-          ).map((r) => ({
-            id: String(r.id),
-            name: String(r.name || ''),
-            slug: String(r.slug || ''),
-            icon_key: normalizeIconKey(String(r.icon_key || 'map-pin')),
-            lat: Number(r.lat ?? 24.3335),
-            lng: Number(r.lng ?? 93.6946),
-            default_zoom: Number(r.default_zoom ?? 15),
-            sort_order: Number(r.sort_order ?? 0),
-            is_enabled: Boolean(r.is_enabled ?? true),
-          }))
+          ).map((r) => {
+            const isL2 = Boolean(r.parent_locality_id) || Number(r.depth) === 2;
+            return {
+              id: String(r.id),
+              name: String(r.display_name || r.name || ''),
+              slug: String(r.slug || ''),
+              icon_key: normalizeIconKey(String(r.icon_key || 'map-pin')),
+              lat: Number(r.latitude ?? r.lat ?? 24.3335),
+              lng: Number(r.longitude ?? r.lng ?? 93.6946),
+              default_zoom: Number(r.default_zoom ?? (isL2 ? 16 : 14.5)),
+              sort_order: Number(r.sort_order ?? 0),
+              is_enabled: r.is_active !== false && r.is_popular !== false,
+            };
+          })
         : DEFAULT_POPULAR_LOCALITIES;
 
     const latestProducts: LandingMarketPreview[] =
@@ -692,14 +700,45 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
           })
         : [];
 
-    const bulletinRowsWithAuthors: RawBulletinRow[] =
+    let rawBulletinsForHome: RawBulletinRow[] = [];
+    if (
       latestBulletinsRes.status === 'fulfilled' &&
       !latestBulletinsRes.value.error &&
       Array.isArray(latestBulletinsRes.value.data)
-        ? await attachPublicAuthorProfiles(
-            serverSupabase,
-            latestBulletinsRes.value.data as RawBulletinRow[]
-          )
+    ) {
+      rawBulletinsForHome = latestBulletinsRes.value.data as RawBulletinRow[];
+    } else if (
+      latestBulletinsRes.status === 'fulfilled' &&
+      latestBulletinsRes.value.error
+    ) {
+      let fallbackBulletinQ = serverSupabase
+        .from('bulletins')
+        .select(
+          'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, linked_listing_id, created_at'
+        )
+        .in('status', ['published', 'active'])
+        .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
+        .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+        .order('is_pinned', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(3);
+      if (ssrHubId) {
+        fallbackBulletinQ = fallbackBulletinQ.or(
+          `is_global.eq.true,target_hub_ids.cs.{${ssrHubId}}`
+        );
+      }
+      if (hideSamples) {
+        fallbackBulletinQ = fallbackBulletinQ.not('title', 'ilike', '[SAMPLE]%');
+      }
+      const fbRes = await fallbackBulletinQ;
+      if (!fbRes.error && Array.isArray(fbRes.data)) {
+        rawBulletinsForHome = fbRes.data as RawBulletinRow[];
+      }
+    }
+
+    const bulletinRowsWithAuthors: RawBulletinRow[] =
+      rawBulletinsForHome.length > 0
+        ? await attachPublicAuthorProfiles(serverSupabase, rawBulletinsForHome)
         : [];
     const latestBulletins: LandingBulletinPreview[] =
       bulletinRowsWithAuthors.length > 0
@@ -719,6 +758,9 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
                 authorProfile?.name ||
                 'Verified Publisher',
               createdAt: row.created_at || new Date().toISOString(),
+              linkedListingId: row.linked_listing_id ?? null,
+              linkedProductId: row.linked_product_id ?? null,
+              linkedUrl: row.linked_url ?? null,
             };
           })
         : [];
@@ -1183,6 +1225,92 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       // Non-blocking
     }
 
+    // v31b: Fetch Featured Public Comparison Subscription Plans for Homepage "Grow Your Business on DD oodle" showcase
+    const featuredPlans: LandingFeaturedPlanPreview[] = [];
+    try {
+      const { data: planRows, error: planErr } = await serverSupabase
+        .from('subscription_plans')
+        .select(
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, sort_order, entitlements'
+        )
+        .eq('is_active', true)
+        .eq('is_featured', true)
+        .eq('is_public_comparison', true)
+        .eq('target_scope', 'public')
+        .order('sort_order', { ascending: true })
+        .limit(4);
+
+      if (!planErr && Array.isArray(planRows)) {
+        for (const r of planRows as Array<Record<string, unknown>>) {
+          if (r.is_archived === true) continue;
+          const slug = String(r.slug || '');
+          const name = String(r.name || r.title || '');
+          const slugLower = slug.toLowerCase();
+          const nameLower = name.toLowerCase();
+          if (
+            slugLower.startsWith('bulletin-') ||
+            slugLower.startsWith('bulletin_') ||
+            slugLower === 'bulletin' ||
+            nameLower.includes('bulletin subscription') ||
+            nameLower.includes('bulletin-only')
+          ) {
+            continue;
+          }
+          const ent =
+            r.entitlements && typeof r.entitlements === 'object'
+              ? (r.entitlements as Record<string, unknown>)
+              : {};
+          const entBulletins =
+            ent.bulletins && typeof ent.bulletins === 'object'
+              ? (ent.bulletins as Record<string, unknown>)
+              : {};
+          const maxListings =
+            ent.max_listings === null
+              ? null
+              : Number(ent.max_listings ?? 3);
+          const maxProducts =
+            ent.max_marketplace_items === null
+              ? null
+              : Number(ent.max_marketplace_items ?? 15);
+          const monthlyBulletins = Math.max(
+            0,
+            Number(
+              r.monthly_bulletin_posts ??
+                r.max_monthly_posts ??
+                entBulletins.limit ??
+                0
+            )
+          );
+          featuredPlans.push({
+            id: String(r.id || ''),
+            slug,
+            title: String(r.title || r.name || 'Business Plan'),
+            info: String(
+              r.info ||
+                r.tagline ||
+                'Unified local storefront, inventory & bulletin plan.'
+            ),
+            priceInr: Math.max(0, Number(r.price_inr || 0)),
+            durationDays: Math.max(1, Number(r.duration_days || 30)),
+            trialDays: Math.max(0, Number(r.trial_days || 0)),
+            maxListings,
+            maxMarketplaceItems: maxProducts,
+            monthlyBulletinPosts: monthlyBulletins,
+            maxGalleryPhotos: Math.max(
+              1,
+              Number(r.max_gallery_photos ?? ent.max_gallery_photos ?? 8)
+            ),
+            max360Views: Math.max(
+              0,
+              Number(r.max_360_views ?? ent.max_360_views ?? 1)
+            ),
+          });
+        }
+      }
+    } catch {
+      // Non-blocking if v31b columns are not migrated yet
+    }
+
     return {
       ssrHubId,
       counts: {
@@ -1212,6 +1340,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       homepageQuickJumps,
       homepageBanners,
       popularLocalities: dbPopularLocalities,
+      featuredPlans,
     };
   } catch {
     return fallback;

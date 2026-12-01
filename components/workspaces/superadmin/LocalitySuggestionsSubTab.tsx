@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  GitBranch,
+  Layers,
   MapPin,
   RefreshCw,
   Search,
@@ -26,6 +28,8 @@ export type LocalitySuggestionStatus = 'pending' | 'approved' | 'rejected';
 export interface LocalitySuggestionRow {
   id: string;
   hub_id: string | null;
+  parent_locality_id: string | null;
+  suggested_level: 1 | 2;
   suggested_name: string;
   slug_hint: string | null;
   landmark_notes: string | null;
@@ -48,9 +52,17 @@ interface HubSummary {
   center_lng: number | null;
 }
 
+interface L1AreaSummary {
+  id: string;
+  hub_id: string;
+  display_name: string;
+  slug: string;
+}
+
 interface ApproveLocalityDraft {
   suggestion: LocalitySuggestionRow;
   hub_id: string;
+  parent_locality_id: string;
   display_name: string;
   slug: string;
   lat: string;
@@ -61,14 +73,18 @@ interface ApproveLocalityDraft {
 
 export interface LocalitySuggestionsSubTabProps {
   onPendingCountChange?: (count: number) => void;
+  /** Optional Hub ID scope (used by Hub Manager Workspace to restrict to assigned hubs) */
+  scopedHubIds?: string[];
+  /** Callback fired after approving & creating a live locality */
+  onLocalityCreated?: () => void;
 }
 
-function slugifyUnderscore(raw: string): string {
+function slugifyHyphen(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 function formatDateShort(iso: string | null | undefined): string {
@@ -97,18 +113,21 @@ async function revalidateHomepageQuietly(): Promise<void> {
 }
 
 /**
- * v30b — Superadmin Review Queue (`Hubs & Logistics → Locality Suggestions`)
- * Mirrors `SuggestedCategoriesReview` with preview-first cards, Approve & Create modal,
- * Reject modal, and ConfirmDialog delete.
+ * v30b / v30c — Superadmin & Hub Manager Review Queue (`Hubs & Logistics → Locality Suggestions`)
+ * Supports 2-level hierarchy (`L1 Area` vs `L2 under <Parent>`) with parent Area selection
+ * in the Approve & Create modal and direct `public.hub_localities` persistence.
  */
 export function LocalitySuggestionsSubTab({
   onPendingCountChange,
+  scopedHubIds,
+  onLocalityCreated,
 }: LocalitySuggestionsSubTabProps) {
   const { user } = useAuth();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
 
   const [rows, setRows] = useState<LocalitySuggestionRow[]>([]);
   const [hubs, setHubs] = useState<HubSummary[]>([]);
+  const [l1Areas, setL1Areas] = useState<L1AreaSummary[]>([]);
   const [suggesterMap, setSuggesterMap] = useState<Map<string, string>>(
     () => new Map()
   );
@@ -140,6 +159,11 @@ export function LocalitySuggestionsSubTab({
 
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const scopedHubSet = useMemo(() => {
+    if (!Array.isArray(scopedHubIds) || scopedHubIds.length === 0) return null;
+    return new Set(scopedHubIds);
+  }, [scopedHubIds]);
+
   const loadData = useCallback(async () => {
     if (!isSupabaseConfigured()) {
       setLoading(false);
@@ -148,11 +172,17 @@ export function LocalitySuggestionsSubTab({
     setLoading(true);
     setTableUnavailable(false);
     try {
-      const [hubsRes, sugRes] = await Promise.all([
+      const [hubsRes, l1Res, sugRes] = await Promise.all([
         supabase
           .from('service_hubs')
           .select('id, name, slug, center_lat, center_lng')
           .order('name', { ascending: true }),
+        supabase
+          .from('hub_localities')
+          .select('id, hub_id, display_name, slug, parent_locality_id, is_active')
+          .is('parent_locality_id', null)
+          .order('sort_order', { ascending: true })
+          .order('display_name', { ascending: true }),
         supabase
           .from('locality_suggestions')
           .select('*')
@@ -160,20 +190,36 @@ export function LocalitySuggestionsSubTab({
       ]);
 
       if (!hubsRes.error && Array.isArray(hubsRes.data)) {
+        const allHubs = hubsRes.data.map((h: Record<string, unknown>) => ({
+          id: String(h.id),
+          name: String(h.name || 'Hub'),
+          slug: String(h.slug || ''),
+          center_lat:
+            h.center_lat !== null && h.center_lat !== undefined
+              ? Number(h.center_lat)
+              : null,
+          center_lng:
+            h.center_lng !== null && h.center_lng !== undefined
+              ? Number(h.center_lng)
+              : null,
+        }));
         setHubs(
-          hubsRes.data.map((h: Record<string, unknown>) => ({
-            id: String(h.id),
-            name: String(h.name || 'Hub'),
-            slug: String(h.slug || ''),
-            center_lat:
-              h.center_lat !== null && h.center_lat !== undefined
-                ? Number(h.center_lat)
-                : null,
-            center_lng:
-              h.center_lng !== null && h.center_lng !== undefined
-                ? Number(h.center_lng)
-                : null,
-          }))
+          scopedHubSet
+            ? allHubs.filter((h) => scopedHubSet.has(h.id))
+            : allHubs
+        );
+      }
+
+      if (!l1Res.error && Array.isArray(l1Res.data)) {
+        setL1Areas(
+          (l1Res.data as Array<Record<string, unknown>>)
+            .filter((r) => r.is_active !== false && !r.parent_locality_id)
+            .map((r) => ({
+              id: String(r.id),
+              hub_id: String(r.hub_id || ''),
+              display_name: String(r.display_name || r.slug || ''),
+              slug: String(r.slug || ''),
+            }))
         );
       }
 
@@ -192,38 +238,51 @@ export function LocalitySuggestionsSubTab({
 
       const parsed: LocalitySuggestionRow[] = (
         (sugRes.data || []) as Array<Record<string, unknown>>
-      ).map((r) => ({
-        id: String(r.id),
-        hub_id: r.hub_id ? String(r.hub_id) : null,
-        suggested_name: String(r.suggested_name || ''),
-        slug_hint: r.slug_hint ? String(r.slug_hint) : null,
-        landmark_notes: r.landmark_notes ? String(r.landmark_notes) : null,
-        latitude:
-          r.latitude !== null &&
-          r.latitude !== undefined &&
-          Number.isFinite(Number(r.latitude))
-            ? Number(r.latitude)
-            : null,
-        longitude:
-          r.longitude !== null &&
-          r.longitude !== undefined &&
-          Number.isFinite(Number(r.longitude))
-            ? Number(r.longitude)
-            : null,
-        suggested_by: r.suggested_by ? String(r.suggested_by) : null,
-        status: (['pending', 'approved', 'rejected'].includes(
-          String(r.status || 'pending')
-        )
-          ? String(r.status)
-          : 'pending') as LocalitySuggestionStatus,
-        reviewed_by: r.reviewed_by ? String(r.reviewed_by) : null,
-        reviewed_at: r.reviewed_at ? String(r.reviewed_at) : null,
-        review_note: r.review_note ? String(r.review_note) : null,
-        created_locality_id: r.created_locality_id
-          ? String(r.created_locality_id)
-          : null,
-        created_at: String(r.created_at || new Date().toISOString()),
-      }));
+      )
+        .map((r) => {
+          const parentLocId = r.parent_locality_id
+            ? String(r.parent_locality_id)
+            : null;
+          const level: 1 | 2 =
+            Number(r.suggested_level) === 2 || Boolean(parentLocId) ? 2 : 1;
+          return {
+            id: String(r.id),
+            hub_id: r.hub_id ? String(r.hub_id) : null,
+            parent_locality_id: parentLocId,
+            suggested_level: level,
+            suggested_name: String(r.suggested_name || ''),
+            slug_hint: r.slug_hint ? String(r.slug_hint) : null,
+            landmark_notes: r.landmark_notes ? String(r.landmark_notes) : null,
+            latitude:
+              r.latitude !== null &&
+              r.latitude !== undefined &&
+              Number.isFinite(Number(r.latitude))
+                ? Number(r.latitude)
+                : null,
+            longitude:
+              r.longitude !== null &&
+              r.longitude !== undefined &&
+              Number.isFinite(Number(r.longitude))
+                ? Number(r.longitude)
+                : null,
+            suggested_by: r.suggested_by ? String(r.suggested_by) : null,
+            status: (['pending', 'approved', 'rejected'].includes(
+              String(r.status || 'pending')
+            )
+              ? String(r.status)
+              : 'pending') as LocalitySuggestionStatus,
+            reviewed_by: r.reviewed_by ? String(r.reviewed_by) : null,
+            reviewed_at: r.reviewed_at ? String(r.reviewed_at) : null,
+            review_note: r.review_note ? String(r.review_note) : null,
+            created_locality_id: r.created_locality_id
+              ? String(r.created_locality_id)
+              : null,
+            created_at: String(r.created_at || new Date().toISOString()),
+          };
+        })
+        .filter((r) =>
+          scopedHubSet ? Boolean(r.hub_id && scopedHubSet.has(r.hub_id)) : true
+        );
 
       setRows(parsed);
       const pendingCount = parsed.filter((r) => r.status === 'pending').length;
@@ -259,7 +318,7 @@ export function LocalitySuggestionsSubTab({
     } finally {
       setLoading(false);
     }
-  }, [onPendingCountChange]);
+  }, [onPendingCountChange, scopedHubSet]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -270,6 +329,11 @@ export function LocalitySuggestionsSubTab({
   const hubById = useMemo(
     () => new Map(hubs.map((h) => [h.id, h])),
     [hubs]
+  );
+
+  const l1ById = useMemo(
+    () => new Map(l1Areas.map((a) => [a.id, a])),
+    [l1Areas]
   );
 
   const hubFilterOptions = useMemo<CustomSelectOption[]>(
@@ -293,6 +357,26 @@ export function LocalitySuggestionsSubTab({
       })),
     [hubs]
   );
+
+  const modalParentAreaOptions = useMemo<CustomSelectOption[]>(() => {
+    const base: CustomSelectOption = {
+      value: '__none__',
+      label: 'None — L1 Main Area',
+      triggerLabel: 'None — L1 Main Area',
+      description: 'Create as a top-level Area directly under the Service Hub',
+    };
+    if (!approveDraft?.hub_id) return [base];
+    const hubL1s = l1Areas.filter((a) => a.hub_id === approveDraft.hub_id);
+    return [
+      base,
+      ...hubL1s.map((a) => ({
+        value: a.id,
+        label: `${a.display_name} (L2 Sub-Locality under ${a.display_name})`,
+        triggerLabel: `${a.display_name} (L1 Parent Area)`,
+        description: `Attach as L2 Sub-Locality inside ${a.display_name}`,
+      })),
+    ];
+  }, [approveDraft, l1Areas]);
 
   const statusCounts = useMemo(() => {
     const counts = { pending: 0, approved: 0, rejected: 0 };
@@ -332,11 +416,15 @@ export function LocalitySuggestionsSubTab({
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (!q) return true;
       const hubName = r.hub_id ? hubById.get(r.hub_id)?.name || '' : '';
+      const parentName = r.parent_locality_id
+        ? l1ById.get(r.parent_locality_id)?.display_name || ''
+        : '';
       const requester = r.suggested_by
         ? suggesterMap.get(r.suggested_by) || ''
         : '';
       return [
         r.suggested_name,
+        parentName,
         r.slug_hint || '',
         r.landmark_notes || '',
         hubName,
@@ -346,7 +434,15 @@ export function LocalitySuggestionsSubTab({
         .toLowerCase()
         .includes(q);
     });
-  }, [rows, hubFilter, statusFilter, searchQuery, hubById, suggesterMap]);
+  }, [
+    rows,
+    hubFilter,
+    statusFilter,
+    searchQuery,
+    hubById,
+    l1ById,
+    suggesterMap,
+  ]);
 
   const openApproveModal = (row: LocalitySuggestionRow) => {
     const targetHubId = row.hub_id || hubs[0]?.id || '';
@@ -364,11 +460,17 @@ export function LocalitySuggestionsSubTab({
           ? String(hub.center_lng)
           : '';
 
+    const prefilledParentId =
+      row.parent_locality_id && l1ById.has(row.parent_locality_id)
+        ? row.parent_locality_id
+        : '__none__';
+
     setApproveDraft({
       suggestion: row,
       hub_id: targetHubId,
+      parent_locality_id: prefilledParentId,
       display_name: row.suggested_name,
-      slug: slugifyUnderscore(row.slug_hint || row.suggested_name),
+      slug: slugifyHyphen(row.slug_hint || row.suggested_name),
       lat: defaultLat,
       lng: defaultLng,
       is_popular: false,
@@ -385,7 +487,7 @@ export function LocalitySuggestionsSubTab({
     if (approveDraft.display_name.trim().length < 2) {
       errs.display_name = 'Locality name must be at least 2 characters.';
     }
-    if (!slugifyUnderscore(approveDraft.slug || approveDraft.display_name)) {
+    if (!slugifyHyphen(approveDraft.slug || approveDraft.display_name)) {
       errs.slug = 'Enter a valid alphanumeric slug.';
     }
     if (approveDraft.lat.trim()) {
@@ -416,27 +518,36 @@ export function LocalitySuggestionsSubTab({
     setApproveSaving(true);
     try {
       const cleanName = approveDraft.display_name.trim();
-      const cleanSlug = slugifyUnderscore(approveDraft.slug || cleanName);
+      const cleanSlug = slugifyHyphen(approveDraft.slug || cleanName);
       const latNum = approveDraft.lat.trim() ? Number(approveDraft.lat) : null;
       const lngNum = approveDraft.lng.trim() ? Number(approveDraft.lng) : null;
+      const resolvedParentId =
+        approveDraft.parent_locality_id &&
+        approveDraft.parent_locality_id !== '__none__'
+          ? approveDraft.parent_locality_id
+          : null;
 
       // 1. Create (or upsert by hub_id+slug) the live locality in public.hub_localities
       const insertPayload: Record<string, unknown> = {
         hub_id: approveDraft.hub_id,
+        parent_locality_id: resolvedParentId,
         display_name: cleanName,
         slug: cleanSlug,
         lat: Number.isFinite(latNum) ? latNum : null,
         lng: Number.isFinite(lngNum) ? lngNum : null,
+        latitude: Number.isFinite(latNum) ? latNum : null,
+        longitude: Number.isFinite(lngNum) ? lngNum : null,
         source: 'user_submitted',
         status: approveDraft.is_active ? 'verified' : 'pending',
         is_active: approveDraft.is_active,
+        is_popular: approveDraft.is_popular,
       };
 
       const { data: createdLoc, error: locErr } = await guardWrite(
         supabase
           .from('hub_localities')
           .upsert(insertPayload, { onConflict: 'hub_id,slug' })
-          .select('id, slug, display_name, lat, lng')
+          .select('id, slug, display_name, parent_locality_id, lat, lng')
           .single(),
         `Locality "${cleanName}"`
       );
@@ -447,42 +558,15 @@ export function LocalitySuggestionsSubTab({
         );
       }
 
-      // 2. If Popular toggle is enabled, also sync into popular_localities (best-effort)
-      if (approveDraft.is_popular && approveDraft.is_active) {
-        const hub = hubById.get(approveDraft.hub_id);
-        const popLat =
-          Number.isFinite(latNum) && latNum !== null
-            ? latNum
-            : (hub?.center_lat ?? 24.3333);
-        const popLng =
-          Number.isFinite(lngNum) && lngNum !== null
-            ? lngNum
-            : (hub?.center_lng ?? 93.6833);
-        await supabase
-          .from('popular_localities')
-          .upsert(
-            {
-              slug: cleanSlug,
-              name: cleanName,
-              icon_key: 'map-pin',
-              lat: popLat,
-              lng: popLng,
-              default_zoom: 15,
-              sort_order: 100,
-              is_enabled: true,
-            },
-            { onConflict: 'slug' }
-          )
-          .select('id');
-      }
-
-      // 3. Mark the suggestion row approved + link created_locality_id
+      // 2. Mark the suggestion row approved + link created_locality_id & hierarchy level
       const { error: sugErr } = await guardWrite(
         supabase
           .from('locality_suggestions')
           .update({
             status: 'approved',
             hub_id: approveDraft.hub_id,
+            parent_locality_id: resolvedParentId,
+            suggested_level: resolvedParentId ? 2 : 1,
             created_locality_id: String(createdLoc.id),
             reviewed_by: user?.id || null,
             reviewed_at: new Date().toISOString(),
@@ -496,9 +580,15 @@ export function LocalitySuggestionsSubTab({
         throw new Error(sugErr.message);
       }
 
-      toast.success(`Approved & created live locality "${cleanName}".`);
+      const parentObj = resolvedParentId ? l1ById.get(resolvedParentId) : null;
+      toast.success(
+        parentObj
+          ? `Approved & created L2 Sub-Locality "${cleanName}, ${parentObj.display_name}".`
+          : `Approved & created L1 Area "${cleanName}".`
+      );
       setApproveDraft(null);
       notifyAppConfigUpdated();
+      onLocalityCreated?.();
       await revalidateHomepageQuietly();
       await loadData();
     } catch (err) {
@@ -585,7 +675,7 @@ export function LocalitySuggestionsSubTab({
               <span>Community Locality Suggestions</span>
             </h3>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Review neighborhood &amp; veng suggestions submitted during onboarding, profile edit, and business listing setup.
+              Review L1 Area &amp; L2 Sub-Locality (Veng) suggestions submitted during onboarding, profile edit, and business listing setup.
             </p>
           </div>
           <button
@@ -626,7 +716,7 @@ export function LocalitySuggestionsSubTab({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search locality, landmark, requester..."
+              placeholder="Search locality, parent area, landmark, requester..."
               className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
             />
           </div>
@@ -636,10 +726,10 @@ export function LocalitySuggestionsSubTab({
       {/* Table Unavailable Notice (pre-migration) */}
       {tableUnavailable && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
-          <p className="font-bold">Run SQL Migration v30b to activate Locality Suggestions</p>
+          <p className="font-bold">Run SQL Migration v30b / v30c to activate Locality Suggestions</p>
           <p className="mt-1 opacity-90">
             The <code className="font-mono">public.locality_suggestions</code> table has not been applied to your Supabase database yet. Apply{' '}
-            <code className="font-mono">20261130_pass_v30b_locality_suggestions_and_targeted_promos.sql</code> and click Refresh.
+            <code className="font-mono">20261130_pass_v30c_nested_localities_2level.sql</code> and click Refresh.
           </p>
         </div>
       )}
@@ -674,6 +764,10 @@ export function LocalitySuggestionsSubTab({
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {filteredRows.map((row) => {
             const hub = row.hub_id ? hubById.get(row.hub_id) : null;
+            const parentArea = row.parent_locality_id
+              ? l1ById.get(row.parent_locality_id)
+              : null;
+            const isL2 = row.suggested_level === 2 || Boolean(parentArea);
             const requesterName = row.suggested_by
               ? suggesterMap.get(row.suggested_by) || 'Community Member'
               : 'Community Member';
@@ -699,6 +793,22 @@ export function LocalitySuggestionsSubTab({
                         <h4 className="text-sm font-bold text-[var(--ps-text)]">
                           {row.suggested_name}
                         </h4>
+
+                        {/* Level Badge: L1 Area vs L2 under <Parent> */}
+                        {isL2 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:border-indigo-800/60 dark:bg-indigo-950/40 dark:text-indigo-300">
+                            <GitBranch className="h-2.5 w-2.5" />
+                            <span>
+                              L2 under {parentArea?.display_name || 'Parent Area'}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                            <Layers className="h-2.5 w-2.5" />
+                            <span>L1 Area</span>
+                          </span>
+                        )}
+
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusBadge}`}
                         >
@@ -714,6 +824,7 @@ export function LocalitySuggestionsSubTab({
                           {row.status}
                         </span>
                       </div>
+
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)]">
                         <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
                           <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
@@ -805,7 +916,7 @@ export function LocalitySuggestionsSubTab({
         isOpen={Boolean(approveDraft)}
         onClose={() => setApproveDraft(null)}
         title="Approve & Create Live Locality"
-        subtitle="Creates a verified entry in hub_localities and marks this community suggestion approved."
+        subtitle="Creates a verified L1 Area or L2 Sub-Locality in public.hub_localities and marks this suggestion approved."
         isDirty={Boolean(approveDraft)}
         isValid={Object.keys(approveErrors).length === 0}
         validationSummary={Object.values(approveErrors)}
@@ -836,12 +947,32 @@ export function LocalitySuggestionsSubTab({
               value={approveDraft.hub_id}
               onChange={(val) =>
                 setApproveDraft((prev) =>
-                  prev ? { ...prev, hub_id: val } : prev
+                  prev
+                    ? {
+                        ...prev,
+                        hub_id: val,
+                        parent_locality_id: '__none__',
+                      }
+                    : prev
                 )
               }
               options={modalHubOptions}
               placeholder="Select hub..."
               testId="approve-locality-hub-select"
+            />
+
+            <CustomSelect
+              label="Parent Area (L1)"
+              ariaLabel="Parent Area (L1)"
+              value={approveDraft.parent_locality_id || '__none__'}
+              onChange={(val) =>
+                setApproveDraft((prev) =>
+                  prev ? { ...prev, parent_locality_id: val } : prev
+                )
+              }
+              options={modalParentAreaOptions}
+              placeholder="None — L1 Main Area"
+              testId="approve-locality-parent-select"
             />
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -862,7 +993,7 @@ export function LocalitySuggestionsSubTab({
                             display_name: nextName,
                             slug: approveTouched.slug
                               ? prev.slug
-                              : slugifyUnderscore(nextName),
+                              : slugifyHyphen(nextName),
                           }
                         : prev
                     );

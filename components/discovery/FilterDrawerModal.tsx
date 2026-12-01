@@ -17,6 +17,8 @@ import { ListingCategory, PropertyType } from '@/lib/types';
 import { CATEGORY_LABELS, PROPERTY_TYPE_LABELS } from '@/lib/rules';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { CategoryChipsSkeleton } from '@/components/shared/Skeletons';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
+import type { LocalityInputItem } from '@/lib/geography/localityTree';
 
 export type PriceRangeFilterOption =
   | 'all'
@@ -41,6 +43,8 @@ interface FilterDrawerModalProps {
   selectedLocality: string;
   onSelectLocality: (loc: string) => void;
   localities: string[];
+  localityNodes?: readonly LocalityInputItem[];
+  hubId?: string | null;
   selectedPropertyType: PropertyType | 'all';
   onSelectPropertyType: (pt: PropertyType | 'all') => void;
   minRating: number;
@@ -68,6 +72,8 @@ export function FilterDrawerModal({
   selectedLocality,
   onSelectLocality,
   localities,
+  localityNodes,
+  hubId,
   selectedPropertyType,
   onSelectPropertyType,
   minRating,
@@ -357,74 +363,93 @@ export function FilterDrawerModal({
             </div>
           )}
 
-          {/* 3. Locality Custom Dropdown */}
+          {/* 3. 2-Level Locality Selector (L1 Area -> L2 Sub-Locality) */}
           <div
             className="space-y-2 relative"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="block font-bold text-[var(--ps-text)]">
-              {hubName} Locality
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                setOpenDropdown((prev) =>
-                  prev === 'locality' ? null : 'locality'
-                )
-              }
-              aria-haspopup="listbox"
-              aria-expanded={openDropdown === 'locality'}
-              data-testid="filter-locality-select"
-              className="w-full px-3 py-2.5 rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 text-xs font-semibold text-[var(--ps-text)] flex items-center justify-between gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <MapPin className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
-                <span className="truncate">
-                  {selectedLocality === 'all'
-                    ? `All ${hubName}`
-                    : selectedLocality}
-                </span>
-              </span>
-              <ChevronDown
-                className={`w-4 h-4 text-[var(--ps-text-muted)] transition-transform shrink-0 ${
-                  openDropdown === 'locality' ? 'rotate-180' : ''
-                }`}
+            {localityNodes && localityNodes.length > 0 ? (
+              <LocalityTreeSelect
+                label={`${hubName} Locality / Area`}
+                value={selectedLocality}
+                onChange={(val) => onSelectLocality(val)}
+                localities={localityNodes}
+                hubId={hubId}
+                hubName={hubName}
+                includeAllOption={true}
+                allOptionLabel={`All ${hubName}`}
+                allOptionValue="all"
+                valueFormat="display_name"
+                allowSuggestLocality={true}
+                testId="filter-locality-select"
               />
-            </button>
+            ) : (
+              <>
+                <span className="block font-bold text-[var(--ps-text)]">
+                  {hubName} Locality
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenDropdown((prev) =>
+                      prev === 'locality' ? null : 'locality'
+                    )
+                  }
+                  aria-haspopup="listbox"
+                  aria-expanded={openDropdown === 'locality'}
+                  data-testid="filter-locality-select"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 text-xs font-semibold text-[var(--ps-text)] flex items-center justify-between gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <MapPin className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                    <span className="truncate">
+                      {selectedLocality === 'all'
+                        ? `All ${hubName}`
+                        : selectedLocality}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[var(--ps-text-muted)] transition-transform shrink-0 ${
+                      openDropdown === 'locality' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
 
-            {openDropdown === 'locality' && (
-              <div
-                role="listbox"
-                aria-label={`${hubName} Locality`}
-                className="absolute left-0 right-0 top-full mt-1.5 max-h-56 overflow-y-auto rounded-2xl bg-[var(--ps-surface)] border border-[var(--ps-border)] shadow-2xl p-1.5 z-30 space-y-0.5"
-              >
-                {localities.map((loc) => {
-                  const isSel = selectedLocality === loc;
-                  return (
-                    <button
-                      key={loc}
-                      type="button"
-                      role="option"
-                      aria-selected={isSel}
-                      data-testid={`filter-locality-option-${loc}`}
-                      onClick={() => {
-                        onSelectLocality(loc);
-                        setOpenDropdown(null);
-                      }}
-                      className={`w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center justify-between gap-2 transition-colors ${
-                        isSel
-                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                      }`}
-                    >
-                      <span className="truncate">
-                        {loc === 'all' ? `All ${hubName}` : loc}
-                      </span>
-                      {isSel && <Check className="w-3.5 h-3.5 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
+                {openDropdown === 'locality' && (
+                  <div
+                    role="listbox"
+                    aria-label={`${hubName} Locality`}
+                    className="absolute left-0 right-0 top-full mt-1.5 max-h-56 overflow-y-auto rounded-2xl bg-[var(--ps-surface)] border border-[var(--ps-border)] shadow-2xl p-1.5 z-30 space-y-0.5"
+                  >
+                    {localities.map((loc) => {
+                      const isSel = selectedLocality === loc;
+                      return (
+                        <button
+                          key={loc}
+                          type="button"
+                          role="option"
+                          aria-selected={isSel}
+                          data-testid={`filter-locality-option-${loc}`}
+                          onClick={() => {
+                            onSelectLocality(loc);
+                            setOpenDropdown(null);
+                          }}
+                          className={`w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center justify-between gap-2 transition-colors ${
+                            isSel
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                              : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {loc === 'all' ? `All ${hubName}` : loc}
+                          </span>
+                          {isSel && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
 

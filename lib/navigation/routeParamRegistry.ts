@@ -69,9 +69,14 @@ export interface LiveHubOptionItem {
 }
 
 export interface LiveLocalityOptionItem {
+  id?: string;
   slug: string;
   name: string;
   hubName?: string;
+  depth?: 1 | 2;
+  parentLocalityId?: string | null;
+  parentName?: string | null;
+  childCount?: number;
 }
 
 export interface LiveServiceModeOptionItem {
@@ -565,10 +570,22 @@ export function getRouteParamOptions(
       const slug = loc.slug.trim();
       if (!slug || seen.has(slug)) continue;
       seen.add(slug);
+      const isL2 = loc.depth === 2 || Boolean(loc.parentLocalityId);
+      const hasChildren = !isL2 && (loc.childCount ?? 0) > 0;
+      const label = isL2
+        ? `↳ ${loc.name}${loc.parentName ? `, ${loc.parentName}` : ''}`
+        : hasChildren
+          ? `${loc.name} (All)`
+          : loc.name;
       out.push({
         value: slug,
-        label: loc.name,
+        label,
         description: loc.hubName ? `${slug} · ${loc.hubName}` : slug,
+        badge: isL2
+          ? 'L2'
+          : hasChildren
+            ? `L1 · +${loc.childCount}`
+            : 'L1',
       });
     }
     return out;

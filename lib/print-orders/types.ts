@@ -272,6 +272,19 @@ export interface PrintOrder {
   files_purged_at: string | null;
   created_at: string;
   updated_at: string;
+  /** v34a/v34b POS counter fields */
+  order_source?: 'online' | 'pos_counter' | string | null;
+  pos_receipt_code?: string | null;
+  pos_payment_method?: 'cash' | 'upi' | 'card' | 'split' | string | null;
+  pos_cash_inr?: number | null;
+  pos_digital_inr?: number | null;
+  pos_discount_inr?: number | null;
+  pos_tax_inr?: number | null;
+  pos_shift_id?: string | null;
+  cashier_user_id?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  table_or_token_label?: string | null;
 }
 
 export interface PrintOrderEvent {

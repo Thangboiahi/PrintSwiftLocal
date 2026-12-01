@@ -90,6 +90,15 @@ interface SubscriptionPlanRecord {
   is_active: boolean;
   is_default_free: boolean;
   is_archived: boolean;
+  is_featured: boolean;
+  is_public_comparison: boolean;
+  monthly_bulletin_posts: number;
+  can_post_bulletin: boolean;
+  can_accept_bookings: boolean;
+  can_use_seat_builder: boolean;
+  max_bookable_resources: number;
+  max_gallery_photos: number;
+  max_360_views: number;
   trial_days: number;
   auto_trial_on_approval: boolean;
   target_scope: 'public' | 'selected_users';
@@ -118,6 +127,15 @@ interface PlanDraft {
   is_active: boolean;
   is_default_free: boolean;
   is_archived: boolean;
+  is_featured: boolean;
+  is_public_comparison: boolean;
+  monthly_bulletin_posts: number;
+  can_post_bulletin: boolean;
+  can_accept_bookings: boolean;
+  can_use_seat_builder: boolean;
+  max_bookable_resources: number;
+  max_gallery_photos: number;
+  max_360_views: number;
   trial_days: number;
   auto_trial_on_approval: boolean;
   target_scope: 'public' | 'selected_users';
@@ -194,6 +212,15 @@ function createEmptyDraft(nextOrder: number, seed: number): PlanDraft {
     is_active: true,
     is_default_free: false,
     is_archived: false,
+    is_featured: false,
+    is_public_comparison: true,
+    monthly_bulletin_posts: 5,
+    can_post_bulletin: true,
+    can_accept_bookings: true,
+    can_use_seat_builder: false,
+    max_bookable_resources: 3,
+    max_gallery_photos: 8,
+    max_360_views: 2,
     trial_days: 0,
     auto_trial_on_approval: false,
     target_scope: 'public',
@@ -209,9 +236,12 @@ function createEmptyDraft(nextOrder: number, seed: number): PlanDraft {
       allowed_listing_types: ['general', 'shop_catalogue', 'print_digital'],
       max_listings: 3,
       max_marketplace_items: 15,
+      max_gallery_photos: 8,
+      max_360_views: 2,
       online_payment: { enabled: true, limit: null },
       staffing: { enabled: true, limit: 3, max_staff: 3 },
       bulletins: { enabled: true, limit: 5 },
+      panorama_360: { enabled: true, limit: 2 },
       auto_verify_listings: false,
       auto_verify_bulletins: false,
     },
@@ -596,7 +626,7 @@ function PlanEditorModal({
       subtitle="Writes to subscription_plans & subscription_plan_prices (super_admin RLS + audit_logs)"
       hints={[
         'Existing subscribers retain their entitlements_snapshot until renewal or per-customer override.',
-        'The price tier marked Default syncs automatically to legacy price_inr & duration_days for /bulletin?plans=1.',
+        'The price tier marked Default syncs automatically to price_inr & duration_days for /pricing.',
       ]}
       cautions={[
         'Prefer setting Active Plan off to retire a plan cleanly without breaking checkout history.',
@@ -961,6 +991,14 @@ function PlanEditorModal({
                         setDraft((prev) => ({
                           ...prev,
                           target_scope: opt.id,
+                          is_public_comparison:
+                            opt.id === 'selected_users'
+                              ? false
+                              : prev.is_public_comparison,
+                          is_featured:
+                            opt.id === 'selected_users'
+                              ? false
+                              : prev.is_featured,
                           target_user_ids:
                             opt.id === 'public' ? [] : prev.target_user_ids,
                         }))
@@ -1070,6 +1108,215 @@ function PlanEditorModal({
             </div>
           </div>
         )}
+
+        {/* 2C. Public Pricing Comparison, Homepage Featured Showcase & Unified Bulletin Quotas */}
+        <div
+          data-testid="plan-public-showcase-and-quotas-card"
+          className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[var(--ps-accent)]" />
+              <h4 className="text-xs font-bold text-[var(--ps-text)]">
+                Public Pricing Showcase &amp; Unified Bulletin / Media Quotas
+              </h4>
+            </div>
+            <span className="text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+              Standalone bulletin plans are retired — all tiers include unified bulletin &amp; media caps
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label
+                htmlFor="plan-monthly-bulletin-posts-input"
+                className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]"
+              >
+                Monthly Bulletin Posts Quota
+              </label>
+              <input
+                id="plan-monthly-bulletin-posts-input"
+                data-testid="plan-monthly-bulletin-posts-input"
+                type="number"
+                min={0}
+                max={500}
+                value={draft.monthly_bulletin_posts}
+                onChange={(e) => {
+                  const val = Math.max(
+                    0,
+                    parseInt(e.target.value, 10) || 0
+                  );
+                  setDraft((prev) => ({
+                    ...prev,
+                    monthly_bulletin_posts: val,
+                    entitlements: {
+                      ...prev.entitlements,
+                      bulletins: {
+                        enabled: val > 0,
+                        limit: val,
+                      },
+                    },
+                  }));
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+              />
+              <p className="mt-1 text-[10.5px] text-[var(--ps-text-muted)]">
+                Syncs with <code className="font-mono">entitlements.bulletins.limit</code>
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="plan-max-gallery-photos-input"
+                className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]"
+              >
+                Max Gallery Photos (4:3 WebP)
+              </label>
+              <input
+                id="plan-max-gallery-photos-input"
+                data-testid="plan-max-gallery-photos-input"
+                type="number"
+                min={1}
+                max={15}
+                value={draft.max_gallery_photos}
+                onChange={(e) => {
+                  const val = Math.min(
+                    15,
+                    Math.max(1, parseInt(e.target.value, 10) || 1)
+                  );
+                  setDraft((prev) => ({
+                    ...prev,
+                    max_gallery_photos: val,
+                    entitlements: {
+                      ...prev.entitlements,
+                      max_gallery_photos: val,
+                    },
+                  }));
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+              />
+              <p className="mt-1 text-[10.5px] text-[var(--ps-text-muted)]">
+                Storage-safe cap (1–15 photos per listing)
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="plan-max-360-views-input"
+                className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]"
+              >
+                Max 360° Views (2:1 WebP)
+              </label>
+              <input
+                id="plan-max-360-views-input"
+                data-testid="plan-max-360-views-input"
+                type="number"
+                min={0}
+                max={8}
+                value={draft.max_360_views}
+                onChange={(e) => {
+                  const val = Math.min(
+                    8,
+                    Math.max(0, parseInt(e.target.value, 10) || 0)
+                  );
+                  setDraft((prev) => ({
+                    ...prev,
+                    max_360_views: val,
+                    entitlements: {
+                      ...prev.entitlements,
+                      max_360_views: val,
+                      panorama_360: {
+                        enabled: val > 0,
+                        limit: val,
+                      },
+                    },
+                  }));
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+              />
+              <p className="mt-1 text-[10.5px] text-[var(--ps-text-muted)]">
+                Equirectangular 360° panoramas per listing
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <label
+              className={`flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2.5 ${
+                draft.target_scope === 'selected_users'
+                  ? 'opacity-60 cursor-not-allowed'
+                  : 'cursor-pointer'
+              }`}
+            >
+              <div className="min-w-0">
+                <span className="block text-xs font-bold text-[var(--ps-text)]">
+                  Show on Public Pricing Comparison (/pricing)
+                </span>
+                <span className="block text-[11px] text-[var(--ps-text-muted)]">
+                  {draft.target_scope === 'selected_users'
+                    ? 'Automatically off for Selected Individuals plans.'
+                    : 'Include this plan in the public /pricing comparison matrix.'}
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="plan-is-public-comparison-toggle"
+                checked={
+                  draft.target_scope === 'selected_users'
+                    ? false
+                    : draft.is_public_comparison
+                }
+                disabled={draft.target_scope === 'selected_users'}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    is_public_comparison: e.target.checked,
+                    is_featured: e.target.checked ? prev.is_featured : false,
+                  }))
+                }
+                className="h-4 w-4 shrink-0 accent-[var(--ps-accent)]"
+              />
+            </label>
+
+            <label
+              className={`flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2.5 ${
+                draft.target_scope === 'selected_users' ||
+                !draft.is_public_comparison
+                  ? 'opacity-60 cursor-not-allowed'
+                  : 'cursor-pointer'
+              }`}
+            >
+              <div className="min-w-0">
+                <span className="block text-xs font-bold text-[var(--ps-text)]">
+                  Featured on Homepage (/)
+                </span>
+                <span className="block text-[11px] text-[var(--ps-text-muted)]">
+                  Highlight in the &ldquo;Grow Your Business on DD oodle&rdquo; homepage showcase.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="plan-is-featured-toggle"
+                checked={
+                  draft.target_scope !== 'selected_users' &&
+                  draft.is_public_comparison &&
+                  draft.is_featured
+                }
+                disabled={
+                  draft.target_scope === 'selected_users' ||
+                  !draft.is_public_comparison
+                }
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    is_featured: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 shrink-0 accent-[var(--ps-accent)]"
+              />
+            </label>
+          </div>
+        </div>
 
         {/* 3. Multi-Duration Pricing (hidden/locked to ₹0 for Default Free Tier) */}
         {draft.is_default_free ? (
@@ -1261,11 +1508,26 @@ function PlanEditorModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {(
               [
-                { key: 'max_listings', label: 'Max Directory Listings' },
+                {
+                  key: 'max_listings',
+                  label: 'Max Directory Listings',
+                  fallbackNum: 3,
+                },
                 {
                   key: 'max_marketplace_items',
                   // v28a: this is the Shop / Restaurant published-product limit (`max_products`)
                   label: 'Max Published Products (Shop / Restaurant)',
+                  fallbackNum: 15,
+                },
+                {
+                  key: 'max_gallery_photos',
+                  label: 'Max Gallery Photos per Listing (4:3 WebP)',
+                  fallbackNum: 8,
+                },
+                {
+                  key: 'max_360_views',
+                  label: 'Max 360° Views per Listing (2:1 WebP)',
+                  fallbackNum: 2,
                 },
               ] as const
             ).map((q) => {
@@ -1284,36 +1546,55 @@ function PlanEditorModal({
                       <input
                         type="checkbox"
                         checked={isUnlimited}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextVal = e.target.checked ? null : q.fallbackNum;
                           setDraft((prev) => ({
                             ...prev,
                             entitlements: {
                               ...prev.entitlements,
-                              [q.key]: e.target.checked ? null : 5,
+                              [q.key]: nextVal,
+                              ...(q.key === 'max_360_views'
+                                ? {
+                                    panorama_360: {
+                                      enabled: nextVal === null || nextVal > 0,
+                                      limit: nextVal,
+                                    },
+                                  }
+                                : {}),
                             },
-                          }))
-                        }
+                          }));
+                        }}
                         className="h-4 w-4 accent-[var(--ps-accent)]"
                       />
-                      <span>Unlimited</span>
+                      <span>Unlimited (Admin Cap)</span>
                     </label>
                     {!isUnlimited && (
                       <input
                         type="number"
                         min={0}
+                        max={q.key === 'max_gallery_photos' ? 15 : q.key === 'max_360_views' ? 8 : undefined}
                         value={val ?? 0}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const parsed = Math.max(
+                            0,
+                            parseInt(e.target.value, 10) || 0
+                          );
                           setDraft((prev) => ({
                             ...prev,
                             entitlements: {
                               ...prev.entitlements,
-                              [q.key]: Math.max(
-                                0,
-                                parseInt(e.target.value, 10) || 0
-                              ),
+                              [q.key]: parsed,
+                              ...(q.key === 'max_360_views'
+                                ? {
+                                    panorama_360: {
+                                      enabled: parsed > 0,
+                                      limit: parsed,
+                                    },
+                                  }
+                                : {}),
                             },
-                          }))
-                        }
+                          }));
+                        }}
                         className="min-h-[40px] w-20 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
                       />
                     )}
@@ -1405,7 +1686,123 @@ function PlanEditorModal({
             })}
           </div>
           {/* 4B. Auto-Verified Publishing Controls */}
-          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-3">
+          {/* v35a: Bulletin & Booking Engine Feature Gates */}
+          <div className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[var(--ps-accent)]" />
+              <h5 className="text-xs font-bold text-[var(--ps-text)]">
+                Community Bulletin &amp; Online Booking Gates
+              </h5>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
+                <div className="min-w-0">
+                  <span className="block text-xs font-bold text-[var(--ps-text)]">
+                    Can Post to Community Bulletin
+                  </span>
+                  <span className="block text-[11px] text-[var(--ps-text-muted)]">
+                    Allows sharing listings, products &amp; vehicles to /bulletin.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.can_post_bulletin}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      can_post_bulletin: e.target.checked,
+                      entitlements: {
+                        ...prev.entitlements,
+                        bulletins: {
+                          ...prev.entitlements.bulletins,
+                          enabled: e.target.checked,
+                        },
+                      },
+                    }))
+                  }
+                  className="h-4 w-4 shrink-0 accent-[var(--ps-accent)]"
+                />
+              </label>
+
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
+                <div className="min-w-0">
+                  <span className="block text-xs font-bold text-[var(--ps-text)]">
+                    Online Booking Engine
+                  </span>
+                  <span className="block text-[11px] text-[var(--ps-text-muted)]">
+                    Enables /bookings slots, turf pitches, halls &amp; rooms.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.can_accept_bookings}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      can_accept_bookings: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 shrink-0 accent-[var(--ps-accent)]"
+                />
+              </label>
+
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
+                <div className="min-w-0">
+                  <span className="block text-xs font-bold text-[var(--ps-text)]">
+                    2D Seat Matrix Builder
+                  </span>
+                  <span className="block text-[11px] text-[var(--ps-text-muted)]">
+                    Unlocks Inter-City Bus coaches &amp; interactive seat layouts.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.can_use_seat_builder}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      can_use_seat_builder: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 shrink-0 accent-[var(--ps-accent)]"
+                />
+              </label>
+
+              <div className="flex min-h-[44px] items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="plan-max-bookable-resources"
+                    className="block text-xs font-bold text-[var(--ps-text)]"
+                  >
+                    Max Bookable Resources
+                  </label>
+                  <span className="block text-[11px] text-[var(--ps-text-muted)]">
+                    Max pitches, courts, halls, rooms, or bus coaches (0 = none).
+                  </span>
+                </div>
+                <input
+                  id="plan-max-bookable-resources"
+                  type="number"
+                  min={0}
+                  max={500}
+                  value={draft.max_bookable_resources}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      max_bookable_resources: Math.max(
+                        0,
+                        Math.min(500, Math.floor(Number(e.target.value) || 0))
+                      ),
+                    }))
+                  }
+                  className="w-20 min-h-[38px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-right font-mono text-xs font-bold text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[var(--ps-accent)]" />
               <h5 className="text-xs font-bold text-[var(--ps-text)]">
@@ -1600,6 +1997,35 @@ export function SubscriptionPlansBuilder({
           sort_order: 10,
         };
 
+        const normalizedEnt = normalizePlanEntitlements(row.entitlements);
+        const slugLower = String(row.slug || '').toLowerCase();
+        const nameLower = String(row.name || row.title || '').toLowerCase();
+        const isRetiredBulletinOnly =
+          slugLower.startsWith('bulletin-') ||
+          slugLower.startsWith('bulletin_') ||
+          slugLower === 'bulletin' ||
+          nameLower.includes('bulletin subscription') ||
+          nameLower.includes('bulletin-only');
+        const targetScope =
+          row.target_scope === 'selected_users' ? 'selected_users' : 'public';
+        const resolvedBulletinQuota = Math.max(
+          0,
+          Number(
+            row.monthly_bulletin_posts ??
+              row.max_monthly_posts ??
+              normalizedEnt.bulletins.limit ??
+              0
+          )
+        );
+        const resolvedGalleryPhotos = Math.max(
+          1,
+          Number(row.max_gallery_photos ?? normalizedEnt.max_gallery_photos ?? 8)
+        );
+        const resolved360Views = Math.max(
+          0,
+          Number(row.max_360_views ?? normalizedEnt.max_360_views ?? 1)
+        );
+
         return {
           id,
           slug: String(row.slug || ''),
@@ -1633,16 +2059,54 @@ export function SubscriptionPlansBuilder({
             row.applicable_root_keys.length > 0
               ? (row.applicable_root_keys as string[]).map(String)
               : ['*'],
-          entitlements: normalizePlanEntitlements(row.entitlements),
-          is_active: row.is_active !== false,
+          entitlements: {
+            ...normalizedEnt,
+            max_gallery_photos: resolvedGalleryPhotos,
+            max_360_views: resolved360Views,
+            bulletins: {
+              enabled:
+                normalizedEnt.bulletins.enabled || resolvedBulletinQuota > 0,
+              limit:
+                normalizedEnt.bulletins.limit === null
+                  ? null
+                  : resolvedBulletinQuota,
+            },
+          },
+          is_active: isRetiredBulletinOnly ? false : row.is_active !== false,
           is_default_free: Boolean(row.is_default_free),
-          is_archived: Boolean(row.is_archived),
+          is_archived: isRetiredBulletinOnly ? true : Boolean(row.is_archived),
+          is_featured:
+            targetScope === 'selected_users' ? false : Boolean(row.is_featured),
+          is_public_comparison:
+            targetScope === 'selected_users' || isRetiredBulletinOnly
+              ? false
+              : row.is_public_comparison !== false,
+          monthly_bulletin_posts: resolvedBulletinQuota,
+          can_post_bulletin:
+            typeof row.can_post_bulletin === 'boolean'
+              ? row.can_post_bulletin
+              : !row.is_default_free &&
+                (resolvedBulletinQuota > 0 || normalizedEnt.bulletins.enabled),
+          can_accept_bookings:
+            typeof row.can_accept_bookings === 'boolean'
+              ? row.can_accept_bookings
+              : !row.is_default_free,
+          can_use_seat_builder:
+            typeof row.can_use_seat_builder === 'boolean'
+              ? row.can_use_seat_builder
+              : false,
+          max_bookable_resources: Math.max(
+            0,
+            Number(
+              row.max_bookable_resources ??
+                (row.is_default_free ? 0 : 3)
+            )
+          ),
+          max_gallery_photos: resolvedGalleryPhotos,
+          max_360_views: resolved360Views,
           trial_days: Math.max(0, Number(row.trial_days || 0)),
           auto_trial_on_approval: Boolean(row.auto_trial_on_approval),
-          target_scope:
-            row.target_scope === 'selected_users'
-              ? 'selected_users'
-              : 'public',
+          target_scope: targetScope,
           target_user_ids: Array.isArray(row.target_user_ids)
             ? (row.target_user_ids as string[]).map(String).filter(Boolean)
             : [],
@@ -1820,6 +2284,15 @@ export function SubscriptionPlansBuilder({
       is_active: plan.is_active,
       is_default_free: plan.is_default_free,
       is_archived: plan.is_archived,
+      is_featured: plan.is_featured,
+      is_public_comparison: plan.is_public_comparison,
+      monthly_bulletin_posts: plan.monthly_bulletin_posts,
+      can_post_bulletin: plan.can_post_bulletin,
+      can_accept_bookings: plan.can_accept_bookings,
+      can_use_seat_builder: plan.can_use_seat_builder,
+      max_bookable_resources: plan.max_bookable_resources,
+      max_gallery_photos: plan.max_gallery_photos,
+      max_360_views: plan.max_360_views,
       trial_days: plan.trial_days,
       auto_trial_on_approval: plan.auto_trial_on_approval,
       target_scope: plan.target_scope,
@@ -1842,6 +2315,37 @@ export function SubscriptionPlansBuilder({
     const defaultPrice =
       draft.prices.find((p) => p.is_default) || draft.prices[0];
     const normalizedEnt = normalizePlanEntitlements(draft.entitlements);
+    const resolvedBulletinQuota = Math.max(
+      0,
+      Number(
+        draft.monthly_bulletin_posts ??
+          normalizedEnt.bulletins.limit ??
+          0
+      )
+    );
+    const resolvedGalleryPhotos = Math.max(
+      1,
+      Number(draft.max_gallery_photos ?? normalizedEnt.max_gallery_photos ?? 8)
+    );
+    const resolved360Views = Math.max(
+      0,
+      Number(draft.max_360_views ?? normalizedEnt.max_360_views ?? 1)
+    );
+    normalizedEnt.max_gallery_photos = resolvedGalleryPhotos;
+    normalizedEnt.max_360_views = resolved360Views;
+    normalizedEnt.bulletins = {
+      enabled: normalizedEnt.bulletins.enabled || resolvedBulletinQuota > 0,
+      limit:
+        normalizedEnt.bulletins.limit === null ? null : resolvedBulletinQuota,
+    };
+    const isPublicComparison =
+      draft.target_scope === 'selected_users'
+        ? false
+        : Boolean(draft.is_public_comparison);
+    const isFeatured =
+      isPublicComparison && draft.target_scope !== 'selected_users'
+        ? Boolean(draft.is_featured)
+        : false;
 
     setIsSaving(true);
     try {
@@ -1863,6 +2367,21 @@ export function SubscriptionPlansBuilder({
         max_active_bulletins: normalizedEnt.bulletins.enabled
           ? normalizedEnt.bulletins.limit ?? 50
           : 0,
+        max_monthly_posts: draft.can_post_bulletin ? resolvedBulletinQuota : 0,
+        monthly_bulletin_posts: draft.can_post_bulletin
+          ? resolvedBulletinQuota
+          : 0,
+        can_post_bulletin: Boolean(draft.can_post_bulletin),
+        can_accept_bookings: Boolean(draft.can_accept_bookings),
+        can_use_seat_builder: Boolean(draft.can_use_seat_builder),
+        max_bookable_resources: Math.max(
+          0,
+          Math.floor(Number(draft.max_bookable_resources ?? 0))
+        ),
+        max_gallery_photos: resolvedGalleryPhotos,
+        max_360_views: resolved360Views,
+        is_featured: isFeatured,
+        is_public_comparison: isPublicComparison,
         applicable_roles:
           draft.applicable_roles.length > 0 ? draft.applicable_roles : ['owner'],
         applicable_categories:
@@ -1903,6 +2422,27 @@ export function SubscriptionPlansBuilder({
           delete planPayload.applicable_root_keys;
         }
         if (
+          /(is_featured|is_public_comparison|monthly_bulletin_posts|max_gallery_photos|max_360_views)/i.test(
+            errMsg
+          )
+        ) {
+          delete planPayload.is_featured;
+          delete planPayload.is_public_comparison;
+          delete planPayload.monthly_bulletin_posts;
+          delete planPayload.max_gallery_photos;
+          delete planPayload.max_360_views;
+        }
+        if (
+          /(can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
+            errMsg
+          )
+        ) {
+          delete planPayload.can_post_bulletin;
+          delete planPayload.can_accept_bookings;
+          delete planPayload.can_use_seat_builder;
+          delete planPayload.max_bookable_resources;
+        }
+        if (
           /(trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived)/i.test(
             errMsg
           )
@@ -1923,7 +2463,7 @@ export function SubscriptionPlansBuilder({
           .eq('id', savedPlanId).select(), 'Subscription plans');
         if (
           updErr &&
-          /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived)/i.test(
+          /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
             updErr.message
           )
         ) {
@@ -1943,7 +2483,7 @@ export function SubscriptionPlansBuilder({
           .single();
         if (
           insErr &&
-          /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived)/i.test(
+          /(applicable_category_ids|applicable_root_keys|trial_days|auto_trial_on_approval|target_scope|target_user_ids|is_archived|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
             insErr.message
           )
         ) {
@@ -2334,6 +2874,18 @@ export function SubscriptionPlansBuilder({
                                   >
                                     {plan.is_active ? 'Active' : 'Inactive'}
                                   </span>
+                                  {plan.is_featured && (
+                                    <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                      <Star className="h-2.5 w-2.5 fill-current" />
+                                      <span>Featured on /</span>
+                                    </span>
+                                  )}
+                                  {plan.is_public_comparison &&
+                                    plan.target_scope === 'public' && (
+                                      <span className="rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                                        On /pricing
+                                      </span>
+                                    )}
                                 </div>
                                 <div className="mt-0.5 font-mono text-[11px] text-[var(--ps-text-muted)]">
                                   {plan.slug} · Order #{plan.sort_order}
@@ -2430,6 +2982,12 @@ export function SubscriptionPlansBuilder({
                               {plan.entitlements.online_payment.enabled
                                 ? 'Allowed'
                                 : 'Blocked'}
+                            </span>
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
+                              Bulletins: {plan.monthly_bulletin_posts}/mo
+                            </span>
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
+                              Media: {plan.max_gallery_photos} photos · {plan.max_360_views} 360°
                             </span>
                             <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold">
                               {enabledFeatures.length} features enabled

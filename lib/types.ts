@@ -238,6 +238,9 @@ export interface Listing {
   logo_url?: string | null;
   whatsapp?: string | null;
   opening_hours?: string | null;
+  daywise_hours?: import('@/lib/hours/daywise').DaywiseHoursMap | null;
+  booking_mode?: string | null;
+  booking_enabled?: boolean | null;
   panoramas_360?: Array<{
     id: string;
     label: string;

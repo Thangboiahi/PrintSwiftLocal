@@ -1,0 +1,14 @@
+{
+  "Settings": {
+    "badge": "Workspace & Discovery Duhdan",
+    "title": "Settings",
+    "subtitle": "Website rawng leh lan dan, ṭawng thlan, map style, ram zau zawng tehna leh discovery map hman dan thlakna.",
+    "languageSectionTitle": "Ṭawng (Language)",
+    "languageDescription": "DD oodle hman nan i duh ber ṭawng (English, Paite, Mizo ṭawng) thlang rawh.",
+    "languageLabel": "Hman Mek Ṭawng (Mizo ṭawng)",
+    "appearanceTitle": "Website Lan Dan (Theme Mode)",
+    "resetTheme": "Theme Ngai Awhtirna",
+    "mapPreferences": "Map Duhdan",
+    "areaUnitTitle": "In leh Ram Zau Zawng Tehna (Default: Square Metres / m²)"
+  }
+}
