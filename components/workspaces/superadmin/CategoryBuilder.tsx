@@ -536,6 +536,30 @@ export function CategoryBuilder({
     };
   }, [levelFilter, searchQuery, statusFilter, taxonomyIndex, verticalFilter]);
 
+  const crossScopeMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return ENTITY_TYPE_TABS.filter((tab) => tab.id !== entityTab)
+      .map((tab) => {
+        const count = draftCategories.filter((c) => {
+          if (c.entity_type !== tab.id) return false;
+          if (statusFilter === 'active' && !c.is_active) return false;
+          if (statusFilter === 'inactive' && c.is_active) return false;
+          if (levelFilter !== 'all' && String(c.depth) !== levelFilter) {
+            return false;
+          }
+          return (
+            c.display_name.toLowerCase().includes(q) ||
+            c.slug.toLowerCase().includes(q) ||
+            c.root_key.toLowerCase().includes(q) ||
+            c.description.toLowerCase().includes(q)
+          );
+        }).length;
+        return { id: tab.id, label: tab.label, count };
+      })
+      .filter((m) => m.count > 0);
+  }, [draftCategories, entityTab, levelFilter, searchQuery, statusFilter]);
+
   const stats = useMemo(() => {
     const l1 = entityCategories.filter((c) => c.depth === 1).length;
     const l2 = entityCategories.filter((c) => c.depth === 2).length;
@@ -1565,6 +1589,37 @@ export function CategoryBuilder({
           </button>
         </div>
       </div>
+
+      {/* Cross-Scope Search Hint (v37c) */}
+      {searchQuery.trim() && crossScopeMatches.length > 0 && (
+        <div
+          data-testid="category-cross-scope-hint-bar"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/8 px-3.5 py-2 text-xs text-[var(--ps-text)]"
+        >
+          <span className="font-semibold text-[var(--ps-text-muted)]">
+            Cross-scope search:
+          </span>
+          {crossScopeMatches.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              data-testid="category-cross-scope-hint"
+              data-scope={m.id}
+              onClick={() => {
+                setActiveViewMode('tree');
+                setEntityTab(m.id);
+                setVerticalFilter('all');
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] transition-colors cursor-pointer"
+            >
+              <span>Also matched in {m.label}</span>
+              <span className="rounded-full bg-[var(--ps-accent)]/15 px-1.5 py-0.5 text-[10px] font-mono tabular-nums">
+                {m.count}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Main 3-Level Tree */}
       {loading ? (

@@ -174,6 +174,20 @@ const SubscribersManager = dynamic(
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
+const PaymentVerificationQueue = dynamic(
+  () =>
+    import(
+      '@/components/workspaces/superadmin/PaymentVerificationQueue'
+    ).then((m) => m.PaymentVerificationQueue),
+  { ssr: false, loading: AdminSubTabSkeleton }
+);
+const VehicleListingsModerationPanel = dynamic(
+  () =>
+    import(
+      '@/components/workspaces/superadmin/VehicleListingsModerationPanel'
+    ).then((m) => m.VehicleListingsModerationPanel),
+  { ssr: false, loading: AdminSubTabSkeleton }
+);
 
 interface AdminWorkspaceProps {
   onOpenListingOnMap: (listingId: string) => void;
@@ -766,9 +780,9 @@ export default function AdminWorkspace({
   const [escrowSubView, setEscrowSubView] = useState<
     'pick_n_drop' | 'payments_queue' | 'print_settlements'
   >('pick_n_drop');
-  const [listingsSubView, setListingsSubView] = useState<'master' | 'reviews'>(
-    'master'
-  );
+  const [listingsSubView, setListingsSubView] = useState<
+    'master' | 'vehicles' | 'reviews'
+  >('master');
   const [homepageSubView, setHomepageSubView] = useState<
     'builder' | 'banners' | 'featured'
   >('builder');
@@ -2544,6 +2558,7 @@ export default function AdminWorkspace({
               onSelect={setListingsSubView}
               items={[
                 { id: 'master', label: 'Listing Master Table' },
+                { id: 'vehicles', label: 'Fleet & Vehicles' },
                 { id: 'reviews', label: 'Pending Media & Listing Reviews' },
               ]}
             />
@@ -2556,6 +2571,8 @@ export default function AdminWorkspace({
               serverVerifiedSuperAdmin={isSuperAdminExclusive}
               onNotice={setAdminNotice}
             />
+          ) : listingsSubView === 'vehicles' && isSuperAdminExclusive ? (
+            <VehicleListingsModerationPanel onNotice={setAdminNotice} />
           ) : (
             <DataTable
               title="Master Listing Administration"
@@ -2762,7 +2779,14 @@ export default function AdminWorkspace({
                 { id: 'pick_n_drop', label: 'Pick N Drop, Fleet & Escrow' },
                 ...(isSuperAdminExclusive
                   ? ([
-                      { id: 'payments_queue', label: 'Unified Payments Queue' },
+                      {
+                        id: 'payments_queue',
+                        label: 'Payment Verification Queue',
+                        badge:
+                          liveAdminBadges.adminBreakdown.paymentIntents > 0
+                            ? liveAdminBadges.adminBreakdown.paymentIntents
+                            : undefined,
+                      },
                       { id: 'print_settlements', label: 'Print & Settlements' },
                     ] as const)
                   : ([] as const)),
@@ -2773,7 +2797,7 @@ export default function AdminWorkspace({
               <MediatorDeskRedirectCard />
             )}
             {escrowSubView === 'payments_queue' && isSuperAdminExclusive && (
-              <MediatorDeskRedirectCard title="Manual payments moved to the Mediator Desk" />
+              <PaymentVerificationQueue onNotice={setAdminNotice} />
             )}
             {escrowSubView === 'print_settlements' && isSuperAdminExclusive && (
               <MasterControlConsole

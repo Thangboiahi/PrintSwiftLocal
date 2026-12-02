@@ -1,0 +1,19 @@
+{
+  "createdIds": [
+    "d30eb4d3-2782-4336-bb0a-54ccd2149e19",
+    "2f64d567-5481-42ab-9b57-863972f8fc96",
+    "fae63eb5-b1a2-48db-8dfb-2e723ffa5145",
+    "14766c58-0032-439f-bbb9-04ba02044f6d",
+    "b9af24e2-c0c5-4fa6-9327-88bb9feeacd5",
+    "1782bb39-9595-45c7-98e7-9b6965b08506",
+    "d142b2e3-948a-4e83-8614-19c314c8a40c"
+  ],
+  "skus": [
+    "SKU-RICE-01",
+    "SKU-TEA-02",
+    "SKU-OIL-03",
+    "SKU-SNACK-04"
+  ],
+  "utrs": [],
+  "receiptCodes": []
+}

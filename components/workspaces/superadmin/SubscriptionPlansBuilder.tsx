@@ -90,6 +90,7 @@ interface SubscriptionPlanRecord {
   is_active: boolean;
   is_default_free: boolean;
   is_archived: boolean;
+  is_addon: boolean;
   is_featured: boolean;
   is_public_comparison: boolean;
   monthly_bulletin_posts: number;
@@ -128,6 +129,7 @@ interface PlanDraft {
   is_active: boolean;
   is_default_free: boolean;
   is_archived: boolean;
+  is_addon: boolean;
   is_featured: boolean;
   is_public_comparison: boolean;
   monthly_bulletin_posts: number;
@@ -214,6 +216,7 @@ function createEmptyDraft(nextOrder: number, seed: number): PlanDraft {
     is_active: true,
     is_default_free: false,
     is_archived: false,
+    is_addon: false,
     is_featured: false,
     is_public_comparison: true,
     monthly_bulletin_posts: 5,
@@ -1179,13 +1182,18 @@ function PlanEditorModal({
                 id="plan-max-gallery-photos-input"
                 data-testid="plan-max-gallery-photos-input"
                 type="number"
-                min={1}
+                min={draft.is_addon ? 0 : 1}
                 max={15}
                 value={draft.max_gallery_photos}
                 onChange={(e) => {
+                  const minGallery = draft.is_addon ? 0 : 1;
+                  const parsed = parseInt(e.target.value, 10);
                   const val = Math.min(
                     15,
-                    Math.max(1, parseInt(e.target.value, 10) || 1)
+                    Math.max(
+                      minGallery,
+                      Number.isNaN(parsed) ? minGallery : parsed
+                    )
                   );
                   setDraft((prev) => ({
                     ...prev,
@@ -1199,7 +1207,9 @@ function PlanEditorModal({
                 className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
               />
               <p className="mt-1 text-[10.5px] text-[var(--ps-text-muted)]">
-                Storage-safe cap (1–15 photos per listing)
+                {draft.is_addon
+                  ? 'Add-on pass (0 = no listing gallery slots)'
+                  : 'Storage-safe cap (1–15 photos per listing)'}
               </p>
             </div>
 
@@ -2049,9 +2059,14 @@ export function SubscriptionPlansBuilder({
               0
           )
         );
+        const minGalleryPhotos = Boolean(row.is_addon) ? 0 : 1;
         const resolvedGalleryPhotos = Math.max(
-          1,
-          Number(row.max_gallery_photos ?? normalizedEnt.max_gallery_photos ?? 8)
+          minGalleryPhotos,
+          Number(
+            row.max_gallery_photos ??
+              normalizedEnt.max_gallery_photos ??
+              (minGalleryPhotos === 0 ? 0 : 8)
+          )
         );
         const resolved360Views = Math.max(
           0,
@@ -2107,6 +2122,7 @@ export function SubscriptionPlansBuilder({
           is_active: isRetiredBulletinOnly ? false : row.is_active !== false,
           is_default_free: Boolean(row.is_default_free),
           is_archived: isRetiredBulletinOnly ? true : Boolean(row.is_archived),
+          is_addon: Boolean(row.is_addon),
           is_featured:
             targetScope === 'selected_users' ? false : Boolean(row.is_featured),
           is_public_comparison:
@@ -2322,6 +2338,7 @@ export function SubscriptionPlansBuilder({
       is_active: plan.is_active,
       is_default_free: plan.is_default_free,
       is_archived: plan.is_archived,
+      is_addon: plan.is_addon,
       is_featured: plan.is_featured,
       is_public_comparison: plan.is_public_comparison,
       monthly_bulletin_posts: plan.monthly_bulletin_posts,
@@ -2362,9 +2379,14 @@ export function SubscriptionPlansBuilder({
           0
       )
     );
+    const minGalleryPhotos = draft.is_addon ? 0 : 1;
     const resolvedGalleryPhotos = Math.max(
-      1,
-      Number(draft.max_gallery_photos ?? normalizedEnt.max_gallery_photos ?? 8)
+      minGalleryPhotos,
+      Number(
+        draft.max_gallery_photos ??
+          normalizedEnt.max_gallery_photos ??
+          (draft.is_addon ? 0 : 8)
+      )
     );
     const resolved360Views = Math.max(
       0,
@@ -2600,12 +2622,12 @@ export function SubscriptionPlansBuilder({
         }
       }
 
+      await loadData();
+      setModalDraft(null);
       onNotice?.({
         type: 'success',
         text: `Saved subscription plan "${draft.title}" (${draft.prices.length} duration tier${draft.prices.length === 1 ? '' : 's'}).`,
       });
-      setModalDraft(null);
-      await loadData();
     } catch (err) {
       onNotice?.({
         type: 'error',
@@ -2804,8 +2826,9 @@ export function SubscriptionPlansBuilder({
               </div>
               <button
                 type="button"
+                disabled={isSaving}
                 onClick={() => openEditEditor(defaultFreePlan)}
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] disabled:opacity-50 cursor-pointer"
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 <span>Edit Baseline Limits</span>
@@ -3070,8 +3093,9 @@ export function SubscriptionPlansBuilder({
                             </button>
                             <button
                               type="button"
+                              disabled={isSaving}
                               onClick={() => openEditEditor(plan)}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] disabled:opacity-50 cursor-pointer"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
                               <span>Edit</span>

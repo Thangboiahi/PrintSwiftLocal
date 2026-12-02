@@ -216,10 +216,11 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
     },
   });
 
+  const defaultTimeoutMs = process.env.NODE_ENV === 'production' ? 5000 : 15000;
   const withAuthTimeout = <T, F = T>(
     promise: PromiseLike<T>,
     fallback: F,
-    ms = 5000
+    ms = defaultTimeoutMs
   ): Promise<T | F> =>
     Promise.race([
       Promise.resolve(promise),
@@ -285,38 +286,51 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
     };
   }
 
-  const [profileRes, hatsRes, advertiserBulletinsRes, partnerAppsRes] =
-    await withAuthTimeout(
-      Promise.allSettled([
-        activeClient
-          .from('profiles')
-          .select('*')
-          .eq('id', user.id)
-          .maybeSingle(),
-        activeClient.rpc('get_user_operational_hats', { p_user_id: user.id }),
-        activeClient
-          .from('bulletins')
-          .select('id', { count: 'exact', head: true })
-          .eq('author_id', user.id),
-        activeClient
-          .from('partner_applications')
-          .select('application_type, status')
-          .eq('applicant_id', user.id)
-          .eq('status', 'approved'),
-      ]),
-      [
-        { status: 'rejected', reason: 'timeout' },
-        { status: 'rejected', reason: 'timeout' },
-        { status: 'rejected', reason: 'timeout' },
-        { status: 'rejected', reason: 'timeout' },
-      ] as [
-        PromiseSettledResult<{ data: unknown; error: unknown }>,
-        PromiseSettledResult<{ data: unknown; error: unknown }>,
-        PromiseSettledResult<{ count: number | null; error: unknown }>,
-        PromiseSettledResult<{ data: unknown; error: unknown }>,
-      ],
-      5000
-    );
+  const [
+    profileRes,
+    hatsRes,
+    advertiserBulletinsRes,
+    partnerAppsRes,
+    activeSubsRes,
+  ] = await withAuthTimeout(
+    Promise.allSettled([
+      activeClient
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle(),
+      activeClient.rpc('get_user_operational_hats', { p_user_id: user.id }),
+      activeClient
+        .from('bulletins')
+        .select('id', { count: 'exact', head: true })
+        .eq('author_id', user.id),
+      activeClient
+        .from('partner_applications')
+        .select('application_type, status')
+        .eq('applicant_id', user.id)
+        .eq('status', 'approved'),
+      activeClient
+        .from('user_subscriptions')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id)
+        .in('status', ['active', 'trialing'])
+        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`),
+    ]),
+    [
+      { status: 'rejected', reason: 'timeout' },
+      { status: 'rejected', reason: 'timeout' },
+      { status: 'rejected', reason: 'timeout' },
+      { status: 'rejected', reason: 'timeout' },
+      { status: 'rejected', reason: 'timeout' },
+    ] as [
+      PromiseSettledResult<{ data: unknown; error: unknown }>,
+      PromiseSettledResult<{ data: unknown; error: unknown }>,
+      PromiseSettledResult<{ count: number | null; error: unknown }>,
+      PromiseSettledResult<{ data: unknown; error: unknown }>,
+      PromiseSettledResult<{ count: number | null; error: unknown }>,
+    ],
+    defaultTimeoutMs
+  );
 
   const profileRow =
     profileRes.status === 'fulfilled' && profileRes.value.data
@@ -411,6 +425,15 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
     }
   }
 
+  const activeSubscriptionsCount =
+    activeSubsRes.status === 'fulfilled'
+      ? Number(activeSubsRes.value.count ?? 0)
+      : 0;
+  const hasActiveSubscription = activeSubscriptionsCount > 0;
+  const hasApprovedBusinessPartner =
+    approvedPartnerTracks.has('business') ||
+    approvedPartnerTracks.has('business_owner');
+
   const isRoleOverridden = Boolean(
     verifiedSuper && viewAsCookie && effectiveRole !== actualRole
   );
@@ -441,7 +464,8 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
     if (
       ownerTotalCount > 0 ||
       effectiveRole === 'owner' ||
-      approvedPartnerTracks.has('business') ||
+      hasApprovedBusinessPartner ||
+      hasActiveSubscription ||
       isEffectiveAdmin
     ) {
       authorizedHats.push('owner');
@@ -463,7 +487,8 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
       ownerTotalCount > 0 ||
       bulletinsCount > 0 ||
       approvedPartnerTracks.has('advertiser') ||
-      approvedPartnerTracks.has('business') ||
+      hasApprovedBusinessPartner ||
+      hasActiveSubscription ||
       isEffectiveAdmin
     ) {
       authorizedHats.push('advertiser');

@@ -2713,14 +2713,15 @@ export default function LandingClient({
         {/* 6B. FEATURED BUSINESS PLANS STRIP (Auto-hides if 0 featured plans) */}
         {Array.isArray(liveSnapshot.featuredPlans) && liveSnapshot.featuredPlans.length > 0 && (
           <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={SECTION_VIEWPORT}
+            initial={false}
+            animate="visible"
             variants={CONTAINER_VARIANTS}
             className="mt-8 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm"
             data-testid="landing-featured-plans-strip"
           >
             <motion.div
+              initial={false}
+              animate="visible"
               variants={ITEM_VARIANTS}
               className="mb-4 flex flex-wrap items-end justify-between gap-3"
             >
@@ -2747,6 +2748,8 @@ export default function LandingClient({
               {liveSnapshot.featuredPlans.map((plan) => (
                 <motion.div
                   key={plan.id}
+                  initial={false}
+                  animate="visible"
                   variants={ITEM_VARIANTS}
                   className="flex flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-4"
                 >

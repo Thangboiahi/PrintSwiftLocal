@@ -1026,13 +1026,16 @@ export function MapCoordinatePicker({
       {showFloatingPolygonPill && activeMode === 'polygon' && supportsPolygon && (
         <div
           data-testid="map-floating-polygon-action-pill"
+          data-polygon-vertices={boundaryPolygon.length}
+          data-polygon-tool={effectivePolygonTool}
           className="pointer-events-auto absolute bottom-3 left-3 right-14 z-30 flex justify-center"
         >
           <div className="max-w-full overflow-x-auto no-scrollbar rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 p-1.5 shadow-xl backdrop-blur-md flex items-center gap-1.5">
           <button
             type="button"
+            data-testid="polygon-tool-draw"
             onClick={() => setPolygonTool('draw')}
-            className={`min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl px-3 text-xs font-bold transition-colors cursor-pointer ${
+            className={`min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl px-3 text-xs font-bold transition-colors cursor-pointer ${
               effectivePolygonTool === 'draw'
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1044,13 +1047,14 @@ export function MapCoordinatePicker({
 
           <button
             type="button"
+            data-testid="polygon-tool-edit"
             onClick={() => {
               if (boundaryPolygon.length >= 3) {
                 setPolygonTool('select');
               }
             }}
             disabled={boundaryPolygon.length < 3}
-            className={`min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl px-3 text-xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+            className={`min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl px-3 text-xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
               effectivePolygonTool === 'select'
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1062,8 +1066,9 @@ export function MapCoordinatePicker({
 
           <button
             type="button"
+            data-testid="polygon-starter-box-btn"
             onClick={handleCreateStarterPlotBox}
-            className="min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+            className="min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
           >
             <span>+ Starter Box</span>
           </button>
@@ -1072,7 +1077,7 @@ export function MapCoordinatePicker({
             <button
               type="button"
               onClick={handleUndoPolygon}
-              className="min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+              className="min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Undo</span>
@@ -1083,7 +1088,7 @@ export function MapCoordinatePicker({
             <button
               type="button"
               onClick={() => setConfirmClearOpen(true)}
-              className="min-h-[38px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+              className="min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>Clear</span>
@@ -1283,8 +1288,9 @@ export function MapCoordinatePicker({
                 {boundaryPolygon.length === 0 && (
                   <button
                     type="button"
+                    data-testid="compact-polygon-starter-box-btn"
                     onClick={handleCreateStarterPlotBox}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-emerald-500 cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-emerald-500 cursor-pointer"
                   >
                     + Starter 4-Corner Box
                   </button>
@@ -1293,7 +1299,7 @@ export function MapCoordinatePicker({
                   <button
                     type="button"
                     onClick={handleUndoPolygon}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Undo
@@ -1303,7 +1309,7 @@ export function MapCoordinatePicker({
                   <button
                     type="button"
                     onClick={() => setConfirmClearOpen(true)}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Clear Boundary

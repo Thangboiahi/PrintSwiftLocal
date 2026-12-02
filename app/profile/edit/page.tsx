@@ -26,7 +26,8 @@ import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { ProfileSkeleton } from '@/components/profile/ProfileSkeleton';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
-import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
+import { isRealHubUuid } from '@/lib/config/types';
 import {
   PhoneInput,
   isValidCountryPhone,
@@ -144,30 +145,18 @@ function ProfileEditContent() {
   const router = useRouter();
   const { currentUser } = useAppStore();
   const { user: authUser } = useAuth();
-  const { activeHub, hubLocalities } = useAppConfig();
+  const { activeHub } = useAppConfig();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeHubId = activeHub?.id;
-
-  const localityOptions = useMemo(() => {
-    const names = Array.from(
-      new Set(
-        (hubLocalities || [])
-          .filter((l) => !activeHubId || !l.hub_id || l.hub_id === activeHubId)
-          .map((l) => String(l.display_name || '').trim())
-          .filter(Boolean)
-      )
-    );
-    const list = names.length > 0 ? names : CHURACHANDPUR_LOCALITIES;
-    return list.map((loc) => ({ value: loc, label: loc }));
-  }, [hubLocalities, activeHubId]);
 
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
   const [preferredLocality, setPreferredLocality] = useState(
-    CHURACHANDPUR_LOCALITIES[0]
+    'Central Lamka'
   );
+  const [selectedLocalityId, setSelectedLocalityId] = useState<string | null>(null);
   const [suggestLocalityOpen, setSuggestLocalityOpen] = useState(false);
   const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
@@ -211,6 +200,7 @@ function ProfileEditContent() {
         username: string;
         phone: string;
         preferredLocality: string;
+        selectedLocalityId: string | null;
         bio: string;
         avatarUrl: string;
         socials: SocialLinksForm;
@@ -219,6 +209,7 @@ function ProfileEditContent() {
         setUsername(vals.username);
         setPhone(vals.phone);
         setPreferredLocality(vals.preferredLocality);
+        setSelectedLocalityId(vals.selectedLocalityId);
         setBio(vals.bio);
         setAvatarUrl(vals.avatarUrl);
         setSocials(vals.socials);
@@ -232,6 +223,7 @@ function ProfileEditContent() {
             username: formatUsername(fallbackName),
             phone: fallbackPhone,
             preferredLocality: CHURACHANDPUR_LOCALITIES[0],
+            selectedLocalityId: null,
             bio: '',
             avatarUrl: fallbackAvatar,
             socials: EMPTY_SOCIALS,
@@ -251,6 +243,7 @@ function ProfileEditContent() {
             username: formatUsername(fallbackName),
             phone: fallbackPhone,
             preferredLocality: CHURACHANDPUR_LOCALITIES[0],
+            selectedLocalityId: null,
             bio: '',
             avatarUrl: fallbackAvatar,
             socials: EMPTY_SOCIALS,
@@ -263,7 +256,7 @@ function ProfileEditContent() {
       const { data, error } = await supabase
         .from('profiles')
         .select(
-          'full_name, username, phone, bio, avatar_url, preferred_locality, social_links'
+          'full_name, username, phone, bio, avatar_url, preferred_locality, default_locality_id, locality_id, social_links'
         )
         .eq('id', targetUserId)
         .maybeSingle();
@@ -283,6 +276,13 @@ function ProfileEditContent() {
             row.preferred_locality.trim()
               ? row.preferred_locality.trim()
               : CHURACHANDPUR_LOCALITIES[0],
+          selectedLocalityId:
+            typeof row.default_locality_id === 'string' &&
+            row.default_locality_id
+              ? row.default_locality_id
+              : typeof row.locality_id === 'string' && row.locality_id
+                ? row.locality_id
+                : null,
           bio: String(row.bio || ''),
           avatarUrl: String(row.avatar_url || fallbackAvatar),
           socials: parseSocialsFromDb(row.social_links),
@@ -293,6 +293,7 @@ function ProfileEditContent() {
           username: '',
           phone: fallbackPhone,
           preferredLocality: CHURACHANDPUR_LOCALITIES[0],
+          selectedLocalityId: null,
           bio: '',
           avatarUrl: fallbackAvatar,
           socials: EMPTY_SOCIALS,
@@ -315,11 +316,21 @@ function ProfileEditContent() {
         username,
         phone,
         preferredLocality,
+        selectedLocalityId,
         bio,
         avatarUrl,
         socials,
       }),
-    [fullName, username, phone, preferredLocality, bio, avatarUrl, socials]
+    [
+      fullName,
+      username,
+      phone,
+      preferredLocality,
+      selectedLocalityId,
+      bio,
+      avatarUrl,
+      socials,
+    ]
   );
 
   const isDirty = Boolean(
@@ -769,6 +780,9 @@ function ProfileEditContent() {
           throw new Error('You must be signed in to update your profile.');
         }
 
+        const resolvedHubUuid = isRealHubUuid(activeHubId)
+          ? activeHubId
+          : null;
         const { error: dbError } = await guardWrite(supabase
           .from('profiles')
           .update({
@@ -776,6 +790,13 @@ function ProfileEditContent() {
             username: cleanUsername || null,
             phone: normalizedPhone || null,
             preferred_locality: preferredLocality || null,
+            ...(selectedLocalityId
+              ? {
+                  default_locality_id: selectedLocalityId,
+                  locality_id: selectedLocalityId,
+                }
+              : {}),
+            ...(resolvedHubUuid ? { default_hub_id: resolvedHubUuid } : {}),
             bio: bio.trim() || null,
             avatar_url: avatarUrl.trim() || null,
             social_links: socialPayload,
@@ -1040,15 +1061,21 @@ function ProfileEditContent() {
             >
               Preferred Locality ({activeHub?.name || 'Churachandpur'})
             </label>
-            <CustomSelectModal
+            <LocalityTreeSelect
               id="profile-edit-locality"
               testId="profile-edit-locality"
               label={`Preferred Locality (${activeHub?.name || 'Churachandpur'})`}
               hideLabel
-              options={localityOptions}
+              hubId={isRealHubUuid(activeHubId) ? activeHubId : null}
+              hubName={activeHub?.name || 'Lamka'}
               value={preferredLocality}
-              onChange={(val) => setPreferredLocality(val)}
-              placeholder="Select preferred locality"
+              valueMode="display_name"
+              onChange={(val, node) => {
+                setPreferredLocality(node?.display_name || val);
+                setSelectedLocalityId(node?.id || null);
+              }}
+              placeholder="Select preferred area or veng"
+              showSuggestCta
             />
             <button
               type="button"

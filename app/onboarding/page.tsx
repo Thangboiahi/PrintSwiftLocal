@@ -25,7 +25,8 @@ import {
 } from 'lucide-react';
 import { PartnerOnboardingClient } from '@/components/onboarding/PartnerOnboardingClient';
 import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
-import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
+import { isRealHubUuid } from '@/lib/config/types';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import {
   PhoneInput,
@@ -41,21 +42,6 @@ import {
   formatUsername,
   getPasswordStrength,
 } from '@/lib/validators';
-
-const CHURACHANDPUR_LOCALITIES = [
-  'Churachandpur Central (Lamka)',
-  'New Lamka',
-  'Tuibong',
-  'Rengkai',
-  'Hill Town',
-  'Zenhang Lamka',
-  'Hiangtam Lamka',
-  'Pearsonmun',
-  'IB Road / Tipaimukh Road',
-  'Lingsiphai',
-  'Mualveng / Bungmual',
-  'Other Area in Churachandpur',
-];
 
 type RoleIntentId = 'explore' | 'owner' | 'driver' | 'advertiser';
 
@@ -105,21 +91,8 @@ function GuidedOnboardingInner() {
   const searchParams = useSearchParams();
   const { user, fullName: authFullName, avatarUrl: authAvatarUrl, isLoading, realRole } =
     useAuth();
-  const { activeHub, hubLocalities } = useAppConfig();
+  const { activeHub } = useAppConfig();
   const activeHubId = activeHub?.id;
-
-  const localityOptions = useMemo(() => {
-    const names = Array.from(
-      new Set(
-        (hubLocalities || [])
-          .filter((l) => !activeHubId || !l.hub_id || l.hub_id === activeHubId)
-          .map((l) => String(l.display_name || '').trim())
-          .filter(Boolean)
-      )
-    );
-    const list = names.length > 0 ? names : CHURACHANDPUR_LOCALITIES;
-    return list.map((loc) => ({ value: loc, label: loc }));
-  }, [hubLocalities, activeHubId]);
 
   const rawTrack = (searchParams.get('track') || searchParams.get('role') || '')
     .trim()
@@ -151,7 +124,10 @@ function GuidedOnboardingInner() {
   const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
   const [preferredLocality, setPreferredLocality] = useState(
-    CHURACHANDPUR_LOCALITIES[0]
+    'Central Lamka'
+  );
+  const [selectedLocalityId, setSelectedLocalityId] = useState<string | null>(
+    null
   );
   const [suggestLocalityOpen, setSuggestLocalityOpen] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState('');
@@ -245,7 +221,7 @@ function GuidedOnboardingInner() {
           const { data } = await supabase
             .from('profiles')
             .select(
-              'full_name, username, phone, avatar_url, preferred_locality, onboarding_completed_at'
+              'full_name, username, phone, avatar_url, preferred_locality, default_locality_id, locality_id, onboarding_completed_at'
             )
             .eq('id', user.id)
             .maybeSingle();
@@ -264,6 +240,11 @@ function GuidedOnboardingInner() {
               row.preferred_locality.trim()
             ) {
               setPreferredLocality(row.preferred_locality.trim());
+            }
+            if (typeof row.default_locality_id === 'string' && row.default_locality_id) {
+              setSelectedLocalityId(row.default_locality_id);
+            } else if (typeof row.locality_id === 'string' && row.locality_id) {
+              setSelectedLocalityId(row.locality_id);
             }
             setIsHydrating(false);
             return;
@@ -448,11 +429,21 @@ function GuidedOnboardingInner() {
 
     try {
       if (isSupabaseConfigured()) {
+        const resolvedHubUuid = isRealHubUuid(activeHubId)
+          ? activeHubId
+          : null;
         const profilePayload: Record<string, unknown> = {
           full_name: cleanName,
           username: cleanUsername || null,
           phone: normalizedPhone,
           preferred_locality: preferredLocality,
+          ...(selectedLocalityId
+            ? {
+                default_locality_id: selectedLocalityId,
+                locality_id: selectedLocalityId,
+              }
+            : {}),
+          ...(resolvedHubUuid ? { default_hub_id: resolvedHubUuid } : {}),
           onboarding_completed_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
@@ -706,15 +697,21 @@ function GuidedOnboardingInner() {
                 Preferred {activeHub?.name || 'Churachandpur'} Locality{' '}
                 <span className="text-rose-500">*</span>
               </label>
-              <CustomSelectModal
+              <LocalityTreeSelect
                 id="onboarding-locality"
                 testId="onboarding-locality"
                 label={`Preferred ${activeHub?.name || 'Churachandpur'} Locality`}
                 hideLabel
-                options={localityOptions}
+                hubId={isRealHubUuid(activeHubId) ? activeHubId : null}
+                hubName={activeHub?.name || 'Lamka'}
                 value={preferredLocality}
-                onChange={(val) => setPreferredLocality(val)}
-                placeholder="Select your locality"
+                valueMode="display_name"
+                onChange={(val, node) => {
+                  setPreferredLocality(node?.display_name || val);
+                  setSelectedLocalityId(node?.id || null);
+                }}
+                placeholder="Select your area or veng"
+                showSuggestCta
               />
               <button
                 type="button"

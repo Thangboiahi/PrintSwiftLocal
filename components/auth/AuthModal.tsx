@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowLeft,
@@ -48,6 +48,8 @@ export function AuthModal({
   const modalOpen = open ?? isOpen ?? false;
   useModalLock(modalOpen, onClose);
   const router = useRouter();
+  const pathname = usePathname() || '';
+  const isStandaloneAuthPage = pathname === '/login' || pathname === '/signup';
 
   const [view, setView] = useState<AuthView>(initialView);
   const [nextPath, setNextPath] = useState<string>('/');
@@ -233,7 +235,9 @@ export function AuthModal({
         typeof window !== 'undefined' &&
         window.localStorage.getItem(`dd_onboarding_skipped_${userId}`) === '1';
 
-      onClose();
+      if (!isStandaloneAuthPage) {
+        onClose();
+      }
       if (!completedAt && !skipped && !nextPath.startsWith('/onboarding')) {
         const dest =
           nextPath && nextPath !== '/'
@@ -245,7 +249,9 @@ export function AuthModal({
       }
       router.refresh();
     } catch {
-      onClose();
+      if (!isStandaloneAuthPage) {
+        onClose();
+      }
       router.push(nextPath || '/');
       router.refresh();
     }

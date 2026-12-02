@@ -519,7 +519,11 @@ export function PricingComparisonClient({
       return;
     }
     if (plan.is_default_free) {
-      router.push(canOpenOwnerPlansDesk ? '/workspace/owner?tab=plans_trials' : '/explore');
+      router.push(
+        canOpenOwnerPlansDesk
+          ? '/workspace/owner?tab=plans_trials'
+          : '/onboarding?track=business'
+      );
       return;
     }
 

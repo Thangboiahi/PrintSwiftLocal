@@ -341,6 +341,22 @@ export function BannersOffersTab({
   const [isSavingModal, setIsSavingModal] = useState(false);
   const [tempUploadPaths, setTempUploadPaths] = useState<string[]>([]);
 
+  const duplicateActiveAnnouncement = useMemo(() => {
+    if (!draft || draft.kind !== 'announcement' || !draft.isActive) return null;
+    const nextMsg = draft.message.trim().toLowerCase();
+    const nextPromo = draft.promoCode.trim().toUpperCase();
+    if (!nextMsg) return null;
+    return (
+      announcements.find(
+        (a) =>
+          a.id !== draft.id &&
+          a.is_active &&
+          a.message.trim().toLowerCase() === nextMsg &&
+          (a.promo_code || '').trim().toUpperCase() === nextPromo
+      ) || null
+    );
+  }, [announcements, draft]);
+
   const loadAll = useCallback(async () => {
     setIsLoading(true);
     try {
@@ -920,6 +936,39 @@ export function BannersOffersTab({
   // Save Modal (Create or Update with guardWrite + .select())
   const handleSubmitModal = async () => {
     if (!draft) return;
+
+    if (draft.kind === 'announcement' && draft.isActive) {
+      const nextMsg = draft.message.trim().toLowerCase();
+      const nextPromo = draft.promoCode.trim().toUpperCase();
+      const duplicateStrip = announcements.find(
+        (a) =>
+          a.id !== draft.id &&
+          a.is_active &&
+          a.message.trim().toLowerCase() === nextMsg &&
+          (a.promo_code || '').trim().toUpperCase() === nextPromo
+      );
+      if (duplicateStrip) {
+        emitToast(
+          'info',
+          `Warning: an active announcement strip with identical ${
+            nextPromo ? `promo "${nextPromo}" & ` : ''
+          }message already exists.`
+        );
+        const proceed = await confirm({
+          title: 'Duplicate Active Announcement Strip',
+          description: nextPromo
+            ? `Another active strip already uses promo code "${nextPromo}" with this exact message.`
+            : 'Another active announcement strip already has this exact message.',
+          caution:
+            'Publishing two identical active strips will stack duplicate banners at the top of public pages.',
+          confirmLabel: 'Publish Anyway',
+          cancelLabel: 'Review Strip',
+          variant: 'warning',
+        });
+        if (!proceed) return;
+      }
+    }
+
     setIsSavingModal(true);
     setAppStatus('saving', draft.id ? 'Saving changes...' : 'Publishing...');
     try {
@@ -2071,6 +2120,16 @@ export function BannersOffersTab({
               : `Publish ${draft.kind === 'announcement' ? 'Announcement Strip' : 'Promo Banner'}?`
           }
           confirmSubmitDescription="Writes directly to Supabase and refreshes the live app configuration across targeted hubs."
+          confirmSubmitCaution={
+            duplicateActiveAnnouncement
+              ? `Warning: an active announcement strip already exists with identical ${
+                  duplicateActiveAnnouncement.promo_code
+                    ? `promo "${duplicateActiveAnnouncement.promo_code}" and `
+                    : ''
+                }message.`
+              : undefined
+          }
+          confirmSubmitVariant={duplicateActiveAnnouncement ? 'warning' : 'info'}
           successToastMessage={false}
           isSubmitting={isSavingModal}
           maxWidthClassName="max-w-2xl"
@@ -2078,6 +2137,22 @@ export function BannersOffersTab({
           onClose={handleCloseModal}
         >
           <div className="space-y-4">
+            {duplicateActiveAnnouncement && (
+              <div
+                role="alert"
+                data-testid="duplicate-announcement-warning"
+                className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300"
+              >
+                <span className="font-bold">Duplicate Strip Warning:</span>
+                <span>
+                  Another active announcement already has this exact{' '}
+                  {duplicateActiveAnnouncement.promo_code
+                    ? `promo code (${duplicateActiveAnnouncement.promo_code}) & `
+                    : ''}
+                  message.
+                </span>
+              </div>
+            )}
             {/* LIVE MINI PREVIEW (Mobile-accurate) */}
             <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">

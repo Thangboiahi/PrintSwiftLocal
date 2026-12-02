@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   BellPlus,
@@ -66,8 +67,16 @@ export function HubWelcomeModal() {
     });
   }, []);
 
+  const pathname = usePathname() || '';
+  const isSuppressedRoute =
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/signup') ||
+    pathname.startsWith('/auth') ||
+    pathname.startsWith('/onboarding');
+
   const isOpen =
     isClientReady &&
+    !isSuppressedRoute &&
     !hasUrlHubParam &&
     (!hasExplicitHubChoice || Boolean(welcomeBanner));
 
