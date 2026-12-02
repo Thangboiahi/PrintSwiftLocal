@@ -1,6 +1,6 @@
 # DD oodle — Pass `v37c-part2` Interactive UI Verification Report
 
-- **Run Timestamp:** 2026-12-02T06:42:33.203Z
+- **Run Timestamp:** 2026-12-02T06:49:01.069Z
 - **Target Base URL:** `http://127.0.0.1:3000`
 - **Summary:** 10 PASS · 1 WARN · 0 FAIL
 - **Uncaught Page Errors:** 0
@@ -19,7 +19,7 @@
 | `FLOW-2F` | Print Desk POS Counter Sale | **PASS** | Recorded Print Desk POS sale |
 | `FLOW-3` | Real Estate Precision Map (Hybrid + Starter Box + Edit Vertices + Persist) | **PASS** | polygonStillVisible=true, boundaryGeojsonSaved=true, area_sq_ft=17462 |
 | `FLOW-4` | Sports Turf Rates & Walk-In Slot Block | **PASS** | Base=₹800, Peak=₹1200, Deposit=50%, blocks=1 |
-| `FLOW-5` | Inter-City Bus 2D Seat Matrix + Per-Person Route + Counter Block & Walk-In Ticket | **PASS** | routes=12, schedules=5, tickets=3, blocked1C1D=true, walkIn1B=true |
+| `FLOW-5` | Inter-City Bus 2D Seat Matrix + Per-Person Route + Counter Block & Walk-In Ticket | **PASS** | routes=2, schedules=1, tickets=1, blocked1C1D=true, walkIn1B=true |
 | `FLOW-6` | Driver Online Toggle (driver.pnd) | **PASS** | drivers.is_online=true, kyc_status=verified |
 
 ## Post-Run Cleanup
@@ -27,5 +27,5 @@
 - bus_ticket_bookings: deleted 1 row(s) created by this run
 - bus_schedules: deleted 1 row(s) created by this run
 - bus_routes: deleted 2 row(s) created by this run
-- resource_bookings: deleted 0 row(s) created by this run
+- resource_bookings: deleted 1 row(s) created by this run
 
