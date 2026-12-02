@@ -30,6 +30,7 @@ import { useModalLock } from '@/hooks/useModalLock';
 import { useAuth } from '@/lib/auth';
 import { isVerifiedSuperAdmin } from '@/lib/auth/super-admin';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import { isRealHubUuid } from '@/lib/config/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 
 export type ShareableBulletinEntityType = 'listing' | 'product' | 'vehicle';
@@ -355,11 +356,11 @@ export function ShareToBulletinModal({
 
     try {
       const activeHub = config.activeHub;
-      const resolvedHubId =
-        entity.hubId ||
-        (activeHub?.id && !activeHub.id.startsWith('default-')
-          ? activeHub.id
-          : null);
+      const resolvedHubId = isRealHubUuid(entity.hubId)
+        ? entity.hubId
+        : isRealHubUuid(activeHub?.id)
+          ? activeHub!.id
+          : null;
 
       const expiresIso = new Date(
         Date.now() + 14 * 24 * 60 * 60 * 1000
@@ -475,7 +476,7 @@ export function ShareToBulletinModal({
         <AnimatePresence>
           {isOpen && (
             <div
-              className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4"
+              className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none touch-none"
               role="dialog"
               aria-modal="true"
               aria-label="Post to Community Bulletin"
@@ -485,7 +486,7 @@ export function ShareToBulletinModal({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 onClick={onClose}
-                className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+                className="fixed inset-0 bg-black/60 backdrop-blur-xs overscroll-none touch-none"
               />
 
               <motion.div
@@ -521,7 +522,7 @@ export function ShareToBulletinModal({
                 </div>
 
                 {/* Body */}
-                <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-4">
+                <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-5 py-4 space-y-4">
                   {/* Subscription Quota Meter Banner */}
                   <div
                     className={`rounded-xl border p-3 text-xs ${

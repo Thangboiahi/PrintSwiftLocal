@@ -102,6 +102,7 @@ export function PosCustomerDisplayClient({
   const [completedSaleOverride, setCompletedSaleOverride] =
     useState<PosDisplaySaleCompletedMessage | null>(null);
   const [saleCountdownPct, setSaleCountdownPct] = useState(100);
+  const saleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Update clock every second
   useEffect(() => {
@@ -129,32 +130,50 @@ export function PosCustomerDisplayClient({
     return () => clearInterval(interval);
   }, []);
 
-  // Listen for sale_completed and trigger 8s auto-reset timer
+  // Listen for sale_completed and trigger 8s auto-reset timer safely in ref
   useEffect(() => {
     if (message?.type === 'sale_completed') {
+      if (saleTimerRef.current) {
+        clearInterval(saleTimerRef.current);
+        saleTimerRef.current = null;
+      }
       setCompletedSaleOverride(message);
       setSaleCountdownPct(100);
 
       const startTime = Date.now();
       const DURATION_MS = 8000;
 
-      const timer = setInterval(() => {
+      saleTimerRef.current = setInterval(() => {
         const elapsed = Date.now() - startTime;
         const remainingPct = Math.max(0, 100 - (elapsed / DURATION_MS) * 100);
         setSaleCountdownPct(remainingPct);
 
         if (elapsed >= DURATION_MS) {
-          clearInterval(timer);
+          if (saleTimerRef.current) {
+            clearInterval(saleTimerRef.current);
+            saleTimerRef.current = null;
+          }
           setCompletedSaleOverride(null);
         }
       }, 50);
-
-      return () => clearInterval(timer);
     } else if (message?.type === 'cart_update') {
       // If cashier starts adding new items while sale_completed is displaying, dismiss completion immediately
+      if (saleTimerRef.current) {
+        clearInterval(saleTimerRef.current);
+        saleTimerRef.current = null;
+      }
       setCompletedSaleOverride(null);
     }
   }, [message]);
+
+  useEffect(() => {
+    return () => {
+      if (saleTimerRef.current) {
+        clearInterval(saleTimerRef.current);
+        saleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {

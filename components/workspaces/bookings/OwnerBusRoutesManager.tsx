@@ -60,6 +60,7 @@ import {
   type SeatPricingMode,
 } from '@/lib/bookings/bus-types';
 import { SeatMatrixBuilder } from '@/components/workspaces/bookings/SeatMatrixBuilder';
+import { isRealHubUuid } from '@/lib/config/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
@@ -573,9 +574,15 @@ export function OwnerBusRoutesManager({
           ? activeSeatsFromMatrix
           : Math.max(1, Math.min(80, Number(routeForm.total_seats || 32)));
 
+      const resolvedHubId = isRealHubUuid(hubId)
+        ? hubId
+        : isRealHubUuid(activeHub?.id)
+          ? activeHub!.id
+          : null;
+
       const basePayload = {
         listing_id: listingId,
-        hub_id: hubId || activeHub?.id || null,
+        hub_id: resolvedHubId,
         route_name: routeForm.route_name.trim(),
         origin_city: routeForm.origin_city.trim() || 'Churachandpur (Lamka)',
         destination_city: routeForm.destination_city.trim() || 'Imphal',
@@ -700,10 +707,18 @@ export function OwnerBusRoutesManager({
     }
     setIsSavingSchedule(true);
     try {
+      const resolvedSchedHubId = isRealHubUuid(rt.hub_id)
+        ? rt.hub_id
+        : isRealHubUuid(hubId)
+          ? hubId
+          : isRealHubUuid(activeHub?.id)
+            ? activeHub!.id
+            : null;
+
       const baseSchedPayload = {
         route_id: rt.id,
         listing_id: listingId,
-        hub_id: rt.hub_id || hubId || activeHub?.id || null,
+        hub_id: resolvedSchedHubId,
         travel_date: schedForm.travel_date,
         departure_time: `${schedForm.departure_time}:00`,
         arrival_time: schedForm.arrival_time ? `${schedForm.arrival_time}:00` : null,
@@ -821,7 +836,10 @@ export function OwnerBusRoutesManager({
   const handleIssueCounterTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!counterModalSchedule) return;
-    if (walkInSelectedSeats.length === 0) {
+    const isPerPerson =
+      (counterModalSchedule.seat_pricing_mode ||
+        counterModalSchedule.route?.seat_pricing_mode) === 'per_person';
+    if (!isPerPerson && walkInSelectedSeats.length === 0) {
       emitNotice('error', 'Select at least one open seat for the walk-in passenger.');
       return;
     }
@@ -836,20 +854,27 @@ export function OwnerBusRoutesManager({
 
     setIsSavingCounterAction(true);
     try {
+      const seatCount = isPerPerson
+        ? Math.max(1, walkInSelectedSeats.length || 1)
+        : walkInSelectedSeats.length;
       const { data, error } = await supabase.rpc('create_bus_ticket_booking', {
         p_schedule_id: counterModalSchedule.id,
-        p_seat_numbers: walkInSelectedSeats,
+        p_seat_numbers: isPerPerson ? [] : walkInSelectedSeats,
         p_passenger_name: walkInPassengerName.trim(),
         p_passenger_phone: walkInPassengerPhone.trim(),
         p_boarding_point: walkInBoardingPoint.trim() || 'Lamka Counter',
         p_dropping_point: counterModalSchedule.route?.destination_city || null,
         p_booking_source: 'counter_walkin',
+        p_seat_count: seatCount,
       });
       if (error) throw error;
       const res = (data || {}) as { booking?: BusTicketBookingRecord };
+      const issuedLabels = Array.isArray(res.booking?.seat_numbers)
+        ? res.booking!.seat_numbers.join(', ')
+        : walkInSelectedSeats.join(', ') || `${seatCount} seat(s)`;
       emitNotice(
         'success',
-        `Counter ticket ${res.booking?.booking_code || ''} issued for seat(s) ${walkInSelectedSeats.join(', ')}. OTP: ${res.booking?.boarding_otp || '—'}`
+        `Counter ticket ${res.booking?.booking_code || ''} issued for ${issuedLabels}. OTP: ${res.booking?.boarding_otp || '—'}`
       );
       setCounterModalSchedule(null);
       await loadBusOperations();
@@ -901,6 +926,26 @@ export function OwnerBusRoutesManager({
       })),
     [routes]
   );
+
+  const counterCustomMatrix = useMemo(() => {
+    if (!counterModalSchedule) return null;
+    const rawCells =
+      Array.isArray(counterModalSchedule.seat_matrix_snapshot) &&
+      counterModalSchedule.seat_matrix_snapshot.length > 0
+        ? counterModalSchedule.seat_matrix_snapshot
+        : Array.isArray(counterModalSchedule.route?.seat_matrix_json) &&
+            counterModalSchedule.route!.seat_matrix_json!.length > 0
+          ? counterModalSchedule.route!.seat_matrix_json!
+          : [];
+    if (rawCells.length === 0) return null;
+    const dims = getMatrixDimensions(rawCells);
+    if (dims.rows === 0 || dims.cols === 0) return null;
+    const lookup = new Map<string, SeatMatrixCell>();
+    for (const c of rawCells) {
+      lookup.set(`${c.row}:${c.col}`, c);
+    }
+    return { rows: dims.rows, cols: dims.cols, lookup, cells: rawCells };
+  }, [counterModalSchedule]);
 
   const counterSeatGrid = useMemo(() => {
     if (!counterModalSchedule) return null;
@@ -1720,7 +1765,7 @@ export function OwnerBusRoutesManager({
         createPortal(
           <AnimatePresence>
             <div
-              className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
+              className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4 overscroll-none touch-none"
               role="dialog"
               aria-modal="true"
               data-testid="bus-counter-seat-modal"
@@ -1757,7 +1802,7 @@ export function OwnerBusRoutesManager({
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+                <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-5 space-y-4 text-xs">
                   {isLoadingCounterMap ? (
                     <div className="grid grid-cols-4 gap-2">
                       {Array.from({ length: 12 }).map((_, i) => (
@@ -1765,6 +1810,202 @@ export function OwnerBusRoutesManager({
                           key={i}
                           className="dd-shimmer h-11 rounded-xl border border-[var(--ps-border)]"
                         />
+                      ))}
+                    </div>
+                  ) : (counterModalSchedule.seat_pricing_mode ||
+                      counterModalSchedule.route?.seat_pricing_mode) ===
+                    'per_person' ? (
+                    <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                            Open Seating (Per-Person Quota)
+                          </p>
+                          <p className="text-[11px] text-[var(--ps-text-muted)]">
+                            Flat ₹{Number(counterModalSchedule.fare_inr || 0).toLocaleString('en-IN')} per passenger · Total {counterModalSchedule.total_seats} seats
+                          </p>
+                        </div>
+                        <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {Math.max(
+                            0,
+                            counterModalSchedule.total_seats -
+                              liveBookedSeats.length -
+                              draftBlockedSeats.length
+                          )}{' '}
+                          open
+                        </span>
+                      </div>
+                      {counterModalMode === 'block' ? (
+                        <div className="flex items-center justify-between gap-3 pt-1">
+                          <span className="text-xs font-bold text-[var(--ps-text)]">
+                            Offline Counter-Held Seats
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftBlockedSeats((prev) => prev.slice(0, -1))
+                              }
+                              disabled={draftBlockedSeats.length === 0}
+                              className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] font-black text-sm disabled:opacity-40 cursor-pointer"
+                            >
+                              −
+                            </button>
+                            <span className="w-8 text-center font-mono text-sm font-black">
+                              {draftBlockedSeats.length}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftBlockedSeats((prev) => {
+                                  const maxBlocks = Math.max(
+                                    0,
+                                    counterModalSchedule.total_seats - liveBookedSeats.length
+                                  );
+                                  if (prev.length >= maxBlocks) return prev;
+                                  return [...prev, `HOLD-${prev.length + 1}`];
+                                })
+                              }
+                              className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] font-black text-sm cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-3 pt-1">
+                          <span className="text-xs font-bold text-[var(--ps-text)]">
+                            Walk-In Passengers
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setWalkInSelectedSeats((prev) =>
+                                  prev.length > 1 ? prev.slice(0, -1) : ['PAX-1']
+                                )
+                              }
+                              className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] font-black text-sm cursor-pointer"
+                            >
+                              −
+                            </button>
+                            <span className="w-8 text-center font-mono text-sm font-black">
+                              {Math.max(1, walkInSelectedSeats.length)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setWalkInSelectedSeats((prev) => {
+                                  const nextCount = Math.max(1, prev.length) + 1;
+                                  const maxAvail = Math.max(
+                                    1,
+                                    counterModalSchedule.total_seats -
+                                      liveBookedSeats.length -
+                                      draftBlockedSeats.length
+                                  );
+                                  if (nextCount > maxAvail) return prev;
+                                  return Array.from(
+                                    { length: nextCount },
+                                    (_, i) => `PAX-${i + 1}`
+                                  );
+                                })
+                              }
+                              className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] font-black text-sm cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : counterCustomMatrix ? (
+                    <div
+                      data-testid="counter-custom-seat-matrix"
+                      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2 overflow-x-auto"
+                    >
+                      {Array.from({ length: counterCustomMatrix.rows }).map((_, rIdx) => (
+                        <div
+                          key={rIdx}
+                          className="grid gap-1.5 items-center"
+                          style={{
+                            gridTemplateColumns: `repeat(${counterCustomMatrix.cols}, minmax(0, 1fr))`,
+                          }}
+                        >
+                          {Array.from({ length: counterCustomMatrix.cols }).map((__, cIdx) => {
+                            const cell = counterCustomMatrix.lookup.get(`${rIdx}:${cIdx}`);
+                            if (!cell || cell.cell_type === 'pathway') {
+                              return (
+                                <div
+                                  key={`p-${rIdx}-${cIdx}`}
+                                  className="flex h-11 items-center justify-center text-[10px] font-medium text-[var(--ps-text-muted)]/50"
+                                >
+                                  ·
+                                </div>
+                              );
+                            }
+                            if (cell.cell_type === 'driver') {
+                              return (
+                                <div
+                                  key={`d-${rIdx}-${cIdx}`}
+                                  className="flex h-11 items-center justify-center rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[10px] font-bold text-[var(--ps-text-muted)]"
+                                >
+                                  {cell.seat_label || 'Driver'}
+                                </div>
+                              );
+                            }
+
+                            const seatNo = (cell.seat_label || '').trim().toUpperCase();
+                            const seatPrice =
+                              Number.isFinite(cell.price_inr) && cell.price_inr >= 0
+                                ? cell.price_inr
+                                : counterModalSchedule.fare_inr;
+                            const isBooked = liveBookedSeats.includes(seatNo);
+                            const isBlocked = draftBlockedSeats.includes(seatNo);
+                            const isWalkInPicked = walkInSelectedSeats.includes(seatNo);
+                            const disabled =
+                              isBooked || (counterModalMode === 'walkin' && isBlocked);
+
+                            return (
+                              <button
+                                key={`${rIdx}-${cIdx}-${seatNo}`}
+                                type="button"
+                                data-testid={`counter-seat-btn-${seatNo}`}
+                                disabled={disabled}
+                                onClick={() => {
+                                  if (counterModalMode === 'block') {
+                                    setDraftBlockedSeats((prev) =>
+                                      prev.includes(seatNo)
+                                        ? prev.filter((s) => s !== seatNo)
+                                        : [...prev, seatNo]
+                                    );
+                                  } else {
+                                    setWalkInSelectedSeats((prev) =>
+                                      prev.includes(seatNo)
+                                        ? prev.filter((s) => s !== seatNo)
+                                        : [...prev, seatNo]
+                                    );
+                                  }
+                                }}
+                                className={`min-h-[48px] rounded-xl border font-mono text-[11px] font-extrabold flex flex-col items-center justify-center gap-0.5 px-1 ${
+                                  isBooked
+                                    ? 'border-[var(--ps-border)] bg-slate-200 dark:bg-slate-800 text-[var(--ps-text-muted)] opacity-55 cursor-not-allowed'
+                                    : counterModalMode === 'block' && isBlocked
+                                      ? 'border-amber-600 bg-amber-500 text-white cursor-pointer'
+                                      : counterModalMode === 'walkin' && isWalkInPicked
+                                        ? 'border-emerald-600 bg-emerald-600 text-white cursor-pointer'
+                                        : isBlocked
+                                          ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300 cursor-not-allowed'
+                                          : 'border-emerald-500/40 bg-emerald-500/10 text-[var(--ps-text)] cursor-pointer'
+                                }`}
+                              >
+                                <span className="leading-none">{seatNo}</span>
+                                <span className="text-[9px] font-bold opacity-85 leading-none">
+                                  ₹{seatPrice}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       ))}
                     </div>
                   ) : (
@@ -1819,6 +2060,7 @@ export function OwnerBusRoutesManager({
                               <button
                                 key={seatNo}
                                 type="button"
+                                data-testid={`counter-seat-btn-${seatNo}`}
                                 disabled={disabled}
                                 onClick={() => {
                                   if (counterModalMode === 'block') {
@@ -1920,6 +2162,7 @@ export function OwnerBusRoutesManager({
                         type="button"
                         disabled={isSavingCounterAction}
                         onClick={() => void handleSaveBlockedSeats()}
+                        data-testid="bus-counter-save-blocks-btn"
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-4 text-xs font-extrabold text-white disabled:opacity-50 cursor-pointer"
                       >
                         {isSavingCounterAction && (
@@ -1931,8 +2174,13 @@ export function OwnerBusRoutesManager({
                       <button
                         type="submit"
                         form="bus-walkin-form"
+                        data-testid="bus-counter-issue-ticket-btn"
                         disabled={
-                          isSavingCounterAction || walkInSelectedSeats.length === 0
+                          isSavingCounterAction ||
+                          ((counterModalSchedule.seat_pricing_mode ||
+                            counterModalSchedule.route?.seat_pricing_mode) !==
+                            'per_person' &&
+                            walkInSelectedSeats.length === 0)
                         }
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-extrabold text-white disabled:opacity-50 cursor-pointer"
                       >

@@ -287,6 +287,7 @@ export function PosTerminalClient({
   const [isReceiptsDrawerOpen, setIsReceiptsDrawerOpen] = useState(false);
   const [isHardwareModalOpen, setIsHardwareModalOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const justCompletedSaleRef = useRef<boolean>(false);
 
   // Ref-counted scroll lock + Escape/Android-back handling for Mobile Cart & Tender Modal
   const closeMobileCart = useCallback(() => setIsMobileCartOpen(false), []);
@@ -831,6 +832,7 @@ export function PosTerminalClient({
   useEffect(() => {
     if (!selectedListing) return;
     if (cart.length > 0) {
+      justCompletedSaleRef.current = false;
       broadcastPosDisplay({
         type: 'cart_update',
         listingId: selectedListing.id,
@@ -853,7 +855,7 @@ export function PosTerminalClient({
         upiId: selectedListing.upi_id || null,
         timestamp: Date.now(),
       });
-    } else {
+    } else if (!justCompletedSaleRef.current) {
       broadcastPosDisplay({
         type: 'idle',
         listingId: selectedListing.id,
@@ -1012,6 +1014,7 @@ export function PosTerminalClient({
         created_at: new Date().toISOString(),
       };
 
+      justCompletedSaleRef.current = true;
       setLastCompletedSale(salePayload);
       setReceiptModalMode('fresh');
       setActiveReceiptSale(salePayload);

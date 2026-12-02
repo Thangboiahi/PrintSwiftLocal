@@ -32,7 +32,7 @@ export default async function PosCustomerDisplayPage({
           auth: { persistSession: false },
         });
 
-        const [listingRes, shopProfRes] = await Promise.all([
+        const [listingRes, shopProfRes, restProfRes, printProfRes] = await Promise.all([
           supabase
             .from('listings')
             .select('id, title, locality')
@@ -40,7 +40,17 @@ export default async function PosCustomerDisplayPage({
             .maybeSingle(),
           supabase
             .from('listing_shop_profiles')
-            .select('shop_upi_id')
+            .select('payment_policy')
+            .eq('listing_id', listingId)
+            .maybeSingle(),
+          supabase
+            .from('listing_restaurant_profiles')
+            .select('payment_policy')
+            .eq('listing_id', listingId)
+            .maybeSingle(),
+          supabase
+            .from('listing_print_profiles')
+            .select('payment_policy')
             .eq('listing_id', listingId)
             .maybeSingle(),
         ]);
@@ -49,8 +59,19 @@ export default async function PosCustomerDisplayPage({
           initialListingTitle = listingRes.data.title || initialListingTitle;
           initialLocality = listingRes.data.locality || initialLocality;
         }
-        if (shopProfRes.data?.shop_upi_id) {
-          initialUpiId = String(shopProfRes.data.shop_upi_id);
+        const candidatePolicies = [
+          shopProfRes.data?.payment_policy,
+          restProfRes.data?.payment_policy,
+          printProfRes.data?.payment_policy,
+        ];
+        for (const rawPolicy of candidatePolicies) {
+          if (rawPolicy && typeof rawPolicy === 'object' && !Array.isArray(rawPolicy)) {
+            const upi = (rawPolicy as Record<string, unknown>).shop_upi_id;
+            if (typeof upi === 'string' && upi.trim()) {
+              initialUpiId = upi.trim();
+              break;
+            }
+          }
         }
       }
     } catch {
