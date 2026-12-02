@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   assertCommerceModuleEnabledForHub,
+  adjustTrackedShopStock,
   authenticateCommerceRequest,
   CommerceApiError,
   createUserScopedSupabaseClient,
@@ -173,6 +174,13 @@ export async function POST(
         .update({ status: 'reversed', updated_at: nowIso })
         .eq('shop_order_id', orderId)
         .in('status', ['locked', 'eligible']);
+      // v37d-part1: release inventory reserved at online order creation.
+      if (String(orderRow.order_status) !== 'cancelled') {
+        const snapshot = Array.isArray(orderRow.items_snapshot)
+          ? (orderRow.items_snapshot as Array<{ product_id: string; qty: number }>)
+          : [];
+        await adjustTrackedShopStock(actor.supabaseAdmin, snapshot, 1);
+      }
     }
 
     return NextResponse.json({ ok: true, order: updated });

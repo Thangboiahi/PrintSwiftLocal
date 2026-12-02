@@ -460,3 +460,68 @@ export async function createLinkedPickNDropDeliveryOrder(params: {
 
   return String(created.id);
 }
+
+/**
+ * v37d-part1: Online shop orders must reserve tracked inventory the same way the
+ * POS RPC (`create_pos_counter_sale`) does. Applies a compare-and-set decrement
+ * (`direction = -1`) or restore (`direction = 1`) on
+ * `marketplace_products.stock_quantity` for every `track_inventory = true` item.
+ * On a failed decrement, already-applied decrements are rolled back and the
+ * offending product title is returned.
+ */
+export async function adjustTrackedShopStock(
+  supabaseAdmin: SupabaseClient,
+  items: Array<{ product_id: string; qty: number; title?: string }>,
+  direction: -1 | 1
+): Promise<{ ok: true } | { ok: false; title: string }> {
+  const totals = new Map<string, { qty: number; title: string }>();
+  for (const it of items || []) {
+    const qty = Math.max(0, Math.floor(Number(it.qty) || 0));
+    if (!it.product_id || qty <= 0) continue;
+    const prev = totals.get(it.product_id);
+    totals.set(it.product_id, {
+      qty: (prev?.qty ?? 0) + qty,
+      title: it.title || prev?.title || 'Item',
+    });
+  }
+
+  const applied: Array<{ id: string; qty: number }> = [];
+  for (const [productId, { qty, title }] of totals) {
+    let done = false;
+    for (let attempt = 0; attempt < 3 && !done; attempt++) {
+      const { data: row } = await supabaseAdmin
+        .from('marketplace_products')
+        .select('id, stock_quantity, track_inventory')
+        .eq('id', productId)
+        .maybeSingle();
+      if (!row || row.track_inventory !== true) {
+        done = true;
+        break;
+      }
+      const current = Number(row.stock_quantity ?? 0);
+      const next = current + direction * qty;
+      if (direction < 0 && next < 0) break;
+      const { data: updated } = await supabaseAdmin
+        .from('marketplace_products')
+        .update({ stock_quantity: next, updated_at: new Date().toISOString() })
+        .eq('id', productId)
+        .eq('stock_quantity', current)
+        .select('id');
+      if (updated && updated.length > 0) {
+        done = true;
+        applied.push({ id: productId, qty });
+      }
+    }
+    if (!done) {
+      if (direction < 0 && applied.length > 0) {
+        await adjustTrackedShopStock(
+          supabaseAdmin,
+          applied.map((a) => ({ product_id: a.id, qty: a.qty })),
+          1
+        );
+      }
+      return { ok: false, title };
+    }
+  }
+  return { ok: true };
+}

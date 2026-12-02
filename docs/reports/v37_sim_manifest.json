@@ -16,7 +16,7 @@
   ],
   "utrs": [],
   "receiptCodes": [],
-  "updatedAt": "2026-12-02T06:45:51.749Z",
+  "updatedAt": "2026-12-02T11:32:13.133Z",
   "baseUrl": "http://127.0.0.1:3000",
   "personas": {
     "ownerFree": {
@@ -146,6 +146,170 @@
       "bus_schedules: deleted 1 row(s) created by this run",
       "bus_routes: deleted 2 row(s) created by this run",
       "resource_bookings: deleted 1 row(s) created by this run"
+    ]
+  },
+  "v37dPart1": {
+    "runAt": "2026-12-02T11:32:13.133Z",
+    "runStartedAt": "2026-12-02T11:28:01.139Z",
+    "baseUrl": "http://127.0.0.1:3000",
+    "summary": {
+      "PASS": 6,
+      "WARN": 0,
+      "FAIL": 0
+    },
+    "customer": {
+      "id": "8f7808cd-8151-4f19-9c4a-2102c6b06296",
+      "email": "customer.lamka@sim.ddoodle.in",
+      "created": false
+    },
+    "preflight": {
+      "sku": {
+        "id": "7134ae0e-2fef-4d4d-9921-abea59b6da84",
+        "title": "Local Rice (5kg)",
+        "price": 320,
+        "originalStockQuantity": 20,
+        "originalStockCount": 20,
+        "baselineStock": 20
+      },
+      "dorcasLocalityLinked": "already linked",
+      "taxonomyFix": [
+        {
+          "id": "2f64d567-5481-42ab-9b57-863972f8fc96",
+          "from": {
+            "root_key": "shop_catalogue",
+            "category_id": "329a36f8-cf75-4359-868f-2bf1d17b7e97"
+          },
+          "to": "unchanged"
+        },
+        {
+          "id": "fae63eb5-b1a2-48db-8dfb-2e723ffa5145",
+          "from": {
+            "root_key": "restaurant_food",
+            "category_id": "43b06d59-e05b-4870-9ec2-fcea0ce964d3"
+          },
+          "to": "unchanged"
+        }
+      ],
+      "dorcasVengLocalityId": "d890159b-a82f-432a-a997-7c92955ab8b9",
+      "shopProfile": "listing_shop_profiles: existing (ensured open)",
+      "restaurantProfile": "listing_restaurant_profiles: existing (ensured open)",
+      "printProfile": "listing_print_profiles: existing (ensured open)",
+      "menuSeeded": 0,
+      "activeMenuItems": 2,
+      "entitlements": {
+        "shop": true,
+        "food": true,
+        "print": true
+      },
+      "bulletinTarget": {
+        "id": "b6ba020b-f860-43ba-b077-4c5a1bb9919b",
+        "title": "New Lamka Neighbourhood Special — Flat ₹50 Off"
+      }
+    },
+    "flows": [
+      {
+        "id": "FLOW-D1",
+        "status": "PASS",
+        "details": "home: guestMenu=1, hamburger=0, consoleText=0; explore: markers~10, listingCards=4; search \"Dorcas\": dorcasCard=0, cards=0; dorcasTextMatches=2; locality filter \"Dorcas Veng\" options=1: cards=0, activeBadge=1; dorcasVisibleUnderFilter=true; realEstate chip=1, polygonLabel=true, bibleHillCard=0; pageErrors=0, http5xx=0"
+      },
+      {
+        "id": "FLOW-D2",
+        "status": "PASS",
+        "details": "order DDS-2612-9605 rail=direct_counter status=confirmed total=₹320; stock 20->19 decremented=true; RLS customerSees=true, owner.shoppro sees=true, /activity shows code=true, nativeControls=0"
+      },
+      {
+        "id": "FLOW-D3",
+        "status": "PASS",
+        "details": "/activity shows code=true; order DDF-2612-6306 rail=direct_counter kitchen=new_order total=₹135 items=1; owner.cafe sees=true, nativeControls=0"
+      },
+      {
+        "id": "FLOW-D4",
+        "status": "PASS",
+        "details": "/activity print card=true; service=\"Graphic & Banner DesignPosters, flex banners, invitations, cards & layouts\" order PRT-261202-6F39A7 job_mode=custom_digital slug=graphic_banner_design quote_status=awaiting_shop_quote; owner.print sees=true, tagged=true, nativeControls=0"
+      },
+      {
+        "id": "FLOW-D5",
+        "status": "PASS",
+        "details": "map=true, polygonBadge=1, areaBadge=1, areaText=true; visit DDV-2612-3537 2026-12-03/morning status=requested; agent.realestate sees=true; trackUi=true; nativeControls=0"
+      },
+      {
+        "id": "FLOW-D6",
+        "status": "PASS",
+        "details": "feed cards=2; save aria \"Save bulletin\" -> \"Remove bulletin from saved\"; user_saved_items row=true"
+      }
+    ],
+    "evidence": {
+      "d2": {
+        "orderId": "9506f1bc-61dd-43b0-9473-5e375149df05",
+        "orderCode": "DDS-2612-9605",
+        "rail": "direct_counter",
+        "status": "confirmed",
+        "stockBefore": 20,
+        "stockAfter": 19,
+        "custSees": true,
+        "ownerSees": true,
+        "custUi": true,
+        "nativeInSheet": 0
+      },
+      "d3": {
+        "orderId": "20947cbe-5b8b-4754-9b9d-578f6434a9ce",
+        "orderCode": "DDF-2612-6306",
+        "rail": "direct_counter",
+        "kitchenStatus": "new_order",
+        "ownerSees": true,
+        "nativeInCart": 0,
+        "custUi": true
+      },
+      "d4": {
+        "custUi": true,
+        "orderId": "6fae4b1e-95fd-421e-8d37-358532c46326",
+        "orderCode": "PRT-261202-6F39A7",
+        "jobMode": "custom_digital",
+        "service": "graphic_banner_design",
+        "quoteStatus": "awaiting_shop_quote",
+        "ownerSees": true,
+        "nativeCount": 0
+      },
+      "d5": {
+        "requestId": "feb46407-e268-4061-a682-20e51a734416",
+        "requestCode": "DDV-2612-3537",
+        "date": "2026-12-03",
+        "slot": "morning",
+        "status": "requested",
+        "agentSees": true,
+        "mapOk": true,
+        "polyBadge": 1,
+        "areaBadge": 1,
+        "nativeCount": 0,
+        "trackUi": true
+      },
+      "d6": {
+        "bulletinId": "b6ba020b-f860-43ba-b077-4c5a1bb9919b",
+        "title": "New Lamka Neighbourhood Special — Flat ₹50 Off",
+        "cards": 2,
+        "ariaBefore": "Save bulletin",
+        "ariaAfter": "Remove bulletin from saved",
+        "savedRow": true
+      }
+    },
+    "pageErrors": [],
+    "serverErrors": [],
+    "nativeDialogs": [],
+    "cleanup": [
+      "vertical_order_customer_otps: deleted 3",
+      "print_order_files: deleted 0",
+      "merchant_settlements: deleted 0",
+      "merchant_settlements: deleted 0",
+      "shop_orders: deleted 1",
+      "restaurant_orders: deleted 1",
+      "print_orders: deleted 1",
+      "payment_intents: deleted 0",
+      "vertical_order_customer_otps: deleted 0",
+      "property_visit_requests: deleted 1",
+      "enquiries: deleted 0",
+      "user_saved_items: deleted 1",
+      "bulletin_reports: deleted 0",
+      "SKU-RICE-01 stock_quantity restored to pre-run baseline 20"
     ]
   }
 }

@@ -11,6 +11,7 @@ import {
   assertListingHasCommerceEntitlement,
   authenticateCommerceRequest,
   COMMERCE_HOLD_WINDOW_MS,
+  adjustTrackedShopStock,
   CommerceApiError,
   createLinkedPickNDropDeliveryOrder,
   generateCommerceOrderCode,
@@ -287,6 +288,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: orderErr?.message || 'Failed to create shop order.' },
         { status: 500 }
+      );
+    }
+
+    // v37d-part1: reserve tracked inventory for online orders (parity with POS RPC).
+    const stockRes = await adjustTrackedShopStock(
+      actor.supabaseAdmin,
+      itemsSnapshot.map((it) => ({
+        product_id: it.product_id,
+        qty: it.qty,
+        title: it.title,
+      })),
+      -1
+    );
+    if (!stockRes.ok) {
+      await actor.supabaseAdmin.from('shop_orders').delete().eq('id', createdOrder.id);
+      return NextResponse.json(
+        { error: `Insufficient stock for "${stockRes.title}".`, code: 'insufficient_stock' },
+        { status: 409 }
       );
     }
 
