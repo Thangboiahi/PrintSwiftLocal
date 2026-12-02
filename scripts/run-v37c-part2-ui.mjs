@@ -141,7 +141,56 @@ function tomorrowIsoDate() {
   ).padStart(2, '0')}`;
 }
 
+// Accept a submit-confirmation (<ConfirmDialog /> at z-[150] or <ConfirmActionModal />
+// at z-[95]) if one opened. Both render only Cancel + confirm buttons, confirm last.
+// Larger z-[95] modals (e.g. the POS tender window) are excluded by button count.
+async function acceptConfirmDialogIfOpen(page, timeout = 3000) {
+  const candidates = page
+    .locator('div[role="dialog"][class*="z-[150]"], div[role="dialog"][class*="z-[95]"]')
+    .filter({ hasNotText: /Leave Listing Form|Discard/i })
+    .filter({
+      has: page.locator('button', {
+        hasText: /^\s*(Cancel|Review Form|Keep Editing|Go Back)\s*$/i,
+      }),
+    });
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const count = await candidates.count().catch(() => 0);
+    for (let i = count - 1; i >= 0; i--) {
+      const dialog = candidates.nth(i);
+      const buttons = dialog.locator('button');
+      const n = await buttons.count().catch(() => 0);
+      if (n < 2 || n > 3) continue;
+      const confirmBtn = buttons.last();
+      if (!(await confirmBtn.isVisible().catch(() => false))) continue;
+      if (!(await confirmBtn.isEnabled().catch(() => false))) continue;
+      await confirmBtn.click({ timeout: 5000 }).catch(() => {});
+      return true;
+    }
+    await page.waitForTimeout(250);
+  }
+  return false;
+}
+
+// Emulate an HID scanner burst; retry when the scan is dropped (dev-server jank can
+// stretch inter-key gaps past the scanner's 45ms threshold).
+async function scanBarcodeUntilInCart(page, code, attempts = 4) {
+  const chargeBtn = page.getByTestId('pos-charge-btn');
+  await chargeBtn.waitFor({ state: 'visible', timeout: 60000 });
+  for (let i = 0; i < attempts; i++) {
+    await page.evaluate(() =>
+      document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined
+    );
+    await page.keyboard.type(code, { delay: 0 });
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(1200);
+    if (await chargeBtn.isEnabled().catch(() => false)) return true;
+  }
+  return false;
+}
+
 async function waitForToastOrIdle(page, ms = 1200) {
+  await acceptConfirmDialogIfOpen(page);
   await page.waitForTimeout(ms);
 }
 
@@ -165,6 +214,8 @@ async function createPersonaContext(browser, label) {
     }
   });
   const page = await context.newPage();
+  context.setDefaultNavigationTimeout(120000);
+  context.setDefaultTimeout(30000);
   page.on('pageerror', (err) => {
     pageErrors.push(`[${label}] ${err.message}`);
   });
@@ -177,17 +228,17 @@ async function createPersonaContext(browser, label) {
 }
 
 async function loginViaUi(page, email, password) {
-  await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE_URL}/login`, { waitUntil: 'load' });
   const emailInput = page.locator('input[type="email"]').first();
-  await emailInput.waitFor({ state: 'visible', timeout: 15000 });
+  await emailInput.waitFor({ state: 'visible', timeout: 60000 });
   await emailInput.fill(email);
   const passwordInput = page.locator('input[type="password"]').first();
   await passwordInput.fill(password);
   await page.getByTestId('auth-email-submit-btn').click();
   await page.waitForURL((url) => !url.pathname.startsWith('/login'), {
-    timeout: 20000,
+    timeout: 60000,
   });
-  await page.waitForLoadState('networkidle');
+  await page.waitForLoadState('load');
 }
 
 async function loginSuperadmin(page) {
@@ -207,7 +258,7 @@ async function loginSuperadmin(page) {
       `Could not authenticate Superadmin (${SUPERADMIN_EMAIL}). Set SUPERADMIN_PASSWORD or ensure Supabase Admin generateLink succeeds: ${error?.message || 'no link'}`
     );
   }
-  await page.goto(data.properties.action_link, { waitUntil: 'networkidle' });
+  await page.goto(data.properties.action_link, { waitUntil: 'load' });
   await page.waitForTimeout(1500);
 }
 
@@ -216,7 +267,7 @@ async function confirmDialogIfOpen(page, buttonPattern) {
     .locator('[role="dialog"] button, [role="alertdialog"] button')
     .filter({ hasText: buttonPattern })
     .last();
-  if (await btn.isVisible({ timeout: 4000 }).catch(() => false)) {
+  if (await btn.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false)) {
     await btn.click();
     await page.waitForTimeout(800);
     return true;
@@ -258,7 +309,7 @@ async function loadSeededEntities() {
   const ownerIds = Object.values(personas).map((p) => p.id);
   const { data: listings, error: listErr } = await sb
     .from('listings')
-    .select('id, title, owner_id, vertical, status, is_active, booking_enabled, locality_id, hub_id')
+    .select('id, title, owner_id, vertical:listing_vertical, status, lifecycle_status, booking_enabled, locality_id, hub_id')
     .in('owner_id', ownerIds);
   if (listErr) throw new Error(`Failed loading listings: ${listErr.message}`);
 
@@ -308,7 +359,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
     await loginSuperadmin(page);
 
     // 1a. Listings moderation queue
-    await page.goto(`${BASE_URL}/admin?tab=listings`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE_URL}/admin?tab=listings`, { waitUntil: 'load' });
     await page.waitForTimeout(1200);
 
     // Approve any pending listings visible in the moderation table/cards
@@ -318,7 +369,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
         .locator('button')
         .filter({ hasText: /^Approve$/i })
         .first();
-      if (!(await approveBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
+      if (!(await approveBtn.waitFor({ state: 'visible', timeout: 2000 }).then(() => true).catch(() => false))) {
         break;
       }
       await approveBtn.click();
@@ -329,7 +380,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
 
     // Also check civic/general moderation tab if pending listings live there
     await page.goto(`${BASE_URL}/admin?tab=moderation_civic`, {
-      waitUntil: 'networkidle',
+      waitUntil: 'load',
     });
     await page.waitForTimeout(1000);
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -337,7 +388,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
         .locator('button')
         .filter({ hasText: /^Approve$/i })
         .first();
-      if (!(await approveBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
+      if (!(await approveBtn.waitFor({ state: 'visible', timeout: 2000 }).then(() => true).catch(() => false))) {
         break;
       }
       await approveBtn.click();
@@ -347,7 +398,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
     }
 
     // 1b. Vehicle listings moderation panel
-    await page.goto(`${BASE_URL}/admin?tab=listings`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE_URL}/admin?tab=listings`, { waitUntil: 'load' });
     await page.waitForTimeout(1000);
     let approvedVehiclesCount = 0;
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -355,7 +406,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
         .locator('button')
         .filter({ hasText: /Approve & Verify/i })
         .first();
-      if (!(await vBtn.isVisible({ timeout: 2000 }).catch(() => false))) break;
+      if (!(await vBtn.waitFor({ state: 'visible', timeout: 2000 }).then(() => true).catch(() => false))) break;
       await vBtn.click();
       await confirmDialogIfOpen(page, /Approve & Verify|Confirm/i);
       approvedVehiclesCount++;
@@ -365,7 +416,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
     // Verify Postgres state for all 7 listings & 1 vehicle
     const { data: freshListings } = await sb
       .from('listings')
-      .select('id, title, status, is_active, booking_enabled, locality_id')
+      .select('id, title, status, lifecycle_status, booking_enabled, locality_id')
       .in(
         'id',
         entities.allListings.map((l) => l.id)
@@ -379,7 +430,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
       );
 
     const unpublished = (freshListings || []).filter(
-      (l) => l.status !== 'published' || !l.is_active
+      (l) => l.status !== 'published' || l.lifecycle_status !== 'active'
     );
     const dorcas = (freshListings || []).find(
       (l) => l.id === entities.listings.dorcasMart?.id
@@ -403,7 +454,7 @@ async function runFlow1SuperadminApprovals(browser, entities, manifest) {
       approvedListingsUiClicks: approvedListingsCount,
       approvedVehiclesUiClicks: approvedVehiclesCount,
       publishedListingsCount: (freshListings || []).filter(
-        (l) => l.status === 'published' && l.is_active
+        (l) => l.status === 'published' && l.lifecycle_status === 'active'
       ).length,
       totalSeededListings: (freshListings || []).length,
       dorcasVengLocalityMatched: dorcasL2Ok,
@@ -437,10 +488,11 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
     const { context, page } = await createPersonaContext(browser, `pos-gate-${label}`);
     try {
       await loginViaUi(page, entities.personas[key].email, SIM_PASSWORD);
-      await page.goto(`${BASE_URL}/workspace/pos`, { waitUntil: 'networkidle' });
+      await page.goto(`${BASE_URL}/workspace/pos`, { waitUntil: 'load' });
       const gateVisible = await page
         .getByTestId('pos-upgrade-gate-card')
-        .isVisible({ timeout: 10000 })
+        .waitFor({ state: 'visible', timeout: 30000 })
+        .then(() => true)
         .catch(() => false);
       const pricingHref = await page
         .getByTestId('pos-upgrade-gate-pricing-link')
@@ -466,7 +518,7 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
   // Record initial stock of SKU-RICE-01 before POS sales
   const { data: riceBefore } = await sb
     .from('marketplace_products')
-    .select('id, name, sku, stock_quantity, price_inr')
+    .select('id, name:title, sku, stock_quantity, price_inr:price')
     .eq('listing_id', dorcasId)
     .eq('sku', 'SKU-RICE-01')
     .maybeSingle();
@@ -479,15 +531,15 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
     try {
       await loginViaUi(page, entities.personas.ownerShopPro.email, SIM_PASSWORD);
       await page.goto(`${BASE_URL}/workspace/pos?listing=${dorcasId}`, {
-        waitUntil: 'networkidle',
+        waitUntil: 'load',
       });
       await page.waitForTimeout(1200);
 
       // Open Shift (opening_cash_inr = 1000) if not already open
       const shiftPill = page.getByTestId('pos-shift-pill');
-      await shiftPill.waitFor({ state: 'visible', timeout: 15000 });
+      await shiftPill.waitFor({ state: 'visible', timeout: 60000 });
       const shiftText = (await shiftPill.textContent()) || '';
-      if (/Start Shift/i.test(shiftText)) {
+      if (/Start Shift|Open Shift/i.test(shiftText)) {
         await shiftPill.click();
         await page.getByTestId('pos-shift-opening-float-input').fill('1000');
         await page.getByTestId('pos-open-shift-submit-btn').click();
@@ -498,18 +550,15 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
       const displayPage = await context.newPage();
       await displayPage.goto(
         `${BASE_URL}/workspace/pos/display?listingId=${dorcasId}`,
-        { waitUntil: 'networkidle' }
+        { waitUntil: 'load' }
       );
       await displayPage
         .getByTestId('pos-customer-display-root')
-        .waitFor({ state: 'visible', timeout: 15000 });
+        .waitFor({ state: 'visible', timeout: 60000 });
 
       // Return focus to POS Terminal tab and trigger real HID barcode burst (SKU-RICE-01 + Enter)
       await page.bringToFront();
-      await page.locator('body').click({ position: { x: 20, y: 120 } });
-      await page.keyboard.type('SKU-RICE-01', { delay: 12 });
-      await page.keyboard.press('Enter');
-      await page.waitForTimeout(900);
+      await scanBarcodeUntilInCart(page, 'SKU-RICE-01');
 
       // Assert Customer Display received live cart via BroadcastChannel
       const displayCartText = await displayPage
@@ -528,14 +577,16 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
       await chargeBtn.click();
       await page.getByTestId('pos-confirm-sale-btn').waitFor({ state: 'visible', timeout: 10000 });
       await page.getByTestId('pos-confirm-sale-btn').click();
-      await waitForToastOrIdle(page, 1800);
 
-      // Assert Customer Display transitioned to Thank You / Sale Completed (not overwritten by idle)
-      const displayPostSaleText =
-        (await displayPage.getByTestId('pos-customer-display-root').textContent()) || '';
-      const displayShowedThanks = /Thank You|Payment Received|Resetting/i.test(
-        displayPostSaleText
-      );
+      // Assert Customer Display transitioned to Thank You / Sale Completed. The screen is
+      // transient (auto-resets to idle), so watch for it right after confirming the sale.
+      const displayShowedThanks = await displayPage
+        .getByTestId('pos-customer-display-root')
+        .filter({ hasText: /Thank You|Payment Received|Resetting/i })
+        .waitFor({ state: 'visible', timeout: 8000 })
+        .then(() => true)
+        .catch(() => false);
+      await waitForToastOrIdle(page, 1800);
 
       recordStep(
         'FLOW-2B',
@@ -554,23 +605,20 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
     try {
       await loginViaUi(page, entities.personas.staffShop.email, SIM_PASSWORD);
       await page.goto(`${BASE_URL}/workspace/pos?listing=${dorcasId}`, {
-        waitUntil: 'networkidle',
+        waitUntil: 'load',
       });
       await page.waitForTimeout(1500);
 
       const gateShownToStaff = await page
         .getByTestId('pos-upgrade-gate-card')
-        .isVisible({ timeout: 2000 })
+        .waitFor({ state: 'visible', timeout: 2000 }).then(() => true)
         .catch(() => false);
       if (gateShownToStaff) {
         throw new Error('Delegated staff.shop was blocked by POS Upgrade Gate despite owner Pro subscription!');
       }
 
       // HID scan SKU-RICE-01
-      await page.locator('body').click({ position: { x: 20, y: 120 } });
-      await page.keyboard.type('SKU-RICE-01', { delay: 12 });
-      await page.keyboard.press('Enter');
-      await page.waitForTimeout(900);
+      await scanBarcodeUntilInCart(page, 'SKU-RICE-01');
 
       // Charge -> Split (Cash + UPI)
       const chargeBtn = page.getByTestId('pos-charge-btn');
@@ -616,7 +664,7 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
     try {
       await loginViaUi(page, entities.personas.ownerShopPro.email, SIM_PASSWORD);
       await page.goto(`${BASE_URL}/workspace/pos?listing=${dorcasId}`, {
-        waitUntil: 'networkidle',
+        waitUntil: 'load',
       });
       await page.waitForTimeout(1200);
 
@@ -625,17 +673,27 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
 
       // Read expected cash from Postgres active shift so Exact ₹0 variance is verified deterministically
       const { data: openShift } = await sb
-        .from('pos_shifts')
-        .select('id, opening_cash_inr')
+        .from('pos_register_shifts')
+        .select('id, opening_cash_inr, expected_cash_inr')
         .eq('listing_id', dorcasId)
         .eq('status', 'open')
         .order('opened_at', { ascending: false })
         .limit(1)
         .maybeSingle();
 
+      // Count the drawer to the shift ledger (opening float + tracked cash sales), the same
+      // figure PosShiftModal shows. A shift left open by an aborted earlier run can carry
+      // extra sales, so this run's own cash is reported separately.
+      const thisRunCash = ownerCashTotal + staffCashPart;
+      const ledgerCash = Number(openShift?.expected_cash_inr ?? thisRunCash);
       const expectedCash = Math.round(
-        Number(openShift?.opening_cash_inr || 1000) + ownerCashTotal + staffCashPart
+        Number(openShift?.opening_cash_inr ?? 1000) + ledgerCash
       );
+      if (Math.round(ledgerCash) !== Math.round(thisRunCash)) {
+        console.log(
+          `ℹ️ [FLOW-2D] Shift ledger cash ₹${ledgerCash} differs from this run's cash ₹${thisRunCash} (shift reused from an earlier aborted run).`
+        );
+      }
       await page.getByTestId('pos-shift-actual-cash-input').fill(String(expectedCash));
       await page.waitForTimeout(400);
 
@@ -649,32 +707,32 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
 
       // Verify OwnerCommerceManager displays "POS Counter" badge
       await page.goto(`${BASE_URL}/workspace/owner?tab=commerce`, {
-        waitUntil: 'networkidle',
+        waitUntil: 'load',
       });
       await page.waitForTimeout(1500);
       const posBadgeVisible = await page
         .getByText('POS Counter', { exact: false })
         .first()
-        .isVisible({ timeout: 8000 })
+        .waitFor({ state: 'visible', timeout: 8000 }).then(() => true)
         .catch(() => false);
 
       // Verify ShareToBulletinModal from Owner Listings Portfolio
       await page.goto(`${BASE_URL}/workspace/owner?tab=listings`, {
-        waitUntil: 'networkidle',
+        waitUntil: 'load',
       });
       await page.waitForTimeout(1200);
       const shareBtn = page
         .locator(`button[aria-label*="Post"][aria-label*="Dorcas"]`)
         .first();
       let bulletinPosted = false;
-      if (await shareBtn.isVisible({ timeout: 6000 }).catch(() => false)) {
+      if (await shareBtn.waitFor({ state: 'visible', timeout: 6000 }).then(() => true).catch(() => false)) {
         await shareBtn.click();
         await page.waitForTimeout(600);
         const publishBtn = page
           .locator('[role="dialog"] button')
           .filter({ hasText: /Publish Bulletin|Post to Bulletin|Submit/i })
           .first();
-        if (await publishBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+        if (await publishBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
           await publishBtn.click();
           await waitForToastOrIdle(page, 1500);
           bulletinPosted = true;
@@ -721,11 +779,11 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
       await loginViaUi(page, entities.personas.ownerCafe.email, SIM_PASSWORD);
       await page.goto(
         `${BASE_URL}/workspace/pos?listing=${entities.listings.zoCoffee.id}`,
-        { waitUntil: 'networkidle' }
+        { waitUntil: 'load' }
       );
       await page.waitForTimeout(1400);
       const tableInput = page.locator('input[placeholder*="Table #"]').first();
-      if (await tableInput.isVisible({ timeout: 5000 }).catch(() => false)) {
+      if (await tableInput.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
         await tableInput.fill('Table 4');
       }
       // Click first menu item tile
@@ -746,7 +804,7 @@ async function runFlow2PosAndBulletin(browser, entities, manifest) {
       await loginViaUi(page, entities.personas.ownerPrint.email, SIM_PASSWORD);
       await page.goto(
         `${BASE_URL}/workspace/pos?listing=${entities.listings.lamkaPrint.id}`,
-        { waitUntil: 'networkidle' }
+        { waitUntil: 'load' }
       );
       await page.waitForTimeout(1400);
       await page
@@ -780,13 +838,14 @@ async function runFlow3RealEstateMap(browser, entities, manifest) {
   try {
     await loginViaUi(page, entities.personas.agentRealEstate.email, SIM_PASSWORD);
     await page.goto(`${BASE_URL}/workspace/owner?tab=listings`, {
-      waitUntil: 'networkidle',
+      waitUntil: 'load',
     });
     await page.waitForTimeout(1400);
 
     // Open Edit modal for Bible Hill Corner Residential Plot
     const row = page.getByTestId(`portfolio-row-${plot.id}`);
     const card = page.getByTestId(`portfolio-card-${plot.id}`);
+    await row.or(card).first().waitFor({ state: 'visible', timeout: 30000 });
     const targetContainer = (await row.isVisible().catch(() => false)) ? row : card;
     await targetContainer
       .locator('button')
@@ -796,7 +855,7 @@ async function runFlow3RealEstateMap(browser, entities, manifest) {
 
     await page
       .getByTestId('existing-listing-editor-modal')
-      .waitFor({ state: 'visible', timeout: 15000 });
+      .waitFor({ state: 'visible', timeout: 60000 });
 
     // Open Precision Map & Boundary Editor
     const openMapBtn = page.getByTestId('open-precision-map-editor-btn');
@@ -805,13 +864,20 @@ async function runFlow3RealEstateMap(browser, entities, manifest) {
 
     await page
       .getByTestId('precision-map-fullscreen-modal')
-      .waitFor({ state: 'visible', timeout: 15000 });
+      .waitFor({ state: 'visible', timeout: 60000 });
     await page.waitForTimeout(1000);
 
     // Switch to Hybrid / Satellite view
     const mapSwitcher = page.getByTestId('precision-map-type-switcher');
-    if (await mapSwitcher.isVisible({ timeout: 4000 }).catch(() => false)) {
+    if (await mapSwitcher.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false)) {
       await mapSwitcher.locator('button').filter({ hasText: /Hybrid/i }).first().click();
+      await page.waitForTimeout(500);
+    }
+
+    // Switch picker into Land Boundary (polygon) mode so the polygon toolbar renders
+    const boundaryModeBtn = page.getByTestId('precision-map-fullscreen-modal').locator('button').filter({ hasText: /Land Boundary/i }).first();
+    if (await boundaryModeBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
+      await boundaryModeBtn.click();
       await page.waitForTimeout(500);
     }
 
@@ -833,38 +899,62 @@ async function runFlow3RealEstateMap(browser, entities, manifest) {
     await page.getByTestId('precision-map-done-btn').click();
     await page.waitForTimeout(700);
 
-    const saveListingBtn = page
-      .getByTestId('existing-listing-editor-modal')
+    // Multi-step editor: advance with Save & Next until the final Save & Update Listing appears
+    const saveUpdateBtn = page.getByTestId('listing-editor-save-update-btn');
+    for (let i = 0; i < 10; i++) {
+      if (await saveUpdateBtn.isVisible().catch(() => false)) break;
+      const nextBtn = page.getByTestId('listing-editor-next-btn');
+      if (!(await nextBtn.isVisible().catch(() => false))) break;
+      await nextBtn.click();
+      await page.waitForTimeout(700);
+    }
+    await saveUpdateBtn.click();
+    const confirmUpdateBtn = page
+      .locator('[role="dialog"]')
+      .last()
       .locator('button')
-      .filter({ hasText: /Save Changes|Update Listing|Save Listing/i })
+      .filter({ hasText: /Save & Update Listing|Confirm/i })
       .last();
-    await saveListingBtn.click();
+    if (await confirmUpdateBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
+      await confirmUpdateBtn.click();
+    }
     await waitForToastOrIdle(page, 2000);
 
     // Verify boundary_geojson persisted in Postgres
-    const { data: updatedPlot } = await sb
-      .from('listings')
-      .select('id, boundary_geojson, area_sq_ft')
-      .eq('id', plot.id)
-      .maybeSingle();
+    // Poll briefly: the editor save is async and the dev server can be slow.
+    let updatedPlot = null;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const { data } = await sb
+        .from('listings')
+        .select('id, real_estate_details')
+        .eq('id', plot.id)
+        .maybeSingle();
+      updatedPlot = data;
+      const poly = data?.real_estate_details?.boundaryPolygon;
+      if (Array.isArray(poly) && poly.length >= 3) break;
+      await page.waitForTimeout(1500);
+    }
 
-    const hasGeoJson = Boolean(
-      updatedPlot?.boundary_geojson &&
-        typeof updatedPlot.boundary_geojson === 'object'
-    );
+    const savedBoundary = updatedPlot?.real_estate_details?.boundaryPolygon;
+    const hasGeoJson = Array.isArray(savedBoundary) && savedBoundary.length >= 3;
+    const savedAreaSqFt =
+      updatedPlot?.real_estate_details?.areaSqft ??
+      (updatedPlot?.real_estate_details?.plotAreaSqm
+        ? Math.round(Number(updatedPlot.real_estate_details.plotAreaSqm) * 10.7639)
+        : null);
 
     manifest.realEstateMap = {
       listingId: plot.id,
       polygonStillVisibleAfterEditVertices: polygonStillVisible,
       boundaryGeojsonSaved: hasGeoJson,
-      areaSqFt: updatedPlot?.area_sq_ft ?? null,
+      areaSqFt: savedAreaSqFt ?? null,
     };
 
     recordStep(
       'FLOW-3',
       'Real Estate Precision Map (Hybrid + Starter Box + Edit Vertices + Persist)',
       polygonStillVisible && hasGeoJson ? 'PASS' : 'WARN',
-      `polygonStillVisible=${polygonStillVisible}, boundaryGeojsonSaved=${hasGeoJson}, area_sq_ft=${updatedPlot?.area_sq_ft ?? 'null'}`
+      `polygonStillVisible=${polygonStillVisible}, boundaryGeojsonSaved=${hasGeoJson}, area_sq_ft=${savedAreaSqFt ?? 'null'}`
     );
   } finally {
     await context.close();
@@ -887,17 +977,17 @@ async function runFlow4SportsTurf(browser, entities, manifest) {
   try {
     await loginViaUi(page, entities.personas.ownerTurf.email, SIM_PASSWORD);
     await page.goto(`${BASE_URL}/workspace/owner?tab=bookings`, {
-      waitUntil: 'networkidle',
+      waitUntil: 'load',
     });
     await page
       .getByTestId('owner-booking-manager')
-      .waitFor({ state: 'visible', timeout: 15000 });
+      .waitFor({ state: 'visible', timeout: 60000 });
     await page.waitForTimeout(1000);
 
     // Verify turf resource pricing in Postgres
     const { data: turfResources } = await sb
-      .from('bookable_resources')
-      .select('id, name, base_price_inr, peak_price_inr, deposit_percent')
+      .from('listing_booking_resources')
+      .select('id, name, base_price_inr:base_rate_inr, peak_price_inr:peak_rate_inr, deposit_percent:advance_percent')
       .eq('listing_id', turf.id)
       .eq('is_active', true);
 
@@ -907,24 +997,31 @@ async function runFlow4SportsTurf(browser, entities, manifest) {
     await page.getByTestId('open-walkin-block-btn').click();
     await page.waitForTimeout(700);
 
-    const dialog = page.locator('[role="dialog"]').last();
-    const nameInput = dialog.locator('input[placeholder*="Walk-In"], input[placeholder*="Customer"], input[placeholder*="Guest"]').first();
-    if (await nameInput.isVisible({ timeout: 3000 }).catch(() => false)) {
+    const dialog = page.locator('form').filter({ hasText: /Walk-In \/ Phone Block/i }).last();
+    const nameInput = dialog.locator('input[placeholder*="Phone Booking"], input[placeholder*="Walk-In"], input[placeholder*="Guest"]').first();
+    if (await nameInput.waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false)) {
       await nameInput.fill('Lamka Morning FC (Walk-In)');
     }
 
     const submitBlockBtn = dialog
       .locator('button')
-      .filter({ hasText: /Block Slot|Save Walk-In|Confirm Block|Create Block/i })
+      .filter({ hasText: /Lock Slot|Block Slot|Save Walk-In|Confirm Block|Create Block/i })
       .last();
-    if (await submitBlockBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+    if (await submitBlockBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
       await submitBlockBtn.click();
-      await waitForToastOrIdle(page, 1800);
+      const lockConfirmBtn = page
+        .locator('button')
+        .filter({ hasText: /^\s*Lock Availability\s*$/i })
+        .last();
+      if (await lockConfirmBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
+        await lockConfirmBtn.click();
+      }
+      await waitForToastOrIdle(page, 2500);
     }
 
     const { data: blocks } = await sb
       .from('resource_bookings')
-      .select('id, booking_date, start_time, end_time, booking_status, customer_name')
+      .select('id, booking_date, start_time, end_time, booking_status, customer_name:guest_name')
       .eq('listing_id', turf.id)
       .order('created_at', { ascending: false })
       .limit(5);
@@ -972,32 +1069,30 @@ async function runFlow5InterCityBus(browser, entities, manifest) {
   try {
     await loginViaUi(page, entities.personas.ownerBus.email, SIM_PASSWORD);
     await page.goto(`${BASE_URL}/workspace/owner?tab=bookings`, {
-      waitUntil: 'networkidle',
+      waitUntil: 'load',
     });
     await page
       .getByTestId('owner-booking-manager')
-      .waitFor({ state: 'visible', timeout: 15000 });
+      .waitFor({ state: 'visible', timeout: 60000 });
 
     // Switch to Bus Routes & Schedules sub-tab if not automatically active
     const busTabBtn = page
       .locator('button')
       .filter({ hasText: /Bus Routes|Inter-City Bus/i })
       .first();
-    if (await busTabBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
+    if (await busTabBtn.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false)) {
       await busTabBtn.click();
     }
     await page
       .getByTestId('owner-bus-routes-manager')
-      .waitFor({ state: 'visible', timeout: 15000 });
+      .waitFor({ state: 'visible', timeout: 60000 });
 
     // 5a. Route A (per_seat 2D Matrix): Lamka -> Imphal Morning AC
     await page.getByTestId('bus-add-route-btn').click();
     await page.getByTestId('seat-matrix-builder').waitFor({ state: 'visible', timeout: 10000 });
 
     const routeDialog = page.locator('[role="dialog"]').last();
-    await routeDialog.locator('input[placeholder*="Morning Express"], input[placeholder*="Route"]').first().fill('Lamka → Imphal Morning AC');
-    await routeDialog.locator('input[placeholder*="Churachandpur"], input[placeholder*="Origin"]').first().fill('Lamka');
-    await routeDialog.locator('input[placeholder*="Imphal"], input[placeholder*="Destination"]').first().fill('Imphal');
+    await routeDialog.locator('input[placeholder*="Lamka Express"], input[placeholder*="Morning Express"]').first().fill('Lamka → Imphal Morning AC');
 
     // Ensure per_seat mode is active & customize row 1 seats (1A ₹450, 1B ₹350, pathway, 1C ₹350, 1D ₹450)
     await page.getByTestId('seat-mode-per-seat').click();
@@ -1022,9 +1117,7 @@ async function runFlow5InterCityBus(browser, entities, manifest) {
     await page.getByTestId('bus-add-route-btn').click();
     await page.getByTestId('seat-matrix-builder').waitFor({ state: 'visible', timeout: 10000 });
     const routeBDialog = page.locator('[role="dialog"]').last();
-    await routeBDialog.locator('input[placeholder*="Morning Express"], input[placeholder*="Route"]').first().fill('Lamka → Aizawl Sumo Express');
-    await routeBDialog.locator('input[placeholder*="Churachandpur"], input[placeholder*="Origin"]').first().fill('Lamka');
-    await routeBDialog.locator('input[placeholder*="Imphal"], input[placeholder*="Destination"]').first().fill('Aizawl');
+    await routeBDialog.locator('input[placeholder*="Lamka Express"], input[placeholder*="Morning Express"]').first().fill('Lamka → Aizawl Sumo Express');
     await page.getByTestId('seat-mode-per-person').click();
     await page.waitForTimeout(300);
 
@@ -1055,6 +1148,23 @@ async function runFlow5InterCityBus(browser, entities, manifest) {
     await page.getByTestId('bus-publish-schedule-btn').click();
     await page.waitForTimeout(600);
     const schedDialog = page.locator('[role="dialog"]').last();
+    // Pick Route A (per_seat matrix) explicitly; the form defaults to the newest route.
+    const routeSelectTrigger = page.locator('button[aria-label="Select Route *"]').last();
+    if (await routeSelectTrigger.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
+      await routeSelectTrigger.click();
+      const routeOption = page
+        .getByTestId('custom-select-modal')
+        .last()
+        .locator('button')
+        .filter({ hasText: /Imphal Morning AC/i })
+        .first();
+      if (await routeOption.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
+        await routeOption.click();
+        await page.waitForTimeout(400);
+      } else {
+        await page.keyboard.press('Escape');
+      }
+    }
     await schedDialog
       .locator('button')
       .filter({ hasText: /Publish Schedule|Create Schedule/i })
@@ -1065,7 +1175,7 @@ async function runFlow5InterCityBus(browser, entities, manifest) {
     // Find newly created schedule in Postgres & click Counter Block Seats on it
     const { data: schedules } = await sb
       .from('bus_schedules')
-      .select('id, route_id, departure_date, pricing_mode, seat_matrix_snapshot')
+      .select('id, route_id, departure_date:travel_date, pricing_mode:seat_pricing_mode, seat_matrix_snapshot')
       .eq('listing_id', bus.id)
       .order('created_at', { ascending: false })
       .limit(5);
@@ -1077,7 +1187,7 @@ async function runFlow5InterCityBus(browser, entities, manifest) {
     if (routeASchedule) {
       // Block seats 1C & 1D
       const blockBtn = page.getByTestId(`bus-block-seats-btn-${routeASchedule.id}`);
-      if (await blockBtn.isVisible({ timeout: 6000 }).catch(() => false)) {
+      if (await blockBtn.waitFor({ state: 'visible', timeout: 6000 }).then(() => true).catch(() => false)) {
         await blockBtn.click();
         await page.getByTestId('bus-counter-seat-modal').waitFor({ state: 'visible', timeout: 8000 });
         await page.getByTestId('counter-seat-btn-1C').click();
@@ -1089,25 +1199,49 @@ async function runFlow5InterCityBus(browser, entities, manifest) {
 
       // Issue walk-in ticket for seat 1B
       const walkinBtn = page.getByTestId(`bus-walkin-ticket-btn-${routeASchedule.id}`);
-      if (await walkinBtn.isVisible({ timeout: 6000 }).catch(() => false)) {
+      if (await walkinBtn.waitFor({ state: 'visible', timeout: 6000 }).then(() => true).catch(() => false)) {
         await walkinBtn.click();
         await page.getByTestId('bus-counter-seat-modal').waitFor({ state: 'visible', timeout: 8000 });
         await page.getByTestId('counter-seat-btn-1B').click();
         const modal = page.getByTestId('bus-counter-seat-modal');
-        await modal.locator('input[placeholder*="Passenger"], input[placeholder*="Name"]').first().fill('Thangminlen Kipgen');
+        await modal.locator('input[placeholder*="passenger" i], input[placeholder*="name" i]').first().fill('Thangminlen Kipgen');
+        // Passenger mobile is mandatory (isValidCountryPhone) before the RPC fires.
+        const phoneInput = modal.locator('input[type="tel"]').first();
+        if (await phoneInput.waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false)) {
+          await phoneInput.fill('9862100123');
+        }
         await page.getByTestId('bus-counter-issue-ticket-btn').click();
         await waitForToastOrIdle(page, 1800);
-        walkInTicketOk = true;
       }
+
+      // Count the 1B walk-in only once Postgres has the ticket.
+      for (let attempt = 0; attempt < 8 && !walkInTicketOk; attempt++) {
+        const { data: issued } = await sb
+          .from('bus_ticket_bookings')
+          .select('id, seat_numbers')
+          .eq('schedule_id', routeASchedule.id)
+          .contains('seat_numbers', ['1B']);
+        walkInTicketOk = (issued || []).length > 0;
+        if (!walkInTicketOk) await page.waitForTimeout(1000);
+      }
+
+      // Same for the 1C/1D counter holds.
+      const { data: heldSchedule } = await sb
+        .from('bus_schedules')
+        .select('blocked_seats')
+        .eq('id', routeASchedule.id)
+        .maybeSingle();
+      const held = Array.isArray(heldSchedule?.blocked_seats) ? heldSchedule.blocked_seats : [];
+      blockedSeatsOk = blockedSeatsOk && held.includes('1C') && held.includes('1D');
     }
 
     const { data: routes } = await sb
       .from('bus_routes')
-      .select('id, route_name, pricing_mode, seat_matrix_json')
+      .select('id, route_name, pricing_mode:seat_pricing_mode, seat_matrix_json')
       .eq('listing_id', bus.id);
     const { data: tickets } = await sb
       .from('bus_ticket_bookings')
-      .select('id, booking_code, seat_numbers, seat_count, total_amount_inr')
+      .select('id, booking_code, seat_numbers, seat_count, total_amount_inr:total_fare_inr')
       .eq('listing_id', bus.id);
 
     manifest.interCityBus = {
@@ -1139,22 +1273,22 @@ async function runFlow6DriverOnline(browser, entities, manifest) {
   const { context, page } = await createPersonaContext(browser, 'driver.pnd');
   try {
     await loginViaUi(page, entities.personas.driverPnd.email, SIM_PASSWORD);
-    await page.goto(`${BASE_URL}/workspace/driver`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE_URL}/workspace/driver`, { waitUntil: 'load' });
     await page.waitForTimeout(1500);
 
     const goOnlineBtn = page
-      .locator('button')
+      .locator('button:visible')
       .filter({ hasText: /Go Online/i })
       .first();
-    if (await goOnlineBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+    if (await goOnlineBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) {
       await goOnlineBtn.click();
       await waitForToastOrIdle(page, 1500);
     }
 
     const { data: driverRow } = await sb
       .from('drivers')
-      .select('id, user_id, is_online, kyc_status')
-      .eq('user_id', entities.personas.driverPnd.id)
+      .select('id, user_id:profile_id, is_online, kyc_status')
+      .eq('profile_id', entities.personas.driverPnd.id)
       .maybeSingle();
 
     manifest.driverOnline = {

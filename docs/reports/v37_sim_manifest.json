@@ -15,5 +15,128 @@
     "SKU-SNACK-04"
   ],
   "utrs": [],
-  "receiptCodes": []
+  "receiptCodes": [],
+  "updatedAt": "2026-12-02T06:34:02.787Z",
+  "baseUrl": "http://127.0.0.1:3000",
+  "personas": {
+    "ownerFree": {
+      "id": "405bb89f-7fe2-4631-8563-12f9876e9181",
+      "email": "owner.free@sim.ddoodle.in"
+    },
+    "ownerShopPro": {
+      "id": "67b33f86-9ebe-4baf-a63a-4e73c4794a23",
+      "email": "owner.shoppro@sim.ddoodle.in"
+    },
+    "staffShop": {
+      "id": "22b21c25-cb57-4614-a3fd-b3399ecb147d",
+      "email": "staff.shop@sim.ddoodle.in"
+    },
+    "ownerCafe": {
+      "id": "381725f6-e5fc-40a2-8141-144a81d34af0",
+      "email": "owner.cafe@sim.ddoodle.in"
+    },
+    "ownerPrint": {
+      "id": "ee858a39-739a-4184-8948-090c607b7bce",
+      "email": "owner.print@sim.ddoodle.in"
+    },
+    "agentRealEstate": {
+      "id": "28a10e72-5056-43ba-8b45-34e46026ed8d",
+      "email": "agent.realestate@sim.ddoodle.in"
+    },
+    "ownerTurf": {
+      "id": "1a72e285-d886-4155-a964-95fa027634a3",
+      "email": "owner.turf@sim.ddoodle.in"
+    },
+    "ownerBus": {
+      "id": "677061ad-ff81-4bcd-b0a6-e09334002710",
+      "email": "owner.bus@sim.ddoodle.in"
+    },
+    "driverPnd": {
+      "id": "61d4bc34-2768-48b8-9afb-becbc8d8864a",
+      "email": "driver.pnd@sim.ddoodle.in"
+    }
+  },
+  "listings": {
+    "dorcasMart": {
+      "id": "2f64d567-5481-42ab-9b57-863972f8fc96",
+      "title": "Dorcas Mart & Essentials",
+      "vertical": "shop_catalogue"
+    },
+    "zoCoffee": null,
+    "lamkaPrint": {
+      "id": "14766c58-0032-439f-bbb9-04ba02044f6d",
+      "title": "Lamka QuickPrint & Bindery",
+      "vertical": "print_digital"
+    },
+    "bibleHillPlot": {
+      "id": "b9af24e2-c0c5-4fa6-9327-88bb9feeacd5",
+      "title": "Bible Hill Corner Residential Plot",
+      "vertical": "real_estate"
+    },
+    "elimArena": {
+      "id": "1782bb39-9595-45c7-98e7-9b6965b08506",
+      "title": "Elim Arena 7-a-Side Turf",
+      "vertical": "booking_venue"
+    },
+    "lamkaExpress": {
+      "id": "d142b2e3-948a-4e83-8614-19c314c8a40c",
+      "title": "Lamka Express Travels",
+      "vertical": "booking_venue"
+    },
+    "freeListing": {
+      "id": "1b382b89-9ceb-468d-bd2b-645c14e4598b",
+      "title": "Ngaihte General Stores",
+      "vertical": "shop_catalogue"
+    }
+  },
+  "vehicles": [],
+  "superadminApprovals": {
+    "approvedListingsUiClicks": 0,
+    "approvedVehiclesUiClicks": 0,
+    "publishedListingsCount": 7,
+    "totalSeededListings": 8,
+    "dorcasVengLocalityMatched": false,
+    "turfAndBusBookingEnabled": true,
+    "vehiclesVerifiedCount": 0
+  },
+  "posVerification": {
+    "dorcasShiftId": "2583f673-52bb-408b-a786-6bf56868f627",
+    "expectedCashInr": 1480,
+    "varianceText": "Cash Drawer VarianceExact ₹0",
+    "riceStockBefore": 8,
+    "riceStockAfter": 6,
+    "stockDecrementedBy": 2,
+    "posCounterBadgeVisible": true,
+    "bulletinPosted": false
+  },
+  "realEstateMap": {
+    "listingId": "b9af24e2-c0c5-4fa6-9327-88bb9feeacd5",
+    "polygonStillVisibleAfterEditVertices": true,
+    "boundaryGeojsonSaved": true,
+    "areaSqFt": 17462
+  },
+  "sportsTurf": {
+    "listingId": "1782bb39-9595-45c7-98e7-9b6965b08506",
+    "resourceId": "50032eda-b7e6-4de9-aee1-7105dc79b246",
+    "basePriceInr": 800,
+    "peakPriceInr": 1200,
+    "depositPercent": 50,
+    "tomorrowDate": "2026-12-03",
+    "recentBlocksCount": 1,
+    "latestBlockId": "e6dc4000-8e37-4e69-a5d4-98dabe0b39b8"
+  },
+  "interCityBus": {
+    "listingId": "d142b2e3-948a-4e83-8614-19c314c8a40c",
+    "tomorrowDate": "2026-12-03",
+    "routesCount": 10,
+    "schedulesCount": 5,
+    "ticketsCount": 2,
+    "blockedSeats1C1D": true,
+    "walkInTicket1B": true
+  },
+  "driverOnline": {
+    "driverId": "ea4ada5a-800b-46a7-a086-52cd8dd33be1",
+    "isOnline": true,
+    "kycStatus": "verified"
+  }
 }
