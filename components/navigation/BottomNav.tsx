@@ -122,13 +122,13 @@ export function BottomNav({
         aria-label="Mobile landscape vertical navigation rail"
         data-testid="landscape-vertical-nav-rail"
         data-user-role={resolvedRole}
-        className="nav-vertical-responsive w-[68px] h-full shrink-0 flex-col items-center justify-start pt-3 pb-3 gap-2 px-1.5 border-r border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md z-[50] select-none overflow-y-auto overflow-x-hidden"
+        className="nav-vertical-responsive w-[78px] h-full shrink-0 flex-col items-center justify-start pt-3 pb-3 gap-2 px-1 border-r border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md z-[50] select-none overflow-y-auto overflow-x-hidden"
       >
         {mobileTabs.map((item) => {
           const Icon = item.icon;
           const isActive = isItemActive(item.id);
           const count = item.badgeCount ?? 0;
-          const railItemClasses = `relative w-14 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+          const railItemClasses = `relative w-[68px] min-h-[48px] py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
             isActive
               ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-semibold shadow-xs'
               : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -153,8 +153,8 @@ export function BottomNav({
               data-rail-nav={item.id}
               className={railItemClasses}
             >
-              <Icon className="w-4 h-4" />
-              <span className="text-[9.5px] leading-none truncate max-w-full whitespace-nowrap px-0.5">
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="text-[9.5px] leading-[1.15] text-center whitespace-normal break-words max-w-full">
                 {item.label}
               </span>
               {count > 0 && (

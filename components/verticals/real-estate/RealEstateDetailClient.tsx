@@ -542,7 +542,7 @@ export function RealEstateDetailClient({
               {canRevealContact && resolvedContactPhone && (
                 <a
                   href={`tel:${resolvedContactPhone}`}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700"
                 >
                   <Phone className="h-3.5 w-3.5" />
                   <span>Call {resolvedContactPhone}</span>
@@ -556,7 +556,7 @@ export function RealEstateDetailClient({
                   <button
                     type="button"
                     onClick={() => setIsVisitModalOpen(true)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-violet-700 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-violet-700 cursor-pointer"
                   >
                     <CalendarDays className="h-3.5 w-3.5" />
                     <span>
@@ -570,7 +570,7 @@ export function RealEstateDetailClient({
               {visitRecord && visitRecord.status === 'requested' && (
                 <Link
                   href="/activity?tab=enquiries"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-violet-500/35 bg-violet-500/10 px-3.5 text-xs font-bold text-violet-700 dark:text-violet-300"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-violet-500/35 bg-violet-500/10 px-3.5 text-xs font-bold text-violet-700 dark:text-violet-300"
                 >
                   <span>Track Visit ({visitRecord.request_code})</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -627,8 +627,9 @@ export function RealEstateDetailClient({
                 </div>
                 <button
                   type="button"
+                  aria-label="Close site visit dialog"
                   onClick={() => setIsVisitModalOpen(false)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)] cursor-pointer"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] text-[var(--ps-text-muted)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -676,7 +677,7 @@ export function RealEstateDetailClient({
                     value={requesterName}
                     onChange={(e) => setRequesterName(e.target.value)}
                     placeholder="Full name"
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
                   />
                 </label>
 
@@ -709,14 +710,14 @@ export function RealEstateDetailClient({
                 <button
                   type="button"
                   onClick={() => setIsVisitModalOpen(false)}
-                  className="h-9 rounded-xl border border-[var(--ps-border)] px-3.5 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] px-4 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-700 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-700 disabled:opacity-60 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

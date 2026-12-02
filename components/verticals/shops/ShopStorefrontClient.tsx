@@ -605,29 +605,31 @@ export function ShopStorefrontClient({
                       <button
                         type="button"
                         onClick={() => adjustQty(prod.id, 1)}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-700 px-2.5 text-[11px] font-bold text-white"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-sky-600 hover:bg-sky-700 px-3.5 text-xs font-bold text-white transition-colors cursor-pointer"
                       >
-                        <Plus className="h-3 w-3" />
+                        <Plus className="h-3.5 w-3.5" />
                         <span>Add</span>
                       </button>
                     ) : (
-                      <div className="inline-flex h-7 items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-1.5">
+                      <div className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-500/10 px-0.5">
                         <button
                           type="button"
                           onClick={() => adjustQty(prod.id, -1)}
-                          className="p-0.5 text-sky-700 dark:text-sky-300"
+                          aria-label={`Decrease ${prod.title} quantity`}
+                          className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 cursor-pointer"
                         >
-                          <Minus className="h-3 w-3" />
+                          <Minus className="h-3.5 w-3.5" />
                         </button>
-                        <span className="font-mono text-xs font-extrabold tabular-nums">
+                        <span className="min-w-[20px] text-center font-mono text-xs font-extrabold tabular-nums">
                           {qty}
                         </span>
                         <button
                           type="button"
                           onClick={() => adjustQty(prod.id, 1)}
-                          className="p-0.5 text-sky-700 dark:text-sky-300"
+                          aria-label={`Increase ${prod.title} quantity`}
+                          className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 cursor-pointer"
                         >
-                          <Plus className="h-3 w-3" />
+                          <Plus className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     )}
@@ -649,7 +651,7 @@ export function ShopStorefrontClient({
           {contactPhone && (
             <a
               href={`tel:${contactPhone.replace(/[^+\d]/g, '')}`}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-xs font-bold text-white"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white"
             >
               <Phone className="h-3.5 w-3.5" />
               <span>Call Store</span>
@@ -677,7 +679,7 @@ export function ShopStorefrontClient({
           <button
             type="button"
             onClick={() => setIsCheckoutOpen(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 px-4 text-xs font-extrabold text-slate-950"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 px-4 text-xs font-extrabold text-slate-950 cursor-pointer"
           >
             <span>Checkout</span>
             <ArrowRight className="h-3.5 w-3.5" />
@@ -691,7 +693,8 @@ export function ShopStorefrontClient({
         createPortal(
           <div
             onClick={() => !isSubmitting && setIsCheckoutOpen(false)}
-            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-none"
+            data-scroll-lock="true"
+            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <form
               role="dialog"
@@ -706,8 +709,9 @@ export function ShopStorefrontClient({
                 </h3>
                 <button
                   type="button"
+                  aria-label="Close store checkout"
                   onClick={() => setIsCheckoutOpen(false)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ps-border)]"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -719,7 +723,7 @@ export function ShopStorefrontClient({
                   <button
                     type="button"
                     onClick={() => setHandoverMode('counter_pickup')}
-                    className={`h-9 rounded-xl border px-3 font-bold inline-flex items-center justify-center gap-1.5 ${
+                    className={`min-h-[44px] rounded-xl border px-3 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                       effectiveHandoverMode === 'counter_pickup'
                         ? 'border-sky-600 bg-sky-600 text-white'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
@@ -733,7 +737,7 @@ export function ShopStorefrontClient({
                   <button
                     type="button"
                     onClick={() => setHandoverMode('pick_n_drop')}
-                    className={`h-9 rounded-xl border px-3 font-bold inline-flex items-center justify-center gap-1.5 ${
+                    className={`min-h-[44px] rounded-xl border px-3 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                       effectiveHandoverMode === 'pick_n_drop'
                         ? 'border-emerald-600 bg-emerald-600 text-white'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
@@ -773,7 +777,7 @@ export function ShopStorefrontClient({
                     value={dropoffAddress}
                     onChange={(e) => setDropoffAddress(e.target.value)}
                     placeholder="House no., Veng / Landmark, Street"
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
                   />
                 </div>
               )}
@@ -799,7 +803,7 @@ export function ShopStorefrontClient({
                     <button
                       type="button"
                       onClick={() => setPaymentRail('platform_escrow')}
-                      className={`flex h-9 items-center justify-between rounded-xl border px-3 font-bold ${
+                      className={`flex min-h-[44px] items-center justify-between rounded-xl border px-3 font-bold cursor-pointer ${
                         effectiveRail === 'platform_escrow'
                           ? 'border-emerald-600 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
                           : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
@@ -820,7 +824,7 @@ export function ShopStorefrontClient({
                         <button
                           type="button"
                           onClick={() => setPaymentRail('direct_counter')}
-                          className={`flex h-9 items-center justify-between rounded-xl border px-3 font-bold ${
+                          className={`flex min-h-[44px] items-center justify-between rounded-xl border px-3 font-bold cursor-pointer ${
                             effectiveRail === 'direct_counter'
                               ? 'border-sky-600 bg-sky-500/10'
                               : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
@@ -836,7 +840,7 @@ export function ShopStorefrontClient({
                         <button
                           type="button"
                           onClick={() => setPaymentRail('direct_shop_upi')}
-                          className={`flex h-9 items-center justify-between rounded-xl border px-3 font-bold ${
+                          className={`flex min-h-[44px] items-center justify-between rounded-xl border px-3 font-bold cursor-pointer ${
                             effectiveRail === 'direct_shop_upi'
                               ? 'border-sky-600 bg-sky-500/10'
                               : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
@@ -863,7 +867,7 @@ export function ShopStorefrontClient({
                 value={customerNote}
                 onChange={(e) => setCustomerNote(e.target.value)}
                 placeholder="Optional note for shopkeeper…"
-                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
               />
 
               {/* Totals */}
@@ -914,7 +918,7 @@ export function ShopStorefrontClient({
               {!user ? (
                 <Link
                   href={`/login?next=${encodeURIComponent(`/listing/${listingId}`)}`}
-                  className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-sky-600 font-bold text-white"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-sky-600 font-bold text-white"
                 >
                   Sign In to Place Order
                 </Link>
@@ -922,7 +926,7 @@ export function ShopStorefrontClient({
                 <button
                   type="submit"
                   disabled={isSubmitting || !meetsMinOrder}
-                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-700 font-bold text-white disabled:opacity-50"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-700 font-bold text-white disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <Loader2 className="h-4 w-4 animate-spin" />

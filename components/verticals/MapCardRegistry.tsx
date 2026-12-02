@@ -255,7 +255,14 @@ export function MapCardRegistry({
 
   const content = (
     <CardDistanceContext.Provider value={compactDist}>
-      {renderCardContent()}
+      <div
+        data-testid={`explore-listing-card-${item.id}`}
+        data-listing-id={item.id}
+        data-listing-vertical={vertical}
+        className="w-full"
+      >
+        {renderCardContent()}
+      </div>
     </CardDistanceContext.Provider>
   );
 

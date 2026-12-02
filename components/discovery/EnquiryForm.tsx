@@ -9,10 +9,10 @@ import {
   Loader2,
   MessageSquare,
   Send,
-  X,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { toast } from '@/components/ui/ToastProvider';
 import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
 import { isValidCountryPhone } from '@/components/ui/PhoneInput';
 import { EMAIL_REGEX } from '@/lib/validators';
@@ -36,9 +36,8 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitted, setIsSubmitted] = useState(false);
-  const [showSuccessToast, setShowSuccessToast] = useState(false);
   const { confirm: confirmEnquiry, dialog: confirmEnquiryDialog } =
-    useConfirmDialog();
+    useConfirmDialogState();
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -73,7 +72,7 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
       description: `Your name (${trimmedName}), contact (${trimmedContact}), and message will be shared with the business owner.`,
       confirmLabel: 'Confirm & Send',
       cancelLabel: 'Review',
-      variant: 'default',
+      variant: 'info',
     });
     if (!ok) return;
 
@@ -101,16 +100,19 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
       });
 
       setIsSubmitted(true);
-      setShowSuccessToast(true);
+      toast.success(
+        `Enquiry delivered to ${listingTitle || 'the listing owner'}. Track replies in Messages.`
+      );
       setSenderName('');
       setSenderContact('');
       setMessage('');
     } catch (err) {
-      setErrorMessage(
+      const nextErr =
         err instanceof Error
           ? err.message
-          : 'Unable to send your enquiry right now. Please try again.'
-      );
+          : 'Unable to send your enquiry right now. Please try again.';
+      setErrorMessage(nextErr);
+      toast.error(nextErr);
     } finally {
       setIsSubmitting(false);
     }
@@ -121,58 +123,6 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
       data-testid="listing-enquiry-form-section"
       className="relative rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
     >
-      {/* Phase 20: Floating Success Toast with "View Messages" Deep Link */}
-      {showSuccessToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="enquiry-success-toast"
-          className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-[70] max-w-sm w-[calc(100vw-2rem)] rounded-2xl border border-emerald-500/40 bg-slate-950/95 text-white p-4 shadow-2xl backdrop-blur-md space-y-2.5"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>Enquiry Delivered to Owner</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowSuccessToast(false)}
-              aria-label="Dismiss notification"
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-300 leading-relaxed">
-            Your message regarding{' '}
-            <strong className="text-white">
-              {listingTitle || 'this listing'}
-            </strong>{' '}
-            was recorded in the messaging center.
-          </p>
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <Link
-              href="/messages"
-              data-testid="toast-view-messages-link"
-              onClick={() => {
-                triggerOpenOwnerMessagingCenter();
-                setShowSuccessToast(false);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
-            >
-              <span>View Messages</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-            <button
-              type="button"
-              onClick={() => setShowSuccessToast(false)}
-              className="text-[11px] font-semibold text-slate-400 hover:text-white"
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
         <div className="flex items-center gap-2">
@@ -207,7 +157,7 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
               href="/messages"
               data-testid="enquiry-view-messages-link"
               onClick={() => triggerOpenOwnerMessagingCenter()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95"
             >
               <MessageSquare className="h-3.5 w-3.5" />
               <span>View Messages</span>
@@ -216,7 +166,7 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
             <button
               type="button"
               onClick={() => setIsSubmitted(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
               <span>Send Another Message</span>
             </button>

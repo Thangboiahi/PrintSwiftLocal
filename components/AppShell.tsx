@@ -703,7 +703,7 @@ function AppShellInner({
 
       <div className="flex-1 flex flex-row min-w-0">
         {!isFullscreenMap && (
-          <div className="nav-vertical-responsive w-[68px] shrink-0 sticky top-[var(--header-visible-height,56px)] h-[calc(100dvh-var(--header-visible-height,56px))] self-start flex-col transition-[top,height] duration-300 ease-out">
+          <div className="nav-vertical-responsive w-[78px] shrink-0 sticky top-[var(--header-visible-height,56px)] h-[calc(100dvh-var(--header-visible-height,56px))] self-start flex-col transition-[top,height] duration-300 ease-out">
             <BottomNav
               variant="rail"
               navItems={navItems}

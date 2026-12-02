@@ -825,7 +825,7 @@ export function RestaurantMenuClient({
                     <button
                       type="button"
                       onClick={() => addSimpleOrCustomize(item)}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-orange-600 hover:bg-orange-700 px-3 text-xs font-bold text-white"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-orange-600 hover:bg-orange-700 px-3.5 text-xs font-bold text-white cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>{itemCartQty > 0 ? `Add (${itemCartQty})` : 'Add'}</span>
@@ -847,7 +847,7 @@ export function RestaurantMenuClient({
           {contactPhone && (
             <a
               href={`tel:${contactPhone.replace(/[^+\d]/g, '')}`}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-orange-600 px-3 text-xs font-bold text-white"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 text-xs font-bold text-white"
             >
               <Phone className="h-3.5 w-3.5" />
               <span>Call Kitchen</span>
@@ -875,7 +875,7 @@ export function RestaurantMenuClient({
           <button
             type="button"
             onClick={() => setIsCheckoutOpen(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-orange-500 hover:bg-orange-400 px-4 text-xs font-extrabold text-slate-950"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-orange-500 hover:bg-orange-400 px-4 text-xs font-extrabold text-slate-950 cursor-pointer"
           >
             <span>View Cart</span>
             <ArrowRight className="h-3.5 w-3.5" />
@@ -889,7 +889,8 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => setCustomizingItem(null)}
-            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-none"
+            data-scroll-lock="true"
+            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <div
               role="dialog"
@@ -906,8 +907,9 @@ export function RestaurantMenuClient({
                 </div>
                 <button
                   type="button"
+                  aria-label="Close customize dish dialog"
                   onClick={() => setCustomizingItem(null)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ps-border)]"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -978,7 +980,7 @@ export function RestaurantMenuClient({
               <button
                 type="button"
                 onClick={confirmCustomizedDish}
-                className="inline-flex h-9 w-full items-center justify-center rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white"
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white cursor-pointer"
               >
                 Add to Food Cart
               </button>
@@ -993,7 +995,8 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => !isSubmitting && setIsCheckoutOpen(false)}
-            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-none"
+            data-scroll-lock="true"
+            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <form
               role="dialog"
@@ -1008,8 +1011,9 @@ export function RestaurantMenuClient({
                 </h3>
                 <button
                   type="button"
+                  aria-label="Close food cart"
                   onClick={() => setIsCheckoutOpen(false)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ps-border)]"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1033,21 +1037,23 @@ export function RestaurantMenuClient({
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        aria-label={`Decrease ${line.menuItem.name} quantity`}
                         onClick={() => adjustLineQty(line.lineKey, -1)}
-                        className="p-0.5 rounded border border-[var(--ps-border)]"
+                        className="inline-flex min-h-[44px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--ps-border)] cursor-pointer"
                       >
-                        <Minus className="h-3 w-3" />
+                        <Minus className="h-3.5 w-3.5" />
                       </button>
-                      <span className="font-mono font-bold">{line.qty}</span>
+                      <span className="min-w-[18px] text-center font-mono font-bold">{line.qty}</span>
                       <button
                         type="button"
+                        aria-label={`Increase ${line.menuItem.name} quantity`}
                         onClick={() => adjustLineQty(line.lineKey, 1)}
-                        className="p-0.5 rounded border border-[var(--ps-border)]"
+                        className="inline-flex min-h-[44px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--ps-border)] cursor-pointer"
                       >
-                        <Plus className="h-3 w-3" />
+                        <Plus className="h-3.5 w-3.5" />
                       </button>
                       <span className="font-mono font-extrabold w-12 text-right">
                         ₹{Math.round(line.unitPriceInr * line.qty)}
@@ -1063,7 +1069,7 @@ export function RestaurantMenuClient({
                   <button
                     type="button"
                     onClick={() => setFulfillmentMode('takeaway')}
-                    className={`h-9 rounded-xl border px-3 font-bold inline-flex items-center justify-center gap-1.5 ${
+                    className={`min-h-[44px] rounded-xl border px-3 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                       effectiveFulfillmentMode === 'takeaway'
                         ? 'border-orange-600 bg-orange-600 text-white'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
@@ -1077,7 +1083,7 @@ export function RestaurantMenuClient({
                   <button
                     type="button"
                     onClick={() => setFulfillmentMode('pick_n_drop')}
-                    className={`h-9 rounded-xl border px-3 font-bold inline-flex items-center justify-center gap-1.5 ${
+                    className={`min-h-[44px] rounded-xl border px-3 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                       effectiveFulfillmentMode === 'pick_n_drop'
                         ? 'border-emerald-600 bg-emerald-600 text-white'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
@@ -1106,7 +1112,7 @@ export function RestaurantMenuClient({
                           }
                         });
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-orange-600"
+                      className="inline-flex min-h-[44px] items-center gap-1 px-2 text-[11px] font-bold text-orange-600 cursor-pointer"
                     >
                       <Navigation className="h-3 w-3" />
                       Use GPS
@@ -1118,7 +1124,7 @@ export function RestaurantMenuClient({
                     value={dropoffAddress}
                     onChange={(e) => setDropoffAddress(e.target.value)}
                     placeholder="House no., Veng, Landmark"
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
                   />
                 </div>
               )}
@@ -1128,7 +1134,7 @@ export function RestaurantMenuClient({
                 value={cookingInstructions}
                 onChange={(e) => setCookingInstructions(e.target.value)}
                 placeholder="Cooking instructions (e.g., less spicy, no onions)…"
-                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
               />
 
               {canPayUpi && !forcesEscrow && (
@@ -1136,7 +1142,7 @@ export function RestaurantMenuClient({
                   <button
                     type="button"
                     onClick={() => setPaymentRail('platform_escrow')}
-                    className={`h-8 rounded-lg border font-bold ${
+                    className={`min-h-[44px] rounded-xl border font-bold cursor-pointer ${
                       effectiveRail === 'platform_escrow'
                         ? 'border-emerald-600 bg-emerald-500/12'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
@@ -1148,7 +1154,7 @@ export function RestaurantMenuClient({
                     <button
                       type="button"
                       onClick={() => setPaymentRail('direct_counter')}
-                      className={`h-8 rounded-lg border font-bold ${
+                      className={`min-h-[44px] rounded-xl border font-bold cursor-pointer ${
                         effectiveRail === 'direct_counter'
                           ? 'border-orange-600 bg-orange-500/12'
                           : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
@@ -1213,7 +1219,7 @@ export function RestaurantMenuClient({
               {!user ? (
                 <Link
                   href={`/login?next=${encodeURIComponent(`/listing/${listingId}`)}`}
-                  className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-orange-600 font-bold text-white"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-orange-600 font-bold text-white"
                 >
                   Sign In to Order Food
                 </Link>
@@ -1221,7 +1227,7 @@ export function RestaurantMenuClient({
                 <button
                   type="submit"
                   disabled={isSubmitting || !meetsMinOrder || cartLines.length === 0}
-                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -1246,7 +1252,8 @@ export function RestaurantMenuClient({
         createPortal(
           <div
             onClick={() => !isSubmittingTable && setIsTableModalOpen(false)}
-            data-scroll-lock="true" className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-none"
+            data-scroll-lock="true"
+            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <div
               role="dialog"
@@ -1260,8 +1267,9 @@ export function RestaurantMenuClient({
                 </h3>
                 <button
                   type="button"
+                  aria-label="Close table reservation dialog"
                   onClick={() => setIsTableModalOpen(false)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ps-border)]"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1283,7 +1291,7 @@ export function RestaurantMenuClient({
                   <Link
                     href="/activity?tab=commerce"
                     onClick={() => setIsTableModalOpen(false)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-orange-600 px-4 text-xs font-bold text-white"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-orange-600 px-4 text-xs font-bold text-white"
                   >
                     <span>View in My Activity</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -1296,10 +1304,12 @@ export function RestaurantMenuClient({
                       <span className="font-bold text-[var(--ps-text-muted)]">
                         Guests (max {profile.max_table_party_size})
                       </span>
-                      <div className="flex h-9 items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5">
+                      <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-0.5">
                         <button
                           type="button"
+                          aria-label="Decrease guests"
                           onClick={() => setPartySize((p) => Math.max(1, p - 1))}
+                          className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -1308,11 +1318,13 @@ export function RestaurantMenuClient({
                         </span>
                         <button
                           type="button"
+                          aria-label="Increase guests"
                           onClick={() =>
                             setPartySize((p) =>
                               Math.min(profile.max_table_party_size, p + 1)
                             )
                           }
+                          className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -1341,7 +1353,7 @@ export function RestaurantMenuClient({
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
                     placeholder="Your Full Name *"
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
                   />
                   <PhoneInput
                     variant="sm"
@@ -1354,7 +1366,7 @@ export function RestaurantMenuClient({
                     value={specialRequest}
                     onChange={(e) => setSpecialRequest(e.target.value)}
                     placeholder="Special request (e.g., window table, birthday)"
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
                   />
 
                   {tableError && (
@@ -1366,7 +1378,7 @@ export function RestaurantMenuClient({
                   <button
                     type="submit"
                     disabled={isSubmittingTable}
-                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
                   >
                     {isSubmittingTable && (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
