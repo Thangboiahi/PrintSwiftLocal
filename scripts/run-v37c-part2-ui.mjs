@@ -1312,6 +1312,51 @@ async function runFlow6DriverOnline(browser, entities, manifest) {
 // 11. Main Orchestrator & Report Writer
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Post-run cleanup: delete the bookable artifacts this run created so repeat runs
+// don't pile up test routes/tickets/blocks on the live project (and don't collide
+// with yesterday's walk-in slot). Scoped to the sim listings + created_at >= run
+// start. POS sales/shifts are kept: they are the audited sales ledger.
+// Opt out with KEEP_SIM_DATA=true.
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function cleanupRunArtifacts(entities, runStartedAt) {
+  if (process.env.KEEP_SIM_DATA === 'true') {
+    console.log('ℹ️ KEEP_SIM_DATA=true — skipping post-run cleanup.');
+    return [];
+  }
+
+  const busId = entities.listings.lamkaExpress?.id || null;
+  const turfId = entities.listings.elimArena?.id || null;
+  const steps = [
+    busId && { table: 'bus_ticket_bookings', listingId: busId },
+    busId && { table: 'bus_schedules', listingId: busId },
+    busId && { table: 'bus_routes', listingId: busId },
+    turfId && {
+      table: 'resource_bookings',
+      listingId: turfId,
+      extra: (q) => q.eq('booking_source', 'walk_in_block'),
+    },
+  ].filter(Boolean);
+
+  const summary = [];
+  for (const step of steps) {
+    let q = sb
+      .from(step.table)
+      .delete()
+      .eq('listing_id', step.listingId)
+      .gte('created_at', runStartedAt);
+    if (step.extra) q = step.extra(q);
+    const { data, error } = await q.select('id');
+    const line = error
+      ? `${step.table}: cleanup failed — ${error.message}`
+      : `${step.table}: deleted ${(data || []).length} row(s) created by this run`;
+    console.log(`🧹 ${line}`);
+    summary.push(line);
+  }
+  return summary;
+}
+
 async function main() {
   console.log(`\n🚀 Starting DD oodle Pass v37c-part2 UI Verification against ${BASE_URL}\n`);
 
@@ -1333,7 +1378,9 @@ async function main() {
     vehicles: entities.vehicles.map((v) => ({ id: v.id, title: v.title })),
   };
 
+  const runStartedAt = new Date().toISOString();
   const browser = await chromium.launch({ headless: HEADLESS });
+  let cleanupSummary = [];
   try {
     await runFlow1SuperadminApprovals(browser, entities, manifest);
     await runFlow2PosAndBulletin(browser, entities, manifest);
@@ -1343,6 +1390,9 @@ async function main() {
     await runFlow6DriverOnline(browser, entities, manifest);
   } finally {
     await browser.close();
+    // Runs even when a flow crashes, so aborted runs don't leave rows behind either.
+    cleanupSummary = await cleanupRunArtifacts(entities, runStartedAt);
+    manifest.cleanup = { runStartedAt, steps: cleanupSummary };
   }
 
   // Persist updated keyed manifest
@@ -1370,6 +1420,12 @@ async function main() {
     ...results.map(
       (r) => `| \`${r.id}\` | ${r.title} | **${r.status}** | ${r.details.replace(/\|/g, '\\|')} |`
     ),
+    '',
+    '## Post-Run Cleanup',
+    '',
+    ...(cleanupSummary.length > 0
+      ? cleanupSummary.map((c) => `- ${c}`)
+      : ['- Skipped (`KEEP_SIM_DATA=true`) or nothing to clean.']),
     '',
     ...(pageErrors.length > 0
       ? ['## Uncaught Page Errors', '', ...pageErrors.map((e) => `- ${e}`), '']

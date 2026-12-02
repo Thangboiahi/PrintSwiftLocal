@@ -16,7 +16,7 @@
   ],
   "utrs": [],
   "receiptCodes": [],
-  "updatedAt": "2026-12-02T06:34:02.787Z",
+  "updatedAt": "2026-12-02T06:39:12.324Z",
   "baseUrl": "http://127.0.0.1:3000",
   "personas": {
     "ownerFree": {
@@ -100,11 +100,11 @@
     "vehiclesVerifiedCount": 0
   },
   "posVerification": {
-    "dorcasShiftId": "2583f673-52bb-408b-a786-6bf56868f627",
+    "dorcasShiftId": "5b4a9dbd-c96e-4ef1-805a-c7531d6b9614",
     "expectedCashInr": 1480,
     "varianceText": "Cash Drawer VarianceExact ₹0",
-    "riceStockBefore": 8,
-    "riceStockAfter": 6,
+    "riceStockBefore": 6,
+    "riceStockAfter": 4,
     "stockDecrementedBy": 2,
     "posCounterBadgeVisible": true,
     "bulletinPosted": false
@@ -128,9 +128,9 @@
   "interCityBus": {
     "listingId": "d142b2e3-948a-4e83-8614-19c314c8a40c",
     "tomorrowDate": "2026-12-03",
-    "routesCount": 10,
+    "routesCount": 12,
     "schedulesCount": 5,
-    "ticketsCount": 2,
+    "ticketsCount": 3,
     "blockedSeats1C1D": true,
     "walkInTicket1B": true
   },
@@ -138,5 +138,14 @@
     "driverId": "ea4ada5a-800b-46a7-a086-52cd8dd33be1",
     "isOnline": true,
     "kycStatus": "verified"
+  },
+  "cleanup": {
+    "runStartedAt": "2026-12-02T06:39:12.324Z",
+    "steps": [
+      "bus_ticket_bookings: deleted 1 row(s) created by this run",
+      "bus_schedules: deleted 1 row(s) created by this run",
+      "bus_routes: deleted 2 row(s) created by this run",
+      "resource_bookings: deleted 0 row(s) created by this run"
+    ]
   }
 }
