@@ -16,7 +16,7 @@
   ],
   "utrs": [],
   "receiptCodes": [],
-  "updatedAt": "2026-12-02T11:32:13.133Z",
+  "updatedAt": "2026-12-03T00:29:13.406Z",
   "baseUrl": "http://127.0.0.1:3000",
   "personas": {
     "ownerFree": {
@@ -310,6 +310,242 @@
       "user_saved_items: deleted 1",
       "bulletin_reports: deleted 0",
       "SKU-RICE-01 stock_quantity restored to pre-run baseline 20"
+    ]
+  },
+  "v37dPart2": {
+    "runAt": "2026-12-03T00:29:13.406Z",
+    "runStartedAt": "2026-12-03T00:22:58.824Z",
+    "baseUrl": "http://127.0.0.1:3000",
+    "summary": {
+      "PASS": 5,
+      "WARN": 0,
+      "FAIL": 0
+    },
+    "customer": {
+      "id": "8f7808cd-8151-4f19-9c4a-2102c6b06296",
+      "email": "customer.lamka@sim.ddoodle.in"
+    },
+    "personas": {
+      "ownerTurf": {
+        "id": "1a72e285-d886-4155-a964-95fa027634a3",
+        "email": "owner.turf@sim.ddoodle.in"
+      },
+      "ownerBus": {
+        "id": "677061ad-ff81-4bcd-b0a6-e09334002710",
+        "email": "owner.bus@sim.ddoodle.in"
+      },
+      "driverPnd": {
+        "id": "ea4ada5a-800b-46a7-a086-52cd8dd33be1",
+        "profileId": "61d4bc34-2768-48b8-9afb-becbc8d8864a",
+        "email": "driver.pnd@sim.ddoodle.in"
+      },
+      "mediator": {
+        "id": "f505422c-ebe4-4ba9-8180-be5b057b0a45",
+        "email": "mediator.lamka@sim.ddoodle.in"
+      }
+    },
+    "preflight": {
+      "tomorrow": "2026-12-04",
+      "customer": {
+        "id": "8f7808cd-8151-4f19-9c4a-2102c6b06296",
+        "name": "Lamka Sim Customer",
+        "phone": "+919862000437"
+      },
+      "turf": {
+        "before": {
+          "base_rate_inr": 800,
+          "peak_rate_inr": 1200,
+          "advance_percent": 50,
+          "deposit_percent": 50,
+          "is_active": true
+        },
+        "patched": {},
+        "bookingEnabledWas": true,
+        "conflictsTomorrow": 0,
+        "removedStaleTestBookings": 0,
+        "entitlement": true
+      },
+      "bus": {
+        "hubId": "beee2391-297b-4ba6-8927-f216c4852055",
+        "routeA": "f76114fe-49ec-4a82-8002-028e791b9a27",
+        "scheduleA": "ebb3e75e-70b2-4a23-b2c1-64db671ce296",
+        "seatCountA": 12,
+        "routeB": "db61a053-32c0-4b00-ac7f-8bf1e7f32726",
+        "scheduleB": "11eda0fb-58e8-459d-8b2c-b66bf5219ac1"
+      },
+      "driver": {
+        "id": "ea4ada5a-800b-46a7-a086-52cd8dd33be1",
+        "profile_id": "61d4bc34-2768-48b8-9afb-becbc8d8864a",
+        "hub_id": "beee2391-297b-4ba6-8927-f216c4852055",
+        "vehicle_type": "two_wheeler",
+        "kyc_status": "verified",
+        "kyc_verified": true,
+        "is_online": true,
+        "is_active": true,
+        "patched": {},
+        "activeJobs": 0,
+        "fleetSlug": "two_wheeler"
+      },
+      "mediatorCreated": false,
+      "mediator": {
+        "id": "f505422c-ebe4-4ba9-8180-be5b057b0a45",
+        "email": "mediator.lamka@sim.ddoodle.in"
+      }
+    },
+    "flows": [
+      {
+        "id": "FLOW-D7",
+        "status": "PASS",
+        "details": "slot 06:00 AM – 07:00 AM rate ₹800 (UI ₹800:true), 50% deposit ₹400 shown:true, CTA \"Lock Slot & Pay ₹412\"; DB DDB-2612-1908 pending_payment/pending_manual_review adv ₹400 bal ₹400 total ₹812; intent PSL-858F4C pending_manual ₹412; RLS customer:true owner.turf:true; reload: slot disabled:true \"Booked\":true; DB overlap insert rejected:true; /activity Bookings card:true"
+      },
+      {
+        "id": "FLOW-D8",
+        "status": "PASS",
+        "details": "card pill \"10 / 12 Seats Left\"; 1C/1D held+disabled:true/true; Driver cell:true; 1A \"Seat 1A — ₹450\"; CTA \"Proceed to Pay ₹450\"; DB DD-BUS-2F2A77 seats 1A ₹450 pending_payment; intent DD-PAY-793DCE pending_manual; reload 1A disabled:true \"Seat 1A — Booked\"; RLS customer:true owner.bus:true; My Tickets pass:true; /activity receipt:true; owner.bus notified:1"
+      },
+      {
+        "id": "FLOW-D9",
+        "status": "PASS",
+        "details": "stepper 2 pax; \"₹600 × 2 = ₹1,200\"; CTA \"Proceed to Pay ₹1,200\"; DB DD-BUS-C1F06D seat_count 2 ₹1200; availability 10 → 8; card pill \"8 / 10 Seats Left\":true; owner.bus RLS:true; My Tickets pass:true; /activity receipt:true"
+      },
+      {
+        "id": "FLOW-D10",
+        "status": "PASS",
+        "details": "order PND-261203-02C07E fare ₹52 (UI ₹52) → payment_submitted:true; mediator verify → escrow_held; customer UI OTPs shown:true match vault:true; driver saw job & accepted → driver_assigned:true; pickup OTP → picked_up:true; dropoff OTP+POD → delivered_pending_confirm:true (POD object in private bucket:true pod-1796257692098.webp 1552B); driver badge:true; mediator release → completed:true; customer /activity \"Completed\":true; customer status notifications 7; driver \"Trip Assigned\" notified:true"
+      },
+      {
+        "id": "FLOW-D11",
+        "status": "PASS",
+        "details": "approved 3 intents → turf confirmed/advance_escrow_held, bus confirmed; customer notifications this run 10 covering 4/4 codes; drawer shows 4; /activity alerts panel shows 4; turf card Confirmed:true; PnD card:true; pageErrors 0, HTTP 5xx 0, native dialogs 0, native controls 0"
+      }
+    ],
+    "evidence": {
+      "d7": {
+        "slotLabel": "06:00 AM – 07:00 AM",
+        "slotRate": 800,
+        "submitText": "Lock Slot & Pay ₹412",
+        "nativeControls": 0,
+        "utr": "625744597695",
+        "bookingId": "93d9ec63-7ee8-4a4d-89af-a2c0ec09a097",
+        "code": "DDB-2612-1908",
+        "status": "pending_payment",
+        "payment": "pending_manual_review",
+        "advance": 400,
+        "total": 812,
+        "balance": 400,
+        "intent": {
+          "id": "c9ccb996-efb0-4b6f-8114-1d76594efb73",
+          "intent_code": "PSL-858F4C",
+          "status": "pending_manual",
+          "upi_utr_ref": "625744597695",
+          "amount_inr": 412
+        }
+      },
+      "d8": {
+        "nativeControls": 0,
+        "utr": "625749971224",
+        "bookingId": "a6369242-2237-4337-b62e-787f3136ec69",
+        "code": "DD-BUS-2F2A77",
+        "seats": [
+          "1A"
+        ],
+        "total": 450,
+        "status": "pending_payment",
+        "intent": {
+          "id": "73ff9dba-7c49-49b2-aa12-512ea40e6cf0",
+          "intent_code": "DD-PAY-793DCE",
+          "status": "pending_manual",
+          "amount_inr": 450
+        },
+        "ownerNotified": 1
+      },
+      "d9": {
+        "availableBefore": 10,
+        "utr": "625752082498",
+        "bookingId": "e2e57786-7e2f-4174-8e75-572b7a89cb7e",
+        "code": "DD-BUS-C1F06D",
+        "seatCount": 2,
+        "total": 1200,
+        "availableAfter": 8,
+        "intent": {
+          "id": "f5dc1bdb-1dd9-4c40-810d-be6e5ddfeec9",
+          "intent_code": "DD-PAY-E20A12",
+          "status": "pending_manual"
+        }
+      },
+      "d10": {
+        "statusSeen": [
+          "driver_assigned",
+          "picked_up",
+          "in_transit",
+          "delivered_pending_confirm",
+          "completed"
+        ],
+        "nativeControls": 0,
+        "utr": "625760127165",
+        "orderId": "05c281f8-c1ae-41a4-9869-433a45693827",
+        "code": "PND-261203-02C07E",
+        "fare": 52,
+        "hubId": "beee2391-297b-4ba6-8927-f216c4852055",
+        "customerMidBadge": true,
+        "podPath": "orders/05c281f8-c1ae-41a4-9869-433a45693827/pod-1796257692098.webp",
+        "podObjects": [
+          {
+            "name": "pod-1796257692098.webp",
+            "bytes": 1552
+          }
+        ],
+        "podStored": true,
+        "customerNotifs": [
+          "Pick N Drop Payment Submitted (PND-261203-02C07E)",
+          "Pick N Drop Escrow Held (PND-261203-02C07E)",
+          "Pick N Drop Driver Assigned (PND-261203-02C07E)",
+          "Pick N Drop Picked Up (PND-261203-02C07E)",
+          "Pick N Drop In Transit (PND-261203-02C07E)",
+          "Pick N Drop Delivered Pending Confirm (PND-261203-02C07E)",
+          "Pick N Drop Completed (PND-261203-02C07E)"
+        ],
+        "driverNotified": true
+      },
+      "d11": {
+        "afterApproval": {
+          "turf": {
+            "booking_status": "confirmed",
+            "payment_status": "advance_escrow_held"
+          },
+          "busA": {
+            "status": "confirmed"
+          }
+        },
+        "customerNotifications": 10,
+        "codesWithNotification": [
+          "DDB-2612-1908",
+          "DD-BUS-2F2A77",
+          "DD-BUS-C1F06D",
+          "PND-261203-02C07E"
+        ],
+        "nativeControls": 0
+      }
+    },
+    "pageErrors": [],
+    "serverErrors": [],
+    "nativeDialogs": [],
+    "cleanup": [
+      "delivery-pods: removed 1 POD object(s) for 05c281f8-c1ae-41a4-9869-433a45693827",
+      "payment_intents (pick_n_drop): deleted 1",
+      "delivery_orders (+cascade secrets/events/transactions): deleted 1",
+      "merchant_settlements: deleted 1",
+      "vertical_order_customer_otps: deleted 1",
+      "payment_intents (resource_booking): deleted 1",
+      "resource_bookings: deleted 1",
+      "payment_intents (bus_ticket): deleted 2",
+      "bus_ticket_bookings: deleted 2",
+      "bus_schedules: deleted 2",
+      "bus_routes: deleted 2",
+      "notifications (DDB-2612-1908): deleted 2",
+      "notifications (DD-BUS-2F2A77): deleted 2",
+      "notifications (DD-BUS-C1F06D): deleted 2",
+      "notifications (PND-261203-02C07E): deleted 8"
     ]
   }
 }

@@ -886,7 +886,7 @@ export function UniversalPaymentModal({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4 overscroll-none"
+      className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4 overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="universal-payment-modal-title"
