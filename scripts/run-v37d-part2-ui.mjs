@@ -948,6 +948,7 @@ async function flowD12(page) {
     const busIds = probes.bus.filter(Boolean);
     if (busIds.length) {
       await sb.from('payment_intents').delete().in('bus_ticket_booking_id', busIds);
+      await sb.from('vertical_order_customer_otps').delete().eq('order_table', 'bus_ticket_bookings').in('order_id', busIds);
       await sb.from('bus_ticket_bookings').delete().in('id', busIds);
     }
   }
@@ -956,7 +957,7 @@ async function flowD12(page) {
 // ─── FLOW-D11 Notifications, Activity & Runtime Health ──────────────────────
 // FLOW-D13 (v37d-part2c): OTP & boarding integrity. Pre-approval half runs while the D7/D8
 // bookings are still pending_payment; post-approval half runs after D11 confirms them.
-const D13_TITLE = 'OTP & Boarding Integrity (unpaid cannot board; operator cannot read turf OTP)';
+const D13_TITLE = 'OTP & Boarding Integrity (unpaid cannot board; operator cannot read turf OTP or write booking state directly)';
 async function flowD13Pre(page) {
   const ev = (state.flows.d13 = { notes: [], ok: true });
   const check = (label, cond) => { ev.notes.push(`${label}:${cond}`); if (!cond) ev.ok = false; };
@@ -984,6 +985,27 @@ async function flowD13Pre(page) {
     const plantedHash = await ownTurf.from('resource_bookings').update({ checkin_otp_hash: 'f'.repeat(64) }).eq('id', turfId).select('id');
     const { data: secretAfter } = await sb.from('resource_booking_checkin_secrets').select('otp_hash').eq('booking_id', turfId).maybeSingle();
     check('owner.turf cannot re-seed OTP', !!planted.error && !!plantedHash.error && secretAfter?.otp_hash === secret?.otp_hash);
+    // v37d-part2d: operator cannot fake check-in / payment / settlement state with a direct PATCH
+    const { data: before } = await sb.from('resource_bookings').select('booking_status, payment_status, settlement_status, checked_in_at, total_amount_inr, notes').eq('id', turfId).single();
+    const forged = [
+      { booking_status: 'checked_in', checked_in_at: new Date().toISOString() },
+      { booking_status: 'checked_in' },
+      { payment_status: 'paid_direct_confirmed' },
+      { settlement_status: 'eligible' },
+      { checked_in_at: new Date().toISOString() },
+      { total_amount_inr: 1 },
+    ];
+    const forgedResults = [];
+    for (const patch of forged) forgedResults.push(await ownTurf.from('resource_bookings').update(patch).eq('id', turfId).select('id'));
+    const { data: afterForge } = await sb.from('resource_bookings').select('booking_status, payment_status, settlement_status, checked_in_at, total_amount_inr').eq('id', turfId).single();
+    const unchanged = !!afterForge && ['booking_status', 'payment_status', 'settlement_status', 'checked_in_at', 'total_amount_inr'].every((k) => String(afterForge[k]) === String(before?.[k]));
+    check('owner.turf direct status/payment/settlement PATCH rejected', forgedResults.every((r) => !!r.error && /Forbidden/.test(r.error.message)) && unchanged);
+    const { data: fakeNotif } = await sb.from('notifications').select('id').eq('user_id', CUSTOMER.id).ilike('title', '%checked in%').gte('created_at', new Date(Date.now() - 60000).toISOString());
+    check('no fake "Checked In" notification', (fakeNotif || []).length === 0);
+    // Allow-listed cosmetic column still editable by the operator
+    const noteEdit = await ownTurf.from('resource_bookings').update({ notes: `${RUN_TAG} operator note` }).eq('id', turfId).select('notes');
+    check('owner.turf can still edit notes', !noteEdit.error && noteEdit.data?.[0]?.notes === `${RUN_TAG} operator note`);
+    await ownTurf.from('resource_bookings').update({ notes: before?.notes ?? null }).eq('id', turfId);
     check('owner.turf sees row w/o OTP', !!ownRow && !ownRow.checkin_otp && !ownRow.checkin_otp_hash && !ownRow.checkin_otp_display_for_customer);
     const { data: ownVault } = await ownTurf.from('vertical_order_customer_otps').select('otp_display').eq('order_id', turfId);
     check('owner.turf vault rows 0', (ownVault || []).length === 0);
@@ -1000,8 +1022,28 @@ async function flowD13Pre(page) {
 
     // Bus: unpaid (pending_payment) ticket cannot board even with the correct OTP
     const { data: tix } = await sb.from('bus_ticket_bookings').select('status, boarding_otp').eq('id', busId).single();
-    ev.busOtp = tix?.boarding_otp;
-    const { error: boardErr } = await ownBus.rpc('verify_bus_boarding_otp', { p_booking_id: busId, p_otp: tix?.boarding_otp });
+    // v37d-part2e: bus boarding OTP lives only in the customer vault + private verifier secret
+    const { data: busVault } = await sb.from('vertical_order_customer_otps').select('otp_display, customer_id').eq('order_table', 'bus_ticket_bookings').eq('order_id', busId).maybeSingle();
+    ev.busOtp = busVault?.otp_display || null;
+    check('bus row has no boarding_otp', !!tix && tix.boarding_otp === null);
+    check('bus OTP vaulted for passenger', /^\d{4}$/.test(ev.busOtp || '') && busVault?.customer_id === CUSTOMER.id);
+    const { data: busSecret } = await sb.from('bus_ticket_boarding_secrets').select('otp_hash').eq('booking_id', busId).maybeSingle();
+    check('bus verifier secret present', /^[0-9a-f]{64}$/.test(busSecret?.otp_hash || ''));
+    const { data: ownBusRow } = await ownBus.from('bus_ticket_bookings').select('id, boarding_otp').eq('id', busId).maybeSingle();
+    check('owner.bus reads ticket w/o boarding_otp', !!ownBusRow && ownBusRow.boarding_otp === null);
+    const ownBusSecret = await ownBus.from('bus_ticket_boarding_secrets').select('otp_hash').eq('booking_id', busId);
+    check('owner.bus cannot read boarding secret', !!ownBusSecret.error || (ownBusSecret.data || []).length === 0);
+    const { data: ownBusVault } = await ownBus.from('vertical_order_customer_otps').select('otp_display').eq('order_id', busId);
+    check('owner.bus vault rows 0', (ownBusVault || []).length === 0);
+    const plantedBus = await ownBus.from('bus_ticket_bookings').update({ boarding_otp: '4242' }).eq('id', busId).select('id');
+    const { data: busSecretAfter } = await sb.from('bus_ticket_boarding_secrets').select('otp_hash').eq('booking_id', busId).maybeSingle();
+    check('owner.bus cannot re-seed boarding OTP', !!plantedBus.error && busSecretAfter?.otp_hash === busSecret?.otp_hash);
+    const busCard = page.getByTestId(`my-bus-pass-${state.flows.d8.code}`);
+    const busCardOk = await busCard.waitFor({ state: 'visible', timeout: 60000 }).then(() => true).catch(() => false);
+    const busCardTxt = busCardOk ? await bodyText(busCard) : '';
+    check('My Tickets bus pass shows OTP', !!ev.busOtp && busCardTxt.includes(ev.busOtp));
+    await shot(page, 'd13-my-tickets-bus-otp');
+    const { error: boardErr } = await ownBus.rpc('verify_bus_boarding_otp', { p_booking_id: busId, p_otp: ev.busOtp });
     const { data: after } = await sb.from('bus_ticket_bookings').select('status').eq('id', busId).single();
     check(`unpaid ${tix?.status} board rejected`, !!boardErr && /Payment not yet confirmed/.test(boardErr.message) && after?.status === 'pending_payment');
   } catch (e) {
@@ -1027,9 +1069,70 @@ async function flowD13Post() {
     const locked = await ownTurf.rpc('verify_booking_checkin_otp', { p_booking_id: turfId, p_otp: ev.turfOtp, p_balance_collected: false });
     check('locked secret refuses correct OTP', !!locked.error && /Too many/.test(locked.error.message));
     await sb.from('resource_booking_checkin_secrets').update({ locked_until: null }).eq('booking_id', turfId);
-    const { error: okErr } = await ownTurf.rpc('verify_booking_checkin_otp', { p_booking_id: turfId, p_otp: ev.turfOtp, p_balance_collected: false });
-    const { data: turf } = await sb.from('resource_bookings').select('booking_status').eq('id', turfId).single();
-    check(`owner check-in with customer OTP → ${turf?.booking_status}`, !okErr && turf?.booking_status === 'checked_in');
+    // v37d-part2d: legitimate owner flows go through /api/bookings/[id]/owner-action and must
+    // still pass the client-write guard (check-in runs the definer RPC under the owner's JWT).
+    let ownerToken = (await ownTurf.auth.getSession()).data?.session?.access_token;
+    const ownerAction = async (id, body) => {
+      const call = () => fetch(`${BASE_URL}/api/bookings/${id}/owner-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify(body),
+      });
+      let res = await call();
+      if (res.status === 401) {
+        // Transient auth.getUser failure on the dev server: note it, re-sign-in once and retry.
+        const firstErr = await res.json().catch(() => ({}));
+        ev.notes.push(`${body.action} 401 retry (${firstErr?.error || 'no body'})`);
+        ownerToken = (await (await personaClient(OWNER_TURF.email)).auth.getSession()).data?.session?.access_token;
+        res = await call();
+      }
+      const json = await res.json().catch(() => ({}));
+      if (res.status !== 200) ev.notes.push(`${body.action} ${res.status}: ${json?.error || 'no body'}`);
+      return { status: res.status, json };
+    };
+    const statusOf = async (id) => (await sb.from('resource_bookings').select('booking_status').eq('id', id).single()).data?.booking_status;
+    const ci = await ownerAction(turfId, { action: 'verify_checkin_otp', otp: ev.turfOtp, balanceCollected: false });
+    const ciStatus = await statusOf(turfId);
+    check(`owner-action check-in with customer OTP → ${ci.status}/${ciStatus}`, ci.status === 200 && ciStatus === 'checked_in');
+    const done = await ownerAction(turfId, { action: 'mark_completed', balanceCollected: true });
+    const doneStatus = await statusOf(turfId);
+    check(`owner-action mark_completed → ${done.status}/${doneStatus}`, done.status === 200 && doneStatus === 'completed');
+    // Probe bookings (past slots, confirmed) for no-show and cancel; removed by cleanup()
+    const { data: d7row } = await sb.from('resource_bookings').select('hub_id').eq('id', turfId).single();
+    const probeAt = (daysAgo) => {
+      const s = new Date(Date.now() - daysAgo * 86400000);
+      s.setUTCMinutes(0, 0, 0);
+      return { start_at: s.toISOString(), end_at: new Date(s.getTime() + 3600000).toISOString() };
+    };
+    const mkProbe = async (tag, daysAgo) => {
+      const { data, error } = await sb.from('resource_bookings').insert({
+        booking_code: `${RUN_TAG}-D13-${tag}-${Date.now()}`,
+        hub_id: d7row?.hub_id,
+        listing_id: TURF.listingId,
+        resource_id: TURF.resourceId,
+        customer_id: CUSTOMER.id,
+        guest_name: `D13 ${tag} Probe`,
+        ...probeAt(daysAgo),
+        booking_status: 'confirmed',
+      }).select('id').single();
+      if (error) throw new Error(`probe ${tag}: ${error.message}`);
+      (state.created.turfBookingIds ||= []).push(data.id);
+      return data.id;
+    };
+    const noShowId = await mkProbe('NOSHOW', 40);
+    const ns = await ownerAction(noShowId, { action: 'mark_no_show' });
+    const nsStatus = await statusOf(noShowId);
+    check(`owner-action mark_no_show → ${ns.status}/${nsStatus}`, ns.status === 200 && nsStatus === 'no_show');
+    const cancelId = await mkProbe('CANCEL', 41);
+    const cx = await ownerAction(cancelId, { action: 'cancel_booking', reason: 'D13 guard regression' });
+    const cxStatus = await statusOf(cancelId);
+    check(`owner-action cancel_booking → ${cx.status}/${cxStatus}`, cx.status === 200 && cxStatus === 'cancelled');
+    // v37d-part2e: wrong bus OTP → {ok:false}, counter persists; real OTP then boards
+    const wrongBusOtp = ev.busOtp === '0000' ? '1111' : '0000';
+    const wrongBus = await ownBus.rpc('verify_bus_boarding_otp', { p_booking_id: busId, p_otp: wrongBusOtp });
+    const { data: busSecretWrong } = await sb.from('bus_ticket_boarding_secrets').select('failed_attempts').eq('booking_id', busId).maybeSingle();
+    const { data: busStillConfirmed } = await sb.from('bus_ticket_bookings').select('status').eq('id', busId).single();
+    check('wrong bus OTP rejected (4 attempts left)', !wrongBus.error && wrongBus.data?.ok === false && wrongBus.data?.attempts_remaining === 4 && busSecretWrong?.failed_attempts === 1 && busStillConfirmed?.status === 'confirmed');
     const { data: boarded, error: bErr } = await ownBus.rpc('verify_bus_boarding_otp', { p_booking_id: busId, p_otp: ev.busOtp });
     const { data: bus } = await sb.from('bus_ticket_bookings').select('status').eq('id', busId).single();
     check(`confirmed ticket boards → ${bus?.status}`, !bErr && bus?.status === 'boarded');
@@ -1136,7 +1239,8 @@ async function cleanup(runStartedAt) {
     const tixIds = (tix || []).map((t) => t.id);
     if (tixIds.length) {
       await del('payment_intents', (q) => q.in('bus_ticket_booking_id', tixIds), 'payment_intents (bus_ticket)');
-      await del('bus_ticket_bookings', (q) => q.in('id', tixIds));
+      await del('vertical_order_customer_otps', (q) => q.eq('order_table', 'bus_ticket_bookings').in('order_id', tixIds), 'vertical_order_customer_otps (bus)');
+      await del('bus_ticket_bookings', (q) => q.in('id', tixIds), 'bus_ticket_bookings (+cascade boarding secrets)');
     }
     await del('bus_schedules', (q) => q.in('route_id', routeIds));
     await del('bus_routes', (q) => q.in('id', routeIds));
@@ -1148,7 +1252,7 @@ async function cleanup(runStartedAt) {
   return out;
 }
 
-const FINDINGS_MD = "## Bugs Fixed During This Pass\n\n1. **Bus payment modal hidden under seat modal (UI blocker):** `UniversalPaymentModal` overlay was `z-[90]`, below the still-mounted `BusSeatBookingModal` backdrop (`z-[95]`), so the UTR input was unreachable and a click closed the bus modal. Raised to `z-[110]` (`components/payments/UniversalPaymentModal.tsx`; still below `CustomSelectModal` `z-[130]` and `ConfirmDialog` `z-[150]`).\n2. **Turf customers never got status notifications:** `trg_fn_v22a_orders_and_bookings()` read `NEW.status`, but `resource_bookings` only has `booking_status`. Fixed in Migration #83 (`20261208_pass_v37d_part2_booking_dispatch_notification_fixes.sql`).\n3. **Driver never got \"Trip Assigned\":** `trg_fn_v22a_logistics_and_escrow()` notified `delivery_orders.driver_id` (`drivers.id`) instead of `drivers.profile_id`. Fixed in Migration #83. Verified live: driver.pnd received the notification.\n4. **Bus tickets had no notifications:** added `trg_v37d_notify_bus_ticket_bookings` (operator \"New Bus Ticket\", passenger status updates and activity log). Verified live: owner.bus notified on every ticket; the passenger got \"Bus Ticket Confirmed\".\n5. **Elim Arena data drift:** `deposit_percent` was 100 while `advance_percent` was 50 (the v33a sync trigger never reconciles on INSERT because of the column DEFAULT). Reconciled to 50 in pre-flight.\n6. **Double-booking after UTR submit (v37d-part2b):** turf/bus holds lapsed 15 minutes after checkout even when the UTR was already submitted (booking stays `pending_payment` until the payments desk approves), while the turf overlap trigger kept abandoned holds forever. Migration #84 (`20261208_pass_v37d_part2b_payment_hold_integrity.sql`) + `isActiveOccupancyBooking()` / `/api/bookings/availability` now hold while fresh **or** while the proof is `pending_manual`; rejection releases. Verified by FLOW-D12.\n7. **Unpaid passengers could board (v37d-part2c):** `verify_bus_boarding_otp` accepted `pending_payment` tickets. Migration #85 (`20261208_pass_v37d_part2c_otp_and_boarding_integrity.sql`) now requires `confirmed` and gives unpaid tickets a clear \"Payment not yet confirmed\" error. It also strips `boarding_otp` from the RPC response, and the `OwnerBusRoutesManager` manifest offers **Board** only for confirmed tickets. Verified by FLOW-D13.\n8. **Operator could learn the turf check-in OTP (v37d-part2c):** there were three leaks. (a) The plaintext sat in `resource_bookings.checkin_otp`, which the operator can read. (b) `checkin_otp_hash` was an unsalted SHA-256 of a 4-digit code that the operator could also read, so 9,000 guesses brute-forced it offline. (c) `verify_booking_checkin_otp` had no attempt limit. Migration #85 adds a private `resource_booking_checkin_secrets` table (RLS on, no policies, no grants) for the verifier hash and attempt counter. Trigger `trg_vault_resource_booking_checkin_otp_v37d` moves the plaintext into the customer-only `vertical_order_customer_otps` vault, derives the hash from the plaintext, and NULLs `checkin_otp`, `checkin_otp_hash` and `checkin_otp_display_for_customer` on the row. On UPDATE it refuses OTP writes from client roles: operators hold an UPDATE policy on `resource_bookings` and could otherwise plant a code of their choosing. Deriving the hash this way also repairs `create_turf_slot_booking`'s md5 hash, which the verifier could never match. Legacy rows are backfilled. The verifier now enforces a **5-attempt / 15-minute lockout**: a wrong OTP returns `{ok:false, attempts_remaining}` instead of raising, so the counter persists, and `/api/bookings/[id]/owner-action` maps it to 400, or 429 while locked. My Tickets reads the OTP from the vault. Verified by FLOW-D13: the operator sees no OTP, hash or secret; the customer card shows the OTP; a wrong attempt leaves 4; a locked secret refuses even the right OTP; the operator cannot plant their own OTP; and the owner checks in with the OTP the customer gives.\n\n## Remaining Launch Blockers / Follow-ups (not fixed in this pass)\n\n- **P1 (pre-existing) — Operators can set `resource_bookings` status columns directly:** the \"Operators can update resource bookings\" RLS policy has no column or state limits, so an operator can PATCH `booking_status=checked_in` (and `payment_status`/`settlement_status`), skipping the OTP RPC. Escrow money stays safe, because `merchant_settlements` has no operator write policy and only `verify_booking_checkin_otp` unlocks it, but the booking state and the customer’s \"Checked In\" notification can be faked. Fix: a BEFORE UPDATE guard that allows status transitions only from definer RPCs or service_role, after auditing the owner flows that write these columns directly.\n- **P1 — Bus `boarding_otp` is still plaintext on `bus_ticket_bookings`** and readable by the operator under RLS. Boarding now requires a paid ticket, but the OTP proves nothing about the passenger being present. It needs the same vault, private secret and lockout treatment as the turf OTP, with My Tickets and the boarding pass reading from the vault.\n- **P2 — Turf check-in does not require payment approval:** `verify_booking_checkin_otp` only rejects `cancelled`/`no_show`/`completed`, so a `pending_payment` escrow booking can be checked in before the payments desk approves the advance. Decide whether that is intended for the balance-at-venue model.\n- **P2 — `/activity` does not list bus tickets** (only the `payment_intents` receipt). Tickets live under `/bookings?tab=my_tickets`.\n- **P2 — Cosmetic:** the bus modal header and owner schedule card always show `/seat` even in per-person mode, and the InterCityBusTab empty-state link targets `/workspace/owner?tab=bookings_stays` (the owner tab is `bookings`).\n- **Ops:** Pick N Drop requires a mediator (UPI verify, then escrow release) to reach `completed`. The driver path ends at `delivered_pending_confirm` by design. This pass added sim persona `mediator.lamka@sim.ddoodle.in` (kept). The dev server's cold compiles took up to ~100 s per route, so use a production build for launch-day load.\n\n";
+const FINDINGS_MD = "## Bugs Fixed During This Pass\n\n1. **Bus payment modal hidden under seat modal (UI blocker):** `UniversalPaymentModal` overlay was `z-[90]`, below the still-mounted `BusSeatBookingModal` backdrop (`z-[95]`), so the UTR input was unreachable and a click closed the bus modal. Raised to `z-[110]` (`components/payments/UniversalPaymentModal.tsx`; still below `CustomSelectModal` `z-[130]` and `ConfirmDialog` `z-[150]`).\n2. **Turf customers never got status notifications:** `trg_fn_v22a_orders_and_bookings()` read `NEW.status`, but `resource_bookings` only has `booking_status`. Fixed in Migration #83 (`20261208_pass_v37d_part2_booking_dispatch_notification_fixes.sql`).\n3. **Driver never got \"Trip Assigned\":** `trg_fn_v22a_logistics_and_escrow()` notified `delivery_orders.driver_id` (`drivers.id`) instead of `drivers.profile_id`. Fixed in Migration #83. Verified live: driver.pnd received the notification.\n4. **Bus tickets had no notifications:** added `trg_v37d_notify_bus_ticket_bookings` (operator \"New Bus Ticket\", passenger status updates and activity log). Verified live: owner.bus notified on every ticket; the passenger got \"Bus Ticket Confirmed\".\n5. **Elim Arena data drift:** `deposit_percent` was 100 while `advance_percent` was 50 (the v33a sync trigger never reconciles on INSERT because of the column DEFAULT). Reconciled to 50 in pre-flight.\n6. **Double-booking after UTR submit (v37d-part2b):** turf/bus holds lapsed 15 minutes after checkout even when the UTR was already submitted (booking stays `pending_payment` until the payments desk approves), while the turf overlap trigger kept abandoned holds forever. Migration #84 (`20261208_pass_v37d_part2b_payment_hold_integrity.sql`) + `isActiveOccupancyBooking()` / `/api/bookings/availability` now hold while fresh **or** while the proof is `pending_manual`; rejection releases. Verified by FLOW-D12.\n7. **Unpaid passengers could board (v37d-part2c):** `verify_bus_boarding_otp` accepted `pending_payment` tickets. Migration #85 (`20261208_pass_v37d_part2c_otp_and_boarding_integrity.sql`) now requires `confirmed` and gives unpaid tickets a clear \"Payment not yet confirmed\" error. It also strips `boarding_otp` from the RPC response, and the `OwnerBusRoutesManager` manifest offers **Board** only for confirmed tickets. Verified by FLOW-D13.\n8. **Operator could learn the turf check-in OTP (v37d-part2c):** there were three leaks. (a) The plaintext sat in `resource_bookings.checkin_otp`, which the operator can read. (b) `checkin_otp_hash` was an unsalted SHA-256 of a 4-digit code that the operator could also read, so 9,000 guesses brute-forced it offline. (c) `verify_booking_checkin_otp` had no attempt limit. Migration #85 adds a private `resource_booking_checkin_secrets` table (RLS on, no policies, no grants) for the verifier hash and attempt counter. Trigger `trg_vault_resource_booking_checkin_otp_v37d` moves the plaintext into the customer-only `vertical_order_customer_otps` vault, derives the hash from the plaintext, and NULLs `checkin_otp`, `checkin_otp_hash` and `checkin_otp_display_for_customer` on the row. On UPDATE it refuses OTP writes from client roles: operators hold an UPDATE policy on `resource_bookings` and could otherwise plant a code of their choosing. Deriving the hash this way also repairs `create_turf_slot_booking`'s md5 hash, which the verifier could never match. Legacy rows are backfilled. The verifier now enforces a **5-attempt / 15-minute lockout**: a wrong OTP returns `{ok:false, attempts_remaining}` instead of raising, so the counter persists, and `/api/bookings/[id]/owner-action` maps it to 400, or 429 while locked. My Tickets reads the OTP from the vault. Verified by FLOW-D13: the operator sees no OTP, hash or secret; the customer card shows the OTP; a wrong attempt leaves 4; a locked secret refuses even the right OTP; the operator cannot plant their own OTP; and the owner checks in with the OTP the customer gives.\n9. **Operator could board a passenger without them present (v37d-part2e):** the bus boarding OTP sat in plaintext in `bus_ticket_bookings.boarding_otp`, which the operator can read, and `verify_bus_boarding_otp` compared plaintext with no attempt limit. Migration #87 (`20261208_pass_v37d_part2e_bus_boarding_otp_vault.sql`) adds a private `bus_ticket_boarding_secrets` table (RLS on, no policies, no grants) for the sha256 verifier and attempt counter, and lets the customer-only `vertical_order_customer_otps` vault hold `bus_ticket_bookings`. Trigger `trg_vault_bus_ticket_boarding_otp_v37d` vaults the plaintext under the passenger, stores the hash and NULLs `boarding_otp`. On UPDATE it refuses OTP writes from client roles, because the operator's ALL policy would otherwise let them plant a code. `create_bus_ticket_booking` returns the OTP only in its response to the caller (the online passenger, or the counter clerk issuing a walk-in ticket). The verifier enforces a **5-attempt / 15-minute lockout** and returns `{ok:false, attempts_remaining}` on a wrong OTP; the confirmed-only rule is kept. My Tickets and the boarding pass read from the vault, and the owner **Board** flow shows the attempts left. Verified by FLOW-D13: owner.bus sees no OTP, secret or vault row and cannot plant an OTP; My Tickets shows the OTP; a wrong OTP leaves 4; and the confirmed ticket boards with the real OTP.\n10. **Operators could write booking state directly (v37d-part2d, pre-existing P1):** the \"Operators can update resource bookings\" RLS policy had no column limits, so an operator could PATCH `booking_status=checked_in` (and `payment_status`/`settlement_status`/`checked_in_at`/amounts) via PostgREST, skipping the OTP RPC and faking the customer’s \"Checked In\" notification. Escrow was never at risk. Migration #86 (`20261208_pass_v37d_part2d_resource_booking_status_guard.sql`) adds `trg_resource_bookings_client_guard_v37d`: for `authenticated`/`anon` sessions only `notes`, `guest_name`, `guest_phone`, `team_name`, `player_count` and `slot_label` (plus `settlement_status` for super_admin) may change. Definer RPCs and the service-role routes are unaffected. Verified by FLOW-D13: six forged owner PATCHes are rejected with no fake notification, notes stay editable, and owner-action check-in (OTP), mark_completed, no-show and cancel all succeed.\n\n## Remaining Launch Blockers / Follow-ups (not fixed in this pass)\n\n- **P2 — Turf check-in does not require payment approval:** `verify_booking_checkin_otp` only rejects `cancelled`/`no_show`/`completed`, so a `pending_payment` escrow booking can be checked in before the payments desk approves the advance. Decide whether that is intended for the balance-at-venue model.\n- **P2 — `/activity` does not list bus tickets** (only the `payment_intents` receipt). Tickets live under `/bookings?tab=my_tickets`.\n- **P2 — Cosmetic:** the bus modal header and owner schedule card always show `/seat` even in per-person mode, and the InterCityBusTab empty-state link targets `/workspace/owner?tab=bookings_stays` (the owner tab is `bookings`).\n- **Ops:** Pick N Drop requires a mediator (UPI verify, then escrow release) to reach `completed`. The driver path ends at `delivered_pending_confirm` by design. This pass added sim persona `mediator.lamka@sim.ddoodle.in` (kept). The dev server's cold compiles took up to ~100 s per route, so use a production build for launch-day load.\n\n";
 
 // ─── Report ─────────────────────────────────────────────────────────────────
 function writeOutputs(runStartedAt, cleanupLines) {
