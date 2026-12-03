@@ -165,12 +165,31 @@ export async function POST(
         const msg = rpcErr.message || 'Check-in OTP verification failed.';
         const status = /invalid check-in otp/i.test(msg)
           ? 400
+          : /too many/i.test(msg)
+            ? 429
           : /forbidden/i.test(msg)
             ? 403
             : /cannot check in/i.test(msg)
               ? 409
               : 400;
         return NextResponse.json({ error: msg }, { status });
+      }
+
+      // v37d-part2c: a wrong OTP returns { ok: false } (instead of raising) so the
+      // attempt counter / lockout survives the transaction.
+      const checkinResult = (rpcResult ?? {}) as {
+        ok?: boolean;
+        error?: string;
+        attempts_remaining?: number;
+      };
+      if (checkinResult.ok === false) {
+        return NextResponse.json(
+          {
+            error: checkinResult.error || 'Invalid check-in OTP.',
+            attemptsRemaining: checkinResult.attempts_remaining ?? null,
+          },
+          { status: 400 }
+        );
       }
 
       const { data: refreshedBooking } = await actor.supabaseAdmin

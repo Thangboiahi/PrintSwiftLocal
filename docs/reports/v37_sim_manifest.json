@@ -16,7 +16,7 @@
   ],
   "utrs": [],
   "receiptCodes": [],
-  "updatedAt": "2026-12-03T02:47:17.407Z",
+  "updatedAt": "2026-12-03T03:47:46.526Z",
   "baseUrl": "http://127.0.0.1:3000",
   "personas": {
     "ownerFree": {
@@ -313,11 +313,11 @@
     ]
   },
   "v37dPart2": {
-    "runAt": "2026-12-03T02:47:17.407Z",
-    "runStartedAt": "2026-12-03T02:39:10.997Z",
+    "runAt": "2026-12-03T03:47:46.526Z",
+    "runStartedAt": "2026-12-03T03:31:28.980Z",
     "baseUrl": "http://127.0.0.1:3000",
     "summary": {
-      "PASS": 6,
+      "PASS": 7,
       "WARN": 0,
       "FAIL": 0
     },
@@ -367,11 +367,11 @@
       },
       "bus": {
         "hubId": "beee2391-297b-4ba6-8927-f216c4852055",
-        "routeA": "4ccf196f-656f-4d7a-aa57-9367924c4ca2",
-        "scheduleA": "b42b3156-6caf-435e-8e33-34a48d692897",
+        "routeA": "25ebe50a-944f-4064-803c-3727acfcb086",
+        "scheduleA": "040a5bf1-6461-4c21-a573-bc3039268a81",
         "seatCountA": 12,
-        "routeB": "a59ef5ec-7263-40e0-ad13-2d3e170cae01",
-        "scheduleB": "a825659a-bc28-4a14-8a4e-35f5704952b8"
+        "routeB": "479b1458-8679-41b3-97f0-80df67e7c37a",
+        "scheduleB": "9f580d12-f18b-4389-8d4e-d799110fdab8"
       },
       "driver": {
         "id": "ea4ada5a-800b-46a7-a086-52cd8dd33be1",
@@ -396,17 +396,17 @@
       {
         "id": "FLOW-D7",
         "status": "PASS",
-        "details": "slot 06:00 AM – 07:00 AM rate ₹800 (UI ₹800:true), 50% deposit ₹400 shown:true, CTA \"Lock Slot & Pay ₹412\"; DB DDB-2612-4334 pending_payment/pending_manual_review adv ₹400 bal ₹400 total ₹812; intent PSL-CABA0A pending_manual ₹412; RLS customer:true owner.turf:true; reload: slot disabled:true \"Booked\":true; DB overlap insert rejected:true; /activity Bookings card:true"
+        "details": "slot 06:00 AM – 07:00 AM rate ₹800 (UI ₹800:true), 50% deposit ₹400 shown:true, CTA \"Lock Slot & Pay ₹412\"; DB DDB-2612-1578 pending_payment/pending_manual_review adv ₹400 bal ₹400 total ₹812; intent PSL-E55B28 pending_manual ₹412; RLS customer:true owner.turf:true; reload: slot disabled:true \"Booked\":true; DB overlap insert rejected:true; /activity Bookings card:true"
       },
       {
         "id": "FLOW-D8",
         "status": "PASS",
-        "details": "card pill \"10 / 12 Seats Left\"; 1C/1D held+disabled:true/true; Driver cell:true; 1A \"Seat 1A — ₹450\"; CTA \"Proceed to Pay ₹450\"; DB DD-BUS-F7C9BD seats 1A ₹450 pending_payment; intent DD-PAY-6A0A25 pending_manual; reload 1A disabled:true \"Seat 1A — Booked\"; RLS customer:true owner.bus:true; My Tickets pass:true; /activity receipt:true; owner.bus notified:1"
+        "details": "card pill \"10 / 12 Seats Left\"; 1C/1D held+disabled:true/true; Driver cell:true; 1A \"Seat 1A — ₹450\"; CTA \"Proceed to Pay ₹450\"; DB DD-BUS-A289B9 seats 1A ₹450 pending_payment; intent DD-PAY-4DEC7D pending_manual; reload 1A disabled:true \"Seat 1A — Booked\"; RLS customer:true owner.bus:true; My Tickets pass:true; /activity receipt:true; owner.bus notified:1"
       },
       {
         "id": "FLOW-D9",
         "status": "PASS",
-        "details": "stepper 2 pax; \"₹600 × 2 = ₹1,200\"; CTA \"Proceed to Pay ₹1,200\"; DB DD-BUS-6AD282 seat_count 2 ₹1200; availability 10 → 8; card pill \"8 / 10 Seats Left\":true; owner.bus RLS:true; My Tickets pass:true; /activity receipt:true"
+        "details": "stepper 2 pax; \"₹600 × 2 = ₹1,200\"; CTA \"Proceed to Pay ₹1,200\"; DB DD-BUS-532E77 seat_count 2 ₹1200; availability 10 → 8; card pill \"8 / 10 Seats Left\":true; owner.bus RLS:true; My Tickets pass:true; /activity receipt:true"
       },
       {
         "id": "FLOW-D12",
@@ -416,12 +416,17 @@
       {
         "id": "FLOW-D10",
         "status": "PASS",
-        "details": "order PND-261203-848172 fare ₹52 (UI ₹52) → payment_submitted:true; mediator verify → escrow_held; customer UI OTPs shown:true match vault:true; driver saw job & accepted → driver_assigned:true; pickup OTP → picked_up:true; dropoff OTP+POD → delivered_pending_confirm:true (POD object in private bucket:true pod-1796265975695.webp 1590B); driver badge:true; mediator release → completed:true; customer /activity \"Completed\":true; customer status notifications 7; driver \"Trip Assigned\" notified:true"
+        "details": "order PND-261203-ABDAF3 fare ₹52 (UI ₹52) → payment_submitted:true; mediator verify → escrow_held; customer UI OTPs shown:true match vault:true; driver saw job & accepted → driver_assigned:true; pickup OTP → picked_up:true; dropoff OTP+POD → delivered_pending_confirm:true (POD object in private bucket:true pod-1796269596815.webp 1552B); driver badge:true; mediator release → completed:true; customer /activity \"Completed\":true; customer status notifications 7; driver \"Trip Assigned\" notified:true"
       },
       {
         "id": "FLOW-D11",
         "status": "PASS",
         "details": "approved 3 intents → turf confirmed/advance_escrow_held, bus confirmed; customer notifications this run 10 covering 4/4 codes; drawer shows 4; /activity alerts panel shows 4; turf card Confirmed:true; PnD card:true; pageErrors 0, HTTP 5xx 0, native dialogs 0, native controls 0"
+      },
+      {
+        "id": "FLOW-D13",
+        "status": "PASS",
+        "details": "turf row has no OTP/plaintext/hash:true; private verifier secret present:true; vaulted:true; owner.turf cannot read verifier secret:true; owner.turf cannot re-seed OTP:true; owner.turf sees row w/o OTP:true; owner.turf vault rows 0:true; customer vault read:true; My Tickets card shows OTP:true; unpaid pending_payment board rejected:true; wrong turf OTP rejected (4 attempts left):true; locked secret refuses correct OTP:true; owner check-in with customer OTP → checked_in:true; confirmed ticket boards → boarded:true; board response omits OTP:true"
       }
     ],
     "evidence": {
@@ -430,35 +435,35 @@
         "slotRate": 800,
         "submitText": "Lock Slot & Pay ₹412",
         "nativeControls": 0,
-        "utr": "626561314782",
-        "bookingId": "0a2f90fd-d5e2-42ab-bb6f-8449c9ed5335",
-        "code": "DDB-2612-4334",
+        "utr": "626882210333",
+        "bookingId": "408f0f07-0a29-4a26-b711-0a45ea9f902b",
+        "code": "DDB-2612-1578",
         "status": "pending_payment",
         "payment": "pending_manual_review",
         "advance": 400,
         "total": 812,
         "balance": 400,
         "intent": {
-          "id": "2f53deeb-e9e3-4ee4-8131-0d237be30eec",
-          "intent_code": "PSL-CABA0A",
+          "id": "c6c401e1-3168-49c4-a11b-cc7faef91634",
+          "intent_code": "PSL-E55B28",
           "status": "pending_manual",
-          "upi_utr_ref": "626561314782",
+          "upi_utr_ref": "626882210333",
           "amount_inr": 412
         }
       },
       "d8": {
         "nativeControls": 0,
-        "utr": "626565854577",
-        "bookingId": "1cf3dc4f-8e59-47dd-b44d-f2f0a058e9d4",
-        "code": "DD-BUS-F7C9BD",
+        "utr": "626899356475",
+        "bookingId": "39c4075a-c68d-43fa-be17-a168f67448d1",
+        "code": "DD-BUS-A289B9",
         "seats": [
           "1A"
         ],
         "total": 450,
         "status": "pending_payment",
         "intent": {
-          "id": "207e9e2b-b58b-4837-bdac-9400069a4f8c",
-          "intent_code": "DD-PAY-6A0A25",
+          "id": "e90cb38d-ec1f-465c-a557-ae904531ec68",
+          "intent_code": "DD-PAY-4DEC7D",
           "status": "pending_manual",
           "amount_inr": 450
         },
@@ -466,15 +471,15 @@
       },
       "d9": {
         "availableBefore": 10,
-        "utr": "626571868511",
-        "bookingId": "0eeed0f1-9f86-4338-9d1c-0f64ebe46e1d",
-        "code": "DD-BUS-6AD282",
+        "utr": "626905939815",
+        "bookingId": "f75f7ee4-3ff4-40b4-ac38-410f028f619f",
+        "code": "DD-BUS-532E77",
         "seatCount": 2,
         "total": 1200,
         "availableAfter": 8,
         "intent": {
-          "id": "d0bc1a07-f672-4fc9-a7eb-622f45465d68",
-          "intent_code": "DD-PAY-9CAD76",
+          "id": "29826f54-7b1c-492f-88d7-38a42d3d6385",
+          "intent_code": "DD-PAY-61829D",
           "status": "pending_manual"
         }
       },
@@ -487,6 +492,28 @@
         "trgReleased": true,
         "busReleased": true
       },
+      "d13": {
+        "notes": [
+          "turf row has no OTP/plaintext/hash:true",
+          "private verifier secret present:true",
+          "vaulted:true",
+          "owner.turf cannot read verifier secret:true",
+          "owner.turf cannot re-seed OTP:true",
+          "owner.turf sees row w/o OTP:true",
+          "owner.turf vault rows 0:true",
+          "customer vault read:true",
+          "My Tickets card shows OTP:true",
+          "unpaid pending_payment board rejected:true",
+          "wrong turf OTP rejected (4 attempts left):true",
+          "locked secret refuses correct OTP:true",
+          "owner check-in with customer OTP → checked_in:true",
+          "confirmed ticket boards → boarded:true",
+          "board response omits OTP:true"
+        ],
+        "ok": true,
+        "turfOtp": "9933",
+        "busOtp": "2854"
+      },
       "d10": {
         "statusSeen": [
           "driver_assigned",
@@ -496,28 +523,28 @@
           "completed"
         ],
         "nativeControls": 0,
-        "utr": "626585146920",
-        "orderId": "4b8c0e15-1e28-48b4-a08e-1625dc6e34ef",
-        "code": "PND-261203-848172",
+        "utr": "626932708164",
+        "orderId": "f40e4f57-9096-468f-a1f5-a9b0d93b4240",
+        "code": "PND-261203-ABDAF3",
         "fare": 52,
         "hubId": "beee2391-297b-4ba6-8927-f216c4852055",
         "customerMidBadge": true,
-        "podPath": "orders/4b8c0e15-1e28-48b4-a08e-1625dc6e34ef/pod-1796265975695.webp",
+        "podPath": "orders/f40e4f57-9096-468f-a1f5-a9b0d93b4240/pod-1796269596815.webp",
         "podObjects": [
           {
-            "name": "pod-1796265975695.webp",
-            "bytes": 1590
+            "name": "pod-1796269596815.webp",
+            "bytes": 1552
           }
         ],
         "podStored": true,
         "customerNotifs": [
-          "Pick N Drop Payment Submitted (PND-261203-848172)",
-          "Pick N Drop Escrow Held (PND-261203-848172)",
-          "Pick N Drop Driver Assigned (PND-261203-848172)",
-          "Pick N Drop Picked Up (PND-261203-848172)",
-          "Pick N Drop In Transit (PND-261203-848172)",
-          "Pick N Drop Delivered Pending Confirm (PND-261203-848172)",
-          "Pick N Drop Completed (PND-261203-848172)"
+          "Pick N Drop Payment Submitted (PND-261203-ABDAF3)",
+          "Pick N Drop Escrow Held (PND-261203-ABDAF3)",
+          "Pick N Drop Driver Assigned (PND-261203-ABDAF3)",
+          "Pick N Drop In Transit (PND-261203-ABDAF3)",
+          "Pick N Drop Picked Up (PND-261203-ABDAF3)",
+          "Pick N Drop Delivered Pending Confirm (PND-261203-ABDAF3)",
+          "Pick N Drop Completed (PND-261203-ABDAF3)"
         ],
         "driverNotified": true
       },
@@ -533,10 +560,10 @@
         },
         "customerNotifications": 10,
         "codesWithNotification": [
-          "DDB-2612-4334",
-          "DD-BUS-F7C9BD",
-          "DD-BUS-6AD282",
-          "PND-261203-848172"
+          "DDB-2612-1578",
+          "DD-BUS-A289B9",
+          "DD-BUS-532E77",
+          "PND-261203-ABDAF3"
         ],
         "nativeControls": 0
       }
@@ -545,7 +572,7 @@
     "serverErrors": [],
     "nativeDialogs": [],
     "cleanup": [
-      "delivery-pods: removed 1 POD object(s) for 4b8c0e15-1e28-48b4-a08e-1625dc6e34ef",
+      "delivery-pods: removed 1 POD object(s) for f40e4f57-9096-468f-a1f5-a9b0d93b4240",
       "payment_intents (pick_n_drop): deleted 1",
       "delivery_orders (+cascade secrets/events/transactions): deleted 1",
       "merchant_settlements: deleted 1",
@@ -556,10 +583,10 @@
       "bus_ticket_bookings: deleted 2",
       "bus_schedules: deleted 2",
       "bus_routes: deleted 2",
-      "notifications (DDB-2612-4334): deleted 2",
-      "notifications (DD-BUS-F7C9BD): deleted 2",
-      "notifications (DD-BUS-6AD282): deleted 2",
-      "notifications (PND-261203-848172): deleted 8"
+      "notifications (DDB-2612-1578): deleted 3",
+      "notifications (DD-BUS-A289B9): deleted 3",
+      "notifications (DD-BUS-532E77): deleted 2",
+      "notifications (PND-261203-ABDAF3): deleted 8"
     ]
   }
 }

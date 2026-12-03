@@ -163,6 +163,23 @@ export function MyTicketsPassesTab() {
             resource_name: res?.name ? String(res.name) : undefined,
           };
         });
+        // v37d-part2c: plaintext check-in OTPs live only in the customer-scoped RLS vault.
+        const turfIds = mappedTurf.map((b) => b.id);
+        if (turfIds.length > 0) {
+          const { data: vaultRows } = await supabase
+            .from('vertical_order_customer_otps')
+            .select('order_id, otp_display')
+            .eq('order_table', 'resource_bookings')
+            .in('order_id', turfIds);
+          const vault = new Map<string, string>();
+          for (const v of (vaultRows || []) as Array<{ order_id: string; otp_display: string }>) {
+            vault.set(v.order_id, v.otp_display);
+          }
+          for (const b of mappedTurf) {
+            const vaulted = vault.get(b.id);
+            if (vaulted) b.checkin_otp_display_for_customer = vaulted;
+          }
+        }
         setTurfBookings(mappedTurf);
       } else {
         setTurfBookings([]);
@@ -382,7 +399,7 @@ export function MyTicketsPassesTab() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {turfBookings.map((bk) => {
                   const badge = getTicketBadge(bk.booking_status);
-                  const otp = bk.checkin_otp || bk.checkin_otp_display_for_customer;
+                  const otp = bk.checkin_otp_display_for_customer;
                   const balanceDue = Number(
                     bk.balance_due_inr ?? bk.balance_at_venue_inr ?? 0
                   );

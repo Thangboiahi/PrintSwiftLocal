@@ -1263,7 +1263,7 @@ export function OwnerBusRoutesManager({
             {filteredTickets.map((t) => {
               const badge = getTicketStatusPill(t.status);
               const canBoard =
-                t.status === 'confirmed' || t.status === 'pending_payment';
+                t.status === 'confirmed'; // v37d-part2c: unpaid (pending_payment) tickets cannot board
               return (
                 <div
                   key={t.id}

@@ -367,7 +367,10 @@ export async function POST(req: NextRequest) {
     const slotLabel = String(body.slotLabel ?? body.slot_label ?? '').trim() || null;
 
     // Best-effort v33a enrichment (safe even if v33a columns are not yet migrated)
-    if (teamName || playerCount || slotLabel || checkinOtp) {
+    // v37d-part2c: the check-in OTP is NOT re-written here — create_atomic_resource_booking already
+    // received it and the vault trigger keeps plaintext + hash off the operator-readable row.
+    // Always runs so deposit_paid_inr / balance_due_inr are populated for every booking.
+    {
       await actor.supabaseAdmin
         .from('resource_bookings')
         .update({
@@ -376,7 +379,6 @@ export async function POST(req: NextRequest) {
           slot_label: slotLabel,
           deposit_paid_inr: quote.advance_amount_inr,
           balance_due_inr: quote.balance_at_venue_inr,
-          checkin_otp: checkinOtp,
         })
         .eq('id', bookingId)
         .then(() => undefined, () => undefined);
