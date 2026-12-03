@@ -42,7 +42,19 @@ export default function MessagesPage() {
 
         if (!active || !Array.isArray(data)) return;
 
-        const mapped: EnquiryRecord[] = data.map((row) => {
+        // v38c: senders can now read back their own enquiries (RLS). This page is the
+        // operator inbox, so hide enquiries the signed-in user sent to other listings.
+        const { data: authData } = await supabase.auth.getUser();
+        const myUid = authData?.user?.id || null;
+        const inboxRows = data.filter(
+          (row) =>
+            !myUid ||
+            !row.sender_id ||
+            String(row.sender_id) !== myUid ||
+            String(row.owner_id || '') === myUid
+        );
+
+        const mapped: EnquiryRecord[] = inboxRows.map((row) => {
           const matchedListing = listings.find((l) => l.id === row.listing_id);
           const rawStatus = String(row.status || 'new').toLowerCase();
           const normalizedStatus: EnquiryRecord['status'] =

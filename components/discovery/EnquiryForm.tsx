@@ -78,8 +78,11 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
 
     setIsSubmitting(true);
 
+    let isSignedIn = false;
     try {
       if (isSupabaseConfigured()) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        isSignedIn = Boolean(sessionData?.session?.user?.id);
         const { error } = await supabase.from('enquiries').insert({
           listing_id: listingId,
           sender_name: trimmedName,
@@ -103,7 +106,9 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
 
       setIsSubmitted(true);
       toast.success(
-        `Enquiry delivered to ${listingTitle || 'the listing owner'}. Track replies in Messages.`
+        isSignedIn
+          ? `Enquiry delivered to ${listingTitle || 'the listing owner'}. Track the reply in Activity → Enquiries.`
+          : `Enquiry delivered to ${listingTitle || 'the listing owner'}. The owner will contact you on the phone or email you shared.`
       );
       setSenderName('');
       setSenderContact('');

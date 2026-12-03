@@ -280,6 +280,7 @@ interface HydratedEnquiryItem {
   message: string;
   status: string;
   createdAt: string;
+  ownerReply?: string | null;
 }
 
 const DELIVERY_STEPS = [
@@ -686,8 +687,11 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
           ? supabase
               .from('enquiries')
               .select(
-                'id, listing_id, sender_name, sender_phone, sender_email, message, status, created_at, listings(id, title, locality)'
+                'id, listing_id, sender_name, sender_phone, sender_email, message, status, owner_reply, replied_at, created_at, listings(id, title, locality)'
               )
+              // v38c: personal Activity shows the enquiries this user SENT (RLS
+              // enquiries_sender_select_own_v38c); received ones live in the workspace inbox.
+              .eq('sender_id', uid)
               .order('created_at', { ascending: false })
               .limit(30)
           : Promise.resolve({ data: null }),
@@ -1034,6 +1038,10 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             message: String(row.message || ''),
             status: String(row.status || 'new'),
             createdAt: String(row.created_at || new Date().toISOString()),
+            ownerReply:
+              typeof row.owner_reply === 'string' && row.owner_reply.trim()
+                ? row.owner_reply.trim()
+                : null,
           };
         });
         setRemoteEnquiries(mappedEnq);
@@ -3165,7 +3173,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
 
             {visibleEnquiries.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-6 text-center text-xs text-[var(--ps-text-muted)]">
-                No enquiries submitted or received yet. Send an enquiry from any listing page to see it tracked here.
+                No enquiries sent yet. Send an enquiry from any listing page to track the owner&apos;s reply here.
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
@@ -3198,6 +3206,16 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                       <p className="text-[var(--ps-text-muted)] line-clamp-2">
                         {enq.message}
                       </p>
+                      {enq.ownerReply && (
+                        <div className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2">
+                          <p className="text-[10px] font-bold uppercase text-[var(--ps-accent)]">
+                            Owner reply
+                          </p>
+                          <p className="text-[var(--ps-text)] whitespace-pre-line">
+                            {enq.ownerReply}
+                          </p>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-[var(--ps-text-muted)]">
                         <span>
                           {enq.senderName} · {enq.listingLocality}
