@@ -331,7 +331,7 @@ export async function POST(req: NextRequest) {
     if (rpcErr) {
       const msg = rpcErr.message || 'Failed to reserve booking slot.';
       const isConflict =
-        /no longer available|unavailable|overlap/i.test(msg);
+        /no longer available|unavailable|overlap|already booked/i.test(msg);
       return NextResponse.json(
         {
           error: msg,

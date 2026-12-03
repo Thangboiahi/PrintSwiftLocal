@@ -10,7 +10,7 @@
  * Owner / mediator access goes through persona-scoped RLS sessions.
  *
  * Usage: node scripts/run-v37d-part2-ui.mjs
- * Env:   BASE_URL, SIM_PASSWORD, HEADLESS=false, KEEP_SIM_DATA=true, ONLY=D7,D8
+ * Env:   BASE_URL, SIM_PASSWORD, HEADLESS=false, KEEP_SIM_DATA=true, ONLY=D7,D8,D12
  */
 
 import fs from 'node:fs';
@@ -136,7 +136,7 @@ async function newContext(browser, label) {
       /* ignore */
     }
   });
-  context.setDefaultNavigationTimeout(120000);
+  context.setDefaultNavigationTimeout(300000);
   context.setDefaultTimeout(30000);
   const page = await context.newPage();
   page.on('pageerror', (err) => pageErrors.push(`[${label}] ${err.message}`));
@@ -682,7 +682,14 @@ async function flowD10(browser, custPage) {
     const vCard = custPage.getByTestId(`pnd-vehicle-card-${slug}`);
     await vCard.waitFor({ state: 'visible', timeout: 180000 });
     await vCard.click();
-    await custPage.getByTestId('pnd-live-fare-summary').waitFor({ state: 'visible', timeout: 180000 });
+    // A cold dev-server compile can time out the first live quote; use the panel's own Retry like a user would
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ok = await custPage.getByTestId('pnd-live-fare-summary').waitFor({ state: 'visible', timeout: 60000 }).then(() => true).catch(() => false);
+      if (ok) break;
+      ev.quoteRetries = attempt + 1;
+      await custPage.getByRole('button', { name: 'Retry' }).first().click().catch(() => {});
+      if (attempt === 2) throw new Error('live fare quote never loaded');
+    }
     const fareTxt = await bodyText(custPage.getByTestId(`pnd-vehicle-price-${slug}`));
     const sender = custPage.getByTestId('pnd-parcel-sender-phone-digits');
     if (((await sender.inputValue().catch(() => '')) || '').replace(/\D/g, '').length < 10) await sender.fill('9862000437');
@@ -808,6 +815,144 @@ async function flowD10(browser, custPage) {
   }
 }
 
+// ─── FLOW-D12 Payment-hold integrity (15-minute lapse regression) ──────────
+// Time-travel via service key (created_at backdated 20 min); assertions run through
+// the real customer UI + public RPCs. Must run before D11 (which approves intents).
+async function flowD12(page) {
+  const notes = [];
+  const ev = (state.flows.d12 = {});
+  const probes = { rb: [], bus: [] };
+  const ago = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+  try {
+    const d7 = state.flows.d7;
+    const d8 = state.flows.d8;
+    const d9 = state.flows.d9;
+    if (!d7?.bookingId || !d8?.bookingId || !d9?.bookingId) throw new Error('D7/D8/D9 evidence missing');
+
+    // 1. Paid (UTR under review) holds must survive the 15-minute window
+    await sb.from('resource_bookings').update({ created_at: ago }).eq('id', d7.bookingId);
+    await sb.from('bus_ticket_bookings').update({ created_at: ago }).in('id', [d8.bookingId, d9.bookingId]);
+    const avail = await loadTurfAvailability(page);
+    const slots = avail.slots || avail.data?.slots || [];
+    const paidSlot = slots.find((x) => x.label === d7.slotLabel);
+    const slotBtn = page.locator('form button', { hasText: d7.slotLabel }).first();
+    const turfHeldUi = (await slotBtn.isDisabled()) && /Booked/.test(await bodyText(slotBtn));
+    await shot(page, 'd12-turf-paid-hold');
+    const { data: d7row } = await sb.from('resource_bookings').select('start_at, end_at, hub_id').eq('id', d7.bookingId).single();
+    const dupCode = `${RUN_TAG}-HOLD-${Date.now()}`;
+    const { error: dupErr } = await sb.from('resource_bookings').insert({
+      booking_code: dupCode,
+      hub_id: d7row.hub_id,
+      listing_id: TURF.listingId,
+      resource_id: TURF.resourceId,
+      customer_id: CUSTOMER.id,
+      guest_name: 'Hold Probe',
+      start_at: d7row.start_at,
+      end_at: d7row.end_at,
+      booking_status: 'pending_payment',
+    });
+    if (!dupErr) await sb.from('resource_bookings').delete().eq('booking_code', dupCode);
+    const turfHeldDb = !!dupErr;
+    notes.push(`turf UTR-under-review booking aged 20m: API isAvailable=${paidSlot?.isAvailable}, UI Booked+disabled:${turfHeldUi}, DB overlap rejected:${turfHeldDb}`);
+
+    const schedA = state.preflight.bus.scheduleA;
+    await openBusSchedule(page, schedA);
+    await page.getByTestId(`bus-select-seats-btn-${schedA}`).click();
+    await page.getByTestId('bus-seat-1A').waitFor({ state: 'visible', timeout: 60000 });
+    await page
+      .waitForFunction(() => document.querySelector('[data-testid="bus-seat-1A"]')?.hasAttribute('disabled'), null, { timeout: 15000 })
+      .catch(() => {});
+    const busHeldUi = await page.getByTestId('bus-seat-1A').isDisabled();
+    await shot(page, 'd12-bus-paid-hold');
+    await page.getByLabel('Close seat booking modal').click().catch(() => {});
+    const schedB = state.preflight.bus.scheduleB;
+    const countsB = (await sb.rpc('get_bus_schedules_seat_counts', { p_schedule_ids: [schedB] })).data?.[0];
+    const busQuotaHeld = countsB?.available_count === d9.availableAfter;
+    notes.push(`bus aged 20m: 1A still disabled in UI:${busHeldUi}; Aizawl quota still ${countsB?.available_count} (expected ${d9.availableAfter}):${busQuotaHeld}`);
+
+    // 2. Abandoned (no UTR) holds must still lapse after 15 minutes
+    const free = slots.find((x) => x.isAvailable && !x.isPeak && x.label !== d7.slotLabel);
+    let turfReleased = false;
+    let trgReleased = false;
+    if (free) {
+      const { data: abn, error: abnErr } = await sb
+        .from('resource_bookings')
+        .insert({
+          booking_code: `${RUN_TAG}-ABN-${Date.now()}`,
+          hub_id: d7row.hub_id,
+          listing_id: TURF.listingId,
+          resource_id: TURF.resourceId,
+          customer_id: CUSTOMER.id,
+          guest_name: 'Abandoned Probe',
+          start_at: free.startAt,
+          end_at: free.endAt,
+          booking_status: 'pending_payment',
+          created_at: ago,
+        })
+        .select('id')
+        .single();
+      if (abnErr) throw new Error(`abandoned probe insert: ${abnErr.message}`);
+      probes.rb.push(abn.id);
+      const avail2 = await loadTurfAvailability(page);
+      const s2 = (avail2.slots || avail2.data?.slots || []).find((x) => x.label === free.label);
+      turfReleased = !!s2?.isAvailable && !(await page.locator('form button', { hasText: free.label }).first().isDisabled());
+      const { data: abn2, error: abn2Err } = await sb
+        .from('resource_bookings')
+        .insert({
+          booking_code: `${RUN_TAG}-ABN2-${Date.now()}`,
+          hub_id: d7row.hub_id,
+          listing_id: TURF.listingId,
+          resource_id: TURF.resourceId,
+          customer_id: CUSTOMER.id,
+          guest_name: 'Abandoned Probe 2',
+          start_at: free.startAt,
+          end_at: free.endAt,
+          booking_status: 'pending_payment',
+        })
+        .select('id')
+        .maybeSingle();
+      trgReleased = !abn2Err;
+      if (abn2?.id) probes.rb.push(abn2.id);
+      notes.push(`turf abandoned hold (no UTR, 20m old) on ${free.label}: UI/API free again:${turfReleased}; overlap trigger no longer blocks:${trgReleased}${abn2Err ? ` (${abn2Err.message})` : ''}`);
+    } else notes.push('no spare off-peak slot for abandoned-hold probe');
+
+    const { data: probe, error: probeErr } = await sb.rpc('create_bus_ticket_booking', {
+      p_schedule_id: schedB,
+      p_seat_numbers: ['PAX-1'],
+      p_passenger_name: 'Abandoned Probe',
+      p_passenger_phone: '+919862000437',
+      p_boarding_point: 'Lamka Sumo Stand',
+      p_dropping_point: null,
+      p_passenger_age: null,
+      p_booking_source: 'online',
+      p_notes: RUN_TAG,
+      p_seat_count: 1,
+    });
+    if (probeErr) throw new Error(`bus probe: ${probeErr.message}`);
+    const probeId = probe?.booking?.id;
+    probes.bus.push(probeId);
+    const during = (await sb.rpc('get_bus_schedules_seat_counts', { p_schedule_ids: [schedB] })).data?.[0]?.available_count;
+    await sb.from('bus_ticket_bookings').update({ created_at: ago }).eq('id', probeId);
+    const after = (await sb.rpc('get_bus_schedules_seat_counts', { p_schedule_ids: [schedB] })).data?.[0]?.available_count;
+    const busReleased = during === d9.availableAfter - 1 && after === d9.availableAfter;
+    notes.push(`bus abandoned hold: quota ${d9.availableAfter} → ${during} while fresh → ${after} after 20m:${busReleased}`);
+
+    Object.assign(ev, { turfHeldUi, turfHeldDb, busHeldUi, busQuotaHeld, turfReleased, trgReleased, busReleased });
+    const pass = turfHeldUi && turfHeldDb && busHeldUi && busQuotaHeld && turfReleased && trgReleased && busReleased;
+    record('FLOW-D12', 'Payment-Hold Integrity (UTR under review outlives 15-min window; abandoned holds lapse)', pass ? 'PASS' : 'FAIL', notes.join('; '));
+  } catch (e) {
+    await shot(page, 'd12-error');
+    record('FLOW-D12', 'Payment-Hold Integrity (UTR under review outlives 15-min window; abandoned holds lapse)', 'FAIL', `${notes.join('; ')} EXCEPTION ${e.message.split('\n')[0]}`);
+  } finally {
+    if (probes.rb.length) await sb.from('resource_bookings').delete().in('id', probes.rb);
+    const busIds = probes.bus.filter(Boolean);
+    if (busIds.length) {
+      await sb.from('payment_intents').delete().in('bus_ticket_booking_id', busIds);
+      await sb.from('bus_ticket_bookings').delete().in('id', busIds);
+    }
+  }
+}
+
 // ─── FLOW-D11 Notifications, Activity & Runtime Health ──────────────────────
 async function flowD11(page) {
   const notes = [];
@@ -890,7 +1035,7 @@ async function cleanup(runStartedAt) {
   }
   // Turf
   const { data: rbs } = await sb.from('resource_bookings').select('id').eq('customer_id', cid).gte('created_at', runStartedAt);
-  const rbIds = (rbs || []).map((r) => r.id);
+  const rbIds = [...new Set([...(rbs || []).map((r) => r.id), ...(state.created.turfBookingIds || [])])];
   if (rbIds.length) {
     await del('merchant_settlements', (q) => q.in('resource_booking_id', rbIds));
     await del('vertical_order_customer_otps', (q) => q.eq('order_table', 'resource_bookings').in('order_id', rbIds));
@@ -916,7 +1061,7 @@ async function cleanup(runStartedAt) {
   return out;
 }
 
-const FINDINGS_MD = "## Bugs Fixed During This Pass\n\n1. **Bus payment modal hidden under seat modal (UI blocker):** `UniversalPaymentModal` overlay was `z-[90]`, below the still-mounted `BusSeatBookingModal` backdrop (`z-[95]`), so the UTR input was unreachable and a click closed the bus modal. Raised to `z-[110]` (`components/payments/UniversalPaymentModal.tsx`; still below `CustomSelectModal` `z-[130]` and `ConfirmDialog` `z-[150]`).\n2. **Turf customers never got status notifications:** `trg_fn_v22a_orders_and_bookings()` read `NEW.status`, but `resource_bookings` only has `booking_status`. Fixed in Migration #83 (`20261208_pass_v37d_part2_booking_dispatch_notification_fixes.sql`).\n3. **Driver never got \"Trip Assigned\":** `trg_fn_v22a_logistics_and_escrow()` notified `delivery_orders.driver_id` (`drivers.id`) instead of `drivers.profile_id`. Fixed in Migration #83. Verified live: driver.pnd received the notification.\n4. **Bus tickets had no notifications:** added `trg_v37d_notify_bus_ticket_bookings` (operator \"New Bus Ticket\", passenger status updates and activity log). Verified live: owner.bus notified on every ticket; the passenger got \"Bus Ticket Confirmed\".\n5. **Elim Arena data drift:** `deposit_percent` was 100 while `advance_percent` was 50 (the v33a sync trigger never reconciles on INSERT because of the column DEFAULT). Reconciled to 50 in pre-flight.\n\n## Remaining Launch Blockers / Follow-ups (not fixed in this pass)\n\n- **P1 — Hold lapse after UTR submit (double-booking risk):** bus seat-map/booking RPCs and the turf availability/create path only hold `pending_payment` rows for 15 minutes. `submit-utr` leaves bus tickets and turf bookings in `pending_payment` until the payments desk approves. A slot or seat therefore reappears as free 15 minutes after the customer has paid. For turf, the v33a overlap trigger still counts every `pending_payment` row, so the slot shows as open but booking it fails with a generic 400. Holds should follow the linked `payment_intents.status = 'pending_manual'`.\n- **P1 — `verify_bus_boarding_otp` accepts `pending_payment` tickets**, so an unpaid passenger can be boarded.\n- **P1 — Plaintext turf check-in OTP is readable by the operator:** `resource_bookings.checkin_otp` is written by `/api/bookings/create` alongside the vaulted copy, which breaks the zero-trust OTP rule.\n- **P2 — `/activity` does not list bus tickets** (only the `payment_intents` receipt). Tickets live under `/bookings?tab=my_tickets`.\n- **P2 — Cosmetic:** the bus modal header and owner schedule card always show `/seat` even in per-person mode, and the InterCityBusTab empty-state link targets `/workspace/owner?tab=bookings_stays` (the owner tab is `bookings`).\n- **Ops:** Pick N Drop requires a mediator (UPI verify, then escrow release) to reach `completed`. The driver path ends at `delivered_pending_confirm` by design. This pass added sim persona `mediator.lamka@sim.ddoodle.in` (kept). The dev server's cold compiles took up to ~100 s per route, so use a production build for launch-day load.\n\n";
+const FINDINGS_MD = "## Bugs Fixed During This Pass\n\n1. **Bus payment modal hidden under seat modal (UI blocker):** `UniversalPaymentModal` overlay was `z-[90]`, below the still-mounted `BusSeatBookingModal` backdrop (`z-[95]`), so the UTR input was unreachable and a click closed the bus modal. Raised to `z-[110]` (`components/payments/UniversalPaymentModal.tsx`; still below `CustomSelectModal` `z-[130]` and `ConfirmDialog` `z-[150]`).\n2. **Turf customers never got status notifications:** `trg_fn_v22a_orders_and_bookings()` read `NEW.status`, but `resource_bookings` only has `booking_status`. Fixed in Migration #83 (`20261208_pass_v37d_part2_booking_dispatch_notification_fixes.sql`).\n3. **Driver never got \"Trip Assigned\":** `trg_fn_v22a_logistics_and_escrow()` notified `delivery_orders.driver_id` (`drivers.id`) instead of `drivers.profile_id`. Fixed in Migration #83. Verified live: driver.pnd received the notification.\n4. **Bus tickets had no notifications:** added `trg_v37d_notify_bus_ticket_bookings` (operator \"New Bus Ticket\", passenger status updates and activity log). Verified live: owner.bus notified on every ticket; the passenger got \"Bus Ticket Confirmed\".\n5. **Elim Arena data drift:** `deposit_percent` was 100 while `advance_percent` was 50 (the v33a sync trigger never reconciles on INSERT because of the column DEFAULT). Reconciled to 50 in pre-flight.\n6. **Double-booking after UTR submit (v37d-part2b):** turf/bus holds lapsed 15 minutes after checkout even when the UTR was already submitted (booking stays `pending_payment` until the payments desk approves), while the turf overlap trigger kept abandoned holds forever. Migration #84 (`20261208_pass_v37d_part2b_payment_hold_integrity.sql`) + `isActiveOccupancyBooking()` / `/api/bookings/availability` now hold while fresh **or** while the proof is `pending_manual`; rejection releases. Verified by FLOW-D12.\n\n## Remaining Launch Blockers / Follow-ups (not fixed in this pass)\n\n- **P1 — `verify_bus_boarding_otp` accepts `pending_payment` tickets**, so an unpaid passenger can be boarded.\n- **P1 — Plaintext turf check-in OTP is readable by the operator:** `resource_bookings.checkin_otp` is written by `/api/bookings/create` alongside the vaulted copy, which breaks the zero-trust OTP rule.\n- **P2 — `/activity` does not list bus tickets** (only the `payment_intents` receipt). Tickets live under `/bookings?tab=my_tickets`.\n- **P2 — Cosmetic:** the bus modal header and owner schedule card always show `/seat` even in per-person mode, and the InterCityBusTab empty-state link targets `/workspace/owner?tab=bookings_stays` (the owner tab is `bookings`).\n- **Ops:** Pick N Drop requires a mediator (UPI verify, then escrow release) to reach `completed`. The driver path ends at `delivered_pending_confirm` by design. This pass added sim persona `mediator.lamka@sim.ddoodle.in` (kept). The dev server's cold compiles took up to ~100 s per route, so use a production build for launch-day load.\n\n";
 
 // ─── Report ─────────────────────────────────────────────────────────────────
 function writeOutputs(runStartedAt, cleanupLines) {
@@ -1000,6 +1145,7 @@ async function main() {
       if (want('D7')) await flowD7(page);
       if (want('D8')) await flowD8(page);
       if (want('D9')) await flowD9(page);
+      if (want('D12')) await flowD12(page);
       if (want('D10')) await flowD10(browser, page);
       if (want('D11')) await flowD11(page);
     } finally {

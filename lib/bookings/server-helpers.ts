@@ -578,12 +578,16 @@ export function normalizeBookingTimestampInput(
 }
 
 /**
- * Filters a list of booking rows down to active overlapping holds
- * (`confirmed`, `checked_in`, `blocked`, or `pending_payment` created < 15 mins ago).
+ * Filters a list of booking rows down to active overlapping holds:
+ * `confirmed`, `checked_in`, `blocked`, or `pending_payment` that is either
+ * inside the 15-minute checkout window or whose manual UPI proof is still under
+ * review (`payment_intents.status = 'pending_manual'`, passed in via
+ * `pendingManualBookingIds`). Mirrors SQL `is_booking_payment_hold_active_v37d()`.
  */
 export function isActiveOccupancyBooking(
-  row: { booking_status?: unknown; created_at?: unknown },
-  nowMs = Date.now()
+  row: { id?: unknown; booking_status?: unknown; created_at?: unknown },
+  nowMs = Date.now(),
+  pendingManualBookingIds?: ReadonlySet<string>
 ): boolean {
   const status = String(row.booking_status || '');
   if (status === 'confirmed' || status === 'checked_in' || status === 'blocked') {
@@ -591,7 +595,10 @@ export function isActiveOccupancyBooking(
   }
   if (status === 'pending_payment') {
     const createdMs = row.created_at ? Date.parse(String(row.created_at)) : NaN;
-    return !Number.isNaN(createdMs) && nowMs - createdMs < BOOKING_HOLD_WINDOW_MS;
+    if (!Number.isNaN(createdMs) && nowMs - createdMs < BOOKING_HOLD_WINDOW_MS) {
+      return true;
+    }
+    return !!row.id && !!pendingManualBookingIds?.has(String(row.id));
   }
   return false;
 }

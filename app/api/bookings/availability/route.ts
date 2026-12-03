@@ -25,6 +25,7 @@ import type {
 } from '@/lib/bookings/types';
 
 interface OccupancyRow {
+  id: string;
   resource_id: string;
   start_at: string;
   end_at: string;
@@ -379,7 +380,7 @@ export async function GET(req: NextRequest) {
     const { data: bookingRows, error: bookingsErr } = await supabaseAdmin
       .from('resource_bookings')
       .select(
-        'resource_id, start_at, end_at, units_booked, booking_status, created_at'
+        'id, resource_id, start_at, end_at, units_booked, booking_status, created_at'
       )
       .in('resource_id', resourceIds)
       .in('booking_status', [
@@ -399,13 +400,47 @@ export async function GET(req: NextRequest) {
     }
 
     const nowMs = Date.now();
+
+    // v37d-part2b: pending_payment bookings whose UPI proof is under review keep
+    // holding inventory past the 15-minute checkout window (until approve/reject).
+    const stalePendingIds = ((bookingRows || []) as OccupancyRow[])
+      .filter(
+        (r) =>
+          r.booking_status === 'pending_payment' &&
+          !isActiveOccupancyBooking(r, nowMs)
+      )
+      .map((r) => r.id);
+    const pendingManualBookingIds = new Set<string>();
+    if (stalePendingIds.length > 0) {
+      const { data: reviewRows, error: reviewErr } = await supabaseAdmin
+        .from('payment_intents')
+        .select('resource_booking_id')
+        .eq('status', 'pending_manual')
+        .in('resource_booking_id', stalePendingIds);
+      if (reviewErr) {
+        return NextResponse.json(
+          { error: `Failed to query payment holds: ${reviewErr.message}` },
+          { status: 500 }
+        );
+      }
+      for (const r of (reviewRows || []) as Array<{
+        resource_booking_id: string | null;
+      }>) {
+        if (r.resource_booking_id) {
+          pendingManualBookingIds.add(r.resource_booking_id);
+        }
+      }
+    }
+
     const activeBookingsByResource = new Map<
       string,
       Array<{ startMs: number; endMs: number; unitsBooked: number }>
     >();
 
     for (const raw of (bookingRows || []) as OccupancyRow[]) {
-      if (!isActiveOccupancyBooking(raw, nowMs)) continue;
+      if (!isActiveOccupancyBooking(raw, nowMs, pendingManualBookingIds)) {
+        continue;
+      }
       const startMs = Date.parse(raw.start_at);
       const endMs = Date.parse(raw.end_at);
       if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
