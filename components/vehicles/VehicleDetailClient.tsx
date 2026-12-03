@@ -1313,7 +1313,7 @@ export function VehicleDetailClient({
                     <span className="inline-flex items-center gap-1">
                       <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
                       <span>
-                        {vehicle.advance_percent}% UPI Advance Escrow
+                        {vehicle.advance_percent}% Protected UPI Deposit
                       </span>
                     </span>
                   </div>
@@ -1686,12 +1686,12 @@ export function VehicleDetailClient({
                 <div>
                   <p className="font-bold">
                     {escrowRequired
-                      ? 'Escrow-Protected Advance Deposit'
+                      ? 'Protected Advance Deposit'
                       : 'Verified Advance Booking'}
                   </p>
                   <p className="mt-0.5 opacity-90">
                     {escrowRequired
-                      ? `Your ${vehicle.advance_percent}% UPI advance is held safely in DD oodle Escrow and released only after OTP trip verification.`
+                      ? `Your ${vehicle.advance_percent}% UPI advance is held safely by DD oodle and released only after your trip boarding code is verified.`
                       : `Pay ${vehicle.advance_percent}% advance to lock your time slot and pay the remaining balance directly to the driver.`}
                   </p>
                 </div>
@@ -1947,12 +1947,12 @@ export function VehicleDetailClient({
         )}`}
         hints={[
           'Your slot is held for 20 minutes once reserved so you can complete the UPI advance payment.',
-          'You will receive Start & End Trip OTPs immediately after reservation.',
+          'You will receive Start & End Trip verification codes immediately after reservation.',
         ]}
         cautions={
           escrowRequired
             ? [
-                `Escrow Protection active: ${fareBreakdown.advancePct}% advance (₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')}) is held securely until OTP handover.`,
+                `Payment Protection active: ${fareBreakdown.advancePct}% advance (₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')}) is held safely until trip verification.`,
                 'Each UPI UTR reference can only be submitted once — double-check before submitting.',
               ]
             : [
@@ -1973,7 +1973,7 @@ export function VehicleDetailClient({
         confirmSubmitDescription={`Lock ${displayTitle} (${bookingMode === 'full_vehicle' ? 'Full Vehicle' : `${seatsBooked} seat(s)`}) and proceed to UPI advance checkout for ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')}.`}
         confirmSubmitCaution={
           escrowRequired
-            ? 'Advance deposit is protected by DD oodle Escrow and verified via Start/End OTP.'
+            ? 'Your advance deposit is held safely by DD oodle and released after trip verification.'
             : undefined
         }
         confirmSubmitImpact={`Total est. ₹${fareBreakdown.totalFare.toLocaleString('en-IN')} · Advance ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')} · Balance ₹${fareBreakdown.balanceDue.toLocaleString('en-IN')}`}
@@ -1981,13 +1981,13 @@ export function VehicleDetailClient({
         onSubmit={executeReserveAndPay}
       >
         <div className="space-y-4">
-          {/* Escrow Policy Strip */}
+          {/* Payment Protection Strip */}
           <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <div>
               <p className="font-bold">
                 {escrowRequired
-                  ? 'DD oodle Escrow Protection Enabled'
+                  ? 'Protected Online Deposit Enabled'
                   : 'Verified Fleet Booking'}
               </p>
               <p className="mt-0.5 text-[11px] opacity-90">

@@ -29,7 +29,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
+import { ScrollableTabRail } from '@/components/ui/ScrollableTabRail';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
   normalizePlanEntitlements,
@@ -634,15 +634,15 @@ export function PricingComparisonClient({
           <div className="space-y-2 max-w-2xl">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-3 py-1 text-xs font-extrabold text-[var(--ps-accent)]">
               <Crown className="h-3.5 w-3.5" />
-              <span>Unified Business, Marketplace &amp; Bulletin Plans</span>
+              <span>Unified Business, Shop &amp; Food &amp; Bulletin Plans</span>
             </span>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--ps-text)]">
               Simple, Transparent Pricing for Local Growth
             </h1>
             <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] leading-relaxed">
-              Every unified subscription plan powers your verified business storefronts,{' '}
-              <strong>1× Live / 2× Vault</strong> marketplace inventory, storage-safe gallery &amp; 360° media, and monthly{' '}
-              <strong>Community Bulletin</strong> shares — with zero commission surprises.
+              Every plan powers your verified business storefronts,{' '}
+              <strong>Shop &amp; Food</strong> catalogues (active items plus extra saved drafts), photo galleries &amp; 360° views, and monthly{' '}
+              <strong>Community Bulletin</strong> posts — with zero hidden commissions.
             </p>
           </div>
 
@@ -855,10 +855,11 @@ export function PricingComparisonClient({
                       <Package className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         <strong>
-                          {liveItems === null ? 'Unlimited' : `${liveItems} Live`}
+                          {liveItems === null ? 'Unlimited' : `${liveItems} Active`}
                         </strong>{' '}
-                        / {vaultItems === null ? 'Unlimited' : `${vaultItems} Vault`}{' '}
-                        Marketplace Products (1×/2×)
+                        {vaultItems === null
+                          ? 'Shop & Food Items'
+                          : `(+ ${vaultItems} saved drafts) Shop & Food Items`}
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
@@ -919,7 +920,7 @@ export function PricingComparisonClient({
                       <Wallet className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         {plan.entitlements.online_payment.enabled
-                          ? 'Online UPI / Escrow Checkout Enabled'
+                          ? 'Protected Online UPI Checkout Enabled'
                           : 'Walk-In / Direct Storefront Enquiries'}
                       </span>
                     </li>
@@ -1019,7 +1020,7 @@ export function PricingComparisonClient({
               </h2>
             </div>
             <span className="text-xs text-[var(--ps-text-muted)]">
-              Includes Storefronts, 1×/2× Vault Inventory, Media Caps &amp; Monthly Bulletin Quotas
+              Includes Storefronts, Active &amp; Draft Items, Photos &amp; 360° Views, and Monthly Bulletins
             </span>
           </div>
 
@@ -1069,16 +1070,16 @@ export function PricingComparisonClient({
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Marketplace Inventory (1× Live / 2× Vault)
+                    Shop &amp; Food Items (Active / Saved Drafts)
                   </td>
                   {filteredPlans.map((p) => {
                     const live = p.entitlements.max_marketplace_items;
-                    const vault = live === null ? null : live * 2;
+                    const savedDrafts = live === null ? null : live * 2;
                     return (
                       <td key={p.id} className="py-3 px-4 font-mono font-bold">
                         {live === null
-                          ? 'Unlimited Live / Vault'
-                          : `${live} Live / ${vault} Vault`}
+                          ? 'Unlimited Active / Drafts'
+                          : `${live} Active / ${savedDrafts} Drafts`}
                       </td>
                     );
                   })}
@@ -1153,7 +1154,7 @@ export function PricingComparisonClient({
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Online UPI &amp; Escrow Checkout
+                    Protected Online UPI Checkout
                   </td>
                   {filteredPlans.map((p) => (
                     <td key={p.id} className="py-3 px-4">

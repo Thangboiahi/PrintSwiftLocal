@@ -41,20 +41,29 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json().catch(() => null)) as {
       storagePaths?: unknown;
+      paths?: unknown;
     } | null;
 
-    const rawPaths = Array.isArray(body?.storagePaths)
-      ? body!.storagePaths
+    const candidateList = Array.isArray(body?.storagePaths)
+      ? body.storagePaths
+      : Array.isArray(body?.paths)
+        ? body.paths
+        : [];
+
+    const rawPaths = Array.from(
+      new Set(
+        candidateList
           .filter((p): p is string => typeof p === 'string')
           .map((p) => p.trim().replace(/^\/+/, ''))
           .filter((p) => p.length > 0 && !p.includes('..'))
-      : [];
+      )
+    ).slice(0, 50);
 
     if (rawPaths.length === 0) {
       return NextResponse.json({ ok: true, deletedCount: 0 });
     }
 
-    // Verify ownership (uploaded_by = userId AND status = 'pending_attach')
+    // Verify ownership (uploaded_by = userId AND status in pending states)
     const { data: ownedAssets, error: queryErr } = await supabaseAdmin
       .from('media_assets')
       .select('id, bucket_id, storage_path')
@@ -81,30 +90,42 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, deletedCount: 0 });
     }
 
-    const byBucket = new Map<string, string[]>();
+    const ALLOWED_BUCKETS = new Set([
+      'media',
+      'kyc-documents',
+      'payment-proofs',
+      'print-documents',
+      'delivery-pods',
+      'avatars',
+    ]);
+
+    const byBucket = new Map<string, Array<{ id: string; storage_path: string }>>();
     for (const row of rows) {
-      const b = (row.bucket_id || 'media').trim() || 'media';
-      if (!byBucket.has(b)) byBucket.set(b, []);
-      byBucket.get(b)!.push(row.storage_path);
+      const bucket = (row.bucket_id || 'media').trim() || 'media';
+      if (!ALLOWED_BUCKETS.has(bucket)) continue;
+      if (!byBucket.has(bucket)) byBucket.set(bucket, []);
+      byBucket.get(bucket)!.push({ id: row.id, storage_path: row.storage_path });
     }
 
     let deletedCount = 0;
-    for (const [bucket, paths] of byBucket.entries()) {
+    const deletedRowIds: string[] = [];
+    for (const [bucket, entries] of byBucket.entries()) {
+      const paths = entries.map((e) => e.storage_path);
       const { error: rmErr } = await supabaseAdmin.storage
         .from(bucket)
         .remove(paths);
       if (!rmErr) {
         deletedCount += paths.length;
+        for (const e of entries) deletedRowIds.push(e.id);
       }
     }
 
-    await supabaseAdmin
-      .from('media_assets')
-      .delete()
-      .in(
-        'id',
-        rows.map((r) => r.id)
-      );
+    if (deletedRowIds.length > 0) {
+      await supabaseAdmin
+        .from('media_assets')
+        .delete()
+        .in('id', deletedRowIds);
+    }
 
     return NextResponse.json({
       ok: true,

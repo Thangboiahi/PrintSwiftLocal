@@ -38,6 +38,7 @@ import type {
 } from '@/lib/payments/types';
 import { normalizeVehicleFixedRoutes } from '@/lib/payments/types';
 import type { VehicleTypeItem } from '@/lib/pick-n-drop/types';
+import { formatHumanStatus } from '@/lib/utils/human-status';
 import {
   buildSafeGoogleMapsRouteUrl,
   formatInr,
@@ -720,7 +721,7 @@ export function DriverVehiclesAndCharters({
                         {b.booking_code}
                       </span>
                       <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                        {b.status.replace(/_/g, ' ')}
+                        {formatHumanStatus(b.status)}
                       </span>
                       <span className="text-xs font-semibold text-[var(--ps-text-muted)]">
                         {b.vehicle_title}
@@ -782,7 +783,7 @@ export function DriverVehiclesAndCharters({
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Start OTP
+                      Start Code
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 ${
@@ -792,7 +793,7 @@ export function DriverVehiclesAndCharters({
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Dropoff OTP
+                      Dropoff Code
                     </span>
                   </div>
 
@@ -841,8 +842,8 @@ export function DriverVehiclesAndCharters({
                         <KeyRound className="h-4 w-4" />
                         <span>
                           {nextStage === 'pickup'
-                            ? 'Verify Start OTP'
-                            : 'Verify Dropoff OTP'}
+                            ? 'Verify Start Code'
+                            : 'Verify Dropoff Code'}
                         </span>
                       </button>
                     )}
@@ -862,8 +863,8 @@ export function DriverVehiclesAndCharters({
         hints={[
           'Use the map pin to set your exact stand or boarding pickup location.',
           vehiclesEscrowRequired
-            ? 'Platform escrow policy is active: a minimum 10% advance hold applies to vehicle reservations.'
-            : 'Advance % is optional when platform escrow is turned off.',
+            ? 'Platform payment protection is active: a minimum 10% advance hold applies to vehicle reservations.'
+            : 'Advance % is optional when payment protection is turned off.',
         ]}
         isDirty={isDirty}
         isValid={validationSummary.length === 0}

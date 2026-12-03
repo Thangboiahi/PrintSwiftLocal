@@ -34,7 +34,6 @@ import {
   MessageCircle,
   MessageSquare,
   Newspaper,
-  Palette,
   Phone,
   RotateCcw,
   Search,
@@ -51,7 +50,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { getAreaUnitSymbol } from '@/lib/rules';
+import { useHub } from '@/components/providers/AppConfigProvider';
 import { ROUTES } from '@/lib/routes';
 import {
   canRoleAccessAdmin,
@@ -213,7 +212,7 @@ export interface HeaderProps {
   };
   headerLocality?: string;
   onSelectHeaderLocality?: (locality: string) => void;
-  navItems: NavItemConfig[];
+  navItems?: NavItemConfig[];
   activeNav: GlobalNavDestination;
   isRouteOverlayActive: boolean;
   fullPageListingId: string | null;
@@ -221,10 +220,10 @@ export interface HeaderProps {
   onOpenOwnerWorkspace: () => void;
   onOpenAdminWorkspace: () => void;
   onOpenAccountSettings: () => void;
-  onOpenThemeModal: () => void;
+  onOpenThemeModal?: () => void;
   onOpenAuthModal: () => void;
   onSignOut: () => void;
-  areaUnit: AreaUnit;
+  areaUnit?: AreaUnit;
   unreadNotificationsCount: number;
   currentUser: {
     id: string;
@@ -253,7 +252,6 @@ export interface HeaderProps {
 
 export function Header({
   layoutProfile,
-  navItems,
   activeNav,
   isRouteOverlayActive,
   fullPageListingId,
@@ -261,10 +259,8 @@ export function Header({
   onOpenOwnerWorkspace,
   onOpenAdminWorkspace,
   onOpenAccountSettings,
-  onOpenThemeModal,
   onOpenAuthModal,
   onSignOut,
-  areaUnit,
   unreadNotificationsCount,
   currentUser,
   authUser,
@@ -281,6 +277,7 @@ export function Header({
 }: HeaderProps) {
   const router = useRouter();
   const pathname = usePathname() || '/';
+  const { activeHub } = useHub();
   const { savedListingIds, notifications: storeNotifications, markNotificationRead } =
     useAppStore();
   const {
@@ -844,6 +841,7 @@ export function Header({
 
   const liveBadges = useLiveNavBadges({
     userId: activeUserId,
+    activeHubId: activeHub?.id || null,
     hasOwnerHat,
     hasStaffHat,
     hasAdvertiserHat,
@@ -1211,6 +1209,7 @@ export function Header({
                 notifications={dropdownNotifications}
                 unreadCount={resolvedUnreadNotificationsCount}
                 isLoading={isLoadingNotifications}
+                hasPartnerOrAdminHat={hasAnyWorkspaceHat}
                 isOpen={isNotificationsOpen}
                 onOpenChange={(nextOpen) => {
                   if (nextOpen) {
@@ -1427,7 +1426,7 @@ export function Header({
                               setIsUnifiedMenuOpen(false);
                               setIsRoleToggleOpen(true);
                             }}
-                            className="w-full h-8 px-3 rounded-xl border border-purple-500/35 bg-purple-500/10 text-purple-700 dark:text-purple-300 font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-purple-500/15 transition-colors cursor-pointer"
+                            className="w-full min-h-[44px] px-3 rounded-xl border border-purple-500/35 bg-purple-500/10 text-purple-700 dark:text-purple-300 font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-purple-500/15 transition-colors cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Switch View Role</span>
@@ -1449,7 +1448,7 @@ export function Header({
                         >
                           <span className="inline-flex items-center gap-2.5">
                             <Activity className="w-4 h-4 text-emerald-500 shrink-0" />
-                            <span>My Activity &amp; Ledger</span>
+                            <span>My Orders &amp; Activity</span>
                           </span>
                           {drawerActivityBadge > 0 && (
                             <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
@@ -1566,7 +1565,7 @@ export function Header({
                                 <span className="inline-flex items-center gap-2.5">
                                   <Users className="w-4 h-4 text-sky-500 shrink-0" />
                                   <span>
-                                    Staff Operations Desk
+                                    Staff Desk
                                     {staffAssignmentsCount > 0
                                       ? ` (${staffAssignmentsCount})`
                                       : ''}
@@ -1592,7 +1591,7 @@ export function Header({
                               >
                                 <span className="inline-flex items-center gap-2.5">
                                   <Truck className="w-4 h-4 text-amber-500 shrink-0" />
-                                  <span>Driver Dispatch Console</span>
+                                  <span>Driver Desk</span>
                                 </span>
                                 <span className="inline-flex items-center gap-1.5 shrink-0">
                                   {liveBadges.workspaceHatCounts.driver > 0 && (
@@ -1614,7 +1613,7 @@ export function Header({
                               >
                                 <span className="inline-flex items-center gap-2.5">
                                   <Briefcase className="w-4 h-4 text-teal-500 shrink-0" />
-                                  <span>Dispatch Mediator Desk</span>
+                                  <span>Dispatch Desk</span>
                                 </span>
                                 <span className="inline-flex items-center gap-1.5 shrink-0">
                                   {liveBadges.workspaceHatCounts.mediator > 0 && (
@@ -1658,7 +1657,7 @@ export function Header({
                               >
                                 <span className="inline-flex items-center gap-2.5">
                                   <Building2 className="w-4 h-4 text-indigo-500 shrink-0" />
-                                  <span>Hub Manager Console</span>
+                                  <span>Hub Manager</span>
                                 </span>
                                 <span className="inline-flex items-center gap-1.5 shrink-0">
                                   {liveBadges.workspaceHatCounts.hubManager > 0 && (
@@ -1680,7 +1679,7 @@ export function Header({
                               >
                                 <span className="inline-flex items-center gap-2.5">
                                   <Shield className="w-4 h-4 text-purple-500 shrink-0" />
-                                  <span>Master Control Console</span>
+                                  <span>Admin Console</span>
                                 </span>
                                 <span className="inline-flex items-center gap-1.5 shrink-0">
                                   {liveBadges.workspaceHatCounts.masterControl >
@@ -1743,7 +1742,7 @@ export function Header({
                     {/* SECTION 4: Quick Directories & Utilities (Everyone) */}
                     <section className="space-y-1 pt-2 border-t border-[var(--ps-border)]">
                       <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                        Quick Directories &amp; Utilities
+                        More Services &amp; Help
                       </div>
 
                       <Link
@@ -1751,7 +1750,7 @@ export function Header({
                         data-testid="drawer-home-link"
                         aria-current={pathname === '/' ? 'page' : undefined}
                         onClick={() => setIsUnifiedMenuOpen(false)}
-                        className={`w-full min-h-[44px] px-3 py-2 rounded-xl font-semibold flex items-center gap-2.5 transition-colors ${
+                        className={`hidden lg:flex w-full min-h-[44px] px-3 py-2 rounded-xl font-semibold items-center gap-2.5 transition-colors ${
                           pathname === '/'
                             ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                             : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1769,7 +1768,7 @@ export function Header({
                       >
                         <span className="inline-flex items-center gap-2.5">
                           <Truck className="w-4 h-4 text-emerald-500 shrink-0" />
-                          <span>Pick N Drop Courier &amp; Rides</span>
+                          <span>Pick N Drop Delivery &amp; Rides</span>
                         </span>
                         {isAuthenticated && liveBadges.pickNDropActive > 0 && (
                           <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
@@ -1781,56 +1780,13 @@ export function Header({
                       </Link>
 
                       <Link
-                        href="/bookings"
-                        data-testid="drawer-bookings-hub-link"
-                        onClick={() => setIsUnifiedMenuOpen(false)}
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl font-semibold flex items-center justify-between gap-2 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors lg:hidden"
-                      >
-                        <span className="inline-flex items-center gap-2.5">
-                          <CalendarCheck className="w-4 h-4 text-indigo-500 shrink-0" />
-                          <span>Scheduled Bookings Hub</span>
-                        </span>
-                        {isAuthenticated && liveBadges.bookingsActive > 0 && (
-                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
-                            {liveBadges.bookingsActive > 99
-                              ? '99+'
-                              : liveBadges.bookingsActive}
-                          </span>
-                        )}
-                      </Link>
-
-                      <Link
                         href="/vehicles"
                         data-testid="drawer-vehicles-hub-link"
                         onClick={() => setIsUnifiedMenuOpen(false)}
                         className="w-full min-h-[44px] px-3 py-2 rounded-xl font-semibold flex items-center gap-2.5 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
                       >
                         <Car className="w-4 h-4 text-amber-500 shrink-0" />
-                        <span>Scheduled Vehicles &amp; Charters</span>
-                      </Link>
-
-                      <Link
-                        href="/marketplace"
-                        data-testid="drawer-marketplace-link"
-                        onClick={() => setIsUnifiedMenuOpen(false)}
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl font-semibold flex items-center justify-between gap-2 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors lg:hidden"
-                      >
-                        <span className="inline-flex items-center gap-2.5">
-                          <ShoppingBag className="w-4 h-4 text-emerald-500 shrink-0" />
-                          <span>Marketplace &amp; Food</span>
-                        </span>
-                        {(liveBadges.cartCount > 0 ||
-                          (isAuthenticated && liveBadges.commerceActive > 0)) && (
-                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
-                            {liveBadges.cartCount > 0
-                              ? liveBadges.cartCount > 99
-                                ? '99+'
-                                : liveBadges.cartCount
-                              : liveBadges.commerceActive > 99
-                                ? '99+'
-                                : liveBadges.commerceActive}
-                          </span>
-                        )}
+                        <span>Buses, Taxis &amp; Charters</span>
                       </Link>
 
                       <Link
@@ -1844,37 +1800,6 @@ export function Header({
                       </Link>
 
                       <Link
-                        href="/bulletin"
-                        onClick={() => setIsUnifiedMenuOpen(false)}
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl font-semibold flex items-center justify-between gap-2 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors lg:hidden"
-                      >
-                        <span className="inline-flex items-center gap-2.5">
-                          <Newspaper className="w-4 h-4 text-sky-500 shrink-0" />
-                          <span>Community Bulletin</span>
-                        </span>
-                        {liveBadges.newBulletinsCount > 0 && (
-                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
-                            {liveBadges.newBulletinsCount > 99
-                              ? '99+'
-                              : liveBadges.newBulletinsCount}
-                          </span>
-                        )}
-                      </Link>
-
-                      <button
-                        type="button"
-                        data-testid="drawer-theme-display-btn"
-                        onClick={() => {
-                          setIsUnifiedMenuOpen(false);
-                          onOpenThemeModal();
-                        }}
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left font-semibold flex items-center gap-2.5 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
-                      >
-                        <Palette className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
-                        <span>Theme &amp; Display</span>
-                      </button>
-
-                      <Link
                         href="/guides"
                         data-testid="drawer-role-guides-link"
                         onClick={() => setIsUnifiedMenuOpen(false)}
@@ -1884,9 +1809,9 @@ export function Header({
                           <Compass className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
                           <span>
                             {hydratedAuthenticated && hasMasterControlHat
-                              ? 'Interactive Role Guides'
+                              ? 'Role Guides'
                               : hydratedAuthenticated && hasAnyWorkspaceHat
-                                ? 'My Workspace & User Guide'
+                                ? 'Workspace & User Guide'
                                 : 'User Guide & Help'}
                           </span>
                         </span>
@@ -1907,20 +1832,9 @@ export function Header({
                           <Settings className="w-4 h-4 text-amber-500 shrink-0" />
                           <span>Settings &amp; Privacy</span>
                         </span>
-                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--ps-surface-alt)] border border-[var(--ps-border)]">
-                          {getAreaUnitSymbol(areaUnit)}
-                        </span>
                       </Link>
 
                       <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-[11px] font-medium text-[var(--ps-text-muted)]">
-                        <Link
-                          href="/guides"
-                          onClick={() => setIsUnifiedMenuOpen(false)}
-                          className="inline-flex items-center gap-1 hover:text-[var(--ps-accent)]"
-                        >
-                          <Compass className="w-3 h-3" />
-                          <span>Guides</span>
-                        </Link>
                         <Link
                           href="/about"
                           onClick={() => setIsUnifiedMenuOpen(false)}

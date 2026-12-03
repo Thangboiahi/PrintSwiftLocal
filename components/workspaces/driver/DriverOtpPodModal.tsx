@@ -171,9 +171,20 @@ export function DriverOtpPodModal({
     setServerError(null);
     setUploadProgress(0);
 
-    try {
-      let uploadedStoragePath: string | null = null;
+    let uploadedStoragePath: string | null = null;
+    let verified = false;
 
+    const removeOrphanPod = async () => {
+      if (!uploadedStoragePath) return;
+      const pathToRemove = uploadedStoragePath;
+      uploadedStoragePath = null;
+      await supabase.storage
+        .from('delivery-pods')
+        .remove([pathToRemove])
+        .catch(() => {});
+    };
+
+    try {
       if (compressedPod) {
         setUploadProgress(25);
         const storagePath = `orders/${target.bookingId}/${compressedPod.fileName}`;
@@ -204,10 +215,6 @@ export function DriverOtpPodModal({
       });
 
       if (error) {
-        if (uploadedStoragePath) {
-          await supabase.storage.from('delivery-pods').remove([uploadedStoragePath]).catch(() => {});
-          uploadedStoragePath = null;
-        }
         throw new Error(error.message || 'Handover verification failed.');
       }
 
@@ -219,11 +226,8 @@ export function DriverOtpPodModal({
         code?: string;
       };
 
-      if (!payload.ok || !payload.verified) {
-        if (uploadedStoragePath) {
-          await supabase.storage.from('delivery-pods').remove([uploadedStoragePath]).catch(() => {});
-          uploadedStoragePath = null;
-        }
+      if (!payload.ok || payload.verified !== true) {
+        await removeOrphanPod();
         setServerError(
           payload.message ||
             'Incorrect OTP. Ask the customer to re-check their booking code.'
@@ -232,6 +236,7 @@ export function DriverOtpPodModal({
         return;
       }
 
+      verified = true;
       setUploadProgress(100);
       await onVerified({
         bookingId: target.bookingId,
@@ -241,6 +246,9 @@ export function DriverOtpPodModal({
       });
       onClose();
     } catch (err) {
+      if (!verified) {
+        await removeOrphanPod();
+      }
       setServerError(
         err instanceof Error
           ? err.message
@@ -255,18 +263,18 @@ export function DriverOtpPodModal({
   return (
     <FormModal
       isOpen={Boolean(target)}
-      title={target ? `${stageLabel(target.stage)} · ${target.code}` : 'Verify Handover OTP'}
+      title={target ? `${stageLabel(target.stage)} · ${target.code}` : 'Verify Handover Code'}
       subtitle={
         target
           ? `${target.originLabel} → ${target.destinationLabel}`
           : undefined
       }
       hints={[
-        'Ask the sender (Pickup) or recipient (Dropoff / Return) for their 4–6 digit handover OTP.',
-        'OTP validation runs strictly server-side with automatic lockout protection after 5 wrong attempts.',
+        'Ask the sender (Pickup) or recipient (Dropoff / Return) for their 4–6 digit handover code.',
+        'Code verification runs securely on the server and locks automatically after 5 wrong attempts.',
         ...(showPodSection
           ? [
-              'Photos are automatically compressed to WebP (<= 250 KB) on your device for fast rural 4G uploads.',
+              'Photos are shrunk automatically on your phone for fast mobile uploads.',
             ]
           : []),
       ]}
@@ -274,7 +282,7 @@ export function DriverOtpPodModal({
         'Never mark a handover complete without verifying the live code directly with the customer.',
         ...(isPodMandatory
           ? [
-              'Dropoff Proof-of-Delivery photo is stored in a private bucket and automatically purged after 48 hours.',
+              'Dropoff delivery photo is stored privately and automatically deleted after 48 hours.',
             ]
           : []),
       ]}
@@ -288,19 +296,19 @@ export function DriverOtpPodModal({
       submitLabel={
         target
           ? `Verify ${stageLabel(target.stage)}`
-          : 'Verify Handover OTP'
+          : 'Verify Handover Code'
       }
       confirmSubmitTitle={`Confirm ${target ? stageLabel(target.stage) : 'Handover'}`}
-      confirmSubmitDescription="Submit this OTP (and private POD photo if attached) to advance the trip milestone."
-      confirmSubmitCaution="Handover verification is logged to the immutable escrow audit trail."
+      confirmSubmitDescription="Submit this code (and delivery photo if attached) to update the trip status."
+      confirmSubmitCaution="Handover verification is saved to the secure delivery record."
       confirmSubmitImpact={[
         target ? `Trip: ${target.code}` : '',
         target ? `Stage: ${stageLabel(target.stage)}` : '',
         compressedPod
-          ? `Private POD Photo: ${compressedPod.originalKb} KB → ${compressedPod.compressedKb} KB (${compressedPod.mimeType === 'image/webp' ? 'WebP' : 'JPEG'})`
+          ? `Delivery Photo: ${compressedPod.originalKb} KB → ${compressedPod.compressedKb} KB`
           : isPodMandatory
-            ? 'POD Required'
-            : 'No POD photo attached',
+            ? 'Delivery Photo Required'
+            : 'No delivery photo attached',
       ].filter(Boolean)}
       isSubmitting={isSubmitting}
       maxWidthClassName="max-w-lg"
@@ -342,7 +350,7 @@ export function DriverOtpPodModal({
           htmlFor="driver-handover-otp"
           className="block text-xs font-bold text-[var(--ps-text)]"
         >
-          Customer Handover OTP (4–6 Digits) *
+          Customer Handover Code (4–6 Digits) *
         </label>
         <input
           id="driver-handover-otp"
@@ -351,7 +359,7 @@ export function DriverOtpPodModal({
           pattern="[0-9]*"
           autoComplete="one-time-code"
           maxLength={6}
-          placeholder="Enter 6-digit OTP"
+          placeholder="Enter 4–6 digit code"
           value={sanitizedOtp}
           onChange={(e) => {
             setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6));
@@ -373,10 +381,10 @@ export function DriverOtpPodModal({
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-xs font-bold text-[var(--ps-text)]">
-                Proof-of-Delivery Photo {isPodMandatory ? '*' : '(Optional)'}
+                Delivery Photo {isPodMandatory ? '*' : '(Optional)'}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
-                Auto-compressed to lightweight WebP (&le; 250 KB) on your phone.
+                Shrunk automatically on your phone for quick uploads.
               </p>
             </div>
             <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
@@ -411,7 +419,7 @@ export function DriverOtpPodModal({
               >
                 <Camera className="h-4 w-4 shrink-0" />
                 <span>
-                  {isCompressing ? 'Compressing Photo...' : 'Capture POD Photo'}
+                  {isCompressing ? 'Preparing Photo...' : 'Take Delivery Photo'}
                 </span>
               </button>
               <button
@@ -431,7 +439,7 @@ export function DriverOtpPodModal({
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={podPreviewUrl}
-                    alt="Compressed Proof-of-Delivery preview"
+                    alt="Delivery photo preview"
                     className="max-h-56 w-full object-contain bg-[var(--ps-surface)]"
                   />
                 </div>
@@ -453,7 +461,7 @@ export function DriverOtpPodModal({
                   type="button"
                   onClick={handleRemovePod}
                   disabled={isSubmitting}
-                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-emerald-600/30 bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:text-rose-600 cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-emerald-600/30 bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:text-rose-600 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Retake
@@ -473,7 +481,7 @@ export function DriverOtpPodModal({
               <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--ps-text-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <UploadCloud className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                  Uploading encrypted private POD...
+                  Uploading delivery photo...
                 </span>
                 <span>{uploadProgress}%</span>
               </div>

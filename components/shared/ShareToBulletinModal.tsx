@@ -390,6 +390,7 @@ export function ShareToBulletinModal({
         image_urls: entity.imageUrl ? [entity.imageUrl] : [],
         contact_channels: entity.url ? { website: entity.url } : {},
         hub_id: resolvedHubId,
+        ...(resolvedHubId ? { target_hub_ids: [resolvedHubId] } : {}),
         locality:
           localityName ||
           entity.localityName ||
@@ -415,7 +416,7 @@ export function ShareToBulletinModal({
 
       if (
         insertError &&
-        /(linked_entity_type|linked_product_id|linked_url|locality_id)/i.test(
+        /(linked_entity_type|linked_product_id|linked_url|locality_id|target_hub_ids)/i.test(
           insertError.message
         )
       ) {
@@ -423,6 +424,7 @@ export function ShareToBulletinModal({
         delete payload.linked_product_id;
         delete payload.linked_url;
         delete payload.locality_id;
+        delete payload.target_hub_ids;
         const retry = await supabase
           .from('bulletins')
           .insert(payload)

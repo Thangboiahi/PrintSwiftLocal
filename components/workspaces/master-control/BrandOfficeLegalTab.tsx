@@ -28,7 +28,11 @@ import {
   sanitizeSvgMarkup,
 } from '@/lib/brand/sanitize-svg';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
-import { uploadImage } from '@/lib/supabase/storage';
+import {
+  discardStagedStoragePaths,
+  useStagedMedia,
+} from '@/hooks/useStagedMedia';
+import { supabase } from '@/lib/supabase/client';
 import {
   normalizeAppIdentity,
   normalizeLegalPages,
@@ -71,12 +75,19 @@ export function BrandOfficeLegalTab({
   const [savingSection, setSavingSection] = useState<
     'identity' | 'office' | 'legal' | null
   >(null);
-  const [uploadingLogo, setUploadingLogo] = useState<'light' | 'dark' | null>(
-    null
-  );
+  const stagedLightLogo = useStagedMedia({ preset: 'gallery', maxFiles: 1 });
+  const stagedDarkLogo = useStagedMedia({ preset: 'gallery', maxFiles: 1 });
   const [locatingGps, setLocatingGps] = useState(false);
   const [svgUploadError, setSvgUploadError] = useState<string | null>(null);
   const [confirmSaveIdentityOpen, setConfirmSaveIdentityOpen] = useState(false);
+
+  const previewIdentity: AppIdentityConfig = {
+    ...identityForm,
+    logo_light_url:
+      stagedLightLogo.items[0]?.previewUrl || identityForm.logo_light_url,
+    logo_dark_url:
+      stagedDarkLogo.items[0]?.previewUrl || identityForm.logo_dark_url,
+  };
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -96,7 +107,7 @@ export function BrandOfficeLegalTab({
     });
   }, [initialLegal]);
 
-  const handleLogoUpload = async (
+  const handleStageLogo = (
     variant: 'light' | 'dark',
     file: File | undefined
   ) => {
@@ -111,34 +122,17 @@ export function BrandOfficeLegalTab({
       });
       return;
     }
-    setUploadingLogo(variant);
-    setAppStatus('saving', `Uploading ${variant} logo…`);
-    try {
-      const uploaded = await uploadImage(file, {
-        folder: 'profiles',
-        entityId: `brand-logo-${variant}`,
-      });
-      setIdentityForm((prev) => ({
-        ...prev,
-        logo_mode: 'image_url',
-        logo_light_url:
-          variant === 'light' ? uploaded.publicUrl : prev.logo_light_url,
-        logo_dark_url:
-          variant === 'dark' ? uploaded.publicUrl : prev.logo_dark_url,
-      }));
-      setAppStatus('success', 'Logo uploaded (click Save Brand & Logo Changes)');
-      onNotify?.({
-        type: 'info',
-        text: `Uploaded ${variant} logo. Click "Save Brand & Logo Changes" to publish.`,
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to upload logo image.';
-      setAppStatus('error', 'Logo upload failed');
-      onNotify?.({ type: 'error', text: msg });
-    } finally {
-      setUploadingLogo(null);
-    }
+    const target = variant === 'light' ? stagedLightLogo : stagedDarkLogo;
+    target.clearAll();
+    target.stageFiles([file]);
+    setIdentityForm((prev) => ({
+      ...prev,
+      logo_mode: 'image_url',
+    }));
+    onNotify?.({
+      type: 'info',
+      text: `${variant === 'light' ? 'Light' : 'Dark'} logo ready. Click "Save Brand & Logo Changes" to upload and publish.`,
+    });
   };
 
   const handleSvgFilePick = async (
@@ -249,14 +243,76 @@ export function BrandOfficeLegalTab({
     setSvgUploadError(null);
     setConfirmSaveIdentityOpen(false);
     setSavingSection('identity');
-    const normalized = normalizeAppIdentity(identityForm);
-    setIdentityForm(normalized);
-    await onSavePlatformSetting(
-      'app_identity',
-      normalized,
-      'Brand identity, logos, and global announcement strip updated.'
-    );
-    setSavingSection(null);
+    const uploadedPaths: string[] = [];
+    let sessionAccessToken: string | undefined;
+    try {
+      let nextIdentity = { ...identityForm };
+      if (
+        stagedLightLogo.items.length > 0 ||
+        stagedDarkLogo.items.length > 0
+      ) {
+        setAppStatus('saving', 'Uploading brand logo…');
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        sessionAccessToken = session?.access_token;
+
+        if (stagedLightLogo.items.length > 0) {
+          const uploadedLight = await stagedLightLogo.uploadAll({
+            entityType: 'banner_image',
+            accessToken: sessionAccessToken,
+          });
+          uploadedPaths.push(...uploadedLight.storagePaths);
+          if (uploadedLight.urls[0]) {
+            nextIdentity = {
+              ...nextIdentity,
+              logo_mode: 'image_url',
+              logo_light_url: uploadedLight.urls[0],
+            };
+          }
+        }
+        if (stagedDarkLogo.items.length > 0) {
+          const uploadedDark = await stagedDarkLogo.uploadAll({
+            entityType: 'banner_image',
+            accessToken: sessionAccessToken,
+          });
+          uploadedPaths.push(...uploadedDark.storagePaths);
+          if (uploadedDark.urls[0]) {
+            nextIdentity = {
+              ...nextIdentity,
+              logo_mode: 'image_url',
+              logo_dark_url: uploadedDark.urls[0],
+            };
+          }
+        }
+      }
+
+      const normalized = normalizeAppIdentity(nextIdentity);
+      const ok = await onSavePlatformSetting(
+        'app_identity',
+        normalized,
+        'Brand identity, logos, and global announcement strip updated.'
+      );
+      if (!ok) {
+        if (uploadedPaths.length > 0) {
+          await discardStagedStoragePaths(uploadedPaths, sessionAccessToken);
+        }
+        return;
+      }
+      setIdentityForm(normalized);
+      stagedLightLogo.clearAll();
+      stagedDarkLogo.clearAll();
+    } catch (err) {
+      if (uploadedPaths.length > 0) {
+        await discardStagedStoragePaths(uploadedPaths, sessionAccessToken);
+      }
+      const msg =
+        err instanceof Error ? err.message : 'Failed to save brand identity.';
+      setAppStatus('error', 'Brand save failed');
+      onNotify?.({ type: 'error', text: msg });
+    } finally {
+      setSavingSection(null);
+    }
   };
 
   const handleSaveIdentity = (e: React.FormEvent) => {
@@ -277,7 +333,9 @@ export function BrandOfficeLegalTab({
       (initialNormalized.custom_logo_svg || '') !== (identityForm.custom_logo_svg || '') ||
       (initialNormalized.logo_light_url || '') !== (identityForm.logo_light_url || '') ||
       (initialNormalized.logo_dark_url || '') !== (identityForm.logo_dark_url || '') ||
-      (initialNormalized.logo_url || '') !== (identityForm.logo_url || '');
+      (initialNormalized.logo_url || '') !== (identityForm.logo_url || '') ||
+      stagedLightLogo.items.length > 0 ||
+      stagedDarkLogo.items.length > 0;
 
     if (hadActiveCustomLogo && logoChanged) {
       setConfirmSaveIdentityOpen(true);
@@ -449,13 +507,13 @@ export function BrandOfficeLegalTab({
                   variant="full"
                   size={34}
                   showTagline
-                  overrideIdentity={identityForm}
+                  overrideIdentity={previewIdentity}
                 />
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 shrink-0">
                   <DDoodleLogo
                     variant="icon"
                     size={24}
-                    overrideIdentity={identityForm}
+                    overrideIdentity={previewIdentity}
                   />
                 </div>
               </div>
@@ -469,13 +527,13 @@ export function BrandOfficeLegalTab({
                   variant="full"
                   size={34}
                   showTagline
-                  overrideIdentity={identityForm}
+                  overrideIdentity={previewIdentity}
                 />
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 shrink-0">
                   <DDoodleLogo
                     variant="icon"
                     size={24}
-                    overrideIdentity={identityForm}
+                    overrideIdentity={previewIdentity}
                   />
                 </div>
               </div>
@@ -652,10 +710,14 @@ export function BrandOfficeLegalTab({
             <div className="space-y-3 pt-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(['light', 'dark'] as const).map((variant) => {
+                  const staged =
+                    variant === 'light' ? stagedLightLogo : stagedDarkLogo;
+                  const stagedPreview = staged.items[0]?.previewUrl || null;
                   const url =
                     variant === 'light'
                       ? identityForm.logo_light_url
                       : identityForm.logo_dark_url;
+                  const displayUrl = stagedPreview || url;
                   return (
                     <div
                       key={variant}
@@ -668,10 +730,10 @@ export function BrandOfficeLegalTab({
                               variant === 'dark' ? 'bg-slate-900' : 'bg-white'
                             }`}
                           >
-                            {url ? (
+                            {displayUrl ? (
                               /* eslint-disable-next-line @next/next/no-img-element */
                               <img
-                                src={url}
+                                src={displayUrl}
                                 alt={`${variant} logo`}
                                 referrerPolicy="no-referrer"
                                 className="w-full h-full object-contain p-1"
@@ -685,41 +747,47 @@ export function BrandOfficeLegalTab({
                               {variant} Mode Logo
                             </div>
                             <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
-                              {url ? 'Custom image active' : 'No image URL set'}
+                              {stagedPreview
+                                ? 'Ready — uploads on save'
+                                : url
+                                  ? 'Custom image active'
+                                  : 'No image URL set'}
                             </div>
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <label className="h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[11px] font-semibold text-[var(--ps-text)] hover:border-theme-primary inline-flex items-center gap-1 cursor-pointer">
-                            {uploadingLogo === variant ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
+                          <label className="min-h-[44px] px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[11px] font-semibold text-[var(--ps-text)] hover:border-theme-primary inline-flex items-center gap-1 cursor-pointer">
+                            {staged.isUploading ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <ImagePlus className="w-3 h-3" />
+                              <ImagePlus className="w-3.5 h-3.5" />
                             )}
-                            <span>Upload</span>
+                            <span>{stagedPreview ? 'Change' : 'Choose'}</span>
                             <input
                               type="file"
                               accept="image/png,image/jpeg,image/webp"
                               className="hidden"
-                              onChange={(e) =>
-                                void handleLogoUpload(variant, e.target.files?.[0])
-                              }
+                              onChange={(e) => {
+                                handleStageLogo(variant, e.target.files?.[0]);
+                                e.target.value = '';
+                              }}
                             />
                           </label>
-                          {url && (
+                          {displayUrl && (
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                staged.clearAll();
                                 setIdentityForm((prev) => ({
                                   ...prev,
                                   logo_light_url:
                                     variant === 'light' ? null : prev.logo_light_url,
                                   logo_dark_url:
                                     variant === 'dark' ? null : prev.logo_dark_url,
-                                }))
-                              }
+                                }));
+                              }}
                               aria-label={`Clear ${variant} logo`}
-                              className="h-8 w-8 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center cursor-pointer"
+                              className="min-h-[44px] min-w-[44px] rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

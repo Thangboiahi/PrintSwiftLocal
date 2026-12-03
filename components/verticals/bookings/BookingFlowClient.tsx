@@ -1618,7 +1618,7 @@ export function BookingFlowClient({
                 </h2>
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  DD oodle Escrow
+                  Protected Online Pay
                 </span>
               </div>
 
@@ -1757,7 +1757,7 @@ export function BookingFlowClient({
                   <div className="pt-2 border-t border-[var(--ps-border)]/70 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-[var(--ps-text)]">
-                        Advance via Escrow ({liveQuote.advance_percent}%)
+                        Advance Deposit ({liveQuote.advance_percent}%)
                       </span>
                       <span className="font-mono font-bold text-[var(--ps-text)] tabular-nums">
                         {formatBookingInr(liveQuote.advance_amount_inr)}
@@ -1766,7 +1766,7 @@ export function BookingFlowClient({
 
                     {liveQuote.convenience_fee_inr > 0 && (
                       <div className="flex items-center justify-between text-[11px] text-[var(--ps-text-muted)]">
-                        <span>Platform Escrow Fee (3%, max ₹149)</span>
+                        <span>Booking Protection Fee (3%, max ₹149)</span>
                         <span className="font-mono font-semibold tabular-nums">
                           +{formatBookingInr(liveQuote.convenience_fee_inr)}
                         </span>

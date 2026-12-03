@@ -465,12 +465,12 @@ export function ListingMediaGallery({
               <button
                 type="button"
                 onClick={() => setActiveMode('photos')}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold text-white/90 hover:bg-white/15 transition-colors cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-bold text-white/90 hover:bg-white/15 transition-colors cursor-pointer"
               >
                 <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Photos ({totalImages})</span>
+                <span>{totalImages === 1 ? '1 Photo' : `${totalImages} Photos`}</span>
               </button>
-              <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white">
+              <span className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-emerald-600 px-3.5 py-1 text-[11px] font-bold text-white">
                 <Compass className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>360°</span>
               </span>
@@ -594,7 +594,7 @@ export function ListingMediaGallery({
                     setActiveMode('panorama');
                   }}
                   data-testid="gallery-360-toggle-btn"
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/25 bg-slate-950/80 px-3 py-1 text-[11px] font-bold text-white backdrop-blur-md hover:bg-emerald-600 hover:border-emerald-400 transition-colors cursor-pointer shrink-0"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/25 bg-slate-950/80 px-3.5 py-1 text-[11px] font-bold text-white backdrop-blur-md hover:bg-emerald-600 hover:border-emerald-400 transition-colors cursor-pointer shrink-0"
                 >
                   <Compass className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                   <span>360° View</span>
@@ -657,9 +657,9 @@ export function ListingMediaGallery({
                   }}
                   aria-label="Open fullscreen photo lightbox"
                   data-testid="gallery-lightbox-open-btn"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-slate-950/70 text-white backdrop-blur-xs hover:bg-slate-950/90 transition-colors cursor-pointer"
+                  className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-white/20 bg-slate-950/70 text-white backdrop-blur-xs hover:bg-slate-950/90 transition-colors cursor-pointer"
                 >
-                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Maximize2 className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             )}

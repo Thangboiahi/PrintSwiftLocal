@@ -25,6 +25,7 @@ export function NotificationBell({
   notifications = [],
   unreadCount = 0,
   isLoading = false,
+  hasPartnerOrAdminHat = false,
   isOpen: controlledIsOpen,
   onOpenChange,
   onMarkRead,
@@ -81,6 +82,7 @@ export function NotificationBell({
         <NotificationInboxDrawer
           notifications={notifications}
           isLoading={isLoading}
+          hasPartnerOrAdminHat={hasPartnerOrAdminHat}
           onMarkRead={onMarkRead}
           onMarkAllRead={onMarkAllRead}
           onViewAllActivity={onViewAllActivity}

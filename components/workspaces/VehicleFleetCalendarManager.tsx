@@ -28,7 +28,15 @@ import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
-import { QuickImageUploadField } from '@/components/workspaces/shared/QuickImageUploadField';
+import {
+  QuickImageUploadField,
+  discardUploadedTempPaths,
+  uploadQuickImageFile,
+} from '@/components/workspaces/shared/QuickImageUploadField';
+import {
+  useStagedMedia,
+  uploadFileViaMediaApi,
+} from '@/hooks/useStagedMedia';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
 import { useHub } from '@/components/providers/AppConfigProvider';
@@ -46,7 +54,7 @@ import { useAuth } from '@/lib/store';
 import { getLimit } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
-import { resolveRemoteMediaUrl, uploadImage } from '@/lib/supabase/storage';
+import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
@@ -229,10 +237,16 @@ export function VehicleFleetCalendarManager({
   // OTP Verification State per booking
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [stagedCoverFile, setStagedCoverFile] = useState<File | null>(null);
+  const stagedGallery = useStagedMedia({ preset: 'gallery', maxFiles: 8 });
+  const stagedPanorama = useStagedMedia({ preset: 'panorama', maxFiles: 1 });
+  const isUploadingMedia = stagedGallery.isUploading || stagedPanorama.isUploading;
   const setBanner = useToastNotice();
 
   const populateFormFromListing = useCallback((row: VehicleListingRecord | null) => {
+    setStagedCoverFile(null);
+    stagedGallery.clearAll();
+    stagedPanorama.clearAll();
     if (!row) {
       setTitle('');
       setDescription('');
@@ -305,7 +319,7 @@ export function VehicleFleetCalendarManager({
         setDestHubNames(names);
       }
     }
-  }, [hubs]);
+  }, [hubs, stagedGallery.clearAll, stagedPanorama.clearAll]);
 
   const authUserId = authUser?.id || '';
 
@@ -513,45 +527,26 @@ export function VehicleFleetCalendarManager({
     }
   };
 
-  const handleUploadPhoto = async (
+  const handleStageVehicleMedia = (
     files: FileList | null,
     target: 'gallery' | 'panorama'
   ) => {
-    if (!files || files.length === 0 || !authUser?.id) return;
-    setIsUploadingMedia(true);
-    setAppStatus(
-      'uploading',
-      target === 'panorama' ? 'Uploading 360° interior…' : 'Uploading photo…'
-    );
-    try {
-      const uploadedUrls: string[] = [];
-      for (const file of Array.from(files).slice(0, target === 'panorama' ? 1 : 5)) {
-        const res = await uploadImage(file, {
-          folder: target === 'panorama' ? 'panoramas' : 'listings',
-          entityId: authUser.id,
-        });
-        if (res.publicUrl) uploadedUrls.push(res.publicUrl);
-      }
-
-      if (target === 'panorama' && uploadedUrls[0]) {
-        setPanoramaUrl(uploadedUrls[0]);
-      } else if (uploadedUrls.length > 0) {
-        setImageUrls((prev) => {
-          const next = [...prev, ...uploadedUrls].slice(0, 8);
-          if (!thumbnailUrl && next[0]) setThumbnailUrl(next[0]);
-          return next;
-        });
-      }
-      setAppStatus('success', 'Media uploaded');
-    } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Media upload failed.',
-      });
-      setAppStatus('error', 'Upload failed');
-    } finally {
-      setIsUploadingMedia(false);
+    if (!files || files.length === 0) return;
+    const validImages = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (validImages.length === 0) {
+      setBanner({ type: 'error', text: 'Choose JPEG, PNG, or WebP images.' });
+      return;
     }
+    if (target === 'panorama') {
+      stagedPanorama.stageFiles(validImages.slice(0, 1), { replace: true });
+      return;
+    }
+    const remainingSlots = Math.max(0, 8 - imageUrls.length - stagedGallery.items.length);
+    if (remainingSlots <= 0) {
+      setBanner({ type: 'info', text: 'Maximum 8 vehicle photos reached.' });
+      return;
+    }
+    stagedGallery.stageFiles(validImages.slice(0, remainingSlots));
   };
 
   const hubOptions = useMemo<CustomSelectOption[]>(() => {
@@ -644,6 +639,8 @@ export function VehicleFleetCalendarManager({
     setBanner(null);
     setAppStatus('saving', 'Saving vehicle listing…');
 
+    const uploadedPaths: string[] = [];
+    let accessToken: string | null = null;
     try {
       const parsedTotalSeats = Math.max(
         1,
@@ -673,6 +670,63 @@ export function VehicleFleetCalendarManager({
         )
         .filter((id): id is string => Boolean(id));
 
+      let resolvedThumbUrl = thumbnailUrl.trim();
+      let resolvedImageUrls = [...imageUrls];
+      let resolvedPanoramaUrl = panoramaUrl.trim();
+
+      if (stagedCoverFile || stagedGallery.hasItems || stagedPanorama.hasItems) {
+        const { data: sessData } = await supabase.auth.getSession();
+        accessToken = sessData.session?.access_token ?? null;
+        const targetEntityId =
+          selectedListingId !== 'new' ? selectedListingId : authUser.id;
+        const targetHubId = resolvedOriginHub?.id || activeHub?.id || null;
+
+        if (stagedCoverFile) {
+          const uploadedCover = await uploadQuickImageFile(stagedCoverFile, {
+            entityType: 'listing_gallery',
+            entityId: targetEntityId,
+            hubId: targetHubId,
+            accessToken,
+          });
+          resolvedThumbUrl = uploadedCover.url;
+          if (uploadedCover.storagePath) uploadedPaths.push(uploadedCover.storagePath);
+          if (!resolvedImageUrls.includes(uploadedCover.url)) {
+            resolvedImageUrls = [uploadedCover.url, ...resolvedImageUrls].slice(0, 8);
+          }
+        }
+
+        if (stagedGallery.hasItems) {
+          const galleryBatch = await stagedGallery.uploadAll((prepared) =>
+            uploadFileViaMediaApi(prepared, {
+              entityType: 'listing_gallery',
+              entityId: targetEntityId,
+              hubId: targetHubId,
+              accessToken,
+            })
+          );
+          uploadedPaths.push(...galleryBatch.storagePaths);
+          resolvedImageUrls = [...resolvedImageUrls, ...galleryBatch.urls].slice(0, 8);
+          if (!resolvedThumbUrl && resolvedImageUrls[0]) {
+            resolvedThumbUrl = resolvedImageUrls[0];
+          }
+        }
+
+        if (stagedPanorama.hasItems) {
+          const panoBatch = await stagedPanorama.uploadAll((prepared) =>
+            uploadFileViaMediaApi(prepared, {
+              entityType: 'listing_panorama',
+              entityId: targetEntityId,
+              hubId: targetHubId,
+              accessToken,
+            })
+          );
+          uploadedPaths.push(...panoBatch.storagePaths);
+          if (panoBatch.urls[0]) {
+            resolvedPanoramaUrl = panoBatch.urls[0];
+          }
+        }
+      }
+
       const basePayload = {
         owner_id: authUser.id,
         driver_id: driverRecordId || null,
@@ -697,9 +751,9 @@ export function VehicleFleetCalendarManager({
         ),
         with_driver: withDriver,
         features,
-        thumbnail_url: thumbnailUrl || imageUrls[0] || null,
-        image_urls: imageUrls,
-        panorama_url: panoramaUrl.trim() || null,
+        thumbnail_url: resolvedThumbUrl || resolvedImageUrls[0] || null,
+        image_urls: resolvedImageUrls,
+        panorama_url: resolvedPanoramaUrl || null,
         is_active: isActiveListing,
       };
       const extendedPayload = {
@@ -733,6 +787,12 @@ export function VehicleFleetCalendarManager({
         setMyListings((prev) => [created, ...prev]);
         setSelectedListingId(created.id);
         setBlockListingId(created.id);
+        setThumbnailUrl(created.thumbnail_url || '');
+        setImageUrls(Array.isArray(created.image_urls) ? created.image_urls : []);
+        setPanoramaUrl(created.panorama_url || '');
+        setStagedCoverFile(null);
+        stagedGallery.clearAll();
+        stagedPanorama.clearAll();
         const msg = `Published vehicle listing "${created.title}".`;
         setBanner({ type: 'success', text: msg });
         onNotice?.({ type: 'success', text: msg });
@@ -758,12 +818,23 @@ export function VehicleFleetCalendarManager({
         setMyListings((prev) =>
           prev.map((l) => (l.id === updated.id ? updated : l))
         );
+        setThumbnailUrl(updated.thumbnail_url || '');
+        setImageUrls(Array.isArray(updated.image_urls) ? updated.image_urls : []);
+        setPanoramaUrl(updated.panorama_url || '');
+        setStagedCoverFile(null);
+        stagedGallery.clearAll();
+        stagedPanorama.clearAll();
         const msg = `Saved changes to "${updated.title}".`;
         setBanner({ type: 'success', text: msg });
         onNotice?.({ type: 'success', text: msg });
       }
       setAppStatus('success', 'Vehicle listing saved');
     } catch (err) {
+      if (uploadedPaths.length > 0) {
+        await discardUploadedTempPaths(uploadedPaths, accessToken);
+      }
+      await stagedGallery.rollback(undefined, accessToken);
+      await stagedPanorama.rollback(undefined, accessToken);
       const msg =
         err instanceof Error ? err.message : 'Failed to save vehicle listing.';
       setBanner({ type: 'error', text: msg });
@@ -1481,6 +1552,8 @@ export function VehicleFleetCalendarManager({
             entityType="listing_gallery"
             entityId={selectedListingId !== 'new' ? selectedListingId : undefined}
             hubId={activeHub?.id}
+            stagedFile={stagedCoverFile}
+            onStageFile={setStagedCoverFile}
             onUploaded={(nextUrl) => {
               setThumbnailUrl(nextUrl);
               if (nextUrl && !imageUrls.includes(nextUrl)) {
@@ -1491,29 +1564,30 @@ export function VehicleFleetCalendarManager({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-[var(--ps-text)]">
-                  Vehicle Photos ({imageUrls.length})
+                  Vehicle Photos ({imageUrls.length + stagedGallery.items.length})
                 </span>
-                <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[11px] font-bold text-[var(--ps-accent-fg)]">
+                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)]">
                   {isUploadingMedia ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <ImagePlus className="h-3 w-3" />
+                    <ImagePlus className="h-3.5 w-3.5" />
                   )}
-                  <span>Upload</span>
+                  <span>Add Photos</span>
                   <input
                     type="file"
                     multiple
                     accept="image/jpeg,image/png,image/webp"
                     className="hidden"
-                    onChange={(e) =>
-                      void handleUploadPhoto(e.target.files, 'gallery')
-                    }
+                    onChange={(e) => {
+                      handleStageVehicleMedia(e.target.files, 'gallery');
+                      e.target.value = '';
+                    }}
                   />
                 </label>
               </div>
-              {imageUrls.length > 0 && (
+              {(imageUrls.length > 0 || stagedGallery.items.length > 0) && (
                 <div className="flex gap-1.5 overflow-x-auto pb-1">
                   {imageUrls.map((url, idx) => (
                     <div
@@ -1534,9 +1608,34 @@ export function VehicleFleetCalendarManager({
                             prev.filter((_, i) => i !== idx)
                           )
                         }
-                        className="absolute right-0.5 top-0.5 rounded bg-black/70 p-0.5 text-white"
+                        aria-label="Remove vehicle photo"
+                        className="absolute right-0.5 top-0.5 rounded bg-black/70 p-1 text-white cursor-pointer"
                       >
-                        <Trash2 className="h-2.5 w-2.5" />
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                  {stagedGallery.items.map((item) => (
+                    <div
+                      key={item.id}
+                      className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border border-[var(--ps-accent)]/60"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={item.previewUrl}
+                        alt={item.fileName}
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[9px] font-bold text-white">
+                        New
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => stagedGallery.removeItem(item.id)}
+                        aria-label="Remove staged vehicle photo"
+                        className="absolute right-0.5 top-0.5 rounded bg-black/70 p-1 text-white cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
                       </button>
                     </div>
                   ))}
@@ -1545,30 +1644,45 @@ export function VehicleFleetCalendarManager({
             </div>
 
             <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1 font-semibold text-[var(--ps-text)]">
                   <Compass className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                   <span>360° Interior Panorama (Opt.)</span>
                 </span>
-                <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold">
-                  <ImagePlus className="h-3 w-3" />
-                  <span>Upload 360°</span>
+                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  <span>Choose 360°</span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
                     className="hidden"
-                    onChange={(e) =>
-                      void handleUploadPhoto(e.target.files, 'panorama')
-                    }
+                    onChange={(e) => {
+                      handleStageVehicleMedia(e.target.files, 'panorama');
+                      e.target.value = '';
+                    }}
                   />
                 </label>
               </div>
+              {stagedPanorama.items[0] && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-2.5 py-1.5 text-[11px]">
+                  <span className="truncate font-medium text-[var(--ps-text)]">
+                    Ready to upload: {stagedPanorama.items[0].fileName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => stagedPanorama.clearAll()}
+                    className="text-rose-500 font-semibold hover:underline cursor-pointer shrink-0"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
               <input
                 type="url"
                 value={panoramaUrl}
                 onChange={(e) => setPanoramaUrl(e.target.value)}
                 placeholder="Or paste 2:1 equirectangular panorama URL"
-                className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px]"
+                className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs"
               />
             </div>
           </div>

@@ -35,6 +35,8 @@ export interface LandingVenueStayItem {
   imageUrl: string | null;
   startingRateInr: number;
   rateUnit: string;
+  badgeLabel?: string;
+  isBusTravel?: boolean;
 }
 
 export interface LandingRealEstateItem {

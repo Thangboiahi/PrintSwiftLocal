@@ -60,7 +60,10 @@ import { useAuth } from '@/lib/store';
 import { updateAppSetting } from '@/lib/supabase/admin';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { updateHideSampleDataFlag } from '@/lib/supabase/platform-settings';
-import { uploadImage } from '@/lib/supabase/storage';
+import {
+  discardStagedStoragePaths,
+  useStagedMedia,
+} from '@/hooks/useStagedMedia';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface PlatformSettingsConsoleProps {
@@ -257,7 +260,8 @@ export function PlatformSettingsConsole({
   const [placeholderInput, setPlaceholderInput] = useState('');
   const [trendingInput, setTrendingInput] = useState('');
   const [prohibitedInput, setProhibitedInput] = useState('');
-  const [uploadingLogo, setUploadingLogo] = useState<'light' | 'dark' | null>(null);
+  const stagedLightLogo = useStagedMedia({ preset: 'gallery', maxFiles: 1 });
+  const stagedDarkLogo = useStagedMedia({ preset: 'gallery', maxFiles: 1 });
   const [svgUploadError, setSvgUploadError] = useState<string | null>(null);
   const [locatingGps, setLocatingGps] = useState(false);
   const [rawTouched, setRawTouched] = useState<Record<string, boolean>>({});
@@ -454,8 +458,8 @@ export function PlatformSettingsConsole({
     }
   };
 
-  // Logo & SVG upload helpers inside Brand Modal
-  const handleLogoUpload = async (
+  // Deferred logo staging inside Brand Modal (uploads on Save)
+  const handleStageLogo = (
     variant: 'light' | 'dark',
     file: File | undefined
   ) => {
@@ -470,29 +474,17 @@ export function PlatformSettingsConsole({
       );
       return;
     }
-    setUploadingLogo(variant);
-    try {
-      const uploaded = await uploadImage(file, {
-        folder: 'profiles',
-        entityId: `brand-logo-${variant}`,
-      });
-      setIdentityDraft((prev) => ({
-        ...prev,
-        logo_mode: 'image_url',
-        logo_light_url:
-          variant === 'light' ? uploaded.publicUrl : prev.logo_light_url,
-        logo_dark_url:
-          variant === 'dark' ? uploaded.publicUrl : prev.logo_dark_url,
-      }));
-      notify('info', `Uploaded ${variant} logo. Save to publish.`);
-    } catch (err) {
-      notify(
-        'error',
-        err instanceof Error ? err.message : 'Failed to upload logo image.'
-      );
-    } finally {
-      setUploadingLogo(null);
-    }
+    const target = variant === 'light' ? stagedLightLogo : stagedDarkLogo;
+    target.clearAll();
+    target.stageFiles([file]);
+    setIdentityDraft((prev) => ({
+      ...prev,
+      logo_mode: 'image_url',
+    }));
+    notify(
+      'info',
+      `${variant === 'light' ? 'Light' : 'Dark'} logo ready — it will upload when you save.`
+    );
   };
 
   const handleSvgFilePick = async (
@@ -562,6 +554,8 @@ export function PlatformSettingsConsole({
   // Modal open handlers
   const openBrandModal = () => {
     setIdentityDraft(normalizeAppIdentity(identity));
+    stagedLightLogo.clearAll();
+    stagedDarkLogo.clearAll();
     setSvgUploadError(null);
     setBrandModalOpen(true);
   };
@@ -647,14 +641,72 @@ export function PlatformSettingsConsole({
       }
     }
     setSavingTarget('identity');
+    const uploadedPaths: string[] = [];
+    let sessionAccessToken: string | undefined;
     try {
-      const normalized = normalizeAppIdentity(identityDraft);
+      let nextDraft = { ...identityDraft };
+      if (
+        stagedLightLogo.items.length > 0 ||
+        stagedDarkLogo.items.length > 0
+      ) {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        sessionAccessToken = session?.access_token;
+
+        if (stagedLightLogo.items.length > 0) {
+          const uploadedLight = await stagedLightLogo.uploadAll({
+            entityType: 'banner_image',
+            accessToken: sessionAccessToken,
+          });
+          uploadedPaths.push(...uploadedLight.storagePaths);
+          if (uploadedLight.urls[0]) {
+            nextDraft = {
+              ...nextDraft,
+              logo_mode: 'image_url',
+              logo_light_url: uploadedLight.urls[0],
+            };
+          }
+        }
+        if (stagedDarkLogo.items.length > 0) {
+          const uploadedDark = await stagedDarkLogo.uploadAll({
+            entityType: 'banner_image',
+            accessToken: sessionAccessToken,
+          });
+          uploadedPaths.push(...uploadedDark.storagePaths);
+          if (uploadedDark.urls[0]) {
+            nextDraft = {
+              ...nextDraft,
+              logo_mode: 'image_url',
+              logo_dark_url: uploadedDark.urls[0],
+            };
+          }
+        }
+      }
+
+      const normalized = normalizeAppIdentity(nextDraft);
       const ok = await persistPlatformSetting(
         'app_identity',
         normalized,
         'Brand identity, logos, and announcement strip updated.'
       );
-      if (ok) setBrandModalOpen(false);
+      if (!ok) {
+        if (uploadedPaths.length > 0) {
+          await discardStagedStoragePaths(uploadedPaths, sessionAccessToken);
+        }
+        return;
+      }
+      stagedLightLogo.clearAll();
+      stagedDarkLogo.clearAll();
+      setBrandModalOpen(false);
+    } catch (err) {
+      if (uploadedPaths.length > 0) {
+        await discardStagedStoragePaths(uploadedPaths, sessionAccessToken);
+      }
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Failed to save brand identity.'
+      );
     } finally {
       setSavingTarget(null);
     }
@@ -822,8 +874,18 @@ export function PlatformSettingsConsole({
         ? '/legal/privacy'
         : '/legal/refund-policy';
 
+  const brandPreviewIdentity: AppIdentityConfig = {
+    ...identityDraft,
+    logo_light_url:
+      stagedLightLogo.items[0]?.previewUrl || identityDraft.logo_light_url,
+    logo_dark_url:
+      stagedDarkLogo.items[0]?.previewUrl || identityDraft.logo_dark_url,
+  };
+
   const brandDirty =
-    JSON.stringify(identityDraft) !== JSON.stringify(normalizeAppIdentity(identity));
+    JSON.stringify(identityDraft) !== JSON.stringify(normalizeAppIdentity(identity)) ||
+    stagedLightLogo.items.length > 0 ||
+    stagedDarkLogo.items.length > 0;
   const legalDirty =
     JSON.stringify(legalDraft) !== JSON.stringify(normalizeLegalPages(legal));
   const officeDirty =
@@ -1344,7 +1406,11 @@ export function PlatformSettingsConsole({
       {/* MODAL 1: Brand Identity & Logos */}
       <FormModal
         isOpen={brandModalOpen}
-        onClose={() => setBrandModalOpen(false)}
+        onClose={() => {
+          stagedLightLogo.clearAll();
+          stagedDarkLogo.clearAll();
+          setBrandModalOpen(false);
+        }}
         title="Edit Brand Identity, Logos & Announcement Strip"
         subtitle="Writes platform_settings.app_identity across Splash, Header, and Hub Selector."
         isDirty={brandDirty}
@@ -1447,7 +1513,7 @@ export function PlatformSettingsConsole({
                   variant="full"
                   size={30}
                   showTagline
-                  overrideIdentity={identityDraft}
+                  overrideIdentity={brandPreviewIdentity}
                 />
               </div>
               <div className="dark rounded-xl border border-slate-800 bg-slate-950 p-3">
@@ -1458,7 +1524,7 @@ export function PlatformSettingsConsole({
                   variant="full"
                   size={30}
                   showTagline
-                  overrideIdentity={identityDraft}
+                  overrideIdentity={brandPreviewIdentity}
                 />
               </div>
             </div>
@@ -1543,6 +1609,9 @@ export function PlatformSettingsConsole({
             {identityDraft.logo_mode === 'image_url' && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {(['light', 'dark'] as const).map((variant) => {
+                  const staged =
+                    variant === 'light' ? stagedLightLogo : stagedDarkLogo;
+                  const stagedPreview = staged.items[0]?.previewUrl || null;
                   const url =
                     variant === 'light'
                       ? identityDraft.logo_light_url
@@ -1553,25 +1622,45 @@ export function PlatformSettingsConsole({
                       className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold capitalize text-[var(--ps-text)]">
-                          {variant} Mode Logo URL
-                        </span>
-                        <label className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] cursor-pointer">
-                          {uploadingLogo === variant ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <ImagePlus className="h-3 w-3" />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-bold capitalize text-[var(--ps-text)]">
+                            {variant} Mode Logo URL
+                          </span>
+                          {stagedPreview && (
+                            <span className="block text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              Staged — uploads on save
+                            </span>
                           )}
-                          <span>Upload</span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            className="hidden"
-                            onChange={(e) =>
-                              void handleLogoUpload(variant, e.target.files?.[0])
-                            }
-                          />
-                        </label>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <label className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-semibold text-[var(--ps-text)] cursor-pointer">
+                            {staged.isUploading ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <ImagePlus className="h-3.5 w-3.5" />
+                            )}
+                            <span>{stagedPreview ? 'Change' : 'Choose'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                handleStageLogo(variant, e.target.files?.[0]);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {stagedPreview && (
+                            <button
+                              type="button"
+                              onClick={() => staged.clearAll()}
+                              aria-label={`Clear staged ${variant} logo`}
+                              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <input
                         type="url"

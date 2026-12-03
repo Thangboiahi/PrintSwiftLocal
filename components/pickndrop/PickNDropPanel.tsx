@@ -2016,7 +2016,7 @@ export function PickNDropPanel({
                     onChange={(e) => setUpiUtrRef(e.target.value)}
                     placeholder="e.g. 432319827451"
                     data-testid="pnd-utr-input"
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
                   />
                 </div>
 
@@ -2024,7 +2024,7 @@ export function PickNDropPanel({
                   <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                     Payment Screenshot (Optional)
                   </label>
-                  <label className="flex h-9 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)]">
+                  <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)]">
                     <Upload className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
                       {paymentProofFile
@@ -2048,14 +2048,14 @@ export function PickNDropPanel({
                   type="submit"
                   disabled={isSubmittingUtr}
                   data-testid="pnd-submit-utr-btn"
-                  className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
                 >
                   {isSubmittingUtr ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <CheckCircle2 className="h-3.5 w-3.5" />
                   )}
-                  Submit UTR &amp; View OTPs
+                  Submit UTR &amp; View Codes
                 </button>
                 <button
                   type="button"
@@ -2063,7 +2063,7 @@ export function PickNDropPanel({
                     setStep('configure');
                     setIsTrackerOpen(true);
                   }}
-                  className="h-9 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)]"
+                  className="min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
                 >
                   Pay Later
                 </button>
@@ -2092,11 +2092,11 @@ export function PickNDropPanel({
         intent={universalIntent}
         upiId={universalUpi.upiId}
         upiPayeeName={universalUpi.upiPayeeName}
-        title="Pick N Drop Escrow Payment"
+        title="Pick N Drop Protected Payment"
         subtitle={
           paymentInfo?.order_code
-            ? `Order ${paymentInfo.order_code} · Submit UTR to unlock Pickup & Dropoff OTPs`
-            : 'Prepaid escrow protected until delivery OTP verification'
+            ? `Order ${paymentInfo.order_code} · Submit UTR to unlock Pickup & Dropoff Codes`
+            : 'Payment held safely until your delivery code is confirmed'
         }
         onSubmitted={(updatedIntent) => {
           setUniversalIntent(updatedIntent);

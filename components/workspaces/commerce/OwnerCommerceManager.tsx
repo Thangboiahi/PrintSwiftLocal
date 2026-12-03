@@ -43,6 +43,7 @@ import { CommerceQrPosterModal } from '@/components/workspaces/commerce/Commerce
 import {
   QuickImageUploadField,
   discardUploadedTempPaths,
+  uploadQuickImageFile,
 } from '@/components/workspaces/shared/QuickImageUploadField';
 import { useAuth } from '@/lib/store';
 import type {
@@ -331,14 +332,14 @@ export function OwnerCommerceManager({
   const [isDishModalOpen, setIsDishModalOpen] = useState(false);
   const [dishDraft, setDishDraft] = useState<DishDraft>(EMPTY_DISH_DRAFT);
   const [isSavingDish, setIsSavingDish] = useState(false);
-  const [dishTempPaths, setDishTempPaths] = useState<string[]>([]);
+  const [dishStagedFile, setDishStagedFile] = useState<File | null>(null);
 
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [productDraft, setProductDraft] = useState<ShopProductDraft>(
     EMPTY_SHOP_PRODUCT_DRAFT
   );
   const [isSavingProduct, setIsSavingProduct] = useState(false);
-  const [productTempPaths, setProductTempPaths] = useState<string[]>([]);
+  const [productStagedFile, setProductStagedFile] = useState<File | null>(null);
 
   // Setup form drafts
   const [cuisinesInput, setCuisinesInput] = useState('');
@@ -1051,12 +1052,9 @@ export function OwnerCommerceManager({
   };
 
   const handleCancelDishModal = useCallback(() => {
-    if (dishTempPaths.length > 0) {
-      void discardUploadedTempPaths(dishTempPaths);
-      setDishTempPaths([]);
-    }
+    setDishStagedFile(null);
     setIsDishModalOpen(false);
-  }, [dishTempPaths]);
+  }, []);
 
   // Save Dish Modal (Owner only)
   const handleSaveDish = async () => {
@@ -1087,7 +1085,23 @@ export function OwnerCommerceManager({
     if (!ok) return;
 
     setIsSavingDish(true);
+    let uploadedDishPath: string | null = null;
+    let accessToken: string | null = null;
     try {
+      let resolvedImageUrl = dishDraft.image_url.trim() || null;
+      if (dishStagedFile) {
+        const { data: sessData } = await supabase.auth.getSession();
+        accessToken = sessData.session?.access_token ?? null;
+        const uploaded = await uploadQuickImageFile(dishStagedFile, {
+          entityType: 'menu_item_image',
+          entityId: selectedListing.id,
+          hubId: selectedListing.hub_id,
+          accessToken,
+        });
+        resolvedImageUrl = uploaded.url;
+        uploadedDishPath = uploaded.storagePath;
+      }
+
       const basePayload = {
         listing_id: selectedListing.id,
         hub_id: selectedListing.hub_id,
@@ -1097,7 +1111,7 @@ export function OwnerCommerceManager({
         diet_type: dishDraft.diet_type,
         base_price_inr: Math.max(1, Number(dishDraft.base_price_inr) || 0),
         meal_slot: dishDraft.meal_slot,
-        image_url: dishDraft.image_url.trim() || null,
+        image_url: resolvedImageUrl,
         is_bestseller: dishDraft.is_bestseller,
         is_spicy: dishDraft.is_spicy || dishDraft.spice_level !== 'mild',
         in_stock: dishDraft.in_stock,
@@ -1139,11 +1153,14 @@ export function OwnerCommerceManager({
         }
         if (error) throw error;
       }
-      setDishTempPaths([]);
+      setDishStagedFile(null);
       setIsDishModalOpen(false);
       setStatus('success', 'Menu item saved.');
       await loadCommerceData();
     } catch (err) {
+      if (uploadedDishPath) {
+        await discardUploadedTempPaths([uploadedDishPath], accessToken);
+      }
       setStatus(
         'error',
         err instanceof Error ? err.message : 'Failed to save dish.'
@@ -1268,12 +1285,9 @@ export function OwnerCommerceManager({
   };
 
   const handleCancelProductModal = useCallback(() => {
-    if (productTempPaths.length > 0) {
-      void discardUploadedTempPaths(productTempPaths);
-      setProductTempPaths([]);
-    }
+    setProductStagedFile(null);
     setIsProductModalOpen(false);
-  }, [productTempPaths]);
+  }, []);
 
   const handleSaveShopProduct = async () => {
     if (!selectedListing || isStaffMode) return;
@@ -1304,7 +1318,23 @@ export function OwnerCommerceManager({
     if (!ok) return;
 
     setIsSavingProduct(true);
+    let uploadedProductPath: string | null = null;
+    let accessToken: string | null = null;
     try {
+      let resolvedThumbUrl = productDraft.thumbnail_url.trim() || null;
+      if (productStagedFile) {
+        const { data: sessData } = await supabase.auth.getSession();
+        accessToken = sessData.session?.access_token ?? null;
+        const uploaded = await uploadQuickImageFile(productStagedFile, {
+          entityType: 'product_image',
+          entityId: selectedListing.id,
+          hubId: selectedListing.hub_id,
+          accessToken,
+        });
+        resolvedThumbUrl = uploaded.url;
+        uploadedProductPath = uploaded.storagePath;
+      }
+
       const basePayload = {
         listing_id: selectedListing.id,
         owner_id: user?.id || null,
@@ -1319,7 +1349,7 @@ export function OwnerCommerceManager({
         unit: productDraft.unit.trim() || 'Piece',
         unit_label:
           productDraft.unit_label.trim() || productDraft.unit.trim() || 'Piece',
-        thumbnail_url: productDraft.thumbnail_url.trim() || null,
+        thumbnail_url: resolvedThumbUrl,
         in_stock: productDraft.in_stock,
         is_active: true,
       };
@@ -1388,7 +1418,7 @@ export function OwnerCommerceManager({
         if (error) throw error;
       }
 
-      setProductTempPaths([]);
+      setProductStagedFile(null);
       setIsProductModalOpen(false);
       setStatus(
         'success',
@@ -1396,6 +1426,9 @@ export function OwnerCommerceManager({
       );
       await loadCommerceData();
     } catch (err) {
+      if (uploadedProductPath) {
+        await discardUploadedTempPaths([uploadedProductPath], accessToken);
+      }
       setStatus(
         'error',
         err instanceof Error ? err.message : 'Failed to save product.'
@@ -1900,7 +1933,7 @@ export function OwnerCommerceManager({
                           kitchen_paused_until: null,
                         })
                       }
-                      className={`inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-bold cursor-pointer ${
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold cursor-pointer ${
                         restaurantProfile.is_kitchen_open &&
                         (!restaurantProfile.kitchen_paused_until ||
                           (nowMs > 0 &&
@@ -1924,7 +1957,7 @@ export function OwnerCommerceManager({
                           ).toISOString(),
                         })
                       }
-                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                     >
                       <PauseCircle className="h-3.5 w-3.5" />
                       <span>Pause 30m</span>
@@ -1938,7 +1971,7 @@ export function OwnerCommerceManager({
                           kitchen_paused_until: null,
                         })
                       }
-                      className={`inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold cursor-pointer ${
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold cursor-pointer ${
                         !restaurantProfile.is_kitchen_open
                           ? 'bg-rose-600 text-white'
                           : 'border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
@@ -2140,7 +2173,7 @@ export function OwnerCommerceManager({
                                           'accept_order'
                                         )
                                       }
-                                      className="h-8 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                                      className="inline-flex min-h-[44px] items-center rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
                                     >
                                       Accept &amp; Cook
                                     </button>
@@ -2153,7 +2186,7 @@ export function OwnerCommerceManager({
                                           'reject_order'
                                         )
                                       }
-                                      className="h-8 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-60 cursor-pointer"
+                                      className="inline-flex min-h-[44px] items-center rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-60 cursor-pointer"
                                     >
                                       Reject
                                     </button>
@@ -2169,19 +2202,19 @@ export function OwnerCommerceManager({
                                         'mark_ready'
                                       )
                                     }
-                                    className="h-8 rounded-xl bg-orange-600 px-3 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60 cursor-pointer"
+                                    className="inline-flex min-h-[44px] items-center rounded-xl bg-orange-600 px-3.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60 cursor-pointer"
                                   >
                                     Mark Ready
                                   </button>
                                 )}
                                 {order.kitchen_status === 'ready_for_pickup' && (
                                   <div className="flex flex-col items-end gap-1.5">
-                                    <div className="flex items-center gap-1.5">
+                                    <div className="flex flex-wrap items-center justify-end gap-1.5">
                                       <input
                                         type="text"
                                         inputMode="numeric"
                                         maxLength={4}
-                                        placeholder="4-digit OTP"
+                                        placeholder="4-digit code"
                                         value={otpInputs[order.id] || ''}
                                         onChange={(e) =>
                                           setOtpInputs((prev) => ({
@@ -2192,7 +2225,7 @@ export function OwnerCommerceManager({
                                             ),
                                           }))
                                         }
-                                        className="h-8 w-24 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs text-center font-bold text-[var(--ps-text)]"
+                                        className="min-h-[44px] w-28 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs text-center font-bold text-[var(--ps-text)]"
                                       />
                                       <button
                                         type="button"
@@ -2206,10 +2239,10 @@ export function OwnerCommerceManager({
                                             'verify_otp_handover'
                                           )
                                         }
-                                        className="inline-flex h-8 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                                       >
                                         <KeyRound className="h-3.5 w-3.5" />
-                                        <span>Handover</span>
+                                        <span>Verify Code</span>
                                       </button>
                                     </div>
                                     {order.payment_rail !== 'platform_escrow' && (
@@ -2269,7 +2302,7 @@ export function OwnerCommerceManager({
                           menuItems.length >= maxMenuItemsLimit
                         }
                         onClick={() => {
-                          setDishTempPaths([]);
+                          setDishStagedFile(null);
                           setDishDraft(EMPTY_DISH_DRAFT);
                           setIsDishModalOpen(true);
                         }}
@@ -2365,7 +2398,7 @@ export function OwnerCommerceManager({
                                       prep_time_mins?: number | null;
                                       portion_note?: string | null;
                                     };
-                                    setDishTempPaths([]);
+                                    setDishStagedFile(null);
                                     setDishDraft({
                                       id: item.id,
                                       category_name: item.category_name,
@@ -2791,7 +2824,7 @@ export function OwnerCommerceManager({
               {/* Read-Only Settlements Table */}
               <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
                 <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                  Food Escrow Settlements ({settlements.length})
+                  Food Order Payouts ({settlements.length})
                 </h3>
                 <ResponsiveTableScroll>
                   <table className="w-full min-w-[560px] text-left text-xs">
@@ -2811,7 +2844,7 @@ export function OwnerCommerceManager({
                             colSpan={5}
                             className="py-6 text-center text-xs text-[var(--ps-text-muted)]"
                           >
-                            No escrow settlements recorded yet.
+                            No online payouts recorded yet.
                           </td>
                         </tr>
                       ) : (
@@ -3024,7 +3057,7 @@ export function OwnerCommerceManager({
                                       )
                                     )
                                   }
-                                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
                                 >
                                   <Receipt className="h-3.5 w-3.5" />
                                   <span>Receipt</span>
@@ -3040,7 +3073,7 @@ export function OwnerCommerceManager({
                                       nextStatus: 'packing',
                                     })
                                   }
-                                  className="h-8 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer"
+                                  className="inline-flex min-h-[44px] items-center rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer"
                                 >
                                   Start Packing
                                 </button>
@@ -3055,19 +3088,19 @@ export function OwnerCommerceManager({
                                       nextStatus: 'ready_for_pickup',
                                     })
                                   }
-                                  className="h-8 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                                  className="inline-flex min-h-[44px] items-center rounded-xl bg-indigo-600 px-3.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
                                 >
                                   Mark Ready
                                 </button>
                               )}
                               {order.order_status === 'ready_for_pickup' && (
                                 <div className="flex flex-col items-end gap-1.5">
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
                                     <input
                                       type="text"
                                       inputMode="numeric"
                                       maxLength={4}
-                                      placeholder="4-digit OTP"
+                                      placeholder="4-digit code"
                                       value={otpInputs[order.id] || ''}
                                       onChange={(e) =>
                                         setOtpInputs((prev) => ({
@@ -3078,7 +3111,7 @@ export function OwnerCommerceManager({
                                           ),
                                         }))
                                       }
-                                      className="h-8 w-24 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs text-center font-bold text-[var(--ps-text)]"
+                                      className="min-h-[44px] w-28 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs text-center font-bold text-[var(--ps-text)]"
                                     />
                                     <button
                                       type="button"
@@ -3091,10 +3124,10 @@ export function OwnerCommerceManager({
                                           action: 'verify_otp_handover',
                                         })
                                       }
-                                      className="inline-flex h-8 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                                     >
                                       <KeyRound className="h-3.5 w-3.5" />
-                                      <span>Verify OTP</span>
+                                      <span>Verify Code</span>
                                     </button>
                                   </div>
                                   {order.payment_rail !== 'platform_escrow' && (
@@ -3155,7 +3188,7 @@ export function OwnerCommerceManager({
                           stockProducts.length >= maxCatalogueItemsLimit
                         }
                         onClick={() => {
-                          setProductTempPaths([]);
+                          setProductStagedFile(null);
                           setProductDraft(EMPTY_SHOP_PRODUCT_DRAFT);
                           setIsProductModalOpen(true);
                         }}
@@ -3292,7 +3325,7 @@ export function OwnerCommerceManager({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setProductTempPaths([]);
+                                        setProductStagedFile(null);
                                         setProductDraft({
                                           id: prod.id,
                                           title: prod.title,
@@ -3568,7 +3601,7 @@ export function OwnerCommerceManager({
               {/* Read-Only Settlements Table */}
               <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
                 <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                  Shop Escrow Settlements ({settlements.length})
+                  Shop Order Payouts ({settlements.length})
                 </h3>
                 <ResponsiveTableScroll>
                   <table className="w-full min-w-[560px] text-left text-xs">
@@ -3588,7 +3621,7 @@ export function OwnerCommerceManager({
                             colSpan={5}
                             className="py-6 text-center text-xs text-[var(--ps-text-muted)]"
                           >
-                            No escrow settlements recorded yet.
+                            No online payouts recorded yet.
                           </td>
                         </tr>
                       ) : (
@@ -3821,14 +3854,13 @@ export function OwnerCommerceManager({
                   <QuickImageUploadField
                     label="Dish Photo (Optional)"
                     value={dishDraft.image_url}
-                    entityType="listing_gallery"
+                    entityType="menu_item_image"
                     entityId={selectedListing?.id}
                     hubId={selectedListing?.hub_id}
-                    onUploaded={(nextUrl, storagePath) => {
+                    stagedFile={dishStagedFile}
+                    onStageFile={setDishStagedFile}
+                    onUploaded={(nextUrl) => {
                       setDishDraft((p) => ({ ...p, image_url: nextUrl }));
-                      if (storagePath) {
-                        setDishTempPaths((prev) => [...prev, storagePath]);
-                      }
                     }}
                   />
                 </div>
@@ -4229,14 +4261,13 @@ export function OwnerCommerceManager({
                     entityType="product_image"
                     entityId={selectedListing?.id}
                     hubId={selectedListing?.hub_id}
-                    onUploaded={(nextUrl, storagePath) => {
+                    stagedFile={productStagedFile}
+                    onStageFile={setProductStagedFile}
+                    onUploaded={(nextUrl) => {
                       setProductDraft((p) => ({
                         ...p,
                         thumbnail_url: nextUrl,
                       }));
-                      if (storagePath) {
-                        setProductTempPaths((prev) => [...prev, storagePath]);
-                      }
                     }}
                   />
                 </div>
@@ -4341,7 +4372,7 @@ export function OwnerCommerceManager({
         confirmSubmitVariant="danger"
         maxWidthClassName="max-w-md"
         cautions={[
-          'This cancellation reason is shared with the buyer and recorded in the order timeline. Escrow payments (if any) are queued for refund.',
+          'This cancellation reason is shared with the buyer and recorded in the order timeline. Prepaid online payments (if any) are queued for refund.',
         ]}
         onSubmit={async () => {
           const trimmed = cancelReasonText.trim();

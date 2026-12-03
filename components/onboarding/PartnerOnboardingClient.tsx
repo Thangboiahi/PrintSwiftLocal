@@ -55,6 +55,7 @@ import {
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { PHONE_REGEX } from '@/lib/validators';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 
 export type OnboardingTrackId = 'business_owner' | 'driver' | 'advertiser';
 
@@ -121,10 +122,10 @@ const TRACK_CONFIG: Record<
 > = {
   business_owner: {
     querySlug: 'business',
-    title: 'Business / Shop / Venue / Hotel / Agent',
+    title: 'Shop, Café, Print, Venue, Stay or Property Partner',
     shortTitle: 'Business Partner',
     subtitle:
-      'Manage your storefront, print desk, food menu, rooms, turfs, or property listings with live customer orders.',
+      'List your storefront, accept online orders or slot bookings, print receipts with POS billing, and invite staff.',
     icon: Store,
     referralType: 'partner_onboarding',
     workspaceHat: 'owner',
@@ -151,10 +152,10 @@ const TRACK_CONFIG: Record<
   },
   driver: {
     querySlug: 'driver',
-    title: 'Local Driver & Rider',
+    title: 'Pick N Drop Rider & Vehicle Operator',
     shortTitle: 'Driver / Rider',
     subtitle:
-      'Join the DD oodle Pick N Drop & local ride pool with transparent fares and direct payouts.',
+      'Deliver local parcels & food across 5 vehicle types or list your cab, van, or bus for per-seat & charter bookings.',
     icon: Truck,
     referralType: 'driver_onboarding',
     workspaceHat: 'driver',
@@ -187,10 +188,10 @@ const TRACK_CONFIG: Record<
   },
   advertiser: {
     querySlug: 'advertiser',
-    title: 'Bulletin Advertiser / Organizer',
-    shortTitle: 'Advertiser',
+    title: 'Bulletin Publisher & Event Organizer',
+    shortTitle: 'Bulletin Publisher',
     subtitle:
-      'Publish verified community bulletins, local job drives, events, and sponsored announcements.',
+      'Post verified local announcements, job openings, community events, and shop deals to the district bulletin board.',
     icon: Megaphone,
     referralType: 'advertiser_onboarding',
     // v21a (P0-23): advertisers land on their own Advertiser Desk hat
@@ -750,11 +751,14 @@ export function PartnerOnboardingClient({
     setIsSubmitting(true);
     setStatus('saving', 'Uploading private documents & submitting...');
 
+    const uploadedPaths: string[] = [];
+    let sessionAccessToken: string | undefined;
     try {
       const accessToken =
         session?.access_token ||
         (await supabase.auth.getSession()).data.session?.access_token ||
         '';
+      sessionAccessToken = accessToken || undefined;
 
       // Upload staged files now (only after explicit confirmation!)
       const mergedDocs: Record<string, UploadedKycDoc> = { ...uploadedDocs };
@@ -789,6 +793,7 @@ export function PartnerOnboardingClient({
             uploadPayload?.error || `Failed to upload ${req.label}.`
           );
         }
+        uploadedPaths.push(uploadPayload.path);
         mergedDocs[req.docType] = {
           doc_type: req.docType,
           label: req.label,
@@ -799,7 +804,6 @@ export function PartnerOnboardingClient({
         };
       }
       setUploadingDocType(null);
-      setUploadedDocs(mergedDocs);
 
       const docsArray: UploadedKycDoc[] = trackMeta.kycDocs
         .map((req) => mergedDocs[req.docType])
@@ -845,16 +849,6 @@ export function PartnerOnboardingClient({
         applicant_notes: applicantNotes.trim() || null,
       };
 
-      // Clear client-memory staged previews after upload succeeds
-      Object.values(stagedFiles).forEach((entry) => {
-        try {
-          URL.revokeObjectURL(entry.previewUrl);
-        } catch {
-          // ignore
-        }
-      });
-      setStagedFiles({});
-
       let savedCode = '';
 
       if (editingApplicationId) {
@@ -877,6 +871,17 @@ export function PartnerOnboardingClient({
         if (error) throw error;
         savedCode = String(data?.application_code || '');
       }
+
+      // Clear client-memory staged previews only after DB persistence succeeds
+      Object.values(stagedFiles).forEach((entry) => {
+        try {
+          URL.revokeObjectURL(entry.previewUrl);
+        } catch {
+          // ignore
+        }
+      });
+      setStagedFiles({});
+      setUploadedDocs(mergedDocs);
 
       // Record referral attribution non-blockingly if a referral code was provided
       if (normalizedRef) {
@@ -903,6 +908,10 @@ export function PartnerOnboardingClient({
       );
       await loadApplicantData();
     } catch (err) {
+      setUploadingDocType(null);
+      if (uploadedPaths.length > 0) {
+        await discardStagedStoragePaths(uploadedPaths, sessionAccessToken);
+      }
       const msg =
         err instanceof Error
           ? err.message

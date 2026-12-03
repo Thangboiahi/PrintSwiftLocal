@@ -301,3 +301,92 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const actor = await authenticatePrintRequest(req);
+    if (!actor) {
+      return NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 }
+      );
+    }
+
+    const body = (await req.json().catch(() => null)) as {
+      orderId?: unknown;
+    } | null;
+    const orderId = String(body?.orderId ?? '').trim();
+    if (!isUuid(orderId)) {
+      return NextResponse.json(
+        { error: 'Valid draft orderId (UUID) is required.' },
+        { status: 400 }
+      );
+    }
+
+    const { data: orderRow, error: orderErr } = await actor.supabaseAdmin
+      .from('print_orders')
+      .select('id, customer_id, fulfillment_status')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (orderErr || !orderRow) {
+      return NextResponse.json({ ok: true, deletedFiles: 0 });
+    }
+
+    if (String(orderRow.customer_id) !== actor.userId) {
+      return NextResponse.json(
+        { error: 'Forbidden: You do not own this draft print order.' },
+        { status: 403 }
+      );
+    }
+
+    if (String(orderRow.fulfillment_status) !== 'draft') {
+      return NextResponse.json(
+        { error: 'Only unsubmitted draft print orders can be discarded.' },
+        { status: 409 }
+      );
+    }
+
+    const { data: fileRows } = await actor.supabaseAdmin
+      .from('print_order_files')
+      .select('id, storage_object_key')
+      .eq('print_order_id', orderId);
+
+    const storageKeys = Array.isArray(fileRows)
+      ? fileRows
+          .map((r) => String(r.storage_object_key || '').trim())
+          .filter((k) => k.length > 0 && !k.includes('..'))
+      : [];
+
+    if (storageKeys.length > 0) {
+      await actor.supabaseAdmin.storage
+        .from(PRINT_DOCUMENTS_BUCKET)
+        .remove(storageKeys);
+    }
+
+    await actor.supabaseAdmin
+      .from('print_order_files')
+      .delete()
+      .eq('print_order_id', orderId);
+    await actor.supabaseAdmin
+      .from('print_order_events')
+      .delete()
+      .eq('print_order_id', orderId);
+    await actor.supabaseAdmin
+      .from('print_orders')
+      .delete()
+      .eq('id', orderId);
+
+    return NextResponse.json({
+      ok: true,
+      deletedFiles: storageKeys.length,
+    });
+  } catch (err) {
+    console.error('[DELETE /api/print-orders/upload] Unexpected error:', err);
+    return NextResponse.json(
+      { error: 'Unexpected error while cleaning up draft print order.' },
+      { status: 500 }
+    );
+  }
+}
+

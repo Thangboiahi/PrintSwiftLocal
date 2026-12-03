@@ -326,10 +326,42 @@ export const VERTICAL_OPTIONS: Array<{
   },
 ];
 
-export function verticalToLegacyCategory(vertical: ListingVertical): ListingCategory {
+const BUS_TRAVEL_SIGNAL_RE =
+  /\b(bus|buses|travel|travels|shuttle|coach|transport|sumo|winger|inter-?city|inter-?hub|cab|taxi)\b/i;
+
+export function isBusTravelListingContext(context?: {
+  subcategory?: string | null;
+  title?: string | null;
+  verticalSummary?: Record<string, unknown> | null;
+}): boolean {
+  if (!context) return false;
+  const s = context.verticalSummary || {};
+  if (
+    s.booking_mode === 'per_seat' ||
+    Boolean(s.has_bus_routes) ||
+    Boolean(s.is_bus_operator) ||
+    Number(s.bus_routes_count ?? 0) > 0
+  ) {
+    return true;
+  }
+  const combined = `${context.subcategory || ''} ${context.title || ''}`;
+  return BUS_TRAVEL_SIGNAL_RE.test(combined);
+}
+
+export function verticalToLegacyCategory(
+  vertical: ListingVertical,
+  context?: {
+    subcategory?: string | null;
+    title?: string | null;
+    verticalSummary?: Record<string, unknown> | null;
+  }
+): ListingCategory {
   if (vertical === 'real_estate') return 'real_estate';
   if (vertical === 'public_civic') return 'public_place';
-  if (vertical === 'booking_venue') return 'sports';
+  if (vertical === 'booking_venue') {
+    if (isBusTravelListingContext(context)) return 'business';
+    return 'sports';
+  }
   return 'business';
 }
 

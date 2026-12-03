@@ -1276,7 +1276,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
     );
     if (existing) {
       setPaymentModalMeta({
-        title: `Pick N Drop Escrow · ${order.order_code}`,
+        title: `Pick N Drop Payment · ${order.order_code}`,
         subtitle: `${order.pickup_address} → ${order.dropoff_address}`,
       });
       setActivePaymentIntent(existing);
@@ -1313,7 +1313,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
         ...prev.filter((p) => p.id !== json.intent!.id),
       ]);
       setPaymentModalMeta({
-        title: `Pick N Drop Escrow · ${order.order_code}`,
+        title: `Pick N Drop Payment · ${order.order_code}`,
         subtitle: `${order.pickup_address} → ${order.dropoff_address}`,
       });
       setActivePaymentIntent(json.intent);
@@ -1578,7 +1578,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-              Personal Ledger
+              My Orders &amp; Activity
             </span>
             <span
               data-testid="activity-unread-badge"
@@ -1588,10 +1588,10 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             </span>
           </div>
           <h1 className="text-xl font-bold tracking-tight text-[var(--ps-text)] sm:text-2xl">
-            Activity, Trips &amp; Payment Receipts
+            My Orders &amp; Activity
           </h1>
           <p className="text-xs text-[var(--ps-text-muted)]">
-            Track Pick N Drop deliveries, Print &amp; Digital orders, Scheduled Vehicle Bookings, UPI/Razorpay receipts, and shop enquiries in one place.
+            Track Pick N Drop deliveries, print orders, bookings, payment receipts, and enquiries in one place.
           </p>
         </div>
 
@@ -1599,12 +1599,12 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
           {/* Cross-Hub Filter Toggle Pill: All Hubs | Active Hub Only */}
           <div
             data-testid="activity-hub-filter-toggle"
-            className="inline-flex h-8 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5 text-xs font-semibold"
+            className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1 text-xs font-semibold"
           >
             <button
               type="button"
               onClick={() => setHubFilterMode('all')}
-              className={`h-7 rounded-lg px-2.5 transition-colors ${
+              className={`min-h-[36px] rounded-lg px-2.5 transition-colors cursor-pointer ${
                 hubFilterMode === 'all'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                   : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1615,7 +1615,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             <button
               type="button"
               onClick={() => setHubFilterMode('active')}
-              className={`h-7 rounded-lg px-2.5 transition-colors ${
+              className={`min-h-[36px] rounded-lg px-2.5 transition-colors cursor-pointer ${
                 hubFilterMode === 'active'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                   : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1629,7 +1629,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             type="button"
             data-testid="refresh-notifications-btn"
             onClick={() => void fetchAllActivityData()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)] cursor-pointer"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -1640,7 +1640,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             <button
               type="button"
               onClick={onBackToExplore}
-              className="inline-flex h-8 items-center rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)]"
+              className="inline-flex min-h-[44px] items-center rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] cursor-pointer"
             >
               Back to Explore
             </button>
@@ -2890,7 +2890,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                 No payment receipts yet
               </p>
               <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Every Pick N Drop escrow, Vehicle Booking advance, and Bulletin Plan payment receipt appears here with full UTR &amp; refund tracking.
+                Every Pick N Drop payment, Vehicle Booking deposit, and Bulletin Plan receipt appears here with full UTR &amp; refund tracking.
               </p>
             </div>
           ) : (

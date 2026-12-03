@@ -16,7 +16,7 @@ import type { LiveNavBadges } from '@/lib/hooks/useLiveNavBadges';
 import type { GlobalNavDestination, NavItemConfig } from './Header';
 
 export interface BottomNavProps {
-  navItems: NavItemConfig[];
+  navItems?: NavItemConfig[];
   activeNav: GlobalNavDestination;
   fullPageListingId: string | null;
   onActivateNavDestination: (id: GlobalNavDestination) => void;

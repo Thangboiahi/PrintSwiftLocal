@@ -63,6 +63,7 @@ import type {
 } from '@/lib/print-orders/types';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { formatHumanStatus } from '@/lib/utils/human-status';
 import { useRealtimeTableRefresh } from '@/lib/hooks/useRealtimeTableRefresh';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
@@ -2051,12 +2052,12 @@ export function OwnerPrintManager({
               <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-4 sm:p-5 space-y-4">
                 <div>
                   <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                    Dual-Rail Payment Policy
+                    Payment Options
                   </h3>
                   <p className="text-xs text-[var(--ps-text-muted)]">
-                    Allow fast direct counter/UPI payment for walk-ins up to
-                    your cap while using DD oodle Escrow for larger orders and
-                    Pick N Drop deliveries.
+                    Allow fast direct counter or UPI payment for walk-ins up to
+                    your limit, and use DD oodle Protected Payment for larger
+                    orders and Pick N Drop deliveries.
                   </p>
                 </div>
 
@@ -2088,11 +2089,11 @@ export function OwnerPrintManager({
                     />
                     <div>
                       <p className="text-xs font-bold text-[var(--ps-text)]">
-                        Allow DD oodle Platform Escrow
+                        Allow DD oodle Protected Payment
                       </p>
                       <p className="text-[11px] text-[var(--ps-text-muted)]">
-                        Required for Pick N Drop deliveries, orders above your
-                        direct-pay cap, and high no-show accounts.
+                        Used for Pick N Drop deliveries, orders above your
+                        direct-pay limit, and prepaid security.
                       </p>
                     </div>
                   </label>
@@ -2110,7 +2111,7 @@ export function OwnerPrintManager({
                       step="10"
                       value={directPayMaxInr}
                       onChange={(e) => setDirectPayMaxInr(e.target.value)}
-                      className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
                     />
                   </div>
 
@@ -2142,7 +2143,7 @@ export function OwnerPrintManager({
                       value={shopUpiId}
                       onChange={(e) => setShopUpiId(e.target.value)}
                       placeholder="yourshop@upi"
-                      className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-2.5 font-mono text-xs text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
                     />
                   </div>
 
@@ -2155,7 +2156,7 @@ export function OwnerPrintManager({
                       value={shopUpiName}
                       onChange={(e) => setShopUpiName(e.target.value)}
                       placeholder="e.g., New Lamka Digital Print"
-                      className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-2.5 text-xs text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
                     />
                   </div>
                 </div>
@@ -2165,7 +2166,7 @@ export function OwnerPrintManager({
                   <button
                     type="button"
                     onClick={() => setIsQrPosterOpen(true)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-theme-primary/50 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-theme-primary/50 cursor-pointer"
                   >
                     <QrCode className="h-3.5 w-3.5 text-theme-primary" />
                     <span>Open Counter QR Poster</span>
@@ -2175,7 +2176,7 @@ export function OwnerPrintManager({
                     type="submit"
                     disabled={isSavingProfile}
                     data-testid="save-print-counter-setup-btn"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
                   >
                     {isSavingProfile ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2452,20 +2453,20 @@ export function OwnerPrintManager({
                               </div>
                               <div className="text-[11px] text-[var(--ps-text-muted)]">
                                 {order.payment_rail === 'platform_escrow'
-                                  ? 'DD oodle Escrow'
+                                  ? 'Protected Payment'
                                   : order.payment_rail === 'direct_shop_upi'
                                     ? 'Direct Shop UPI'
                                     : 'Pay at Counter'}
                               </div>
-                              <div className="text-[10px] font-semibold capitalize text-[var(--ps-text-muted)]">
-                                {order.payment_status.replace(/_/g, ' ')}
+                              <div className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                                {formatHumanStatus(order.payment_status)}
                               </div>
                             </td>
 
                             {/* Col 4: Lifecycle Status */}
                             <td className="py-3 px-3 whitespace-nowrap space-y-1">
                               <div
-                                className={`text-xs font-bold capitalize ${
+                                className={`text-xs font-bold ${
                                   order.fulfillment_status === 'collected' ||
                                   order.fulfillment_status === 'handed_to_rider'
                                     ? 'text-emerald-700 dark:text-emerald-400'
@@ -2477,14 +2478,14 @@ export function OwnerPrintManager({
                                         : 'text-[var(--ps-text)]'
                                 }`}
                               >
-                                {order.fulfillment_status.replace(/_/g, ' ')}
+                                {formatHumanStatus(order.fulfillment_status)}
                               </div>
-                              <div className="text-[10px] text-[var(--ps-text-muted)] capitalize">
-                                Quote: {order.quote_status.replace(/_/g, ' ')}
+                              <div className="text-[10px] text-[var(--ps-text-muted)]">
+                                Quote: {formatHumanStatus(order.quote_status)}
                               </div>
                               {order.purge_scheduled_at && !isPurged && (
                                 <div className="text-[10px] text-amber-700 dark:text-amber-300 tabular-nums">
-                                  Purge: {formatDateTime(order.purge_scheduled_at)}
+                                  Auto-delete: {formatDateTime(order.purge_scheduled_at)}
                                 </div>
                               )}
                             </td>
@@ -2509,7 +2510,7 @@ export function OwnerPrintManager({
                                           )
                                         )
                                       }
-                                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                                      className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
                                     >
                                       <Receipt className="h-3.5 w-3.5" />
                                       <span>Receipt</span>
@@ -2523,9 +2524,9 @@ export function OwnerPrintManager({
                                     disabled={isBusy}
                                     onClick={() => handleOpenQuoteModal(order)}
                                     data-testid={`send-quote-btn-${order.id}`}
-                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
                                   >
-                                    <Send className="h-3 w-3" />
+                                    <Send className="h-3.5 w-3.5" />
                                     <span>Send Quote</span>
                                   </button>
                                 )}
@@ -2556,12 +2557,12 @@ export function OwnerPrintManager({
                                         );
                                       })();
                                     }}
-                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
                                   >
                                     {isBusy ? (
-                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                     ) : (
-                                      <Printer className="h-3 w-3" />
+                                      <Printer className="h-3.5 w-3.5" />
                                     )}
                                     <span>Start Printing</span>
                                   </button>
@@ -2595,12 +2596,12 @@ export function OwnerPrintManager({
                                         );
                                       })();
                                     }}
-                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                                   >
                                     {isBusy ? (
-                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                     ) : (
-                                      <CheckCircle2 className="h-3 w-3" />
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
                                     )}
                                     <span>Mark Ready</span>
                                   </button>
@@ -2626,9 +2627,9 @@ export function OwnerPrintManager({
                                             ),
                                           }))
                                         }
-                                        placeholder="4-digit OTP"
-                                        aria-label={`Collection OTP for ${order.order_code}`}
-                                        className="h-7 w-24 rounded-md border border-slate-300 dark:border-slate-700 bg-[var(--ps-surface)] px-2 font-mono text-xs font-bold tracking-widest text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                                        placeholder="4-digit code"
+                                        aria-label={`Pickup code for ${order.order_code}`}
+                                        className="min-h-[44px] w-28 rounded-xl border border-slate-300 dark:border-slate-700 bg-[var(--ps-surface)] px-2.5 font-mono text-xs font-bold tracking-widest text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
                                       />
                                       <button
                                         type="button"
@@ -2636,20 +2637,20 @@ export function OwnerPrintManager({
                                         onClick={() =>
                                           void handleVerifyOtpHandover(order)
                                         }
-                                        className="inline-flex h-7 items-center gap-1 rounded-md bg-theme-primary px-2.5 text-[11px] font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-3 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
                                       >
                                         {isBusy ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                         ) : order.handover_mode ===
                                           'pick_n_drop' ? (
-                                          <Truck className="h-3 w-3" />
+                                          <Truck className="h-3.5 w-3.5" />
                                         ) : (
-                                          <CheckCircle2 className="h-3 w-3" />
+                                          <CheckCircle2 className="h-3.5 w-3.5" />
                                         )}
                                         <span>
                                           {order.handover_mode === 'pick_n_drop'
                                             ? 'Hand to Rider'
-                                            : 'Verify OTP'}
+                                            : 'Verify Code'}
                                         </span>
                                       </button>
                                     </div>
@@ -2696,9 +2697,9 @@ export function OwnerPrintManager({
                                             );
                                           })();
                                         }}
-                                        className="inline-flex h-7 items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-2 text-[10px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
                                       >
-                                        <AlertTriangle className="h-3 w-3" />
+                                        <AlertTriangle className="h-3.5 w-3.5" />
                                         <span>Report No-Show (&gt;48h)</span>
                                       </button>
                                     )}
@@ -2736,7 +2737,7 @@ export function OwnerPrintManager({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5">
                   <p className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                    Locked in Escrow
+                    Payment Held
                   </p>
                   <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-amber-600 dark:text-amber-400">
                     {formatInr(settlementTotals.locked)}
@@ -2744,7 +2745,7 @@ export function OwnerPrintManager({
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5">
                   <p className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                    Eligible for Payout
+                    Ready for Payout
                   </p>
                   <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-theme-primary">
                     {formatInr(settlementTotals.eligible)}
@@ -2752,7 +2753,7 @@ export function OwnerPrintManager({
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5">
                   <p className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                    Total Settled
+                    Total Paid Out
                   </p>
                   <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
                     {formatInr(settlementTotals.settled)}
@@ -2766,7 +2767,7 @@ export function OwnerPrintManager({
                 searchPlaceholder="Search by order code or payout reference…"
                 filteredCount={filteredSettlements.length}
                 totalCount={settlements.length}
-                countLabel="settlements"
+                countLabel="payouts"
                 hasActiveFilters={Boolean(
                   settlementSearch || settlementFilter !== 'all'
                 )}
@@ -2775,21 +2776,21 @@ export function OwnerPrintManager({
                   setSettlementFilter('all');
                 }}
               >
-                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
                   {(
                     [
                       { id: 'all', label: 'All' },
-                      { id: 'locked', label: 'Locked' },
-                      { id: 'eligible', label: 'Eligible' },
-                      { id: 'settled', label: 'Settled' },
-                      { id: 'reversed', label: 'Reversed' },
+                      { id: 'locked', label: 'Held' },
+                      { id: 'eligible', label: 'Ready' },
+                      { id: 'settled', label: 'Paid Out' },
+                      { id: 'reversed', label: 'Refunded' },
                     ] as const
                   ).map((f) => (
                     <button
                       key={f.id}
                       type="button"
                       onClick={() => setSettlementFilter(f.id)}
-                      className={`h-7 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                         settlementFilter === f.id
                           ? 'bg-theme-primary text-theme-primary-foreground'
                           : 'border border-slate-200 dark:border-slate-800 bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -2806,13 +2807,13 @@ export function OwnerPrintManager({
                   <Wallet className="mx-auto h-6 w-6 text-[var(--ps-text-muted)] opacity-60" />
                   <p className="text-sm font-bold text-[var(--ps-text)]">
                     {settlements.length === 0
-                      ? 'No Escrow Settlements Yet'
-                      : 'No settlements match your filters'}
+                      ? 'No Payouts Recorded Yet'
+                      : 'No payouts match your filters'}
                   </p>
                   <p className="text-xs text-[var(--ps-text-muted)]">
-                    Escrow-funded print orders appear here automatically, unlock
-                    after Collection OTP handover, and display payout references
-                    once settled.
+                    Prepaid online print orders appear here automatically, unlock
+                    after pickup code handover, and show your payout reference
+                    once paid out.
                   </p>
                 </div>
               ) : (
@@ -3054,7 +3055,7 @@ export function OwnerPrintManager({
                     {previewDoc.orderCode} · {previewDoc.label}
                   </p>
                   <p className="truncate text-[11px] text-[var(--ps-text-muted)]">
-                    {previewDoc.specs} · Secure 5-minute private vault preview
+                    {previewDoc.specs} · Private preview link (expires in 5 minutes)
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">

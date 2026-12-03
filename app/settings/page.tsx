@@ -10,8 +10,8 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  ChevronDown,
   Compass,
-  Database,
   FileText,
   Globe,
   Home,
@@ -82,7 +82,6 @@ import {
 import {
   AreaUnit,
   AppearanceMode,
-  MapAppearanceVariant,
   MapStyleOption,
 } from '@/lib/types';
 import {
@@ -140,7 +139,6 @@ const STORAGE_KEY_DEFAULT_LOCALITY = 'psl_default_locality';
 function SettingsContent() {
   const t = useTranslations('Settings');
   const {
-    localities: configLocalities,
     hubLocalities,
     office,
     supportWhatsApp,
@@ -152,13 +150,11 @@ function SettingsContent() {
     isAuthenticated,
     isSyncingProfile,
     uiScale,
-    uiScalePx,
     themeColors,
     activePreset,
     locale,
     appearanceMode,
     mapStyle,
-    mapAppearance,
     areaUnit,
     exploreMapPreset,
     effectiveDefaultCenter,
@@ -180,6 +176,9 @@ function SettingsContent() {
   } = useSettings();
 
   const [session, setSession] = useState<Session | null>(storeSession);
+  const [showAdvancedColors, setShowAdvancedColors] = useState<boolean>(
+    activePreset === 'custom'
+  );
   const [isLocationPickerOpen, setIsLocationPickerOpen] = useState(false);
   const [isLocatingGps, setIsLocatingGps] = useState(false);
   const [gpsStatusMessage, setGpsStatusMessage] = useState<{
@@ -282,11 +281,6 @@ function SettingsContent() {
       setSelectedLangCode(locale);
     });
   }, [locale]);
-
-  const activeLocalities = useMemo(
-    () => configLocalities.filter((loc) => loc.is_active),
-    [configLocalities]
-  );
 
   // Hydrate saved default locality from localStorage or Supabase profile
   useEffect(() => {
@@ -402,25 +396,6 @@ function SettingsContent() {
       .filter((opt) => opt.isRecommended)
       .map((opt) => opt.label.replace(/\s*★$/, ''));
   }, [prioritizedLanguageOptions]);
-
-  const localitySelectOptions = useMemo(
-    () =>
-      activeLocalities.map((loc) => ({
-        value: loc.slug,
-        label: loc.display_name,
-        description: `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}`,
-      })),
-    [activeLocalities]
-  );
-
-  const selectedLocalitySlug = useMemo(() => {
-    const match = activeLocalities.find(
-      (loc) =>
-        Math.abs(loc.lat - effectiveDefaultCenter.lat) < 0.004 &&
-        Math.abs(loc.lng - effectiveDefaultCenter.lng) < 0.004
-    );
-    return match?.slug || '';
-  }, [activeLocalities, effectiveDefaultCenter.lat, effectiveDefaultCenter.lng]);
 
   const handleChangeHomeHub = async (hubSlug: string) => {
     if (hubSlug === '__request_new_hub__') {
@@ -553,19 +528,6 @@ function SettingsContent() {
     );
   };
 
-  const handleSelectPreferredLocality = async (slug: string) => {
-    const chosen = activeLocalities.find((loc) => loc.slug === slug);
-    if (!chosen) return;
-    await updateDefaultMapLocation(
-      { lat: chosen.lat, lng: chosen.lng },
-      14
-    );
-    setGpsStatusMessage({
-      type: 'success',
-      text: `Default map center set to ${chosen.display_name} (${chosen.lat.toFixed(4)}, ${chosen.lng.toFixed(4)}).`,
-    });
-  };
-
   const supportPhone = supportWhatsApp || office.whatsapp || office.phone || '';
   const supportWaHref = supportPhone
     ? buildContextualWhatsAppUrl(supportPhone, {
@@ -585,10 +547,6 @@ function SettingsContent() {
   const [emailAlertsEnabled, setEmailAlertsEnabled] = useState<boolean>(true);
 
   const [notificationPrefs, setNotificationPrefs] =
-    useState<NotificationPreferences>(() => ({
-      ...DEFAULT_NOTIFICATION_PREFERENCES,
-    }));
-  const [savedNotificationPrefs, setSavedNotificationPrefs] =
     useState<NotificationPreferences>(() => ({
       ...DEFAULT_NOTIFICATION_PREFERENCES,
     }));
@@ -642,7 +600,6 @@ function SettingsContent() {
           const prefs = await fetchMyNotificationPreferences(uid);
           if (active) {
             setNotificationPrefs(prefs);
-            setSavedNotificationPrefs(prefs);
             setPushNotificationsEnabled(prefs.push_enabled);
             setEmailAlertsEnabled(prefs.email_enabled);
           }
@@ -658,7 +615,6 @@ function SettingsContent() {
   }, [storeSession?.user?.id, storeUser?.id]);
 
   const resolvedSessionUser = session?.user || storeSession?.user || storeUser;
-  const [hasPendingPrefChanges, setHasPendingPrefChanges] = useState(false);
 
   const persistNotificationPreferences = async (
     nextPrefs: NotificationPreferences
@@ -683,7 +639,6 @@ function SettingsContent() {
 
     const uid = resolvedSessionUser?.id || '';
     if (!uid || !isSupabaseConfigured()) {
-      setSavedNotificationPrefs(nextPrefs);
       setNotifSaveNotice('Saved to this device.');
       return;
     }
@@ -693,7 +648,6 @@ function SettingsContent() {
     const res = await saveMyNotificationPreferences(nextPrefs, uid);
     setIsSavingNotifPrefs(false);
     if (res.ok) {
-      setSavedNotificationPrefs(nextPrefs);
       setNotifSaveNotice(
         'Notification preferences synced to your DD oodle profile.'
       );
@@ -727,25 +681,6 @@ function SettingsContent() {
       [category]: next,
     };
     void persistNotificationPreferences(nextPrefs);
-  };
-
-  const handleSaveAndApplyPreferences = async () => {
-    await persistNotificationPreferences({
-      ...notificationPrefs,
-      push_enabled: pushNotificationsEnabled,
-      email_enabled: emailAlertsEnabled,
-    });
-    writePickerTipsPermanentlyHidden(!showPndPickerGuide);
-    setHasPendingPrefChanges(false);
-    setStatus('success', 'Preferences saved');
-  };
-
-  const handleDiscardPreferences = () => {
-    setNotificationPrefs(savedNotificationPrefs);
-    setPushNotificationsEnabled(savedNotificationPrefs.push_enabled);
-    setEmailAlertsEnabled(savedNotificationPrefs.email_enabled);
-    setHasPendingPrefChanges(false);
-    setStatus('success', 'Changes discarded');
   };
 
   const handleClearLocalCache = () => {
@@ -964,50 +899,17 @@ function SettingsContent() {
           </div>
         </section>
 
-        {/* UI Scale Settings (Phase 51-B & 52-A CustomSelectModal) */}
-        <section
-          data-testid="settings-ui-scale-section"
-          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 space-y-4"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Type className="h-4 w-4 text-[var(--ps-accent)]" />
-              <h2 className="text-base font-bold text-[var(--ps-text)]">
-                UI Scale Settings
-              </h2>
-            </div>
-            <span className="text-xs font-mono text-[var(--ps-text-muted)]">
-              Root rem: {uiScalePx}
-            </span>
-          </div>
-          <p className="text-xs text-[var(--ps-text-muted)]">
-            Dynamically scales all typography, spacing, and interactive controls across the application without reloading.
-          </p>
-
-          <div className="max-w-sm">
-            <CustomSelectModal
-              id="settings-ui-scale-select"
-              testId="settings-ui-scale-select"
-              label="Interface Scale"
-              value={uiScale}
-              options={UI_SCALE_OPTIONS}
-              placeholder="Select UI Scale"
-              onChange={(val) => updateUiScale(val as UiScaleOption)}
-            />
-          </div>
-        </section>
-
-        {/* Phase 61-D: Unified "Theme & Appearance" Card (Light/Dark/System + 5 Renovated 3-Dot Presets + Integrated Fine-Tune Custom Palette) */}
+        {/* Unified Display & Appearance Card (Text Size + Light/Dark/System + Curated Palettes + Collapsible Advanced Colors) */}
         <section
           data-testid="settings-theme-appearance-section"
-          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-6 space-y-4"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-6 space-y-5"
         >
           {/* Top Row: Title + Compact Reset */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Palette className="h-4 w-4 text-theme-primary" />
               <h2 className="text-base font-bold text-[var(--ps-text)]">
-                Theme &amp; Appearance
+                Display &amp; Appearance
               </h2>
             </div>
             <button
@@ -1017,11 +919,38 @@ function SettingsContent() {
                 resetThemeScale();
               }}
               data-testid="settings-reset-custom-colors-btn"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset</span>
             </button>
+          </div>
+
+          {/* Text Size Control */}
+          <div
+            data-testid="settings-ui-scale-section"
+            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-2.5"
+          >
+            <div className="flex items-center gap-2">
+              <Type className="h-4 w-4 text-[var(--ps-accent)]" />
+              <h3 className="text-xs font-bold text-[var(--ps-text)]">
+                Text Size
+              </h3>
+            </div>
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
+              Adjust text and button size across the app for comfortable reading.
+            </p>
+            <div className="max-w-sm">
+              <CustomSelectModal
+                id="settings-ui-scale-select"
+                testId="settings-ui-scale-select"
+                label="Text Size"
+                value={uiScale}
+                options={UI_SCALE_OPTIONS}
+                placeholder="Select Text Size"
+                onChange={(val) => updateUiScale(val as UiScaleOption)}
+              />
+            </div>
           </div>
 
           {/* Appearance Mode Segmented Toggle */}
@@ -1031,7 +960,7 @@ function SettingsContent() {
                 key={mode}
                 type="button"
                 onClick={() => updateAppearanceMode(mode)}
-                className={`h-8 rounded-lg px-3 text-xs font-bold capitalize transition cursor-pointer ${
+                className={`min-h-[44px] rounded-lg px-3 text-xs font-bold capitalize transition cursor-pointer ${
                   appearanceMode === mode
                     ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-xs'
                     : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1042,14 +971,14 @@ function SettingsContent() {
             ))}
           </div>
 
-          {/* Middle Section: 5 Renovated 3-Color Presets */}
-          <div className="space-y-2 pt-1">
-            <div className="flex items-center justify-between">
+          {/* Curated Color Palettes */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-[var(--ps-text)]">
-                Curated Palettes
+                Color Themes
               </span>
               <span className="text-[11px] text-[var(--ps-text-muted)]">
-                Drives Primary, Secondary &amp; Accent tokens
+                Applies across buttons &amp; highlights
               </span>
             </div>
 
@@ -1069,7 +998,7 @@ function SettingsContent() {
                     type="button"
                     data-testid={`theme-preset-${preset.id}`}
                     onClick={() => selectColorPreset(preset.id)}
-                    className={`flex items-start gap-3 rounded-xl border p-3 text-left transition-all cursor-pointer ${
+                    className={`min-h-[56px] flex items-start gap-3 rounded-xl border p-3 text-left transition-all cursor-pointer ${
                       isSelected
                         ? 'border-theme-primary bg-theme-primary/[0.05] dark:bg-theme-primary/[0.12] ring-1 ring-theme-primary/30'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)] hover:border-theme-primary/40'
@@ -1115,96 +1044,104 @@ function SettingsContent() {
             </div>
           </div>
 
-          {/* Bottom Section: Integrated Fine-Tune Custom Palette Bar */}
+          {/* Collapsible Advanced Custom Colors */}
           <div
             data-testid="settings-custom-colors-section"
-            className={`rounded-xl p-3.5 space-y-3 transition-all ${
+            className={`rounded-xl transition-all ${
               activePreset === 'custom'
                 ? 'border-2 border-theme-primary ring-2 ring-theme-primary/20 bg-theme-primary/[0.04] dark:bg-theme-primary/10 shadow-sm'
                 : 'border border-[var(--ps-border)] bg-[var(--ps-bg)]'
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs font-bold text-[var(--ps-text)]">
-                  Fine-Tune Custom Palette
-                </h3>
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Adjust any swatch to personalize your interface in real time.
-                </p>
-              </div>
-              {activePreset === 'custom' ? (
-                <span
-                  data-testid="settings-custom-palette-badge"
-                  className="inline-flex items-center gap-1 rounded-full bg-theme-primary text-theme-primary-foreground px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shadow-xs"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                  <span>ACTIVE • CUSTOM</span>
+            <button
+              type="button"
+              onClick={() => setShowAdvancedColors((prev) => !prev)}
+              aria-expanded={showAdvancedColors}
+              data-testid="settings-advanced-colors-toggle"
+              className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 py-2.5 text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-bold text-[var(--ps-text)]">
+                  Advanced colors
                 </span>
-              ) : (
-                <span
-                  data-testid="settings-custom-palette-badge"
-                  className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
-                >
-                  CUSTOM
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(
-                [
-                  {
-                    tier: 'primary' as const,
-                    label: 'Primary',
-                    fallback: '#131c31',
-                    testId: 'color-picker-primary',
-                  },
-                  {
-                    tier: 'secondary' as const,
-                    label: 'Secondary Tint',
-                    fallback: '#f2f5f8',
-                    testId: 'color-picker-secondary',
-                  },
-                  {
-                    tier: 'accent' as const,
-                    label: 'Accent',
-                    fallback: '#2563eb',
-                    testId: 'color-picker-accent',
-                  },
-                ] as const
-              ).map((item) => {
-                const hexCode = hslToHex(
-                  themeColors[item.tier],
-                  item.fallback
-                ).toUpperCase();
-                return (
-                  <label
-                    key={item.tier}
-                    className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 cursor-pointer hover:border-theme-primary/40 transition-colors"
+                {activePreset === 'custom' && (
+                  <span
+                    data-testid="settings-custom-palette-badge"
+                    className="inline-flex items-center gap-1 rounded-full bg-theme-primary text-theme-primary-foreground px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shadow-xs"
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[var(--ps-text)] truncate">
-                        {item.label}
-                      </div>
-                      <div className="text-[11px] font-mono text-[var(--ps-text-muted)]">
-                        {hexCode}
-                      </div>
-                    </div>
-                    <input
-                      type="color"
-                      aria-label={item.label}
-                      data-testid={item.testId}
-                      value={hexCode.toLowerCase()}
-                      onChange={(e) =>
-                        updateColorTier(item.tier, e.target.value)
-                      }
-                      className="h-7 w-7 shrink-0 cursor-pointer overflow-hidden rounded-full border border-slate-300 dark:border-slate-700 p-0"
-                    />
-                  </label>
-                );
-              })}
-            </div>
+                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                    <span>Custom</span>
+                  </span>
+                )}
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 text-[var(--ps-text-muted)] transition-transform ${
+                  showAdvancedColors ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showAdvancedColors && (
+              <div className="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-[var(--ps-border)]/70">
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Fine-tune individual accent colors in real time.
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      {
+                        tier: 'primary' as const,
+                        label: 'Primary',
+                        fallback: '#131c31',
+                        testId: 'color-picker-primary',
+                      },
+                      {
+                        tier: 'secondary' as const,
+                        label: 'Secondary Tint',
+                        fallback: '#f2f5f8',
+                        testId: 'color-picker-secondary',
+                      },
+                      {
+                        tier: 'accent' as const,
+                        label: 'Accent',
+                        fallback: '#2563eb',
+                        testId: 'color-picker-accent',
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const hexCode = hslToHex(
+                      themeColors[item.tier],
+                      item.fallback
+                    ).toUpperCase();
+                    return (
+                      <label
+                        key={item.tier}
+                        className="min-h-[44px] flex items-center justify-between gap-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 cursor-pointer hover:border-theme-primary/40 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[var(--ps-text)] truncate">
+                            {item.label}
+                          </div>
+                          <div className="text-[11px] font-mono text-[var(--ps-text-muted)]">
+                            {hexCode}
+                          </div>
+                        </div>
+                        <input
+                          type="color"
+                          aria-label={item.label}
+                          data-testid={item.testId}
+                          value={hexCode.toLowerCase()}
+                          onChange={(e) =>
+                            updateColorTier(item.tier, e.target.value)
+                          }
+                          className="h-7 w-7 shrink-0 cursor-pointer overflow-hidden rounded-full border border-slate-300 dark:border-slate-700 p-0"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
@@ -1342,50 +1279,44 @@ function SettingsContent() {
               </div>
             </div>
 
-            {/* Cloud Map Light/Dark Appearance */}
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              {(
-                [
-                  { id: 'light', label: 'Cloud Map: Neutral Light' },
-                  { id: 'dark', label: 'Cloud Map: Midnight Dark' },
-                ] as Array<{ id: MapAppearanceVariant; label: string }>
-              ).map((scheme) => (
-                <button
-                  key={scheme.id}
-                  type="button"
-                  onClick={() => updateMapAppearance(scheme.id)}
-                  className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                    mapAppearance === scheme.id
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
-                  }`}
-                >
-                  {scheme.label}
-                </button>
-              ))}
+            {/* Unified Map Style Selector */}
+            <div className="space-y-1.5 pt-1">
+              <div className="text-xs font-bold text-[var(--ps-text)]">
+                Map Style
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {(
+                  [
+                    { id: 'roadmap', label: 'Standard' },
+                    { id: 'dark', label: 'Dark' },
+                    { id: 'satellite', label: 'Satellite' },
+                    { id: 'hybrid', label: 'Hybrid' },
+                  ] as Array<{ id: MapStyleOption; label: string }>
+                ).map((style) => (
+                  <button
+                    key={style.id}
+                    type="button"
+                    onClick={() => {
+                      updateMapStyle(style.id);
+                      if (style.id === 'dark') {
+                        updateMapAppearance('dark');
+                      } else if (style.id === 'roadmap') {
+                        updateMapAppearance('light');
+                      }
+                    }}
+                    className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                      mapStyle === style.id
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {style.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Map Base Layer Style */}
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 pt-1">
-              {(
-                ['roadmap', 'dark', 'satellite', 'hybrid'] as MapStyleOption[]
-              ).map((style) => (
-                <button
-                  key={style}
-                  type="button"
-                  onClick={() => updateMapStyle(style)}
-                  className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold capitalize transition cursor-pointer ${
-                    mapStyle === style
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
-                  }`}
-                >
-                  Map: {style}
-                </button>
-              ))}
-            </div>
-
-            {/* Phase 53-B & 65-C: Default Map Center + Dynamic Locality Selector */}
+            {/* Default Map Center */}
             <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 text-xs space-y-4">
               <div className="flex items-center gap-2">
                 <Compass className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
@@ -1403,22 +1334,6 @@ function SettingsContent() {
                   </span>
                 </span>
               </div>
-
-              {localitySelectOptions.length > 0 && (
-                <div className="space-y-1.5">
-                  <CustomSelectModal
-                    label="Preferred Default Locality"
-                    placeholder="Choose a local neighborhood…"
-                    options={localitySelectOptions}
-                    value={selectedLocalitySlug}
-                    onChange={(slug) => void handleSelectPreferredLocality(slug)}
-                    testId="settings-preferred-locality-select"
-                  />
-                  <p className="text-[11px] text-[var(--ps-text-muted)]">
-                    Quickly snap your default Explore map view to any active district locality.
-                  </p>
-                </div>
-              )}
 
               <div className="flex flex-col gap-3">
                 <button
@@ -1454,7 +1369,7 @@ function SettingsContent() {
                   onClick={() => void resetDefaultMapLocation()}
                   className="min-h-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
                 >
-                  Reset to Churachandpur Centre
+                  Reset to {activeHub?.name || 'Churachandpur'} Centre
                 </button>
               </div>
 
@@ -1652,128 +1567,7 @@ function SettingsContent() {
 
         </section>
 
-        {/* Phase 53-B: Auth-Gated "Account & Security" Section (Strictly rendered when session?.user exists) */}
-        {Boolean(resolvedSessionUser) && (
-          <section
-            data-testid="settings-account-security-section"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 space-y-4"
-          >
-            <div className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-[var(--ps-accent)]" />
-              <h2 className="text-base font-bold text-[var(--ps-text)]">
-                Account &amp; Security
-              </h2>
-            </div>
-            <p className="text-xs text-[var(--ps-text-muted)]">
-              Manage your authenticated credentials, social logins, and account lifecycle.
-            </p>
-
-            <div className="flex flex-col sm:flex-row flex-wrap gap-3">
-              <Link
-                href="/profile/edit#security"
-                data-testid="settings-change-password-btn"
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
-              >
-                <KeyRound className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                <span>Change Password</span>
-              </Link>
-
-              <Link
-                href="/profile/edit#socials"
-                data-testid="settings-manage-social-accounts-btn"
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
-              >
-                <Link2 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                <span>Manage Connected Social Accounts</span>
-              </Link>
-
-              <button
-                type="button"
-                data-testid="settings-delete-account-btn"
-                onClick={() => {
-                  void confirmSettingsAction({
-                    title: 'Request Account Deletion',
-                    description:
-                      'Deleting your DD oodle account requires settling active bookings, deliveries, and directory ownership records. Would you like to submit a deletion request to platform support?',
-                    confirmLabel: 'Submit Deletion Request',
-                    variant: 'danger',
-                  }).then(async (ok) => {
-                    if (!ok) return;
-                    const email =
-                      storeUser?.email || session?.user?.email || 'authenticated user';
-                    try {
-                      const res = await fetch('/api/contact', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          name: storeUser?.user_metadata?.full_name || 'Account Holder',
-                          email: storeUser?.email || 'no-reply@ddoodle.in',
-                          subject: 'Account Deletion Request',
-                          message: `User (${email}, ID: ${storeUser?.id || 'unknown'}) requested account deletion from Settings.`,
-                        }),
-                      });
-                      if (res.ok) {
-                        setAccountActionMessage(
-                          'Deletion request submitted to the DD oodle support desk. Our team will verify pending orders and confirm via email.'
-                        );
-                        return;
-                      }
-                    } catch {
-                      // Fall back to contextual WhatsApp support below
-                    }
-                    setAccountActionMessage(
-                      'Please contact DD oodle Support via WhatsApp or the Contact page to complete account deletion verification.'
-                    );
-                  });
-                }}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Delete Account</span>
-              </button>
-            </div>
-
-            {accountActionMessage && (
-              <div
-                role="status"
-                data-testid="settings-account-action-status"
-                className="rounded-xl border border-blue-500/30 bg-blue-500/10 px-3.5 py-2.5 text-xs font-medium text-blue-700 dark:text-blue-300"
-              >
-                {accountActionMessage}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* Phase 53-B: Data & Privacy Section */}
-        <section
-          data-testid="settings-data-privacy-section"
-          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 space-y-4"
-        >
-          <div className="flex items-center gap-2">
-            <Database className="h-4 w-4 text-[var(--ps-accent)]" />
-            <h2 className="text-base font-bold text-[var(--ps-text)]">
-              Data &amp; Privacy
-            </h2>
-          </div>
-          <p className="text-xs text-[var(--ps-text-muted)]">
-            Reset cached UI scales, custom HSL color overrides, and local device preferences to factory defaults.
-          </p>
-
-          <div>
-            <button
-              type="button"
-              data-testid="settings-clear-local-cache-btn"
-              onClick={handleClearLocalCache}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Clear Local Cache</span>
-            </button>
-          </div>
-        </section>
-
-        {/* Pass V5 & V6-B: Interactive Tutorials & Map Guides */}
+        {/* Interactive Tutorials & Map Guides */}
         <section
           data-testid="settings-picker-guide-section"
           className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-sm space-y-4"
@@ -1797,7 +1591,7 @@ function SettingsContent() {
                   'All page tutorials and map guides have been reset. Visit any page to replay them.'
                 );
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
               <span>Restart All Tutorials</span>
@@ -1852,7 +1646,7 @@ function SettingsContent() {
                 Show Pick N Drop Map Picker Guide
               </div>
               <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5">
-                Display step-by-step center-crosshair instructions when picking Point A and Point B on the Explore map.
+                Display step-by-step map instructions when choosing pickup and dropoff points.
               </p>
             </div>
             <button
@@ -1887,16 +1681,16 @@ function SettingsContent() {
           </div>
         </section>
 
-        {/* Phase 65-C: Account, Payments & Legal Footer Section */}
+        {/* Consolidated Account & Data Section (Security, Device Cache, Quick Links & Legal) */}
         <section
           data-testid="settings-account-payments-legal-section"
-          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 space-y-4"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-6 space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[var(--ps-accent)]" />
               <h2 className="text-base font-bold text-[var(--ps-text)]">
-                Account, Payments &amp; Legal
+                Account &amp; Data
               </h2>
             </div>
             {supportWaHref && (
@@ -1905,7 +1699,7 @@ function SettingsContent() {
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="settings-support-whatsapp-btn"
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white transition-colors"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white transition-colors"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
                 <span>Support WhatsApp</span>
@@ -1913,31 +1707,148 @@ function SettingsContent() {
             )}
           </div>
 
+          {/* Auth-Gated Account & Security Controls */}
+          {Boolean(resolvedSessionUser) && (
+            <div
+              data-testid="settings-account-security-section"
+              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <Shield className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <h3 className="text-xs font-bold text-[var(--ps-text)]">
+                  Login &amp; Security
+                </h3>
+              </div>
+              <div className="flex flex-col sm:flex-row flex-wrap gap-2.5">
+                <Link
+                  href="/profile/edit#security"
+                  data-testid="settings-change-password-btn"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Change Password</span>
+                </Link>
+
+                <Link
+                  href="/profile/edit#socials"
+                  data-testid="settings-manage-social-accounts-btn"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
+                >
+                  <Link2 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Connected Accounts</span>
+                </Link>
+
+                <button
+                  type="button"
+                  data-testid="settings-delete-account-btn"
+                  onClick={() => {
+                    void confirmSettingsAction({
+                      title: 'Request Account Deletion',
+                      description:
+                        'Deleting your DD oodle account requires settling active bookings, deliveries, and business listings. Would you like to submit a deletion request to support?',
+                      confirmLabel: 'Submit Deletion Request',
+                      variant: 'danger',
+                    }).then(async (ok) => {
+                      if (!ok) return;
+                      const email =
+                        storeUser?.email ||
+                        session?.user?.email ||
+                        'authenticated user';
+                      try {
+                        const res = await fetch('/api/contact', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            name:
+                              storeUser?.user_metadata?.full_name ||
+                              'Account Holder',
+                            email: storeUser?.email || 'no-reply@ddoodle.in',
+                            subject: 'Account Deletion Request',
+                            message: `User (${email}, ID: ${storeUser?.id || 'unknown'}) requested account deletion from Settings.`,
+                          }),
+                        });
+                        if (res.ok) {
+                          setAccountActionMessage(
+                            'Deletion request submitted to the DD oodle support desk. Our team will verify pending orders and confirm via email.'
+                          );
+                          return;
+                        }
+                      } catch {
+                        // Fall back to contextual WhatsApp support below
+                      }
+                      setAccountActionMessage(
+                        'Please contact DD oodle Support via WhatsApp or the Contact page to complete account deletion verification.'
+                      );
+                    });
+                  }}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete Account</span>
+                </button>
+              </div>
+
+              {accountActionMessage && (
+                <div
+                  role="status"
+                  data-testid="settings-account-action-status"
+                  className="rounded-xl border border-blue-500/30 bg-blue-500/10 px-3.5 py-2.5 text-xs font-medium text-blue-700 dark:text-blue-300"
+                >
+                  {accountActionMessage}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Quick Account Links */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <Link
               href="/activity?tab=payments"
-              className="flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
+              className="min-h-[44px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
             >
               <Receipt className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-              <span>Payment Receipts &amp; History</span>
+              <span>Payment Receipts</span>
             </Link>
             <Link
               href="/saved?tab=interests"
-              className="flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
+              className="min-h-[44px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
             >
               <Bookmark className="h-4 w-4 text-amber-500 shrink-0" />
-              <span>Saved Interests &amp; Follows</span>
+              <span>Saved Places &amp; Alerts</span>
             </Link>
             <Link
               href="/about"
-              className="flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
+              className="min-h-[44px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
             >
               <Info className="h-4 w-4 text-sky-500 shrink-0" />
-              <span>About &amp; District Office</span>
+              <span>About &amp; Local Office</span>
             </Link>
           </div>
 
-          {/* Phase 71-D: Document Privacy & 48h Auto-Purge Info Row */}
+          {/* Device Data & Reset + Document Privacy */}
+          <div
+            data-testid="settings-data-privacy-section"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-bold text-[var(--ps-text)]">
+                Device Preferences &amp; Cache
+              </p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Reset saved display settings and local device data to defaults.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="settings-clear-local-cache-btn"
+              onClick={handleClearLocalCache}
+              className="min-h-[44px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Clear Local Cache</span>
+            </button>
+          </div>
+
           <div
             data-testid="settings-document-privacy-purge-row"
             className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2.5 text-xs"
@@ -1945,13 +1856,12 @@ function SettingsContent() {
             <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <div className="min-w-0 space-y-0.5">
               <p className="font-bold text-[var(--ps-text)]">
-                Document Privacy &amp; 48h Auto-Purge
+                Print File Privacy &amp; 48h Auto-Delete
               </p>
               <p className="text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
-                Uploaded print PDFs and phone photos are stored privately with
-                random non-PII storage keys, shared with your selected shop only
-                via short-lived signed links, and automatically erased 48 hours
-                after collection.
+                Uploaded print PDFs and photos are stored privately, shared only
+                with your chosen print shop via expiring links, and automatically
+                deleted 48 hours after pickup.
               </p>
             </div>
           </div>
@@ -1959,57 +1869,27 @@ function SettingsContent() {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--ps-border)] pt-3 text-xs font-medium text-[var(--ps-text-muted)]">
             <Link
               href="/legal/terms"
-              className="inline-flex items-center gap-1.5 hover:text-[var(--ps-accent)]"
+              className="min-h-[44px] inline-flex items-center gap-1.5 hover:text-[var(--ps-accent)]"
             >
               <FileText className="h-3.5 w-3.5" />
               <span>Terms of Service</span>
             </Link>
             <Link
               href="/legal/privacy"
-              className="inline-flex items-center gap-1.5 hover:text-[var(--ps-accent)]"
+              className="min-h-[44px] inline-flex items-center gap-1.5 hover:text-[var(--ps-accent)]"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               <span>Privacy Policy</span>
             </Link>
             <Link
               href="/legal/refund-policy"
-              className="inline-flex items-center gap-1.5 hover:text-[var(--ps-accent)]"
+              className="min-h-[44px] inline-flex items-center gap-1.5 hover:text-[var(--ps-accent)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Refund Policy</span>
             </Link>
           </div>
         </section>
-
-        {/* Pass V4: Sticky Save & Apply Preferences Bar */}
-        {hasPendingPrefChanges && (
-          <div
-            data-testid="settings-save-apply-bar"
-            className="sticky bottom-16 lg:bottom-4 z-30 rounded-2xl border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)]/95 backdrop-blur-md px-4 py-3 shadow-xl flex flex-wrap items-center justify-between gap-2"
-          >
-            <div className="text-xs font-semibold text-[var(--ps-text)]">
-              You have unsaved preference changes.
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="settings-discard-btn"
-                onClick={handleDiscardPreferences}
-                className="h-8 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
-              >
-                Discard
-              </button>
-              <button
-                type="button"
-                data-testid="settings-save-apply-btn"
-                onClick={handleSaveAndApplyPreferences}
-                className="h-8 px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold shadow-xs hover:opacity-95 transition-opacity"
-              >
-                Save &amp; Apply Changes
-              </button>
-            </div>
-          </div>
-        )}
       </div>
       {settingsConfirmDialog}
     </div>

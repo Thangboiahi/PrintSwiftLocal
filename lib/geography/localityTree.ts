@@ -444,26 +444,41 @@ export function findLocalityNode(
   if (byId.has(rawNeedle)) return byId.get(rawNeedle)!;
 
   const needleLower = rawNeedle.toLowerCase();
+  const needleHyphen = needleLower.replace(/[_\s]+/g, '-').replace(/-+/g, '-');
+  const needleUnderscore = needleLower.replace(/[-\s]+/g, '_').replace(/_+/g, '_');
+  const needleSpaced = needleLower.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+
   if (bySlug.has(needleLower)) return bySlug.get(needleLower)!;
+  if (bySlug.has(needleHyphen)) return bySlug.get(needleHyphen)!;
+  if (bySlug.has(needleUnderscore)) return bySlug.get(needleUnderscore)!;
   if (byNameLower.has(needleLower)) return byNameLower.get(needleLower)!;
+  if (byNameLower.has(needleSpaced)) return byNameLower.get(needleSpaced)!;
 
   // Handle "Child, Parent" or "Child (Parent)" formatted strings
   if (needleLower.includes(',')) {
     const firstPart = needleLower.split(',')[0].trim();
     if (firstPart) {
+      const firstHyphen = firstPart.replace(/[_\s]+/g, '-');
+      const firstUnderscore = firstPart.replace(/[-\s]+/g, '_');
       if (byNameLower.has(firstPart)) return byNameLower.get(firstPart)!;
       if (bySlug.has(firstPart)) return bySlug.get(firstPart)!;
+      if (bySlug.has(firstHyphen)) return bySlug.get(firstHyphen)!;
+      if (bySlug.has(firstUnderscore)) return bySlug.get(firstUnderscore)!;
     }
   }
 
   return (
-    allNodes.find(
-      (n) =>
+    allNodes.find((n) => {
+      const nSlugNorm = n.slug.toLowerCase().replace(/_/g, '-');
+      return (
         n.id.toLowerCase() === needleLower ||
         n.slug.toLowerCase() === needleLower ||
+        nSlugNorm === needleHyphen ||
         n.display_name.toLowerCase() === needleLower ||
+        n.display_name.toLowerCase() === needleSpaced ||
         n.breadcrumb.toLowerCase() === needleLower
-    ) || null
+      );
+    }) || null
   );
 }
 
@@ -526,11 +541,16 @@ export function expandLocalityMatchSet(
   if (!node) {
     const lower = raw.toLowerCase();
     const firstPart = lower.includes(',') ? lower.split(',')[0].trim() : lower;
+    const spaced = firstPart.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
     const lowerNames = new Set<string>([lower]);
     if (firstPart) lowerNames.add(firstPart);
+    if (spaced) lowerNames.add(spaced);
     const slug = slugifyLocality(firstPart || raw);
     const lowerSlugs = new Set<string>();
-    if (slug) lowerSlugs.add(slug);
+    if (slug) {
+      lowerSlugs.add(slug);
+      lowerSlugs.add(slug.replace(/-/g, '_'));
+    }
     return {
       ...empty,
       ids: [raw],
@@ -632,13 +652,16 @@ export function matchesLocalityFilter(
     return true;
   }
 
-  // 2. Direct locality_slug match
+  // 2. Direct locality_slug match (hyphen/underscore normalized)
   const recLocSlug = record.locality_slug
     ? String(record.locality_slug).trim().toLowerCase()
     : '';
+  const recLocSlugHyphen = recLocSlug.replace(/_/g, '-');
   if (
     recLocSlug &&
-    (matchSet.lowerSlugs.has(recLocSlug) || matchSet.lowerNames.has(recLocSlug))
+    (matchSet.lowerSlugs.has(recLocSlug) ||
+      matchSet.lowerSlugs.has(recLocSlugHyphen) ||
+      matchSet.lowerNames.has(recLocSlug))
   ) {
     return true;
   }

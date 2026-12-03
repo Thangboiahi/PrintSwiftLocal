@@ -47,12 +47,19 @@ import {
   normalizePhoneToE164,
 } from '@/components/ui/PhoneInput';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
-import { compressImageWithPreset } from '@/lib/media/image-compressor';
+import {
+  useStagedMedia,
+  uploadFileViaMediaApi,
+} from '@/hooks/useStagedMedia';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { LatLngPoint } from '@/lib/types';
 import { guardWrite } from '@/lib/supabase/write-guard';
+
+const HUB_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type BulletinCategoryValue =
   | 'announcement'
@@ -341,7 +348,10 @@ export function BulletinComposerModal({
 }: BulletinComposerModalProps) {
   const isMounted = useHydrated();
   const isOpen = Boolean(isOpenProp ?? openProp);
+  const { activeHub } = useAppConfig();
   const { user, role } = useAuth();
+  const resolvedHubId =
+    activeHub?.id && HUB_UUID_RE.test(activeHub.id) ? activeHub.id : null;
   const isAdmin = role === 'admin' || role === 'super_admin';
   const isSuperAdmin = role === 'super_admin';
   const userPhone = typeof user?.phone === 'string' ? user.phone : '';
@@ -381,7 +391,8 @@ export function BulletinComposerModal({
   // Touched & submit state for strict touch/blur + submit validation
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
-  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const stagedFlyers = useStagedMedia({ preset: 'gallery', maxFiles: 8 });
+  const isUploadingImage = stagedFlyers.isUploading;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'success' | 'info';
@@ -414,6 +425,7 @@ export function BulletinComposerModal({
 
     const resetForm = () => {
       if (cancelled) return;
+      stagedFlyers.clearAll();
       const nextMode = editingBulletin ? 'compose' : initialMode;
       setMode(nextMode);
       setFeedback(null);
@@ -529,7 +541,7 @@ export function BulletinComposerModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, initialMode, editingBulletin, userPhone]);
+  }, [isOpen, initialMode, editingBulletin, userPhone, stagedFlyers.clearAll]);
 
   // Hydrate subscription quota, plans, passes, and owner listings
   const loadComposerMeta = useCallback(async () => {
@@ -826,8 +838,8 @@ export function BulletinComposerModal({
   const isDirty = Boolean(
     isOpen &&
       mode === 'compose' &&
-      initialSnapshot !== '' &&
-      currentSnapshot !== initialSnapshot
+      (stagedFlyers.hasItems ||
+        (initialSnapshot !== '' && currentSnapshot !== initialSnapshot))
   );
 
   // Strict field validation (displayed only on touched[field] || submitAttempted)
@@ -883,7 +895,7 @@ export function BulletinComposerModal({
       errs.venueLabel = 'Enter a venue name or landmark for the pinned location.';
     }
 
-    if (imageUrls.length > maxImagesAllowed) {
+    if (imageUrls.length + stagedFlyers.items.length > maxImagesAllowed) {
       errs.imageUrls = `At most ${maxImagesAllowed} image${maxImagesAllowed === 1 ? '' : 's'} allowed on your current plan.`;
     }
 
@@ -900,6 +912,7 @@ export function BulletinComposerModal({
     includeVenuePin,
     venueLabel,
     imageUrls.length,
+    stagedFlyers.items.length,
     maxImagesAllowed,
   ]);
 
@@ -918,14 +931,17 @@ export function BulletinComposerModal({
     return fieldErrors[field] || null;
   };
 
-  const handleImageFilesSelected = async (
+  const handleImageFilesSelected = (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (!files.length || !user) return;
 
-    const remainingSlots = Math.max(0, maxImagesAllowed - imageUrls.length);
+    const remainingSlots = Math.max(
+      0,
+      maxImagesAllowed - (imageUrls.length + stagedFlyers.items.length)
+    );
     if (remainingSlots <= 0) {
       setFeedback({
         type: 'error',
@@ -934,58 +950,17 @@ export function BulletinComposerModal({
       return;
     }
 
-    const batch = files.slice(0, remainingSlots);
-    setIsUploadingImage(true);
-    setFeedback(null);
-
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData.session?.access_token;
-      const uploaded: string[] = [];
-      for (const file of batch) {
-        if (!file.type.startsWith('image/')) continue;
-        const compressed = await compressImageWithPreset(file, 'gallery');
-        const formData = new FormData();
-        formData.append('file', compressed.file);
-        formData.append('entityType', 'bulletin_media');
-        formData.append('retentionClass', 'ephemeral_ttl');
-        formData.append('ttlDays', '30');
-        if (editingBulletin?.id) {
-          formData.append('entityId', editingBulletin.id);
-        }
-        const headers: Record<string, string> = {};
-        if (accessToken) {
-          headers.Authorization = `Bearer ${accessToken}`;
-        }
-        const res = await fetch('/api/media/upload', {
-          method: 'POST',
-          headers,
-          body: formData,
-        });
-        const json = (await res.json()) as {
-          url?: string;
-          success?: boolean;
-          error?: string;
-        };
-        if (!res.ok || !json.success || !json.url) {
-          throw new Error(json.error || 'Unable to upload bulletin image.');
-        }
-        uploaded.push(json.url);
-      }
-      if (uploaded.length > 0) {
-        setImageUrls((prev) => [...prev, ...uploaded]);
-      }
-    } catch (err) {
+    const validImages = files.filter((f) => f.type.startsWith('image/'));
+    if (validImages.length === 0) {
       setFeedback({
         type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Unable to upload image attachment.',
+        text: 'Please choose JPEG, PNG, or WebP images.',
       });
-    } finally {
-      setIsUploadingImage(false);
+      return;
     }
+
+    setFeedback(null);
+    stagedFlyers.stageFiles(validImages.slice(0, remainingSlots));
   };
 
   const handleSubmitBulletin = async () => {
@@ -1003,7 +978,24 @@ export function BulletinComposerModal({
     setIsSubmitting(true);
     setFeedback(null);
 
+    let accessToken: string | null = null;
     try {
+      let finalImageUrls = [...imageUrls];
+      if (stagedFlyers.hasItems) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        accessToken = sessionData.session?.access_token ?? null;
+        const uploadedBatch = await stagedFlyers.uploadAll((preparedFile) =>
+          uploadFileViaMediaApi(preparedFile, {
+            entityType: 'bulletin_media',
+            entityId: editingBulletin?.id ?? null,
+            hubId: resolvedHubId,
+            retentionClass: 'ephemeral_ttl',
+            ttlDays: 30,
+            accessToken,
+          })
+        );
+        finalImageUrls = [...finalImageUrls, ...uploadedBatch.urls];
+      }
       const cleanWebsite = contactWebsite.trim()
         ? sanitizeBulletinHref(
             /^https?:\/\//i.test(contactWebsite.trim())
@@ -1040,7 +1032,7 @@ export function BulletinComposerModal({
         category,
         content_json: contentDoc,
         content_plain: bodyText.trim(),
-        image_urls: imageUrls,
+        image_urls: finalImageUrls,
         youtube_video_id: youtubeParsed.videoId,
         contact_channels: contactChannels,
         linked_listing_id: linkedListingId || null,
@@ -1080,6 +1072,7 @@ export function BulletinComposerModal({
           throw new Error(updErr.message);
         }
 
+        stagedFlyers.clearAll();
         onPublished?.();
         onClose();
         return;
@@ -1087,9 +1080,16 @@ export function BulletinComposerModal({
 
       // Create new bulletin
       const nextStatus = requiresPayPerPublish ? 'pending_payment' : 'published';
+      const hubTargetingFields: Record<string, unknown> = resolvedHubId
+        ? {
+            hub_id: resolvedHubId,
+            target_hub_ids: [resolvedHubId],
+          }
+        : {};
       const insertRow: Record<string, unknown> = {
         ...basePayload,
         ...venueColumns,
+        ...hubTargetingFields,
         author_id: user.id,
         status: nextStatus,
       };
@@ -1100,9 +1100,19 @@ export function BulletinComposerModal({
         .select('id, title')
         .single();
 
-      // Fallback if venue_* columns or pending_payment check aren't applied yet
-      if (insertRes.error && /column .*venue_/i.test(insertRes.error.message)) {
-        const retryRow = { ...basePayload, author_id: user.id, status: nextStatus };
+      // Fallback if optional hub targeting or venue_* columns aren't applied yet
+      if (
+        insertRes.error &&
+        /column .*(venue_|target_hub_ids|hub_id)/i.test(insertRes.error.message)
+      ) {
+        const retryRow: Record<string, unknown> = {
+          ...basePayload,
+          ...(resolvedHubId && !/column .*hub_id/i.test(insertRes.error.message)
+            ? { hub_id: resolvedHubId }
+            : {}),
+          author_id: user.id,
+          status: nextStatus,
+        };
         insertRes = await supabase
           .from('bulletins')
           .insert(retryRow)
@@ -1114,7 +1124,12 @@ export function BulletinComposerModal({
         requiresPayPerPublish &&
         /status/i.test(insertRes.error.message)
       ) {
-        const retryRow = { ...basePayload, author_id: user.id, status: 'draft' };
+        const retryRow = {
+          ...basePayload,
+          ...hubTargetingFields,
+          author_id: user.id,
+          status: 'draft',
+        };
         insertRes = await supabase
           .from('bulletins')
           .insert(retryRow)
@@ -1128,6 +1143,7 @@ export function BulletinComposerModal({
         );
       }
 
+      stagedFlyers.clearAll();
       if (requiresPayPerPublish) {
         setPayPerPostTarget({
           id: String(insertRes.data.id),
@@ -1141,6 +1157,7 @@ export function BulletinComposerModal({
       onPublished?.();
       onClose();
     } catch (err) {
+      await stagedFlyers.rollback(undefined, accessToken);
       setFeedback({
         type: 'error',
         text:
@@ -1575,19 +1592,20 @@ export function BulletinComposerModal({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[var(--ps-text)]">
-                  Photos ({imageUrls.length} / {maxImagesAllowed})
+                  Photos ({imageUrls.length + stagedFlyers.items.length} / {maxImagesAllowed})
                 </span>
                 <button
                   type="button"
                   disabled={
-                    isUploadingImage || imageUrls.length >= maxImagesAllowed
+                    isUploadingImage ||
+                    imageUrls.length + stagedFlyers.items.length >= maxImagesAllowed
                   }
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-1.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 disabled:opacity-50 cursor-pointer"
                 >
                   <ImagePlus className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                   <span>
-                    {isUploadingImage ? 'Uploading…' : 'Upload Poster / Photo'}
+                    {isUploadingImage ? 'Uploading…' : 'Add Poster / Photo'}
                   </span>
                 </button>
                 <input
@@ -1595,12 +1613,12 @@ export function BulletinComposerModal({
                   type="file"
                   accept="image/*"
                   multiple
-                  onChange={(e) => void handleImageFilesSelected(e)}
+                  onChange={handleImageFilesSelected}
                   className="hidden"
                 />
               </div>
 
-              {imageUrls.length > 0 && (
+              {(imageUrls.length > 0 || stagedFlyers.items.length > 0) && (
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {imageUrls.map((url, idx) => (
                     <div
@@ -1621,7 +1639,31 @@ export function BulletinComposerModal({
                           )
                         }
                         aria-label="Remove attachment"
-                        className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-lg bg-slate-950/75 text-white hover:bg-rose-600 cursor-pointer"
+                        className="absolute top-1.5 right-1.5 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-950/75 text-white hover:bg-rose-600 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {stagedFlyers.items.map((item) => (
+                    <div
+                      key={item.id}
+                      className="relative aspect-square rounded-xl overflow-hidden border border-[var(--ps-accent)]/60 bg-[var(--ps-bg)]"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={item.previewUrl}
+                        alt={item.fileName}
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute bottom-1.5 left-1.5 rounded bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        Ready
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => stagedFlyers.removeItem(item.id)}
+                        aria-label="Remove staged photo"
+                        className="absolute top-1.5 right-1.5 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-950/75 text-white hover:bg-rose-600 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

@@ -31,7 +31,11 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
-import { QuickImageUploadField } from '@/components/workspaces/shared/QuickImageUploadField';
+import {
+  QuickImageUploadField,
+  discardUploadedTempPaths,
+  uploadQuickImageFile,
+} from '@/components/workspaces/shared/QuickImageUploadField';
 import type { ServiceHubRecord } from '@/lib/config/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { normalizeClientPrintProfile } from '@/lib/print-orders/client-helpers';
@@ -267,6 +271,8 @@ export function OfficialPrintSwiftManager({
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [confirmProvisionOpen, setConfirmProvisionOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [stagedCoverFile, setStagedCoverFile] = useState<File | null>(null);
+  const [stagedLogoFile, setStagedLogoFile] = useState<File | null>(null);
 
   const loadOfficialHub = useCallback(async () => {
     if (!effectiveHubId || !isSupabaseConfigured()) {
@@ -476,6 +482,8 @@ export function OfficialPrintSwiftManager({
 
       setDraft(nextDraft);
       setSavedSnapshot(JSON.stringify(nextDraft));
+      setStagedCoverFile(null);
+      setStagedLogoFile(null);
     } catch (err) {
       setLoadError(
         err instanceof Error
@@ -493,8 +501,12 @@ export function OfficialPrintSwiftManager({
 
   const isDirty = useMemo(() => {
     if (!draft.listingId || !savedSnapshot) return false;
-    return JSON.stringify(draft) !== savedSnapshot;
-  }, [draft, savedSnapshot]);
+    return (
+      Boolean(stagedCoverFile) ||
+      Boolean(stagedLogoFile) ||
+      JSON.stringify(draft) !== savedSnapshot
+    );
+  }, [draft, savedSnapshot, stagedCoverFile, stagedLogoFile]);
 
   const updateMatrixField = <
     K extends keyof OfficialHubDraft['pricingMatrix'],
@@ -542,7 +554,36 @@ export function OfficialPrintSwiftManager({
         : 'Saving Official DD oodle Print Hub settings...'
     );
 
+    const uploadedPaths: string[] = [];
+    let accessToken: string | null = null;
     try {
+      let resolvedCoverUrl = draft.coverImage.trim();
+      let resolvedLogoUrl = draft.logoUrl.trim();
+      if (stagedCoverFile || stagedLogoFile) {
+        const { data: sessData } = await supabase.auth.getSession();
+        accessToken = sessData.session?.access_token ?? null;
+        if (stagedCoverFile) {
+          const uploadedCover = await uploadQuickImageFile(stagedCoverFile, {
+            entityType: 'banner_image',
+            entityId: draft.listingId || 'official-print',
+            hubId: draft.hubId || effectiveHubId || null,
+            accessToken,
+          });
+          resolvedCoverUrl = uploadedCover.url;
+          if (uploadedCover.storagePath) uploadedPaths.push(uploadedCover.storagePath);
+        }
+        if (stagedLogoFile) {
+          const uploadedLogo = await uploadQuickImageFile(stagedLogoFile, {
+            entityType: 'listing_gallery',
+            entityId: draft.listingId || 'official-print-logo',
+            hubId: draft.hubId || effectiveHubId || null,
+            accessToken,
+          });
+          resolvedLogoUrl = uploadedLogo.url;
+          if (uploadedLogo.storagePath) uploadedPaths.push(uploadedLogo.storagePath);
+        }
+      }
+
       const nowIso = new Date().toISOString();
       const matrixPayload: PrintRateCard = {
         ...draft.pricingMatrix,
@@ -559,12 +600,12 @@ export function OfficialPrintSwiftManager({
         turnaround_badge: draft.turnaroundBadge,
         verified_capabilities: verifiedCaps,
         has_active_entitlement: true,
-        ...(draft.logoUrl ? { logo_url: draft.logoUrl } : {}),
+        ...(resolvedLogoUrl ? { logo_url: resolvedLogoUrl } : {}),
       };
       const metaPayload = {
         whatsapp: draft.whatsapp.trim() || draft.phone.trim(),
         opening_hours: draft.openingHours.trim(),
-        logo_url: draft.logoUrl.trim() || null,
+        logo_url: resolvedLogoUrl || null,
       };
       const serviceDetailsPayload = {
         service_type: 'Document & Digital Printing',
@@ -589,7 +630,7 @@ export function OfficialPrintSwiftManager({
         address: draft.address.trim(),
         phone: draft.phone.trim(),
         contact_phone: draft.phone.trim(),
-        cover_image: draft.coverImage.trim(),
+        cover_image: resolvedCoverUrl,
         coordinates: { lat: draft.lat, lng: draft.lng },
         lat: draft.lat,
         lng: draft.lng,
@@ -606,7 +647,7 @@ export function OfficialPrintSwiftManager({
         ...baseListingPayload,
         whatsapp: draft.whatsapp.trim() || draft.phone.trim(),
         opening_hours: draft.openingHours.trim(),
-        logo_url: draft.logoUrl.trim() || null,
+        logo_url: resolvedLogoUrl || null,
         is_verified: true,
       };
 
@@ -749,6 +790,8 @@ export function OfficialPrintSwiftManager({
         ? `Provisioned Official DD oodle Print Hub for ${activeHubObj?.name || 'hub'}.`
         : `Saved Official DD oodle Print settings for ${activeHubObj?.name || 'hub'}.`;
 
+      setStagedCoverFile(null);
+      setStagedLogoFile(null);
       setConfirmSaveOpen(false);
       setConfirmProvisionOpen(false);
       setStatus('success', msg);
@@ -756,6 +799,9 @@ export function OfficialPrintSwiftManager({
       await loadOfficialHub();
       onSaved?.();
     } catch (err) {
+      if (uploadedPaths.length > 0) {
+        await discardUploadedTempPaths(uploadedPaths, accessToken);
+      }
       const msg =
         err instanceof Error
           ? err.message
@@ -1068,6 +1114,8 @@ export function OfficialPrintSwiftManager({
                     entityId={draft.listingId || 'official-print'}
                     hubId={draft.hubId || null}
                     helperText="Wide banner photo"
+                    stagedFile={stagedCoverFile}
+                    onStageFile={setStagedCoverFile}
                     onUploaded={(url) =>
                       setDraft((prev) => ({ ...prev, coverImage: url }))
                     }
@@ -1083,6 +1131,8 @@ export function OfficialPrintSwiftManager({
                     hubId={draft.hubId || null}
                     aspectClass="h-14 w-14 rounded-xl"
                     helperText="Square circular pin icon"
+                    stagedFile={stagedLogoFile}
+                    onStageFile={setStagedLogoFile}
                     onUploaded={(url) =>
                       setDraft((prev) => ({ ...prev, logoUrl: url }))
                     }

@@ -497,7 +497,7 @@ export function OrderTrackerModal({
         >
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">
-            Offline mode — Showing your cached active handover OTPs
+            Offline mode — Showing your saved pickup &amp; drop codes
             {offlineSyncedAt
               ? ` (Last synced ${formatOfflineSyncTime(offlineSyncedAt)})`
               : ''}
@@ -513,7 +513,7 @@ export function OrderTrackerModal({
             Sign in to track your Pick N Drop deliveries
           </p>
           <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-            Your asymmetric Pickup, Dropoff, and Return OTPs are protected by account-level Row Level Security.
+            Your private Pickup, Dropoff, and Return codes are visible only on your signed-in account.
           </p>
         </div>
       ) : isLoading ? (
@@ -528,13 +528,13 @@ export function OrderTrackerModal({
             No Pick N Drop orders yet
           </p>
           <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-            Open the Explore Map and tap the Pick N Drop icon to book a local parcel delivery with prepaid UPI escrow.
+            Open the Explore Map and tap Pick N Drop to book a local parcel delivery with protected UPI payment.
           </p>
           {onStartNewDelivery && (
             <button
               type="button"
               onClick={onStartNewDelivery}
-              className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)]"
+              className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)] cursor-pointer"
             >
               <Package className="h-3.5 w-3.5" />
               Book a Pick N Drop
@@ -648,7 +648,7 @@ export function OrderTrackerModal({
                           </div>
                           {order.status === 'return_in_transit' && (
                             <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-800 dark:text-cyan-200">
-                              Dropoff verified! Driver is now returning to pickup point — keep your Return OTP ready.
+                              Dropoff confirmed! Your driver is returning to the pickup point — keep your Return Code ready.
                             </div>
                           )}
                         </div>
@@ -677,7 +677,7 @@ export function OrderTrackerModal({
                     )}
                     {order.status === 'disputed' && (
                       <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-200">
-                        Under Dispatch Mediator review — escrow is frozen until resolved.
+                        Under support review — your payment is safely paused until this is resolved.
                       </div>
                     )}
 
@@ -685,13 +685,13 @@ export function OrderTrackerModal({
                     {order.status === 'awaiting_payment' && (
                       <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
                         <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
-                          <span>Complete Prepaid UPI Escrow</span>
+                          <span>Complete Protected UPI Payment</span>
                           <span className="font-mono">
                             ₹{order.quoted_fare_inr.toFixed(2)}
                           </span>
                         </div>
                         <p className="text-[11px] text-[var(--ps-text-muted)]">
-                          Pay via UPI to DD oodle Escrow and enter your 12-digit UTR reference below so our mediator can hold escrow and assign a driver.
+                          Pay via UPI to DD oodle and enter your 12-digit UTR number below so our team can confirm payment and assign a driver.
                         </p>
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <input
@@ -704,9 +704,9 @@ export function OrderTrackerModal({
                               }))
                             }
                             placeholder="12-digit UPI UTR Ref"
-                            className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs text-[var(--ps-text)]"
+                            className="min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
                           />
-                          <label className="flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-medium text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]">
+                          <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-medium text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]">
                             <Upload className="h-3.5 w-3.5 shrink-0" />
                             <span className="truncate">
                               {proofFiles[order.id]?.name ||
@@ -729,7 +729,7 @@ export function OrderTrackerModal({
                           type="button"
                           disabled={submittingUtrOrderId === order.id}
                           onClick={() => void handleSubmitUtrForOrder(order)}
-                          className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)] disabled:opacity-60"
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] disabled:opacity-60 cursor-pointer"
                         >
                           {submittingUtrOrderId === order.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -741,25 +741,25 @@ export function OrderTrackerModal({
                       </div>
                     )}
 
-                    {/* ASYMMETRIC OTP VAULT (Sender-Only via RLS) */}
+                    {/* Safe Pickup & Drop Codes (Sender-Only) */}
                     {order.secrets && (
                       <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
                           <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text)]">
                             <KeyRound className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                            Asymmetric Handover OTPs
+                            Safe Pickup &amp; Drop Codes
                           </span>
                           <span className="text-[10px] text-[var(--ps-text-muted)]">
-                            Drivers cannot see these codes
+                            Hidden from drivers until you share them
                           </span>
                         </div>
 
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {/* Pickup OTP */}
+                          {/* Pickup Code */}
                           <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2.5">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                               <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                                Pickup OTP (Sender)
+                                Pickup Code (Sender)
                               </span>
                               <button
                                 type="button"
@@ -769,12 +769,12 @@ export function OrderTrackerModal({
                                     order.secrets!.pickup_otp
                                   )
                                 }
-                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300 cursor-pointer"
                               >
                                 {copiedKey === `${order.id}-pickup` ? (
-                                  <Check className="h-3 w-3" />
+                                  <Check className="h-3.5 w-3.5" />
                                 ) : (
-                                  <Copy className="h-3 w-3" />
+                                  <Copy className="h-3.5 w-3.5" />
                                 )}
                                 Copy
                               </button>
@@ -786,15 +786,15 @@ export function OrderTrackerModal({
                               {order.secrets.pickup_otp}
                             </div>
                             <p className="mt-0.5 text-[10px] text-[var(--ps-text-muted)]">
-                              Give to driver only when handing over parcel.
+                              Share with the driver only when handing over your parcel.
                             </p>
                           </div>
 
-                          {/* Dropoff OTP + One-Tap WhatsApp Share */}
+                          {/* Dropoff Code + One-Tap WhatsApp Share */}
                           <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/5 p-2.5">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                               <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                                Dropoff OTP (Recipient)
+                                Dropoff Code (Recipient)
                               </span>
                               <button
                                 type="button"
@@ -804,12 +804,12 @@ export function OrderTrackerModal({
                                     order.secrets!.dropoff_otp
                                   )
                                 }
-                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-500/15 dark:text-indigo-300"
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/15 dark:text-indigo-300 cursor-pointer"
                               >
                                 {copiedKey === `${order.id}-dropoff` ? (
-                                  <Check className="h-3 w-3" />
+                                  <Check className="h-3.5 w-3.5" />
                                 ) : (
-                                  <Copy className="h-3 w-3" />
+                                  <Copy className="h-3.5 w-3.5" />
                                 )}
                                 Copy
                               </button>
@@ -831,24 +831,24 @@ export function OrderTrackerModal({
                               target="_blank"
                               rel="noopener noreferrer"
                               data-testid={`share-dropoff-whatsapp-${order.order_code}`}
-                              className="mt-1.5 inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-700 transition-colors"
+                              className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
                             >
                               <MessageCircle className="h-3.5 w-3.5" />
-                              Share Dropoff OTP via WhatsApp
+                              Share Dropoff Code on WhatsApp
                             </a>
                           </div>
                         </div>
 
-                        {/* Return OTP (only for two_way trips) */}
+                        {/* Return Code (only for two_way trips) */}
                         {order.trip_type === 'two_way' &&
                           order.secrets.return_otp && (
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/5 px-2.5 py-2">
                               <div>
                                 <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
-                                  Return Handover OTP (Two-Way)
+                                  Return Handover Code (Two-Way)
                                 </div>
                                 <p className="text-[10px] text-[var(--ps-text-muted)]">
-                                  Share with driver when return item arrives back at pickup.
+                                  Share with your driver when the return item arrives back at pickup.
                                 </p>
                               </div>
                               <div className="flex items-center gap-2">
@@ -863,12 +863,12 @@ export function OrderTrackerModal({
                                       order.secrets!.return_otp!
                                     )
                                   }
-                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-cyan-500/30 px-2 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300"
+                                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-cyan-500/30 px-3 text-xs font-semibold text-cyan-700 dark:text-cyan-300 cursor-pointer"
                                 >
                                   {copiedKey === `${order.id}-return` ? (
-                                    <Check className="h-3 w-3" />
+                                    <Check className="h-3.5 w-3.5" />
                                   ) : (
-                                    <Copy className="h-3 w-3" />
+                                    <Copy className="h-3.5 w-3.5" />
                                   )}
                                   Copy
                                 </button>
@@ -965,7 +965,7 @@ export function OrderTrackerModal({
                           </div>
                         ) : (
                           <div className="text-[var(--ps-text-muted)]">
-                            Driver assignment pending escrow confirmation.
+                            Driver will be assigned once payment is confirmed.
                           </div>
                         )}
                         {latestUpiTx?.upi_utr_ref && (
@@ -982,20 +982,20 @@ export function OrderTrackerModal({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 dark:text-teal-200">
                             <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Proof of Delivery Photo Recorded</span>
+                            <span>Delivery Photo Saved</span>
                           </div>
                           <button
                             type="button"
                             disabled={loadingPodOrderId === order.id}
                             onClick={() => void handleViewPodPhoto(order)}
-                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-teal-500/40 bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-teal-700 hover:bg-teal-500/10 dark:text-teal-300"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal-500/40 bg-[var(--ps-surface)] px-3 text-xs font-semibold text-teal-700 hover:bg-teal-500/10 dark:text-teal-300 cursor-pointer"
                           >
                             {loadingPodOrderId === order.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             ) : (
-                              <Eye className="h-3 w-3" />
+                              <Eye className="h-3.5 w-3.5" />
                             )}
-                            {signedPodUrl ? 'Refresh Signed Photo' : 'View POD'}
+                            {signedPodUrl ? 'Refresh Delivery Photo' : 'View Delivery Photo'}
                           </button>
                         </div>
                         {order.pod_purge_at && (
@@ -1051,7 +1051,7 @@ export function OrderTrackerModal({
           ? 'Nothing has been paid yet, so the order is cancelled immediately.'
           : cancelTarget?.status === 'payment_submitted'
             ? 'Your UPI proof is still being verified. The Dispatch Mediator confirms the payment first, then cancels and refunds it to your original UPI account.'
-            : 'Your escrow is frozen and the Dispatch Mediator reviews the refund. Refunds are issued to your original UPI account.'
+            : 'Your payment is paused while our dispatch team reviews the refund. Refunds are sent back to your original UPI account.'
       }
       isDirty={cancelReason.trim().length > 0}
       isValid={!cancelReasonError}
@@ -1111,13 +1111,13 @@ export function OrderTrackerModal({
               <span>Pick N Drop Deliveries ({orders.length})</span>
             </h2>
             <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Live escrow status, asymmetric Pickup/Dropoff/Return OTPs, and private POD verification.
+              Live delivery tracking, Safe Pickup &amp; Drop Codes, and delivery photo confirmation.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void loadCustomerOrders()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -1160,7 +1160,7 @@ export function OrderTrackerModal({
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]">
                   <Package className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
@@ -1168,7 +1168,7 @@ export function OrderTrackerModal({
                     My Pick N Drop Orders
                   </h2>
                   <p className="truncate text-[11px] text-[var(--ps-text-muted)]">
-                    Live escrow tracker &amp; asymmetric handover OTPs
+                    Live delivery tracker &amp; Safe Pickup &amp; Drop Codes
                   </p>
                 </div>
               </div>
@@ -1178,17 +1178,17 @@ export function OrderTrackerModal({
                   type="button"
                   onClick={() => void loadCustomerOrders()}
                   aria-label="Refresh orders"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+                  className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <RefreshCw
-                    className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+                    className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
                   />
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Close order tracker"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+                  className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>

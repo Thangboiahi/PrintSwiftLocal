@@ -26,11 +26,18 @@ import { useModalBackHandler } from '@/hooks/useModalLock';
 export interface NotificationInboxDrawerProps {
   notifications: LiveNotificationRecord[];
   isLoading?: boolean;
+  hasPartnerOrAdminHat?: boolean;
   onMarkRead?: (id: string) => void;
   onMarkAllRead?: (category?: NotificationCategory | 'all') => void;
   onViewAllActivity?: () => void;
   onClose?: () => void;
 }
+
+const PARTNER_ADMIN_NOTIFICATION_CATEGORIES = new Set<NotificationCategory>([
+  'moderation_kyc',
+  'billing_trials',
+  'team_staff',
+]);
 
 const FILTER_CHIPS: ReadonlyArray<{
   id: 'all' | NotificationCategory;
@@ -45,9 +52,9 @@ const FILTER_CHIPS: ReadonlyArray<{
 
 const CATEGORY_BADGE_LABELS: Record<NotificationCategory, string> = {
   orders_bookings: 'Orders & Bookings',
-  logistics_escrow: 'Logistics & Escrow',
+  logistics_escrow: 'Deliveries & Rides',
   enquiries_reviews: 'Enquiries & Visits',
-  moderation_kyc: 'Moderation & KYC',
+  moderation_kyc: 'Approvals & ID',
   billing_trials: 'Billing & Plans',
   team_staff: 'Team & Staff',
   system: 'System',
@@ -58,15 +65,16 @@ const ROLE_SCOPE_LABELS: Record<string, string> = {
   owner: 'Owner',
   staff: 'Staff',
   driver: 'Driver',
-  mediator: 'Mediator',
+  mediator: 'Dispatch',
   hub_manager: 'Hub Manager',
   advertiser: 'Advertiser',
-  super_admin: 'Master',
+  super_admin: 'Admin',
 };
 
 export function NotificationInboxDrawer({
   notifications,
   isLoading = false,
+  hasPartnerOrAdminHat = false,
   onMarkRead,
   onMarkAllRead,
   onViewAllActivity,
@@ -77,6 +85,28 @@ export function NotificationInboxDrawer({
     'all' | NotificationCategory
   >('all');
   const [unreadOnly, setUnreadOnly] = useState(false);
+
+  const visibleFilterChips = useMemo(
+    () =>
+      FILTER_CHIPS.filter(
+        (chip) =>
+          chip.id === 'all' ||
+          hasPartnerOrAdminHat ||
+          !PARTNER_ADMIN_NOTIFICATION_CATEGORIES.has(chip.id)
+      ),
+    [hasPartnerOrAdminHat]
+  );
+
+  // Reset selected category if a non-partner user had a hidden category selected
+  useEffect(() => {
+    if (
+      selectedCategory !== 'all' &&
+      !hasPartnerOrAdminHat &&
+      PARTNER_ADMIN_NOTIFICATION_CATEGORIES.has(selectedCategory)
+    ) {
+      setSelectedCategory('all');
+    }
+  }, [hasPartnerOrAdminHat, selectedCategory]);
 
   // Support Android hardware back-button while drawer is open on mobile
   useModalBackHandler(true, onClose);
@@ -146,7 +176,7 @@ export function NotificationInboxDrawer({
                 type="button"
                 onClick={() => onMarkAllRead(selectedCategory)}
                 data-testid="notification-mark-all-read-btn"
-                className="min-h-[36px] inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
                 <span>Mark all read</span>
@@ -159,9 +189,9 @@ export function NotificationInboxDrawer({
               title="Notification Preferences"
               aria-label="Notification Preferences"
               data-testid="notification-inbox-settings-link"
-              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
             >
-              <Settings className="h-3.5 w-3.5" />
+              <Settings className="h-4 w-4" />
             </Link>
 
             <button
@@ -169,9 +199,9 @@ export function NotificationInboxDrawer({
               onClick={() => onClose?.()}
               aria-label="Close notifications inbox"
               data-testid="notification-inbox-close-btn"
-              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -183,7 +213,7 @@ export function NotificationInboxDrawer({
             aria-label="Filter notifications by category"
             className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 flex-1"
           >
-            {FILTER_CHIPS.map((chip) => {
+            {visibleFilterChips.map((chip) => {
               const isSelected = selectedCategory === chip.id;
               const unreadForChip = unreadByCategory[chip.id] || 0;
               return (
@@ -194,7 +224,7 @@ export function NotificationInboxDrawer({
                   aria-selected={isSelected}
                   data-testid={`notification-filter-chip-${chip.id}`}
                   onClick={() => setSelectedCategory(chip.id)}
-                  className={`min-h-[34px] shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl px-3 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -223,13 +253,13 @@ export function NotificationInboxDrawer({
             aria-checked={unreadOnly}
             data-testid="notification-unread-only-toggle"
             onClick={() => setUnreadOnly((prev) => !prev)}
-            className={`min-h-[34px] shrink-0 inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+            className={`min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl border px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
               unreadOnly
                 ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
                 : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
             }`}
           >
-            <Filter className="h-3 w-3" />
+            <Filter className="h-3.5 w-3.5" />
             <span>Unread</span>
           </button>
         </div>
@@ -273,7 +303,7 @@ export function NotificationInboxDrawer({
             </p>
             <p className="text-[11px] text-[var(--ps-text-muted)] max-w-xs mx-auto">
               {selectedCategory === 'all'
-                ? 'Live updates for orders, bookings, Pick N Drop escrow, enquiries, and moderation appear here.'
+                ? 'Live updates for orders, bookings, Pick N Drop deliveries, enquiries, and account updates appear here.'
                 : `No ${
                     CATEGORY_BADGE_LABELS[selectedCategory] || 'category'
                   } alerts right now.`}
@@ -375,7 +405,7 @@ export function NotificationInboxDrawer({
       </div>
 
       {/* Sticky Footer */}
-      <div className="sticky bottom-0 z-10 w-full border-t border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
+      <div className="sticky bottom-0 z-10 w-full border-t border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/90 px-3.5 py-1 flex items-center justify-between gap-2">
         <Link
           href="/activity"
           onClick={() => {
@@ -383,16 +413,9 @@ export function NotificationInboxDrawer({
             onClose?.();
           }}
           data-testid="notification-dropdown-view-all-activities"
-          className="text-xs font-bold text-[var(--ps-accent)] hover:underline"
+          className="min-h-[44px] inline-flex items-center text-xs font-bold text-[var(--ps-accent)] hover:underline"
         >
-          Open My Activity &amp; Ledger →
-        </Link>
-        <Link
-          href="/settings#notifications"
-          onClick={() => onClose?.()}
-          className="text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
-        >
-          Mute settings
+          Open My Orders &amp; Activity →
         </Link>
       </div>
     </div>

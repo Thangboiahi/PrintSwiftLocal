@@ -1030,14 +1030,14 @@ export default function MarketplacePage() {
                 className="w-5 h-5 text-[var(--ps-accent)] shrink-0"
                 aria-hidden="true"
               />
-              <span>{activeHubName} Shop &amp; Food Marketplace</span>
+              <span>{activeHubName} Shop &amp; Food</span>
             </h1>
             <p className="text-xs sm:text-sm text-[var(--ps-text-muted)]">
               Order local shop products, fresh dishes from {activeHubName} restaurants, or upload documents to nearby print counters.
             </p>
           </div>
 
-          {/* Dense h-9 Search Bar */}
+          {/* Search Bar */}
           <div className="relative w-full sm:w-72 md:w-80 shrink-0">
             <Search
               className="w-4 h-4 text-[var(--ps-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1054,18 +1054,18 @@ export default function MarketplacePage() {
                     ? 'Search print shops or locality...'
                     : 'Search products, tags, or shops...'
               }
-              aria-label="Search marketplace"
+              aria-label="Search Shop & Food"
               data-testid="marketplace-search-input"
-              className="w-full h-9 pl-9 pr-8 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] focus:border-[var(--ps-accent)] transition-colors"
+              className="w-full min-h-[44px] h-11 pl-9 pr-11 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] focus:border-[var(--ps-accent)] transition-colors"
             />
             {searchInput && (
               <button
                 type="button"
                 onClick={() => setSearchInput('')}
                 aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+                className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -1103,7 +1103,7 @@ export default function MarketplacePage() {
                 aria-selected={active}
                 data-testid={`marketplace-tab-${tab.id}`}
                 onClick={() => setActiveTopTab(tab.id)}
-                className={`h-9 px-3.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`min-h-[44px] h-11 px-3.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                     : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1306,7 +1306,7 @@ export default function MarketplacePage() {
                     <div className="px-3.5 pb-3.5">
                       <Link
                         href={`/listing/${encodeURIComponent(dish.listingId)}`}
-                        className="h-8 w-full rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity"
+                        className="min-h-[44px] h-11 w-full rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity"
                       >
                         <span>Order from Kitchen</span>
                         <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1395,13 +1395,13 @@ export default function MarketplacePage() {
                   <div className="grid grid-cols-2 gap-2">
                     <Link
                       href={`/listing/${encodeURIComponent(shop.listingId)}`}
-                      className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center hover:bg-[var(--ps-surface-alt)]"
+                      className="min-h-[44px] h-11 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center hover:bg-[var(--ps-surface-alt)]"
                     >
                       Storefront
                     </Link>
                     <Link
                       href={`/listing/${encodeURIComponent(shop.listingId)}/print`}
-                      className="h-8 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1 hover:opacity-95"
+                      className="min-h-[44px] h-11 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1 hover:opacity-95"
                     >
                       <span>Upload &amp; Print</span>
                       <ArrowRight className="w-3 h-3" aria-hidden="true" />
@@ -1430,7 +1430,7 @@ export default function MarketplacePage() {
           <button
             type="button"
             onClick={() => void fetchMarketplacePage(0, false)}
-            className="h-8 px-3 rounded-lg bg-[var(--ps-surface)] border border-[var(--ps-border)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center gap-1.5"
+            className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Retry</span>
@@ -1451,7 +1451,7 @@ export default function MarketplacePage() {
             <h2 className="text-base font-bold text-[var(--ps-text)]">
               {selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput
                 ? `No matching products found in ${activeHubName}`
-                : `The ${activeHubName} marketplace is just getting started`}
+                : `Shop & Food in ${activeHubName} is just getting started`}
             </h2>
             <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
               {selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput
@@ -1463,7 +1463,7 @@ export default function MarketplacePage() {
             <Link
               href="/onboarding?track=business"
               data-testid="marketplace-zero-data-cta"
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+              className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
             >
               Open your shop
             </Link>
@@ -1476,7 +1476,7 @@ export default function MarketplacePage() {
                 setSelectedSubcategoryId('all');
                 setSearchInput('');
               }}
-              className="h-8 px-3.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold hover:opacity-95 transition-opacity"
+              className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
             >
               Reset Filters
             </button>

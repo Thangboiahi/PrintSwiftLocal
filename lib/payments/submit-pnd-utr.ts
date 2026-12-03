@@ -4,6 +4,7 @@ import { compressPodImageToWebp } from '@/lib/media/pod-compressor';
 import { mapDuplicateUtrError } from '@/lib/mediator/types';
 import { isUuid } from '@/lib/payments/types';
 import { supabase } from '@/lib/supabase/client';
+import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 
 /**
  * v21a (P0-13): single, canonical path for customers to submit a manual UPI UTR for a
@@ -101,20 +102,27 @@ export async function submitPickNDropUtr(params: {
     proofPath = uploadJson.path;
   }
 
-  // 3. Canonical UTR submission
-  const submitRes = await fetch('/api/payments/submit-utr', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify({
-      intentId,
-      upiUtrRef: utr.trim().toUpperCase(),
-      paymentProofPath: proofPath,
-    }),
-  });
-  const submitJson = (await submitRes.json().catch(() => ({}))) as { error?: string };
-  if (!submitRes.ok) {
-    throw new Error(
-      mapDuplicateUtrError(submitJson.error || 'Could not submit your UPI reference.')
-    );
+  // 3. Canonical UTR submission (roll back uploaded receipt on non-OK or network failure)
+  try {
+    const submitRes = await fetch('/api/payments/submit-utr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        intentId,
+        upiUtrRef: utr.trim().toUpperCase(),
+        paymentProofPath: proofPath,
+      }),
+    });
+    const submitJson = (await submitRes.json().catch(() => ({}))) as { error?: string };
+    if (!submitRes.ok) {
+      throw new Error(
+        mapDuplicateUtrError(submitJson.error || 'Could not submit your UPI reference.')
+      );
+    }
+  } catch (err) {
+    if (proofPath) {
+      await discardStagedStoragePaths([proofPath], accessToken);
+    }
+    throw err;
   }
 }

@@ -353,7 +353,7 @@ export const ORDER_PROGRESS_STEPS: Array<{
   shortLabel: string;
 }> = [
   { key: 'payment_submitted', label: 'Payment Submitted', shortLabel: 'Paid' },
-  { key: 'escrow_held', label: 'Escrow Held', shortLabel: 'Escrow' },
+  { key: 'escrow_held', label: 'Payment Held', shortLabel: 'Held' },
   { key: 'driver_assigned', label: 'Driver Assigned', shortLabel: 'Assigned' },
   { key: 'picked_up', label: 'Picked Up', shortLabel: 'In Transit' },
   { key: 'delivered_pending_confirm', label: 'Delivered', shortLabel: 'Delivered' },
@@ -398,7 +398,7 @@ export const DELIVERY_STATUS_META: Record<
       'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
   },
   escrow_held: {
-    label: 'Escrow Held',
+    label: 'Payment Held',
     badgeClass:
       'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
   },
@@ -423,7 +423,7 @@ export const DELIVERY_STATUS_META: Record<
       'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
   },
   delivered_pending_confirm: {
-    label: 'Delivered (Pending Confirm)',
+    label: 'Delivered',
     badgeClass:
       'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30',
   },
@@ -438,7 +438,7 @@ export const DELIVERY_STATUS_META: Record<
       'bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30',
   },
   disputed: {
-    label: 'Disputed',
+    label: 'Under Review',
     badgeClass:
       'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
   },

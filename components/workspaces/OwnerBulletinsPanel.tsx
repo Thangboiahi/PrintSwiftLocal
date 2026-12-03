@@ -252,8 +252,8 @@ export function OwnerBulletinsPanel({
             </h2>
             <p className="text-[11px] text-[var(--ps-text-muted)]">
               {mode === 'owner'
-                ? 'Track your active subscription slots and publish rich-text announcements to /bulletin.'
-                : 'Published announcements linked to your delegated shop listings.'}
+                ? 'Track your active post slots and publish local announcements on the Bulletin Board.'
+                : 'Published announcements linked to your assigned shop listings.'}
             </p>
           </div>
 
@@ -261,16 +261,16 @@ export function OwnerBulletinsPanel({
             <button
               type="button"
               onClick={() => void loadBulletins()}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+              className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
               aria-label="Refresh bulletins"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-4 w-4" />
             </button>
             {mode === 'owner' && (
               <button
                 type="button"
                 onClick={() => setIsComposerOpen(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)]"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Post Bulletin</span>
@@ -378,7 +378,11 @@ export function OwnerBulletinsPanel({
                         : 'bg-slate-500/15 text-slate-600 dark:text-slate-400'
                     }`}
                   >
-                    {item.status}
+                    {item.status === 'published' || item.status === 'active'
+                      ? 'Live'
+                      : item.status === 'trialing'
+                        ? 'Trial'
+                        : item.status.replace(/_/g, ' ')}
                   </span>
                   <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
                     {item.category}
@@ -402,7 +406,7 @@ export function OwnerBulletinsPanel({
                   type="button"
                   disabled={archivingId === item.id}
                   onClick={() => void handleArchive(item)}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:border-amber-500/50 hover:text-amber-600 dark:hover:text-amber-400"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:border-amber-500/50 hover:text-amber-600 dark:hover:text-amber-400 cursor-pointer"
                 >
                   {archivingId === item.id ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

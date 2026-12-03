@@ -126,6 +126,7 @@ import {
 } from './listingVerticalProfiles';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 
 export interface ListingEditorModalProps {
   isOpen: boolean;
@@ -1447,8 +1448,8 @@ export function ListingEditorModal({
   }, [selectedHubObj]);
 
   const legacyCategory = useMemo(
-    () => verticalToLegacyCategory(vertical),
-    [vertical]
+    () => verticalToLegacyCategory(vertical, { subcategory, title }),
+    [vertical, subcategory, title]
   );
 
   const subcategoryOptions: CustomSelectOption[] = useMemo(() => {
@@ -1764,6 +1765,10 @@ export function ListingEditorModal({
     setStatus('saving');
     setErrorBanner(null);
 
+    let newlyUploadedPaths: string[] = [];
+    let mediaUploadCommitted = false;
+    let sessionAccessToken: string | undefined;
+
     try {
       const effectiveOwnerId =
         initialListing?.ownerId && isUuid(initialListing.ownerId)
@@ -1956,15 +1961,18 @@ export function ListingEditorModal({
       }
 
       // STEP B: Upload ONLY newly staged media blobs (held ephemeral 14d pending verification)
+      sessionAccessToken = session?.access_token;
       const uploadResult = await uploadStagedListingMedia({
         draft: mediaDraft,
         listingId: targetListingId,
         hubId,
-        accessToken: session?.access_token,
+        accessToken: sessionAccessToken,
         retentionClass: 'ephemeral_ttl',
         mediaStatus: 'pending_verification',
         ttlDays: 14,
       });
+
+      newlyUploadedPaths = uploadResult.uploadedPaths || [];
 
       if (uploadResult.errors.length > 0) {
         throw new Error(uploadResult.errors[0]);
@@ -2099,6 +2107,7 @@ export function ListingEditorModal({
           );
         }
       }
+      mediaUploadCommitted = true;
 
       // STEP D: Save schema-backed vertical table
       const verticalErr = await saveVerticalProfileToSupabase({
@@ -2195,6 +2204,9 @@ export function ListingEditorModal({
       await onSaved?.(targetListingId, desiredStatus);
       onClose();
     } catch (err) {
+      if (!mediaUploadCommitted && newlyUploadedPaths.length > 0) {
+        await discardStagedStoragePaths(newlyUploadedPaths, sessionAccessToken);
+      }
       setStatus('error');
       setErrorBanner(
         err instanceof Error ? err.message : 'Unable to save listing.'

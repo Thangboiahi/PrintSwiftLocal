@@ -21,6 +21,7 @@ import {
 } from 'framer-motion';
 import {
   ArrowUpRight,
+  BookOpen,
   BotMessageSquare,
   ChevronDown,
   ChevronRight,
@@ -43,22 +44,43 @@ import {
 import type { HelpbotFaqRecord } from '@/lib/config/types';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import {
-  getAllowedGuideRoles,
-  getAssistantTopicsForAllowedRoles,
-  getRoleGuideById,
-  resolveRoleGuideId,
+  GUIDE_REGISTRY_MAP,
+  buildGuideArticleHref,
+  getContextualGuideArticlesForRoute,
+  getGuideById,
+  getVisibleGuideRoles,
+  resolvePrimaryUserGuideRole,
+  searchGuideRegistry,
+  type GuideArticle,
+  type GuideRoleId,
   type GuideUserContext,
-  type RoleGuideId,
-} from '@/lib/guides/role-guides';
+} from '@/lib/guides/registry';
 
-export interface AssistantFaqTopic {
+export interface EmbeddedGuideCardPayload {
+  roleId: GuideRoleId;
+  roleShortTitle: string;
+  articleId: string;
+  category: string;
+  title: string;
+  summary: string;
+  steps: string[];
+  proTip?: string;
+  caution?: string;
+  guideDeepLinkUrl: string;
+  actionLabel: string;
+  actionHref: string;
+}
+
+export interface AssistantQuickTopic {
   id: string;
-  category?: string;
+  category: string;
   label: string;
   shortHint: string;
   keywords: string[];
   response: string;
   deepLinkUrl?: string | null;
+  deepLinkLabel?: string;
+  guideCard?: EmbeddedGuideCardPayload;
 }
 
 interface AssistantMessage {
@@ -67,7 +89,9 @@ interface AssistantMessage {
   topicLabel?: string;
   text: string;
   deepLinkUrl?: string | null;
+  deepLinkLabel?: string;
   whatsappUrl?: string | null;
+  guideCard?: EmbeddedGuideCardPayload;
   timestamp: string;
 }
 
@@ -89,166 +113,6 @@ const EDGE_MARGIN = 12;
 const EDGE_SPRING = { type: 'spring', stiffness: 420, damping: 32 } as const;
 const DRAG_THRESHOLD_PX = 6;
 
-function buildConciseHintLabel(question: string, category?: string): string {
-  const q = question.trim();
-  const lower = q.toLowerCase();
-  if (lower.includes('sign in') || lower.includes('kyc')) return 'Login & KYC';
-  if (lower.includes('sangam') || lower.includes('site visit')) return 'Map & Plots';
-  if (lower.includes('pick n drop') || lower.includes('escrow') || lower.includes('handover otp'))
-    return 'Pick N Drop OTP';
-  if (lower.includes('print') || lower.includes('pdf')) return 'Print & Upload';
-  if (lower.includes('trial') || lower.includes('pay-per') || lower.includes('default free'))
-    return 'Plans & Trials';
-  if (lower.includes('guide') || lower.includes('checklist')) return 'Role Guides';
-  if (lower.includes('vehicle') || lower.includes('hire')) return 'Vehicle Hire';
-  if (lower.includes('bulletin') || lower.includes('classified')) return 'Post Bulletin';
-  if (lower.includes('table') || lower.includes('menu') || lower.includes('food'))
-    return 'Food & Tables';
-  if (lower.includes('turf') || lower.includes('hotel') || lower.includes('stay'))
-    return 'Stays & Venues';
-
-  // Fallback: take 2-3 clean meaningful words from category or question
-  const cleaned = q
-    .replace(/^(how do i|how does|how do|what is|what are|where can i|can i)\s+/i, '')
-    .replace(/[?!.,;:()]/g, ' ')
-    .trim();
-  const words = cleaned
-    .split(/\s+/)
-    .filter((w) => w.length > 1 && !['the', 'and', 'for', 'with', 'work'].includes(w.toLowerCase()));
-  if (words.length >= 2) {
-    return words.slice(0, 3).join(' ');
-  }
-  if (category && category.trim()) {
-    return category.trim().split(/\s+/).slice(0, 3).join(' ');
-  }
-  return q.slice(0, 22);
-}
-
-export const DETERMINISTIC_FAQ_TOPICS: AssistantFaqTopic[] = [
-  {
-    id: 'auth-google-email',
-    category: 'Account & Onboarding',
-    label: 'How do I sign in or complete Partner/Driver KYC?',
-    shortHint: 'Login & KYC',
-    keywords: [
-      'login',
-      'sign in',
-      'signup',
-      'google',
-      'oauth',
-      'email',
-      'password',
-      'onboarding',
-      'kyc',
-      'partner',
-      'driver',
-      'advertiser',
-    ],
-    response:
-      'DD oodle uses fast Google OAuth PKCE and Email/Password authentication (no carrier SMS OTP wait). After signing in, complete the 2-step /onboarding setup or submit Business, Driver, or Advertiser KYC documents into our private kyc-documents vault.',
-    deepLinkUrl: '/onboarding',
-  },
-  {
-    id: 'map-filters-realestate',
-    category: 'Explore & Real Estate',
-    label: 'How do Map Filters, Sangam Land Units & Site Visits work?',
-    shortHint: 'Map & Plots',
-    keywords: [
-      'map',
-      'filter',
-      'filters',
-      'search',
-      'locality',
-      'polygon',
-      'sangam',
-      'sqft',
-      'acre',
-      'real estate',
-      'plot',
-      'site visit',
-      '360',
-      'panorama',
-    ],
-    response:
-      'Filter /explore across 3 category levels and "Open Now". Zoom past level 16 on Real Estate listings to see drawn plot boundaries with area in Manipur Sangam, Sq.Ft, Acre, or m² (360° panoramas are optional). When a property owner approves your Site Visit request, their contact number unlocks live in real time.',
-    deepLinkUrl: '/explore',
-  },
-  {
-    id: 'pnd-escrow-otp',
-    category: 'Pick N Drop & Fleet',
-    label: 'How do Pick N Drop Escrow, 5 Fleet Tiers & Handover OTPs work?',
-    shortHint: 'Pick N Drop OTP',
-    keywords: [
-      'pick n drop',
-      'delivery',
-      'courier',
-      'ride',
-      'lpg',
-      'fleet',
-      'rickshaw',
-      'scooty',
-      'bolero',
-      'upi',
-      'utr',
-      'escrow',
-      'otp',
-      'pickup otp',
-      'dropoff otp',
-      'pod',
-    ],
-    response:
-      'Lock Pickup (A) and Dropoff (B) in /explore?mode=pick_n_drop across 5 fleet tiers (Cycle Rickshaw, Scooty, E-Rickshaw, Mini Van, Pickup Truck) and submit your 12-digit UPI UTR. Your Pickup and Dropoff OTPs are private to you (cached offline in /profile#offline-otps)—drivers verify them at handover and upload a compressed <=250KB WebP POD photo (auto-purged after 48 hours).',
-    deepLinkUrl: '/explore?mode=pick_n_drop',
-  },
-  {
-    id: 'print-upload-how',
-    category: 'Print & Digital',
-    label: 'How do I upload and print PDF documents safely?',
-    shortHint: 'Print & Upload',
-    keywords: [
-      'print',
-      'upload',
-      'pdf',
-      'document',
-      'documents',
-      'xerox',
-      'photocopy',
-      'print pro',
-      'binding',
-      'lamination',
-      '48h',
-      'purge',
-      'privacy',
-    ],
-    response:
-      'Open any Print Pro shop or Official DD oodle print listing and tap "Upload & Order Print". Your PDF is stored in the private print-documents vault (accessible to the shop only via 5-minute signed links and automatically purged 48 hours after collection) and protected by your 6-digit Collection OTP.',
-    deepLinkUrl: '/marketplace?tab=print',
-  },
-  {
-    id: 'plans-trials-payper',
-    category: 'Plans & Pay-Per',
-    label: 'How do Default Free, Free Trials & Pay-Per Soft-Expiry work?',
-    shortHint: 'Plans & Trials',
-    keywords: [
-      'plan',
-      'subscription',
-      'free',
-      'trial',
-      'pay per',
-      'pay-per',
-      'paid_until',
-      'renew',
-      'expire',
-      'expiry',
-      'bulletin',
-      'quota',
-    ],
-    response:
-      'Every merchant gets the Default Free Tier baseline, can activate a one-time free trial on eligible Pro plans, or can purchase Pay-Per passes for Real Estate plots, Marketplace products, or Bulletins. When paid_until passes, items soft-expire from public feeds without data loss and can be renewed in 1 tap from your workspace.',
-    deepLinkUrl: '/workspace',
-  },
-];
-
 function isSafeDeepLink(url: string | null | undefined): url is string {
   if (!url) return false;
   const trimmed = url.trim();
@@ -265,228 +129,266 @@ function sanitizeLegacyBrandCopy(text: string): string {
     .replace(/Official\s+PrintSwift/gi, 'Official DD oodle');
 }
 
-function buildRouteContextualPrompts(pathname: string): AssistantFaqTopic[] {
-  const p = (pathname || '/').toLowerCase();
-  const extras: AssistantFaqTopic[] = [];
-
-  if (p.startsWith('/explore') || p.startsWith('/listing')) {
-    extras.push({
-      id: 'ctx-explore-nearby',
-      category: 'Current Page',
-      label: 'How do I filter nearby places or view 360° plots on this map?',
-      shortHint: 'Filter Map',
-      keywords: ['explore', 'nearby', 'filter', 'plot'],
-      response:
-        'Use the top locality tree filter (Hub → Area → Sub-Locality) and category pills to narrow markers. Tap any Real Estate pin and zoom to 16+ to inspect Sangam/Sq.Ft plot boundaries and request a Site Visit.',
-      deepLinkUrl: '/explore',
-    });
-  } else if (p.startsWith('/pick-n-drop')) {
-    extras.push({
-      id: 'ctx-pnd-booking',
-      category: 'Current Page',
-      label: 'How do I dispatch a Pick N Drop courier or ride?',
-      shortHint: 'Book Courier',
-      keywords: ['dispatch', 'courier', 'pickup', 'dropoff'],
-      response:
-        'Select your Pickup (A) and Dropoff (B) pins on the map, pick a vehicle tier, and pay via UPI UTR. Your private Pickup & Dropoff handover OTPs are generated immediately.',
-      deepLinkUrl: '/pick-n-drop',
-    });
-  } else if (p.startsWith('/marketplace')) {
-    extras.push({
-      id: 'ctx-marketplace-order',
-      category: 'Current Page',
-      label: 'How do I order from local shops, kitchens, or print hubs?',
-      shortHint: 'Order Local',
-      keywords: ['shop', 'kitchen', 'order', 'basket'],
-      response:
-        'Browse verified local shops, restaurants, and print desks in Marketplace. Add items to your basket, choose self-pickup or Pick N Drop delivery, and track live order milestones.',
-      deepLinkUrl: '/marketplace',
-    });
-  } else if (p.startsWith('/workspace') || p.startsWith('/admin')) {
-    extras.push({
-      id: 'ctx-workspace-listing',
-      category: 'Current Page',
-      label: 'How do I create or verify a multi-vertical listing?',
-      shortHint: 'New Listing',
-      keywords: ['create listing', 'wizard', 'verify'],
-      response:
-        'Tap "+ New Listing" in your Owner Workspace to launch the 3-step wizard: 1. Core & Location (with Precision Map & Plot Boundary editor), 2. Vertical Setup, and 3. Cropped WebP Media & Hours.',
-      deepLinkUrl: '/workspace/owner',
-    });
+function buildConciseHintLabel(question: string, category?: string): string {
+  const cleaned = question
+    .trim()
+    .replace(/^(how do i|how does|how do|what is|what are|where can i|can i)\s+/i, '')
+    .replace(/[?!.,;:()]/g, ' ')
+    .trim();
+  const words = cleaned
+    .split(/\s+/)
+    .filter(
+      (w) =>
+        w.length > 1 &&
+        !['the', 'and', 'for', 'with', 'work', 'from', 'your'].includes(
+          w.toLowerCase()
+        )
+    );
+  if (words.length >= 2) {
+    return words.slice(0, 3).join(' ');
   }
-
-  return extras;
+  if (category && category.trim()) {
+    return category.trim().split(/\s+/).slice(0, 3).join(' ');
+  }
+  return question.trim().slice(0, 22);
 }
 
-function mapHelpbotRecordsToTopics(
-  records: HelpbotFaqRecord[],
-  allowedRoles: readonly RoleGuideId[],
-  roleOrHat?: string | null,
-  pathname = '/'
-): AssistantFaqTopic[] {
-  const roleTopics = getAssistantTopicsForAllowedRoles(allowedRoles, roleOrHat).map(
-    (rt) => ({
-      ...rt,
-      shortHint: buildConciseHintLabel(rt.label, rt.category),
-    })
+function articleToGuideCard(article: GuideArticle): EmbeddedGuideCardPayload {
+  const roleDef = GUIDE_REGISTRY_MAP[article.roleId];
+  return {
+    roleId: article.roleId,
+    roleShortTitle: roleDef.shortTitle,
+    articleId: article.id,
+    category: article.category,
+    title: article.title,
+    summary: article.summary,
+    steps: article.steps,
+    proTip: article.proTip,
+    caution: article.caution,
+    guideDeepLinkUrl: buildGuideArticleHref(article.roleId, article.id),
+    actionLabel: article.ctaLabel,
+    actionHref: article.ctaHref,
+  };
+}
+
+function articleToQuickTopic(article: GuideArticle): AssistantQuickTopic {
+  const roleDef = GUIDE_REGISTRY_MAP[article.roleId];
+  return {
+    id: `guide-art-${article.id}`,
+    category: `${roleDef.shortTitle} • ${article.category}`,
+    label: article.title,
+    shortHint: article.shortHint,
+    keywords: article.keywords,
+    response: article.summary,
+    deepLinkUrl: article.ctaHref,
+    deepLinkLabel: article.ctaLabel,
+    guideCard: articleToGuideCard(article),
+  };
+}
+
+function buildQuickTopicsFromRegistry(
+  dbRecords: HelpbotFaqRecord[],
+  visibleRoles: readonly GuideRoleId[],
+  primaryRoleId: GuideRoleId,
+  pathname: string
+): AssistantQuickTopic[] {
+  const routeArticles = getContextualGuideArticlesForRoute(
+    pathname,
+    visibleRoles,
+    6
   );
-  const allowedRoleTitles = allowedRoles
-    .map((id) => getRoleGuideById(id).shortTitle)
-    .join(', ');
-  const scopedGuideOverview: AssistantFaqTopic = {
-    id: 'role-guides-overview',
-    category: 'Interactive Guides',
-    label:
-      allowedRoles.length >= 8
-        ? 'Interactive Role Guides & Checklists (All 8 Roles)'
-        : allowedRoles.length > 1
-          ? `Interactive Guides & Checklists (${allowedRoles.length} Active Roles)`
-          : 'User Guide & Quick-Start Checklist',
-    shortHint: allowedRoles.length > 1 ? 'Role Guides' : 'User Guide',
+  const primaryGuide = getGuideById(primaryRoleId);
+  const primaryArticles = primaryGuide.articles;
+
+  // Include first article of each visible role so users can jump across all 8 roles
+  const crossRoleHighlights: GuideArticle[] = [];
+  for (const rId of visibleRoles) {
+    const first = GUIDE_REGISTRY_MAP[rId]?.articles[0];
+    if (first) crossRoleHighlights.push(first);
+  }
+
+  const guideHubOverview: AssistantQuickTopic = {
+    id: 'guides-hub-overview',
+    category: 'All 8 Role Guides',
+    label: 'Browse All Step-by-Step Guides & Checklists',
+    shortHint: 'All Guides',
     keywords: ['guide', 'guides', 'help', 'tutorial', 'checklist', 'how to'],
-    response: `Open /guides to explore step-by-step interactive checklists, workflows, and safety tips tailored to your account${
-      allowedRoles.some((r) => r !== 'visitor') ? ` (${allowedRoleTitles})` : ''
-    }.`,
-    deepLinkUrl: '/guides',
+    response:
+      'Open the DD oodle Guides Hub to explore plain-English checklists, step-by-step workflows, and FAQs for Customers, Shop & Cafe Owners, Staff & POS, Print Shops, Venues & Properties, Bus Operators, Pick N Drop Drivers, and Bulletin Publishers.',
+    deepLinkUrl: buildGuideArticleHref(primaryRoleId),
+    deepLinkLabel: 'Open All Guides',
   };
 
-  const active = records.filter(
-    (item) => item.is_active && item.question.trim() && item.answer.trim()
-  );
+  const dbTopics: AssistantQuickTopic[] = dbRecords
+    .filter((item) => item.is_active && item.question.trim() && item.answer.trim())
+    .map((item) => {
+      const cleanQ = sanitizeLegacyBrandCopy(item.question.trim());
+      return {
+        id: `db-faq-${item.id}`,
+        category: item.category || 'Local FAQ',
+        label: cleanQ,
+        shortHint: buildConciseHintLabel(cleanQ, item.category),
+        keywords: Array.isArray(item.keywords)
+          ? item.keywords.map((kw) => kw.trim().toLowerCase()).filter(Boolean)
+          : [],
+        response: sanitizeLegacyBrandCopy(item.answer.trim()),
+        deepLinkUrl: item.deep_link_url?.trim() || null,
+        deepLinkLabel: 'Open Page',
+      };
+    });
 
-  const dbTopics: AssistantFaqTopic[] = active.map((item) => {
-    const cleanQ = sanitizeLegacyBrandCopy(item.question.trim());
-    return {
-      id: item.id,
-      category: item.category,
-      label: cleanQ,
-      shortHint: buildConciseHintLabel(cleanQ, item.category),
-      keywords: Array.isArray(item.keywords)
-        ? item.keywords.map((kw) => kw.trim().toLowerCase()).filter(Boolean)
-        : [],
-      response: sanitizeLegacyBrandCopy(item.answer.trim()),
-      deepLinkUrl: item.deep_link_url?.trim() || null,
-    };
-  });
-
-  const routeTopics = buildRouteContextualPrompts(pathname);
-
+  const combined: AssistantQuickTopic[] = [];
+  const seenIds = new Set<string>();
   const seenLabels = new Set<string>();
-  const combined: AssistantFaqTopic[] = [];
 
-  for (const t of [
-    ...routeTopics,
-    scopedGuideOverview,
-    ...DETERMINISTIC_FAQ_TOPICS,
-    ...roleTopics,
-    ...dbTopics,
-  ]) {
-    const key = t.label.trim().toLowerCase();
-    if (!key || seenLabels.has(key)) continue;
-    seenLabels.add(key);
-    combined.push(t);
-  }
+  const pushUnique = (topic: AssistantQuickTopic) => {
+    const labelKey = topic.label.trim().toLowerCase();
+    if (!labelKey || seenIds.has(topic.id) || seenLabels.has(labelKey)) return;
+    seenIds.add(topic.id);
+    seenLabels.add(labelKey);
+    combined.push(topic);
+  };
+
+  for (const art of routeArticles) pushUnique(articleToQuickTopic(art));
+  for (const art of primaryArticles) pushUnique(articleToQuickTopic(art));
+  pushUnique(guideHubOverview);
+  for (const art of crossRoleHighlights) pushUnique(articleToQuickTopic(art));
+  for (const dbTopic of dbTopics) pushUnique(dbTopic);
 
   return combined;
 }
 
-function resolveDynamicReply(
+function resolveAssistantReply(
   query: string,
-  topics: AssistantFaqTopic[],
-  appName: string
+  options: {
+    topics: AssistantQuickTopic[];
+    visibleRoles: readonly GuideRoleId[];
+    primaryRoleId: GuideRoleId;
+    pathname: string;
+    appName: string;
+  }
 ): {
   topicLabel?: string;
   text: string;
   deepLinkUrl?: string | null;
-  matchedFaq: boolean;
+  deepLinkLabel?: string;
+  guideCard?: EmbeddedGuideCardPayload;
+  matched: boolean;
 } {
   const normalized = query.trim().toLowerCase();
 
-  const exactTopic = topics.find(
+  // 1. Exact quick-topic click match
+  const exactTopic = options.topics.find(
     (t) =>
       t.label.toLowerCase() === normalized ||
       t.shortHint.toLowerCase() === normalized
   );
   if (exactTopic) {
     return {
-      topicLabel: exactTopic.category || exactTopic.label,
-      text: exactTopic.response,
-      deepLinkUrl: exactTopic.deepLinkUrl,
-      matchedFaq: true,
+      topicLabel: exactTopic.category,
+      text: exactTopic.guideCard
+        ? `Here is the step-by-step guide for ${exactTopic.guideCard.roleShortTitle}:`
+        : exactTopic.response,
+      deepLinkUrl: exactTopic.guideCard ? null : exactTopic.deepLinkUrl,
+      deepLinkLabel: exactTopic.deepLinkLabel,
+      guideCard: exactTopic.guideCard,
+      matched: true,
     };
   }
 
+  // 2. Safety check for direct mutation commands
   if (
-    normalized.includes('delete ') ||
+    normalized.includes('delete my') ||
     normalized.includes('approve my') ||
     normalized.includes('change my role') ||
     normalized.includes('reset database')
   ) {
     return {
-      topicLabel: 'Read-Only Guardrail',
-      text: `${appName} Assistant is a read-only help guide and never modifies database records or permissions directly. Please use Workspace or Contact Support for account actions.`,
+      topicLabel: 'Account & Support Help',
+      text: `${options.appName} Assistant shares guides and links only and cannot change account roles or records directly. Use your Workspace or message our local Lamka support desk on WhatsApp below.`,
       deepLinkUrl: '/contact',
-      matchedFaq: true,
+      deepLinkLabel: 'Contact Support',
+      matched: true,
     };
   }
 
+  // 3. Deterministic search across the unified Guides Registry (strictly RBAC-filtered)
+  const registryMatches = searchGuideRegistry(query, {
+    allowedRoles: options.visibleRoles,
+    preferredRoleId: options.primaryRoleId,
+    pathname: options.pathname,
+    limit: 3,
+  });
+
+  const topMatch = registryMatches[0];
+  if (topMatch && topMatch.score >= 8) {
+    if (topMatch.kind === 'article' && topMatch.article) {
+      return {
+        topicLabel: `${topMatch.roleShortTitle} Guide`,
+        text: `Here is the matching guide from ${topMatch.roleShortTitle}:`,
+        guideCard: articleToGuideCard(topMatch.article),
+        matched: true,
+      };
+    }
+
+    return {
+      topicLabel: `${topMatch.roleShortTitle} FAQ`,
+      text: topMatch.summary,
+      deepLinkUrl: topMatch.ctaHref || topMatch.guideDeepLinkUrl,
+      deepLinkLabel: topMatch.ctaLabel || 'Open Guide',
+      matched: true,
+    };
+  }
+
+  // 4. Fallback match against any active DB helpbot FAQ records
   const queryTokens = normalized
     .split(/[^a-z0-9]+/)
     .filter((token) => token.length >= 2);
 
-  let bestTopic: AssistantFaqTopic | null = null;
-  let bestScore = 0;
+  let bestDbTopic: AssistantQuickTopic | null = null;
+  let bestDbScore = 0;
 
-  for (const topic of topics) {
+  for (const topic of options.topics) {
+    if (!topic.id.startsWith('db-faq-')) continue;
     let score = 0;
-    const questionLower = topic.label.toLowerCase();
-    const answerLower = topic.response.toLowerCase();
+    const qLower = topic.label.toLowerCase();
+    const aLower = topic.response.toLowerCase();
 
     for (const kw of topic.keywords) {
-      if (!kw) continue;
-      if (normalized.includes(kw)) {
-        score += kw.length * 3;
-      } else if (
-        queryTokens.some((tok) => kw.includes(tok) || tok.includes(kw))
-      ) {
-        score += 4;
-      }
+      if (kw && normalized.includes(kw)) score += kw.length * 3;
+    }
+    for (const tok of queryTokens) {
+      if (qLower.includes(tok)) score += tok.length * 2;
+      if (aLower.includes(tok)) score += Math.min(tok.length, 4);
     }
 
-    for (const token of queryTokens) {
-      if (questionLower.includes(token)) {
-        score += token.length * 2;
-      }
-      if (answerLower.includes(token)) {
-        score += Math.min(token.length, 4);
-      }
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestTopic = topic;
+    if (score > bestDbScore) {
+      bestDbScore = score;
+      bestDbTopic = topic;
     }
   }
 
-  if (bestTopic && bestScore > 0) {
+  if (bestDbTopic && bestDbScore > 0) {
     return {
-      topicLabel: bestTopic.category || bestTopic.label,
-      text: bestTopic.response,
-      deepLinkUrl: bestTopic.deepLinkUrl,
-      matchedFaq: true,
+      topicLabel: bestDbTopic.category,
+      text: bestDbTopic.response,
+      deepLinkUrl: bestDbTopic.deepLinkUrl,
+      deepLinkLabel: bestDbTopic.deepLinkLabel,
+      matched: true,
     };
   }
 
-  const sampleSuggestions = topics
+  const sampleHints = options.topics
     .slice(0, 3)
     .map((t) => `"${t.shortHint}"`)
     .join(', ');
 
   return {
-    topicLabel: 'Local Knowledge Base',
-    text: `I am your DD oodle Assistant. Tap one of the quick hints below—such as ${sampleSuggestions || 'Explore, Pick N Drop, or Payments'}—or reach our local support desk for assistance.`,
-    deepLinkUrl: '/contact',
-    matchedFaq: false,
+    topicLabel: 'Quick Help',
+    text: `I could not find an exact guide for that yet. Tap a quick hint below—like ${sampleHints || 'Shops & Food, Pick N Drop, or Printouts'}—open All Guides, or message our Lamka support team on WhatsApp.`,
+    deepLinkUrl: buildGuideArticleHref(options.primaryRoleId),
+    deepLinkLabel: 'Browse All Guides',
+    matched: false,
   };
 }
 
@@ -511,8 +413,8 @@ function detectPndDrawerOpen(): boolean {
 }
 
 /**
- * Dynamically measures top safe clearance (sticky header + announcement bar + workspace switcher + 12px)
- * and bottom safe clearance (mobile bottom nav + 12px) so the launcher never collides with chrome.
+ * Dynamically measures top safe clearance and bottom safe clearance so the
+ * floating launcher never overlaps headers, announcements, or nav bars.
  */
 function computeLauncherBounds() {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -538,7 +440,6 @@ function computeLauncherBounds() {
   let maxTopChromeBottom =
     Number.isFinite(parsedHeader) && parsedHeader > 0 ? parsedHeader : 56;
 
-  // Measure live sticky top chrome (header, announcement bar, workspace route header bar)
   const topSelectors = [
     'header',
     '[data-testid="announcement-banner"]',
@@ -554,7 +455,6 @@ function computeLauncherBounds() {
     }
   }
 
-  // Measure live mobile bottom navigation bar
   let bottomNavHeight = viewportW < 768 ? 68 : 12;
   const bottomNavEl = document.querySelector(
     '.nav-bottom-responsive, [data-testid="bottom-nav"]'
@@ -566,7 +466,6 @@ function computeLauncherBounds() {
     }
   }
 
-  // Measure live left vertical navigation rail in landscape (< 1024px)
   let leftClearance = EDGE_MARGIN;
   const verticalNavEl = document.querySelector(
     '.nav-vertical-responsive, [data-testid="vertical-nav"]'
@@ -598,7 +497,10 @@ function computeLauncherBounds() {
 
 function dockStateToCoords(state: PersistedDockState): { x: number; y: number } {
   const b = computeLauncherBounds();
-  const clampedRatio = Math.min(1, Math.max(0, Number.isFinite(state.yRatio) ? state.yRatio : 1));
+  const clampedRatio = Math.min(
+    1,
+    Math.max(0, Number.isFinite(state.yRatio) ? state.yRatio : 1)
+  );
   const span = Math.max(0, b.bottomY - b.topY);
   return {
     x: state.edge === 'left' ? b.leftX : b.rightX,
@@ -731,36 +633,42 @@ export function AssistantWidget() {
     };
   }, [user?.id]);
 
-  const allowedRoles = useMemo(
-    () =>
-      getAllowedGuideRoles({
-        isAuthenticated: Boolean(user?.id),
-        email: user?.email,
-        role: authRole || hatsContext.role,
-        realRole: realRole || hatsContext.role,
-        hasOwnerHat: hatsContext.hasOwnerHat,
-        hasStaffHat: hatsContext.hasStaffHat,
-        hasDriverHat: hatsContext.hasDriverHat,
-        hasMediatorHat: hatsContext.hasMediatorHat,
-        hasHubManagerHat: hatsContext.hasHubManagerHat,
-        hasAdvertiserHat: hatsContext.hasAdvertiserHat,
-        ownedListingsCount: hatsContext.ownedListingsCount,
-        ownedVehiclesCount: hatsContext.ownedVehiclesCount,
-        staffDelegationsCount: hatsContext.staffDelegationsCount,
-        managedHubsCount: hatsContext.managedHubsCount,
-        bulletinsCount: hatsContext.bulletinsCount,
-        driverActive: hatsContext.driverActive,
-      }),
+  const userContext = useMemo<GuideUserContext>(
+    () => ({
+      isAuthenticated: Boolean(user?.id),
+      email: user?.email,
+      role: authRole || hatsContext.role,
+      realRole: realRole || hatsContext.role,
+      hasOwnerHat: hatsContext.hasOwnerHat,
+      hasStaffHat: hatsContext.hasStaffHat,
+      hasDriverHat: hatsContext.hasDriverHat,
+      hasMediatorHat: hatsContext.hasMediatorHat,
+      hasHubManagerHat: hatsContext.hasHubManagerHat,
+      hasAdvertiserHat: hatsContext.hasAdvertiserHat,
+      ownedListingsCount: hatsContext.ownedListingsCount,
+      ownedVehiclesCount: hatsContext.ownedVehiclesCount,
+      staffDelegationsCount: hatsContext.staffDelegationsCount,
+      managedHubsCount: hatsContext.managedHubsCount,
+      bulletinsCount: hatsContext.bulletinsCount,
+      driverActive: hatsContext.driverActive,
+    }),
     [user?.id, user?.email, authRole, realRole, hatsContext]
   );
 
-  const activeRoleGuide = useMemo(() => {
-    const requested = resolveRoleGuideId(authRole || realRole || 'visitor');
-    const safeId = allowedRoles.includes(requested)
-      ? requested
-      : allowedRoles.find((r) => r !== 'visitor') || 'visitor';
-    return getRoleGuideById(safeId);
-  }, [authRole, realRole, allowedRoles]);
+  const visibleRoles = useMemo<GuideRoleId[]>(
+    () => getVisibleGuideRoles(userContext),
+    [userContext]
+  );
+
+  const primaryRoleId = useMemo<GuideRoleId>(
+    () => resolvePrimaryUserGuideRole(userContext),
+    [userContext]
+  );
+
+  const activeRoleGuide = useMemo(
+    () => getGuideById(primaryRoleId),
+    [primaryRoleId]
+  );
 
   const appName = identity.app_name?.trim() || 'DD oodle';
   const shortName = identity.short_name?.trim() || 'DD oodle';
@@ -780,7 +688,6 @@ export function AssistantWidget() {
   const counterRef = useRef(1);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // v31a: nearest horizontal edge-snapping draggable launcher with safe Y ratio
   const [dockState, setDockState] = useState<PersistedDockState>(DEFAULT_DOCK_STATE);
   const dockStateRef = useRef<PersistedDockState>(DEFAULT_DOCK_STATE);
   const launcherX = useMotionValue(0);
@@ -797,7 +704,6 @@ export function AssistantWidget() {
   });
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(false);
 
-  // Ref-counted useModalLock when HelpBot opens as a mobile bottom drawer
   const isMobileDrawerLocked = Boolean(isOpen && isMobileViewport);
   useModalLock(isMobileDrawerLocked, () => setIsOpen(false));
 
@@ -819,8 +725,8 @@ export function AssistantWidget() {
     const topSafe = bounds.topClearance;
     const bottomSafe = bounds.bottomClearance + 4;
 
-    const panelW = Math.min(bounds.viewportW - margin * 2, 380);
-    const panelH = Math.min(bounds.viewportH - topSafe - bottomSafe, 520);
+    const panelW = Math.min(bounds.viewportW - margin * 2, 390);
+    const panelH = Math.min(bounds.viewportH - topSafe - bottomSafe, 540);
 
     const minX = margin;
     const maxX = Math.max(margin, bounds.viewportW - panelW - margin);
@@ -895,7 +801,6 @@ export function AssistantWidget() {
     };
   }, [mounted, clampPanelPosition, pathname, snapLauncherTo]);
 
-  // Automatically detect any external open Drawer or Modal and hide AssistantWidget
   const isMobileDrawerLockedRef = useRef(isMobileDrawerLocked);
   useEffect(() => {
     isMobileDrawerLockedRef.current = isMobileDrawerLocked;
@@ -947,10 +852,10 @@ export function AssistantWidget() {
     }
     const bounds = computeLauncherBounds();
     const margin = EDGE_MARGIN;
-    const panelW = Math.min(bounds.viewportW - margin * 2, 380);
+    const panelW = Math.min(bounds.viewportW - margin * 2, 390);
     const panelH = Math.min(
       bounds.viewportH - bounds.topClearance - (bounds.bottomClearance + 4),
-      500
+      540
     );
 
     const side: DockSide = dockStateRef.current.edge;
@@ -1000,28 +905,26 @@ export function AssistantWidget() {
 
   const activeTopics = useMemo(
     () =>
-      mapHelpbotRecordsToTopics(
+      buildQuickTopicsFromRegistry(
         helpbotFaqs,
-        allowedRoles,
-        activeRoleGuide.id,
+        visibleRoles,
+        primaryRoleId,
         pathname || '/'
       ),
-    [helpbotFaqs, allowedRoles, activeRoleGuide.id, pathname]
+    [helpbotFaqs, visibleRoles, primaryRoleId, pathname]
   );
 
   const welcomeMessage = useMemo<AssistantMessage>(
     () => ({
       id: 'welcome-0',
       sender: 'assistant',
-      topicLabel: `${shortName} Assistant • ${activeRoleGuide.shortTitle} Guide`,
-      text:
-        allowedRoles.length >= 8
-          ? `Hello! I am your ${shortName} Assistant (tailored for ${activeRoleGuide.shortTitle}). Tap any quick hint below, ask about Explore, Pick N Drop, Vehicle Bookings, Escrow OTPs, or open the full 8-Role Interactive Guides.`
-          : `Hello! I am your ${shortName} Assistant (tailored for ${activeRoleGuide.shortTitle}). Tap any quick hint below, ask about Explore, Pick N Drop, Vehicle Bookings, or open your Interactive Guide.`,
-      deepLinkUrl: `/guides?role=${encodeURIComponent(activeRoleGuide.id)}`,
+      topicLabel: `${shortName} Help • ${activeRoleGuide.shortTitle}`,
+      text: `Hi! Ask how anything works on ${shortName}—from Shop & Food, Pick N Drop, Printouts, and Bus Seats to POS Counter, Sangam Land Plots, or Driver Handovers—or tap a quick guide below.`,
+      deepLinkUrl: buildGuideArticleHref(activeRoleGuide.id),
+      deepLinkLabel: 'Open All 8 Role Guides',
       timestamp: 'Just now',
     }),
-    [shortName, activeRoleGuide.id, activeRoleGuide.shortTitle, allowedRoles.length]
+    [shortName, activeRoleGuide.id, activeRoleGuide.shortTitle]
   );
 
   const messages = useMemo(
@@ -1042,7 +945,13 @@ export function AssistantWidget() {
       timestamp: 'Now',
     };
 
-    const resolved = resolveDynamicReply(trimmed, activeTopics, appName);
+    const resolved = resolveAssistantReply(trimmed, {
+      topics: activeTopics,
+      visibleRoles,
+      primaryRoleId,
+      pathname: pathname || '/',
+      appName,
+    });
     const nextMessages: AssistantMessage[] = [userMessage];
 
     if (!isCustomMessage) {
@@ -1052,16 +961,20 @@ export function AssistantWidget() {
         topicLabel: resolved.topicLabel,
         text: resolved.text,
         deepLinkUrl: resolved.deepLinkUrl,
+        deepLinkLabel: resolved.deepLinkLabel,
+        guideCard: resolved.guideCard,
         timestamp: 'Now',
       });
     } else {
-      if (resolved.matchedFaq) {
+      if (resolved.matched) {
         nextMessages.push({
-          id: `bot-faq-${seq}`,
+          id: `bot-guide-${seq}`,
           sender: 'assistant',
           topicLabel: resolved.topicLabel,
           text: resolved.text,
           deepLinkUrl: resolved.deepLinkUrl,
+          deepLinkLabel: resolved.deepLinkLabel,
+          guideCard: resolved.guideCard,
           timestamp: 'Now',
         });
       }
@@ -1073,7 +986,7 @@ export function AssistantWidget() {
         'Guest';
       const waUrl = buildContextualWhatsAppUrl(companyWhatsApp, {
         type: 'chatbot_support',
-        hub: activeHub?.name || 'Default Hub',
+        hub: activeHub?.name || 'Lamka Hub',
         path: pathname || '/',
         userName: userLabel,
         userText: trimmed,
@@ -1082,30 +995,25 @@ export function AssistantWidget() {
       nextMessages.push({
         id: `bot-wa-${seq}`,
         sender: 'assistant',
-        topicLabel: 'WhatsApp Support Handoff',
-        text: resolved.matchedFaq
-          ? `Need direct help from our ${activeHub?.name || 'local'} team? Continue this message on ${shortName} WhatsApp support with your page context prefilled.`
-          : `We've prepared your message for ${shortName} WhatsApp support (${activeHub?.name || 'Local Desk'}) with your current page context. Tap below if WhatsApp didn't open automatically.`,
+        topicLabel: 'Local Support on WhatsApp',
+        text: resolved.matched
+          ? `Still need a hand from our ${activeHub?.name || 'Lamka'} team? Tap below to send this question on WhatsApp with your page details ready.`
+          : `I did not find an exact guide for that yet. Tap below to message our ${shortName} support desk on WhatsApp with your question prefilled, or browse All Guides.`,
+        deepLinkUrl: resolved.matched
+          ? null
+          : buildGuideArticleHref(primaryRoleId),
+        deepLinkLabel: 'Browse All Guides',
         whatsappUrl: waUrl,
         timestamp: 'Now',
       });
-
-      try {
-        window.open(waUrl, '_blank', 'noopener,noreferrer');
-      } catch {
-        // Fallback card in thread remains directly clickable
-      }
     }
 
     setHistory((prev) => [...prev, ...nextMessages]);
     setInputValue('');
     setIsPopularTopicsExpanded(false);
 
-    setTimeout(() => {
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop =
-          scrollContainerRef.current.scrollHeight;
-      }
+    window.setTimeout(() => {
+      scrollMessagesToBottom();
     }, 30);
   };
 
@@ -1163,8 +1071,8 @@ export function AssistantWidget() {
               <button
                 type="button"
                 onClick={handleLauncherClick}
-                aria-label={`Open ${shortName} Assistant (drag to move)`}
-                title={`Open ${shortName} Assistant · drag to snap left or right edge`}
+                aria-label={`Open ${shortName} Help Assistant (drag to move)`}
+                title={`Open ${shortName} Help · drag to snap left or right edge`}
                 data-testid="assistant-docked-tab"
                 className="relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md select-none transition-transform hover:scale-105 active:scale-95"
               >
@@ -1219,7 +1127,7 @@ export function AssistantWidget() {
                   : {
                       left: panelPos.x,
                       top: panelPos.y,
-                      height: 'min(520px, calc(100dvh - 5.5rem))',
+                      height: 'min(540px, calc(100dvh - 5.5rem))',
                       maxHeight: 'calc(100dvh - 5.5rem)',
                       transformOrigin:
                         dockSide === 'left' ? 'bottom left' : 'bottom right',
@@ -1227,12 +1135,12 @@ export function AssistantWidget() {
               }
               role="dialog"
               aria-modal={isMobileViewport ? 'true' : 'false'}
-              aria-label={`${shortName} Assistant`}
+              aria-label={`${shortName} Help Assistant`}
               data-testid="assistant-widget-panel"
               className={`pointer-events-auto fixed shadow-2xl bg-white dark:bg-slate-900 flex flex-col z-[85] ${
                 isMobileViewport
-                  ? 'inset-x-0 bottom-0 w-full max-w-full max-h-[82dvh] h-[78dvh] overflow-hidden rounded-t-3xl border-t border-slate-200 dark:border-slate-800'
-                  : 'w-[min(380px,calc(100vw-24px))] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800'
+                  ? 'inset-x-0 bottom-0 w-full max-w-full max-h-[84dvh] h-[80dvh] overflow-hidden rounded-t-3xl border-t border-slate-200 dark:border-slate-800'
+                  : 'w-[min(390px,calc(100vw-24px))] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800'
               }`}
             >
               {/* Drag / Drawer Handle Bar */}
@@ -1244,7 +1152,7 @@ export function AssistantWidget() {
                 <div
                   onPointerDown={(e) => panelDragControls.start(e)}
                   className="w-full h-6 cursor-grab active:cursor-grabbing bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center shrink-0 border-b border-slate-200 dark:border-slate-800 select-none touch-none hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
-                  title="Drag assistant window"
+                  title="Drag help window"
                 >
                   <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
                 </div>
@@ -1258,10 +1166,10 @@ export function AssistantWidget() {
                   </div>
                   <div className="min-w-0">
                     <span className="text-xs font-bold tracking-tight truncate block leading-tight">
-                      {shortName} Assistant
+                      {shortName} Help &amp; Guides
                     </span>
                     <span className="text-[10px] opacity-85 block leading-none">
-                      Your Daily Discovery Guide
+                      Step-by-step guides &amp; Lamka support
                     </span>
                   </div>
                 </div>
@@ -1280,8 +1188,8 @@ export function AssistantWidget() {
                   <button
                     type="button"
                     onClick={() => setIsOpen(false)}
-                    title={`Close ${shortName} Assistant`}
-                    aria-label={`Close ${shortName} Assistant`}
+                    title={`Close ${shortName} Help`}
+                    aria-label={`Close ${shortName} Help`}
                     data-testid="assistant-widget-close-btn"
                     className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1.5 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
                   >
@@ -1290,11 +1198,11 @@ export function AssistantWidget() {
                 </div>
               </div>
 
-              {/* Security / Knowledge Banner */}
+              {/* Quick Info Strip */}
               <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span className="truncate">
-                  Local knowledge base &amp; FAQs — instant &amp; offline ready.
+                  Instant plain-English guides — works even on slow network.
                 </span>
               </div>
 
@@ -1321,7 +1229,7 @@ export function AssistantWidget() {
                       }`}
                     >
                       <div
-                        className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs space-y-2 break-words ${
+                        className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs space-y-2.5 break-words ${
                           msg.sender === 'user'
                             ? 'bg-theme-primary text-theme-primary-foreground rounded-br-xs'
                             : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 rounded-bl-xs'
@@ -1333,41 +1241,120 @@ export function AssistantWidget() {
                             <span className="truncate">{msg.topicLabel}</span>
                           </div>
                         )}
+
                         <p className="whitespace-pre-wrap">{msg.text}</p>
+
+                        {/* Compact Embedded Guide Card */}
+                        {msg.sender === 'assistant' && msg.guideCard && (
+                          <div
+                            data-testid="assistant-embedded-guide-card"
+                            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 p-3 space-y-2.5"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-md bg-theme-primary/12 px-2 py-0.5 text-[10px] font-extrabold text-theme-primary">
+                                  {msg.guideCard.roleShortTitle}
+                                </span>
+                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                  {msg.guideCard.category}
+                                </span>
+                              </div>
+                              <h4 className="text-xs font-extrabold text-slate-900 dark:text-slate-100 leading-snug">
+                                {msg.guideCard.title}
+                              </h4>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                                {msg.guideCard.summary}
+                              </p>
+                            </div>
+
+                            <ol className="space-y-1.5">
+                              {msg.guideCard.steps.map((step, sIdx) => (
+                                <li
+                                  key={`${msg.id}-step-${sIdx}`}
+                                  className="flex items-start gap-2 text-[11px] leading-relaxed text-slate-800 dark:text-slate-200"
+                                >
+                                  <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-theme-primary text-[9px] font-extrabold text-theme-primary-foreground">
+                                    {sIdx + 1}
+                                  </span>
+                                  <span>{step}</span>
+                                </li>
+                              ))}
+                            </ol>
+
+                            {msg.guideCard.proTip && (
+                              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/8 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-200">
+                                <strong>Tip:</strong> {msg.guideCard.proTip}
+                              </div>
+                            )}
+
+                            {msg.guideCard.caution && (
+                              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                                <strong>Note:</strong> {msg.guideCard.caution}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <Link
+                                href={msg.guideCard.guideDeepLinkUrl}
+                                onClick={() => setIsOpen(false)}
+                                data-testid="assistant-guide-card-open-full"
+                                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-[11px] font-bold text-slate-800 dark:text-slate-100 hover:border-theme-primary hover:text-theme-primary transition-colors"
+                              >
+                                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                <span>Open Full Guide</span>
+                              </Link>
+                              {isSafeDeepLink(msg.guideCard.actionHref) && (
+                                <Link
+                                  href={msg.guideCard.actionHref}
+                                  onClick={() => setIsOpen(false)}
+                                  data-testid="assistant-guide-card-action"
+                                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-theme-primary px-3 text-[11px] font-bold text-theme-primary-foreground hover:opacity-95 transition-opacity"
+                                >
+                                  <span className="truncate">
+                                    {msg.guideCard.actionLabel}
+                                  </span>
+                                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                                </Link>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
                         {msg.sender === 'assistant' && msg.whatsappUrl && (
-                          <div className="pt-1">
+                          <div className="pt-0.5">
                             <a
                               href={msg.whatsappUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               data-testid="assistant-whatsapp-handoff-link"
-                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-emerald-700"
+                              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700"
                             >
-                              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                              <span>Open in WhatsApp →</span>
+                              <MessageCircle className="h-4 w-4 shrink-0" />
+                              <span>Message Support on WhatsApp →</span>
                             </a>
                           </div>
                         )}
+
                         {msg.sender === 'assistant' && safeUrl && (
                           <div className="pt-0.5">
                             {isInternal ? (
                               <Link
                                 href={safeUrl}
                                 onClick={() => setIsOpen(false)}
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-theme-primary/10 border border-theme-primary/30 text-[11px] font-bold text-theme-primary hover:bg-theme-primary hover:text-theme-primary-foreground transition-colors"
+                                className="inline-flex min-h-[44px] items-center gap-1.5 px-3 rounded-xl bg-theme-primary/10 border border-theme-primary/30 text-xs font-bold text-theme-primary hover:bg-theme-primary hover:text-theme-primary-foreground transition-colors"
                               >
-                                <span>Open Page</span>
-                                <ArrowUpRight className="h-3 w-3" />
+                                <span>{msg.deepLinkLabel || 'Open Page'}</span>
+                                <ArrowUpRight className="h-3.5 w-3.5" />
                               </Link>
                             ) : (
                               <a
                                 href={safeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-theme-primary/10 border border-theme-primary/30 text-[11px] font-bold text-theme-primary hover:bg-theme-primary hover:text-theme-primary-foreground transition-colors"
+                                className="inline-flex min-h-[44px] items-center gap-1.5 px-3 rounded-xl bg-theme-primary/10 border border-theme-primary/30 text-xs font-bold text-theme-primary hover:bg-theme-primary hover:text-theme-primary-foreground transition-colors"
                               >
-                                <span>Open Link</span>
-                                <ArrowUpRight className="h-3 w-3" />
+                                <span>{msg.deepLinkLabel || 'Open Link'}</span>
+                                <ArrowUpRight className="h-3.5 w-3.5" />
                               </a>
                             )}
                           </div>
@@ -1377,9 +1364,7 @@ export function AssistantWidget() {
                   );
                 })}
 
-                {/* EMPTY STATE DISCOVERY:
-                    - Mobile: Collapsible "Popular Topics" accordion
-                    - Desktop: Crisp 2-column Quick Hints grid */}
+                {/* EMPTY STATE DISCOVERY */}
                 {isEmptyConversation && (
                   <div className="pt-1">
                     {isMobileViewport ? (
@@ -1395,7 +1380,7 @@ export function AssistantWidget() {
                         >
                           <span className="inline-flex items-center gap-1.5">
                             <HelpCircle className="h-3.5 w-3.5 text-theme-primary shrink-0" />
-                            <span>Popular Topics ({activeTopics.length})</span>
+                            <span>Popular Guides ({activeTopics.length})</span>
                           </span>
                           {isPopularTopicsExpanded ? (
                             <ChevronDown className="h-4 w-4 text-slate-400" />
@@ -1430,7 +1415,7 @@ export function AssistantWidget() {
                       >
                         <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-0.5">
                           <HelpCircle className="h-3 w-3 text-theme-primary shrink-0" />
-                          <span>Quick Hints</span>
+                          <span>Guides for This Page</span>
                         </div>
                         <div className="grid grid-cols-2 gap-1.5">
                           {activeTopics.slice(0, 6).map((topic) => (
@@ -1441,7 +1426,7 @@ export function AssistantWidget() {
                               onClick={() =>
                                 appendInteraction(topic.label, false)
                               }
-                              className="flex flex-col justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 text-left transition hover:border-theme-primary hover:bg-theme-primary/5 cursor-pointer group"
+                              className="flex min-h-[44px] flex-col justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 text-left transition hover:border-theme-primary hover:bg-theme-primary/5 cursor-pointer group"
                             >
                               <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 group-hover:text-theme-primary truncate">
                                 {topic.shortHint}
@@ -1458,25 +1443,25 @@ export function AssistantWidget() {
                 )}
               </div>
 
-              {/* Single-Row Horizontally Scrollable Quick Hints Chip Rail directly above composer */}
-              <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-2 shrink-0 w-full max-w-full overflow-hidden">
+              {/* Horizontally Scrollable Quick Hints Chip Rail directly above composer */}
+              <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-1.5 shrink-0 w-full max-w-full overflow-hidden">
                 <div
                   data-testid="assistant-widget-topic-chips"
                   style={{ overscrollBehavior: 'contain' }}
                   onWheel={(e) => e.stopPropagation()}
                   onTouchMove={(e) => e.stopPropagation()}
-                  className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden px-3.5 pb-0.5 no-scrollbar"
+                  className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden px-3.5 no-scrollbar"
                 >
-                  {activeTopics.map((topic) => (
+                  {activeTopics.slice(0, 12).map((topic) => (
                     <button
                       key={topic.id}
                       type="button"
                       title={topic.label}
                       data-testid={`assistant-topic-chip-${topic.id}`}
                       onClick={() => appendInteraction(topic.label, false)}
-                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition hover:border-theme-primary hover:text-theme-primary hover:bg-theme-primary/5 cursor-pointer"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition hover:border-theme-primary hover:text-theme-primary hover:bg-theme-primary/5 cursor-pointer"
                     >
-                      <Sparkles className="h-2.5 w-2.5 text-theme-primary shrink-0" />
+                      <Sparkles className="h-3 w-3 text-theme-primary shrink-0" />
                       <span>{topic.shortHint}</span>
                     </button>
                   ))}
@@ -1498,15 +1483,15 @@ export function AssistantWidget() {
                   onFocus={() => {
                     window.setTimeout(scrollMessagesToBottom, 60);
                   }}
-                  placeholder="Type a question to send to WhatsApp support..."
-                  aria-label={`Ask ${shortName} Assistant or message WhatsApp support`}
+                  placeholder="Ask how POS, print, bus seats, or Pick N Drop work..."
+                  aria-label={`Ask ${shortName} Help Assistant`}
                   data-testid="assistant-widget-input"
                   className="min-h-[44px] h-11 flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary"
                 />
                 <button
                   type="submit"
                   disabled={!inputValue.trim()}
-                  aria-label="Send to WhatsApp support"
+                  aria-label="Send question"
                   data-testid="assistant-widget-send-btn"
                   className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-theme-primary text-theme-primary-foreground transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer shadow-xs"
                 >

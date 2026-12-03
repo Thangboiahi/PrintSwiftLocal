@@ -1680,7 +1680,7 @@ export function PosTerminalClient({
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Clear search"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1696,7 +1696,7 @@ export function PosTerminalClient({
                     onChange={(e) => setIncludeVaultDrafts(e.target.checked)}
                     className="h-4 w-4 rounded"
                   />
-                  <span>Include Vault Drafts</span>
+                  <span>Include Hidden Items</span>
                 </label>
               )}
 
@@ -1791,7 +1791,7 @@ export function PosTerminalClient({
                   <p className="text-xs text-[var(--ps-text-muted)]">
                     {products.length === 0
                       ? 'Add products in Owner Desk → Shop Catalogue, or tap + Custom Item for walk-in billing.'
-                      : 'Try clearing search or enabling "Include Vault Drafts".'}
+                      : 'Try clearing search or enabling "Include Hidden Items".'}
                   </p>
                 </div>
               ) : (
@@ -1821,7 +1821,7 @@ export function PosTerminalClient({
                             <div className="flex items-center gap-1 shrink-0">
                               {!prod.is_published && (
                                 <span className="rounded-md border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                                  Vault
+                                  Hidden
                                 </span>
                               )}
                               {inCartQty > 0 && (

@@ -43,38 +43,38 @@ export const NOTIFICATION_CATEGORIES_META: readonly NotificationCategoryMeta[] =
   },
   {
     id: 'logistics_escrow',
-    chipLabel: 'Logistics & Escrow',
-    settingsTitle: 'Pick N Drop & Vehicle Escrow',
+    chipLabel: 'Deliveries & Rides',
+    settingsTitle: 'Pick N Drop & Vehicle Trips',
     settingsDescription:
-      'Driver assignments, scheduled vehicle seat/charter confirmations, and trip milestones (urgent OTP & dispute alerts stay always-on).',
+      'Driver assignments, bus/taxi seat or charter confirmations, and trip updates (urgent pickup codes & dispute alerts stay always-on).',
   },
   {
     id: 'enquiries_reviews',
     chipLabel: 'Enquiries',
     settingsTitle: 'Enquiries, Reviews & Property Visits',
     settingsDescription:
-      'Customer listing enquiries, review replies, and real-estate site visit approvals & contact unlocks.',
+      'Customer listing enquiries, review replies, and property visit approvals & contact unlocks.',
   },
   {
     id: 'moderation_kyc',
     chipLabel: 'Moderation',
-    settingsTitle: 'Moderation, KYC & Suggested Categories',
+    settingsTitle: 'Approvals, ID Checks & Categories',
     settingsDescription:
-      'Directory listing verifications, bulletin approvals, partner KYC decisions, and L3 category reviews.',
+      'Business verifications, bulletin approvals, partner ID checks, and category suggestions.',
   },
   {
     id: 'billing_trials',
     chipLabel: 'Billing',
-    settingsTitle: 'Billing, Plans & Pay-Per Promotions',
+    settingsTitle: 'Billing, Plans & Promotions',
     settingsDescription:
-      'Subscription renewals, trial expiry reminders, and pay-per promotion payment verifications.',
+      'Plan renewals, trial expiry reminders, and promotion payment updates.',
   },
   {
     id: 'team_staff',
     chipLabel: 'Team',
-    settingsTitle: 'Team & Staff Delegations',
+    settingsTitle: 'Team & Staff Access',
     settingsDescription:
-      'Staff workspace invitations, role delegation updates, and operator queue handoffs.',
+      'Staff invitations, role permission updates, and team shift handoffs.',
   },
 ] as const;
 

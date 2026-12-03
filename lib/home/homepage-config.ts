@@ -314,6 +314,19 @@ export function normalizeContainerStyle(
 }
 
 /**
+ * Normalizes locality slugs consistently (`new_lamka` -> `new-lamka`) so both
+ * underscore and hyphen deep-links resolve to the canonical Lamka locality node.
+ */
+export function normalizeLocalitySlug(raw: string | null | undefined): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
  * Resolves a stored `(route_key, query_params)` pair to a safe internal App Router href.
  * Strictly validates `route_key` against `ROUTES` in `lib/routes.ts` and blocks
  * external URLs, `javascript:`, `data:`, and malformed paths.
@@ -339,7 +352,12 @@ export function resolveHomepageItemHref(
 
   const normalized = normalizeQueryParamsRecord(queryParams);
   for (const [k, v] of Object.entries(normalized)) {
-    params.set(k, v);
+    if (k === 'locality') {
+      const normalizedLoc = normalizeLocalitySlug(v);
+      if (normalizedLoc) params.set(k, normalizedLoc);
+    } else {
+      params.set(k, v);
+    }
   }
 
   const qs = params.toString();
@@ -353,8 +371,9 @@ export function buildPopularLocalityExploreHref(
   locality: Pick<PopularLocalityRecord, 'slug' | 'lat' | 'lng' | 'default_zoom'>,
   activeHubSlug?: string | null
 ): string {
+  const normalizedSlug = normalizeLocalitySlug(locality.slug) || locality.slug;
   const base = buildExploreRoute({
-    locality: locality.slug,
+    locality: normalizedSlug,
     lat: locality.lat,
     lng: locality.lng,
     zoom: locality.default_zoom,
@@ -425,8 +444,8 @@ export const DEFAULT_HOMEPAGE_SHORTCUTS: HomepageItemRecord[] = [
     id: 'default-shortcut-marketplace',
     item_key: 'shortcut_marketplace',
     section: 'shortcut_grid',
-    title: 'Marketplace',
-    subtitle: 'Live shop catalogues & stock',
+    title: 'Shop & Food',
+    subtitle: 'Local shops, menus & live stock',
     container_style: 'card',
     icon_key: 'shopping-bag',
     accent_color: '#0284C7',
@@ -639,7 +658,7 @@ export const DEFAULT_HOMEPAGE_QUICK_JUMPS: HomepageItemRecord[] = [
     item_key: 'qj_send_parcel',
     section: 'quick_jump',
     title: 'Send Parcel Now',
-    subtitle: 'Escrow-protected local rider',
+    subtitle: 'Protected local rider & pickup code',
     container_style: 'pill',
     icon_key: 'package',
     accent_color: '#EA580C',
@@ -683,9 +702,9 @@ export const DEFAULT_HOMEPAGE_BANNERS: HomepageItemRecord[] = [
     id: 'default-banner-print',
     item_key: 'banner_official_print',
     section: 'featured_banner',
-    title: 'Official Print & Digital Hub — 48h Private Vault',
+    title: 'Official Print & Digital Hub — Files auto-deleted after 48h',
     subtitle:
-      'Upload PDFs or phone photos, preview instant pricing, and collect with OTP or doorstep delivery.',
+      'Upload PDFs or phone photos, preview instant pricing, and collect with a pickup code or doorstep delivery.',
     container_style: 'banner',
     icon_key: 'printer',
     accent_color: '#2563EB',
@@ -698,9 +717,9 @@ export const DEFAULT_HOMEPAGE_BANNERS: HomepageItemRecord[] = [
     id: 'default-banner-pnd',
     item_key: 'banner_escrow_pnd',
     section: 'featured_banner',
-    title: 'Pick N Drop Escrow — 5 Verified Fleet Tiers',
+    title: 'Pick N Drop — 5 Verified Local Vehicles',
     subtitle:
-      'From Cycle Rickshaw & Scooty to Bolero Pickup with transparent per-km rates and asymmetric OTP handovers.',
+      'From Cycle Rickshaw & Scooty to Bolero Pickup with clear per-km rates and safe pickup & drop codes.',
     container_style: 'banner',
     icon_key: 'truck',
     accent_color: '#059669',

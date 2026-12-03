@@ -31,14 +31,14 @@ function renderEscrowBadge(state: DriverPayoutTripRow['escrow_state']) {
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
           <CheckCircle2 className="h-3 w-3" />
-          Released to Driver
+          Paid Out
         </span>
       );
     case 'disputed':
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/12 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
           <AlertTriangle className="h-3 w-3" />
-          In Dispute
+          Under Review
         </span>
       );
     case 'refunded':
@@ -52,7 +52,7 @@ function renderEscrowBadge(state: DriverPayoutTripRow['escrow_state']) {
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-200">
           <Clock className="h-3 w-3" />
-          Escrow Held
+          Payment Held
         </span>
       );
   }
@@ -93,10 +93,10 @@ export function DriverPayoutsLedger({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
         <div>
           <h2 className="text-base font-bold text-[var(--ps-text)]">
-            Payouts &amp; Trip History Ledger
+            Payouts &amp; Trip History
           </h2>
           <p className="text-xs text-[var(--ps-text-muted)]">
-            Track escrow-held balances, mediator-released driver payouts, and disputed trips.
+            Track held trip payments, released driver payouts, and trips under review.
           </p>
         </div>
         <button
@@ -126,20 +126,20 @@ export function DriverPayoutsLedger({
 
         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
           <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-            <span>Escrow Held</span>
+            <span>Payment Held</span>
             <Wallet className="h-4 w-4 text-amber-500" />
           </div>
           <p className="mt-2 font-mono text-2xl font-extrabold text-amber-600 dark:text-amber-400">
             {formatInr(summary?.escrow_held_inr ?? 0)}
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
-            Released automatically after handover audit
+            Released after handover verification
           </p>
         </div>
 
         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
           <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-            <span>Completed / Disputed</span>
+            <span>Completed / Under Review</span>
             <CheckCircle2 className="h-4 w-4 text-[var(--ps-accent)]" />
           </div>
           <p className="mt-2 font-mono text-2xl font-extrabold text-[var(--ps-text)]">
@@ -149,7 +149,7 @@ export function DriverPayoutsLedger({
             </span>
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
-            Settled trips vs. active disputes
+            Paid trips vs. trips under review
           </p>
         </div>
       </div>
@@ -159,9 +159,9 @@ export function DriverPayoutsLedger({
         {(
           [
             { id: 'all', label: 'All Trips' },
-            { id: 'escrow_held', label: 'Escrow Held' },
-            { id: 'released', label: 'Released to Driver' },
-            { id: 'disputed', label: 'In Dispute' },
+            { id: 'escrow_held', label: 'Payment Held' },
+            { id: 'released', label: 'Paid Out' },
+            { id: 'disputed', label: 'Under Review' },
             { id: 'refunded', label: 'Refunded' },
           ] as const
         ).map((tab) => (
@@ -248,7 +248,7 @@ export function DriverPayoutsLedger({
                     <th className="px-4 py-3">Route</th>
                     <th className="px-4 py-3">Gross Fare</th>
                     <th className="px-4 py-3">Driver Payout</th>
-                    <th className="px-4 py-3 text-right">Escrow Status</th>
+                    <th className="px-4 py-3 text-right">Payout Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--ps-border)]">

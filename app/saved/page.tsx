@@ -57,6 +57,7 @@ import {
 } from '@/lib/print-orders/client-helpers';
 import { CATEGORY_LABELS } from '@/lib/rules';
 import { useAppStore, useAuth } from '@/lib/store';
+import { formatHumanStatus } from '@/lib/utils/human-status';
 import {
   buildContextualWhatsAppMessage,
   buildContextualWhatsAppUrl,
@@ -1196,11 +1197,11 @@ export default function SavedHubPage() {
       {/* Header */}
       <div className="pb-3 border-b border-[var(--ps-border)]/70 flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1 min-w-0">
-          <Breadcrumbs items={[{ label: 'Saved & Interests' }]} />
+          <Breadcrumbs items={[{ label: 'Saved Places & Notices' }]} />
           <div className="flex flex-wrap items-center gap-2">
             <Bookmark className="h-5 w-5 text-[var(--ps-accent)] shrink-0" />
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ps-text)]">
-              Saved &amp; Interests Hub
+              Saved Places &amp; Notices
             </h1>
             <span className="text-xs font-semibold tabular-nums text-[var(--ps-text-muted)]">
               {totalSavedItems} saved · {visibleFollowCards.length} following · {interests.length} tracked
@@ -1208,8 +1209,8 @@ export default function SavedHubPage() {
           </div>
           <p className="text-xs text-[var(--ps-text-muted)]">
             {isGuest
-              ? 'Saved locally on this device. Sign in to sync places, products, bulletins, and trips across devices.'
-              : 'Your synchronized places, marketplace items, community bulletins, followed shops, and Pick N Drop trips.'}
+              ? 'Saved on this device. Sign in to keep your places, Shop & Food items, local notices, and trips synced everywhere.'
+              : 'Your saved places, Shop & Food items, local notices, followed shops, and Pick N Drop trips.'}
           </p>
         </div>
 
@@ -1217,12 +1218,12 @@ export default function SavedHubPage() {
           {/* Cross-Hub Filter Toggle Pill: All Hubs | Active Hub Only */}
           <div
             data-testid="saved-hub-filter-toggle"
-            className="inline-flex h-8 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5 text-xs font-semibold"
+            className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1 text-xs font-semibold"
           >
             <button
               type="button"
               onClick={() => setHubFilterMode('all')}
-              className={`h-7 rounded-lg px-2.5 transition-colors ${
+              className={`min-h-[36px] rounded-lg px-3 transition-colors cursor-pointer ${
                 hubFilterMode === 'all'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                   : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1233,7 +1234,7 @@ export default function SavedHubPage() {
             <button
               type="button"
               onClick={() => setHubFilterMode('active')}
-              className={`h-7 rounded-lg px-2.5 transition-colors ${
+              className={`min-h-[36px] rounded-lg px-3 transition-colors cursor-pointer ${
                 hubFilterMode === 'active'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                   : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1248,10 +1249,10 @@ export default function SavedHubPage() {
             onClick={() => void handleRefreshAll()}
             disabled={hookLoading || isHydrating}
             aria-label="Refresh saved items"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors disabled:opacity-50"
+            className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${
+              className={`h-4 w-4 ${
                 hookLoading || isHydrating ? 'animate-spin' : ''
               }`}
             />
@@ -1259,7 +1260,7 @@ export default function SavedHubPage() {
           <Link
             href="/explore"
             onClick={() => triggerUnmountOverlaysToMap()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Explore Map</span>
@@ -1284,7 +1285,7 @@ export default function SavedHubPage() {
               aria-selected={isActive}
               data-testid={`saved-tab-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                 isActive
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                   : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1319,7 +1320,7 @@ export default function SavedHubPage() {
               <div className="pt-1">
                 <Link
                   href="/explore"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
                 >
                   <Compass className="h-3.5 w-3.5" />
                   <span>Browse {activeHubName} Map</span>
@@ -1395,7 +1396,7 @@ export default function SavedHubPage() {
                       <button
                         type="button"
                         onClick={() => void handleRemovePlace(item.id)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>Remove</span>
@@ -1405,7 +1406,7 @@ export default function SavedHubPage() {
                           <Link
                             href={`/listing/${encodeURIComponent(item.id)}/print`}
                             data-testid={`saved-place-order-print-${item.id}`}
-                            className="inline-flex h-8 items-center gap-1 rounded-xl bg-theme-primary px-2.5 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] shadow-2xs transition-opacity hover:opacity-90"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-theme-primary px-3 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] shadow-2xs transition-opacity hover:opacity-90"
                           >
                             <Printer className="h-3 w-3" />
                             <span>Order Print</span>
@@ -1418,7 +1419,7 @@ export default function SavedHubPage() {
                             lng: item.lng,
                             hubSlug: activeHubSlug,
                           })}
-                          className="inline-flex h-8 items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
                         >
                           <Truck className="h-3 w-3" />
                           <span>Pick N Drop</span>
@@ -1426,14 +1427,14 @@ export default function SavedHubPage() {
                         <button
                           type="button"
                           onClick={() => handleLocateOnMap(item)}
-                          className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                         >
                           <MapPin className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                           <span>Open on Map</span>
                         </button>
                         <Link
                           href={`/listing/${encodeURIComponent(item.id)}`}
-                          className="inline-flex h-8 items-center rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
+                          className="inline-flex min-h-[44px] items-center rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
                         >
                           Details
                         </Link>
@@ -1463,15 +1464,15 @@ export default function SavedHubPage() {
                 No saved products yet
               </p>
               <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Bookmark items across {activeHubName}&apos;s Marketplace to compare prices and message shop owners directly.
+                Save items from {activeHubName}&apos;s Shop &amp; Food to compare prices and message shop owners directly.
               </p>
               <div className="pt-1">
                 <Link
                   href="/marketplace"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
                 >
                   <ShoppingBag className="h-3.5 w-3.5" />
-                  <span>Explore Marketplace</span>
+                  <span>Browse Shop &amp; Food</span>
                 </Link>
               </div>
             </div>
@@ -1559,7 +1560,7 @@ export default function SavedHubPage() {
                       <button
                         type="button"
                         onClick={() => void toggleSave('product', prod.id)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>Remove</span>
@@ -1572,7 +1573,7 @@ export default function SavedHubPage() {
                             lng: prod.shopLng,
                             hubSlug: activeHubSlug,
                           })}
-                          className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
                         >
                           <Truck className="h-3 w-3" />
                           <span>Deliver</span>
@@ -1582,7 +1583,7 @@ export default function SavedHubPage() {
                             href={waHref}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex h-8 items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-2.5 text-xs font-semibold text-white transition-colors"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-semibold text-white transition-colors"
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
                             <span>Enquire</span>
@@ -1591,7 +1592,7 @@ export default function SavedHubPage() {
                         {prod.listingId && (
                           <Link
                             href={`/listing/${encodeURIComponent(prod.listingId)}`}
-                            className="inline-flex h-8 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+                            className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
                           >
                             View Shop
                           </Link>
@@ -1627,7 +1628,7 @@ export default function SavedHubPage() {
               <div className="pt-1">
                 <Link
                   href="/bulletin"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
                 >
                   <Megaphone className="h-3.5 w-3.5" />
                   <span>Open Bulletin Board</span>
@@ -1676,7 +1677,7 @@ export default function SavedHubPage() {
                       <button
                         type="button"
                         onClick={() => void toggleSave('bulletin', b.id)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>Remove</span>
@@ -1684,9 +1685,9 @@ export default function SavedHubPage() {
                       <button
                         type="button"
                         onClick={() => setSelectedBulletin(b)}
-                        className="inline-flex h-8 items-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
                       >
-                        <span>Read Bulletin</span>
+                        <span>Read Notice</span>
                         <ArrowRight className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -1713,7 +1714,7 @@ export default function SavedHubPage() {
               <div className="pt-1">
                 <Link
                   href="/explore?category=vehicles_rentals"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
                 >
                   <Car className="h-3.5 w-3.5" />
                   <span>Browse Vehicles &amp; Rentals</span>
@@ -1789,7 +1790,7 @@ export default function SavedHubPage() {
                     <div className="flex items-center gap-2 border-t border-[var(--ps-border)] px-3.5 py-2.5">
                       <Link
                         href={`/vehicles/${encodeURIComponent(veh.id)}`}
-                        className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
                       >
                         <span>Schedule &amp; Book</span>
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -1798,9 +1799,9 @@ export default function SavedHubPage() {
                         type="button"
                         onClick={() => void toggleSave('vehicle', veh.id)}
                         aria-label={`Remove ${veh.title}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                        className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
@@ -1821,7 +1822,7 @@ export default function SavedHubPage() {
                 Not following any shops or publishers yet
               </p>
               <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Tap Follow on local shops in Marketplace or Bulletin authors to keep them in one quick directory.
+                Tap Follow on local shops in Shop &amp; Food or Bulletin authors to keep them in one quick directory.
               </p>
             </div>
           ) : (
@@ -1871,7 +1872,7 @@ export default function SavedHubPage() {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <Link
                         href={fc.href}
-                        className="inline-flex h-8 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+                        className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
                       >
                         {fc.actionLabel}
                       </Link>
@@ -1881,9 +1882,9 @@ export default function SavedHubPage() {
                           void toggleFollow(fc.targetType, fc.targetId)
                         }
                         aria-label={`Unfollow ${fc.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                        className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       >
-                        <UserMinus className="h-3.5 w-3.5" />
+                        <UserMinus className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
@@ -1903,13 +1904,13 @@ export default function SavedHubPage() {
                 Active Trips &amp; Scheduled Bookings ({totalTripsCount})
               </h2>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Live Pick N Drop orders and Scheduled Vehicle Bookings with Start/End OTPs.
+                Live Pick N Drop orders and Scheduled Vehicle Bookings with Start &amp; End Trip Codes.
               </p>
             </div>
             <Link
               href="/activity"
               data-testid="saved-trips-view-full-activity-link"
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
             >
               <span>View Full Activity</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -1923,12 +1924,12 @@ export default function SavedHubPage() {
                 Sign in to view your trips &amp; vehicle bookings
               </p>
               <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Your live Pick N Drop orders and Scheduled Vehicle Bookings with OTPs appear here when signed in.
+                Your live Pick N Drop orders and Scheduled Vehicle Bookings with trip codes appear here when signed in.
               </p>
               <div className="pt-1">
                 <Link
                   href="/login"
-                  className="inline-flex h-8 items-center rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)]"
+                  className="inline-flex min-h-[44px] items-center rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
                 >
                   Sign In
                 </Link>
@@ -1946,14 +1947,14 @@ export default function SavedHubPage() {
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <Link
                   href="/explore?mode=pick_n_drop"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
                 >
                   <Truck className="h-3.5 w-3.5" />
                   <span>Book Pick N Drop</span>
                 </Link>
                 <Link
                   href="/explore?category=vehicles_rentals"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)]"
                 >
                   <Car className="h-3.5 w-3.5" />
                   <span>Browse Vehicles</span>
@@ -1993,8 +1994,8 @@ export default function SavedHubPage() {
                                 </span>
                               )}
                             </div>
-                            <span className="rounded-md border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--ps-accent)]">
-                              {bk.status.replace(/_/g, ' ')}
+                            <span className="rounded-md border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]">
+                              {formatHumanStatus(bk.status)}
                             </span>
                           </div>
 
@@ -2021,12 +2022,12 @@ export default function SavedHubPage() {
                             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 text-[11px]">
                               {bk.start_otp && (
                                 <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                  Start OTP: {bk.start_otp}
+                                  Start Code: {bk.start_otp}
                                 </span>
                               )}
                               {bk.end_otp && (
                                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
-                                  End OTP: {bk.end_otp}
+                                  End Code: {bk.end_otp}
                                 </span>
                               )}
                             </div>
@@ -2042,13 +2043,13 @@ export default function SavedHubPage() {
                             <div className="flex items-center gap-1.5">
                               <Link
                                 href={`/vehicles/${encodeURIComponent(bk.vehicle_listing_id)}`}
-                                className="inline-flex h-8 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)]"
+                                className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)]"
                               >
                                 Vehicle
                               </Link>
                               <Link
                                 href="/activity?tab=vehicles"
-                                className="inline-flex h-8 items-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)]"
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)]"
                               >
                                 <span>Manage</span>
                                 <ArrowRight className="h-3 w-3" />
@@ -2142,10 +2143,10 @@ export default function SavedHubPage() {
                                 setTrackerOrderId(order.id);
                                 setIsTrackerOpen(true);
                               }}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
                             >
                               <Truck className="h-3.5 w-3.5" />
-                              <span>Track &amp; OTPs</span>
+                              <span>Track &amp; Codes</span>
                             </button>
                           </div>
                         </div>
@@ -2188,7 +2189,7 @@ export default function SavedHubPage() {
                         })
                       }
                       data-testid={`interest-locality-${loc.value}`}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                         active
                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                           : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60'
@@ -2212,7 +2213,7 @@ export default function SavedHubPage() {
                   Categories &amp; Feeds
                 </h2>
                 <p className="text-xs text-[var(--ps-text-muted)]">
-                  Track categories across Listings, Marketplace, and Bulletin in {activeHubName}.
+                  Track categories across Places, Shop &amp; Food, and Bulletin in {activeHubName}.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -2230,7 +2231,7 @@ export default function SavedHubPage() {
                         })
                       }
                       data-testid={`interest-category-${cat.value}`}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                         active
                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                           : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60'
@@ -2343,13 +2344,13 @@ export default function SavedHubPage() {
                   type="button"
                   onClick={() => setSelectedBulletin(null)}
                   aria-label="Close bulletin reader"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+              <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-4">
                 {selectedBulletin.imageUrls.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {selectedBulletin.imageUrls.map((url, idx) => (
@@ -2385,7 +2386,7 @@ export default function SavedHubPage() {
                   {selectedBulletin.contactChannels.phone && (
                     <a
                       href={`tel:${selectedBulletin.contactChannels.phone}`}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)]"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)]"
                     >
                       <Phone className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                       <span>{selectedBulletin.contactChannels.phone}</span>
@@ -2404,7 +2405,7 @@ export default function SavedHubPage() {
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
                       <span>WhatsApp</span>
@@ -2413,7 +2414,7 @@ export default function SavedHubPage() {
                   {selectedBulletin.contactChannels.email && (
                     <a
                       href={`mailto:${selectedBulletin.contactChannels.email}`}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)]"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)]"
                     >
                       <Mail className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                       <span>Email</span>
@@ -2429,7 +2430,7 @@ export default function SavedHubPage() {
                         }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)]"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)]"
                       >
                         <ExternalLink className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                         <span>Website</span>

@@ -14,9 +14,7 @@ import {
   Building2,
   Car,
   Clock,
-  Compass,
   Flame,
-  Globe,
   KeyRound,
   Languages,
   Lock,
@@ -45,7 +43,6 @@ import {
   type DeliveryServiceMode,
   type VehicleTypeItem,
 } from '@/lib/pick-n-drop/types';
-import { trackAppEvent } from '@/lib/analytics/track';
 import {
   ROUTES,
   buildBulletinRoute,
@@ -93,7 +90,6 @@ import {
 } from '@/components/home/LandingLaunchpadSections';
 import { getIconByKey } from '@/lib/icons/registry';
 import {
-  buildPopularLocalityExploreHref,
   type HomepageContainerRecord,
   type HomepageItemRecord,
   type PopularLocalityRecord,
@@ -105,6 +101,8 @@ export interface LandingListingPreview {
   title: string;
   category: string;
   subcategory: string;
+  listingVertical?: string | null;
+  isBusTravel?: boolean;
   locality: string;
   address: string;
   rating: number;
@@ -268,10 +266,35 @@ const PICK_N_DROP_MODES: {
   },
 ];
 
+const LANDING_BUS_TRAVEL_RE =
+  /\b(bus|buses|travel|travels|shuttle|coach|transport|sumo|winger|inter-?city|inter-?hub)\b/i;
+
 function formatCategoryLabel(raw: string): string {
   return raw
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function resolveListingHumanLabel(listing: LandingListingPreview): string {
+  if (
+    listing.isBusTravel ||
+    LANDING_BUS_TRAVEL_RE.test(`${listing.subcategory || ''} ${listing.title || ''}`)
+  ) {
+    return 'Bus & Travel';
+  }
+  const v = String(listing.listingVertical || '').toLowerCase();
+  if (v === 'restaurant_food') return 'Food & Café';
+  if (v === 'shop_catalogue') return 'Local Shop';
+  if (v === 'print_digital') return 'Print & Digital';
+  if (v === 'hotel_stay') return 'Hotel & Stay';
+  if (v === 'real_estate') return 'Real Estate';
+  if (v === 'public_civic') return 'Civic & Help';
+  if (v === 'booking_venue') return 'Turf & Venue';
+  const sub = String(listing.subcategory || '').trim();
+  if (sub && sub.toLowerCase() !== 'general') {
+    return formatCategoryLabel(sub);
+  }
+  return formatCategoryLabel(listing.category || 'Local Place');
 }
 
 function formatShortDate(iso: string): string {
@@ -353,7 +376,6 @@ export default function LandingClient({
     identity,
     office,
     operations,
-    localities: configLocalities,
     hubLocalities,
     hubVehicleRates,
   } = useAppConfig();
@@ -574,33 +596,31 @@ export default function LandingClient({
           .eq('is_active', true)
           .eq('hub_id', activeHubId)
           .or(`paid_until.is.null,paid_until.gt.${nowIso}`);
+        const bulletinOrFilter = `and(or(paid_until.is.null,paid_until.gt.${nowIso}),or(expires_at.is.null,expires_at.gt.${nowIso}),or(is_global.eq.true,hub_id.eq.${activeHubId},target_hub_ids.cs.{${activeHubId}}))`;
+        const vehicleOrFilter = `and(or(paid_until.is.null,paid_until.gt.${nowIso}),or(origin_hub_id.eq.${activeHubId},destination_hub_ids.cs.{${activeHubId}}))`;
+
         let bulletinsCountQ = supabase
           .from('bulletins')
           .select('id', { count: 'exact', head: true })
           .in('status', ['published', 'active'])
-          .or(`is_global.eq.true,target_hub_ids.cs.{${activeHubId}}`)
-          .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
-          .or(`expires_at.is.null,expires_at.gt.${nowIso}`);
+          .or(bulletinOrFilter);
         let vehiclesCountQ = supabase
           .from('vehicle_listings')
           .select('id', { count: 'exact', head: true })
           .eq('is_active', true)
-          .or(
-            `origin_hub_id.eq.${activeHubId},destination_hub_ids.cs.{${activeHubId}}`
-          )
-          .or(`paid_until.is.null,paid_until.gt.${nowIso}`);
+          .or(vehicleOrFilter);
 
         let featuredListingsQ = supabase
           .from('listings')
           .select(
-            'id, title, category, subcategory, locality, address, rating, review_count, cover_image, logo_url'
+            'id, title, category, subcategory, listing_vertical, vertical_summary, locality, address, rating, review_count, cover_image, logo_url'
           )
           .eq('status', 'published')
           .eq('hub_id', activeHubId)
           .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
           .order('rating', { ascending: false, nullsFirst: false })
           .order('created_at', { ascending: false })
-          .limit(4);
+          .limit(10);
 
         let latestProductsQ = supabase
           .from('marketplace_products')
@@ -618,9 +638,7 @@ export default function LandingClient({
             'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, created_at'
           )
           .in('status', ['published', 'active'])
-          .or(`is_global.eq.true,target_hub_ids.cs.{${activeHubId}}`)
-          .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
-          .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+          .or(bulletinOrFilter)
           .order('is_pinned', { ascending: false })
           .order('created_at', { ascending: false })
           .limit(3);
@@ -631,10 +649,7 @@ export default function LandingClient({
             'id, origin_hub_id, destination_hub_ids, title, stand_locality, booking_mode, total_seats, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, thumbnail_url, is_verified'
           )
           .eq('is_active', true)
-          .or(
-            `origin_hub_id.eq.${activeHubId},destination_hub_ids.cs.{${activeHubId}}`
-          )
-          .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
+          .or(vehicleOrFilter)
           .order('is_verified', { ascending: false })
           .order('created_at', { ascending: false })
           .limit(4);
@@ -675,28 +690,45 @@ export default function LandingClient({
         const mappedListings: LandingListingPreview[] = Array.isArray(
           fListings.data
         )
-          ? (fListings.data as Array<Record<string, unknown>>).map((row) => ({
-              id: String(row.id || ''),
-              title: String(row.title || 'Local Place'),
-              category: String(row.category || 'business'),
-              subcategory: String(row.subcategory || 'General'),
-              locality: String(row.locality || activeHubName),
-              address: String(row.address || activeHubName),
-              rating:
-                typeof row.rating === 'number' && Number.isFinite(row.rating)
-                  ? row.rating
-                  : 0,
-              reviewCount:
-                typeof row.review_count === 'number' ? row.review_count : 0,
-              imageUrl:
-                resolveRemoteMediaUrl(
-                  typeof row.cover_image === 'string'
-                    ? row.cover_image
-                    : typeof row.logo_url === 'string'
-                      ? row.logo_url
-                      : ''
-                ) || null,
-            }))
+          ? (fListings.data as Array<Record<string, unknown>>).map((row) => {
+              const vs =
+                row.vertical_summary && typeof row.vertical_summary === 'object'
+                  ? (row.vertical_summary as Record<string, unknown>)
+                  : {};
+              const titleStr = String(row.title || 'Local Place');
+              const subStr = String(row.subcategory || 'General');
+              return {
+                id: String(row.id || ''),
+                title: titleStr,
+                category: String(row.category || 'business'),
+                subcategory: subStr,
+                listingVertical: row.listing_vertical
+                  ? String(row.listing_vertical)
+                  : null,
+                isBusTravel:
+                  vs.booking_mode === 'per_seat' ||
+                  Boolean(vs.has_bus_routes) ||
+                  Boolean(vs.is_bus_operator) ||
+                  Number(vs.bus_routes_count ?? 0) > 0 ||
+                  LANDING_BUS_TRAVEL_RE.test(`${subStr} ${titleStr}`),
+                locality: String(row.locality || activeHubName),
+                address: String(row.address || activeHubName),
+                rating:
+                  typeof row.rating === 'number' && Number.isFinite(row.rating)
+                    ? row.rating
+                    : 0,
+                reviewCount:
+                  typeof row.review_count === 'number' ? row.review_count : 0,
+                imageUrl:
+                  resolveRemoteMediaUrl(
+                    typeof row.cover_image === 'string'
+                      ? row.cover_image
+                      : typeof row.logo_url === 'string'
+                        ? row.logo_url
+                        : ''
+                  ) || null,
+              };
+            })
           : [];
 
         const mappedProducts: LandingMarketPreview[] = Array.isArray(
@@ -990,50 +1022,28 @@ export default function LandingClient({
     hubScopedVehicleTypes.length,
   ]);
 
-  const footerLocalities = useMemo(() => {
-    const dynamicPopular = (liveSnapshot.popularLocalities || [])
-      .filter((loc) => loc.is_enabled && loc.name.trim())
-      .sort((a, b) => a.sort_order - b.sort_order)
-      .slice(0, 8)
-      .map((loc) => ({
-        name: loc.name.trim(),
-        slug: loc.slug.trim(),
-        iconKey: loc.icon_key,
-        href: buildPopularLocalityExploreHref(loc, activeHubSlug),
-      }));
-    if (dynamicPopular.length > 0) return dynamicPopular;
+  const deduplicatedFeaturedListings = useMemo(() => {
+    const spotlightIds = new Set<string>();
+    for (const item of liveSnapshot.foodAndShops || []) spotlightIds.add(item.id);
+    for (const item of liveSnapshot.venuesAndStays || []) spotlightIds.add(item.id);
+    for (const item of liveSnapshot.featuredRealEstate || []) spotlightIds.add(item.id);
+    const unique = liveSnapshot.featuredListings.filter(
+      (item) => !spotlightIds.has(item.id)
+    );
+    return (unique.length > 0 ? unique : liveSnapshot.featuredListings).slice(0, 4);
+  }, [
+    liveSnapshot.featuredListings,
+    liveSnapshot.foodAndShops,
+    liveSnapshot.venuesAndStays,
+    liveSnapshot.featuredRealEstate,
+  ]);
 
-    const verifiedHubLocs = hubLocalities
-      .filter((loc) => loc.status === 'verified' && loc.display_name.trim())
-      .slice(0, 6)
-      .map((loc) => ({
-        name: loc.display_name.trim(),
-        slug: (loc.slug || loc.display_name).trim(),
-        iconKey: 'map-pin',
-        href: `/explore?hub=${encodeURIComponent(activeHubSlug)}&locality=${encodeURIComponent((loc.slug || loc.display_name).trim())}`,
-      }));
-    if (verifiedHubLocs.length > 0) return verifiedHubLocs;
-
-    const active = configLocalities
-      .filter((loc) => loc.is_active && loc.display_name.trim())
-      .slice(0, 6)
-      .map((loc) => ({
-        name: loc.display_name.trim(),
-        slug: (loc.slug || loc.display_name).trim(),
-        iconKey: 'map-pin',
-        href: `/explore?hub=${encodeURIComponent(activeHubSlug)}&locality=${encodeURIComponent((loc.slug || loc.display_name).trim())}`,
-      }));
-    if (active.length > 0) return active;
-    return POPULAR_LOCALITIES.map((name) => {
-      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      return {
-        name,
-        slug,
-        iconKey: 'map-pin',
-        href: `/explore?hub=${encodeURIComponent(activeHubSlug)}&locality=${encodeURIComponent(slug)}`,
-      };
-    });
-  }, [liveSnapshot.popularLocalities, hubLocalities, configLocalities, activeHubSlug]);
+  const lowestPaidPlanPrice = useMemo(() => {
+    const paid = (liveSnapshot.featuredPlans || [])
+      .map((p) => p.priceInr)
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return paid.length > 0 ? Math.min(...paid) : 499;
+  }, [liveSnapshot.featuredPlans]);
 
   const filteredVehicles = useMemo(() => {
     const matches = hubScopedVehicleTypes.filter((vehicle) =>
@@ -1065,7 +1075,7 @@ export default function LandingClient({
       href: `/explore?hub=${encodeURIComponent(activeHubSlug)}`,
     },
     {
-      label: 'Market Items',
+      label: 'Shop & Food Items',
       value: liveSnapshot.counts.marketplaceProducts,
       suffix: '',
       icon: ShoppingBag,
@@ -1079,7 +1089,7 @@ export default function LandingClient({
       href: `/bulletin?hub=${encodeURIComponent(activeHubSlug)}`,
     },
     {
-      label: 'Fleet Types',
+      label: 'Vehicle Types',
       value: hubScopedVehicleTypes.length,
       suffix: '',
       icon: Truck,
@@ -1162,24 +1172,24 @@ export default function LandingClient({
 
             <motion.p
               variants={ITEM_VARIANTS}
-              className="mx-auto mt-3 max-w-2xl text-pretty text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:text-sm"
+              className="mx-auto mt-2.5 max-w-2xl text-pretty text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:text-sm"
             >
               {identity.tagline &&
               identity.tagline !==
                 'Discover, trade, and move across Churachandpur.'
                 ? identity.tagline
-                : `One fast local platform uniting interactive neighborhood maps, verified shop catalogues, scheduled vehicles, community notices, and escrow-backed Pick N Drop delivery in ${activeHubName}.`}
+                : `One local app for nearby places, shops & food, print hubs, rides, community notices, and Pick N Drop delivery in ${activeHubName}.`}
             </motion.p>
 
             {/* Universal Live Zero-Submit Command Search */}
             <motion.div
               variants={ITEM_VARIANTS}
-              className="relative z-30 mx-auto mt-5 max-w-2xl"
+              className="relative z-30 mx-auto mt-4 sm:mt-5 max-w-2xl"
             >
               <UniversalAppSearch
                 query={heroQuery}
                 onQueryChange={setHeroQuery}
-                placeholder={`Search features, places, items, helplines or settings in ${activeHubName}...`}
+                placeholder={`Search places, shops, food, rides or helplines in ${activeHubName}...`}
                 activeHubId={activeHubId}
                 activeHubName={activeHubName}
                 activeHubSlug={activeHubSlug}
@@ -1207,64 +1217,14 @@ export default function LandingClient({
                 }}
               />
             </motion.div>
-
-            {/* Quick-Action Pills */}
-            <motion.div
-              variants={ITEM_VARIANTS}
-              className="mt-3.5 flex flex-wrap items-center justify-center gap-2"
-            >
-              <Link
-                href="/explore"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
-              >
-                <Compass className="h-3.5 w-3.5 text-theme-primary" />
-                <span>Explore Map</span>
-              </Link>
-              <Link
-                href="/explore?mode=pick_n_drop"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
-              >
-                <Truck className="h-3.5 w-3.5 text-theme-primary" />
-                <span>Pick N Drop</span>
-              </Link>
-              <Link
-                href="/marketplace"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
-              >
-                <ShoppingBag className="h-3.5 w-3.5 text-theme-primary" />
-                <span>Marketplace</span>
-              </Link>
-              <Link
-                href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&vertical=print_digital`}
-                data-testid="landing-hero-print-digital-pill"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-theme-primary/35 bg-theme-primary/10 px-3 text-xs font-semibold text-theme-primary transition-colors hover:bg-theme-primary hover:text-[hsl(var(--color-primary-foreground))]"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>Print &amp; Digital</span>
-              </Link>
-              <Link
-                href="/vehicles"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
-              >
-                <Car className="h-3.5 w-3.5 text-theme-primary" />
-                <span>Vehicles</span>
-              </Link>
-              <Link
-                href="/bulletin"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
-              >
-                <Megaphone className="h-3.5 w-3.5 text-theme-primary" />
-                <span>Bulletin</span>
-              </Link>
-            </motion.div>
           </motion.div>
 
-          {/* Animated Live Stats Bar */}
+          {/* Compact Live KPI Strip */}
           <motion.div
             initial="hidden"
             animate="visible"
             variants={CONTAINER_VARIANTS}
-            className="mt-7 grid grid-cols-2 gap-2.5 sm:mt-9 lg:grid-cols-4"
+            className="mt-5 grid grid-cols-2 gap-2 sm:mt-7 sm:gap-2.5 lg:grid-cols-4"
           >
             {liveStats.map((stat) => {
               const Icon = stat.icon;
@@ -1272,13 +1232,13 @@ export default function LandingClient({
                 <motion.div key={stat.label} variants={ITEM_VARIANTS}>
                   <Link
                     href={stat.href}
-                    className="group flex items-center justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/80 px-3.5 py-2.5 shadow-sm transition-all hover:border-theme-primary/40"
+                    className="group flex min-h-[44px] items-center justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/80 px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-sm transition-all hover:border-theme-primary/40"
                   >
                     <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
                         {stat.label}
                       </p>
-                      <p className="mt-0.5 text-lg font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-white sm:text-xl">
+                      <p className="mt-0.5 text-base font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-white sm:text-xl">
                         {stat.value.toLocaleString('en-IN')}
                         {stat.suffix}
                       </p>
@@ -1329,9 +1289,9 @@ export default function LandingClient({
       />
 
       {/* ================================================================= */}
-      {/* 2. 4-PILLAR ASYMMETRIC BENTO FEATURE GRID                          */}
+      {/* 2. 4-PILLAR ASYMMETRIC BENTO FEATURE GRID (Desktop only)           */}
       {/* ================================================================= */}
-      <section className="mx-auto max-w-6xl px-4 py-9 sm:px-6 sm:py-12 lg:px-8">
+      <section className="hidden lg:block mx-auto max-w-6xl px-4 py-9 sm:px-6 sm:py-12 lg:px-8">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1347,11 +1307,11 @@ export default function LandingClient({
                 Core Platform
               </p>
               <h2 className="mt-0.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-                Four pillars built for everyday district life
+                Four ways DD oodle helps every day
               </h2>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Real-time directory, commerce, announcements &amp; logistics
+              Local map, shop &amp; food orders, notices &amp; Pick N Drop delivery
             </p>
           </motion.div>
 
@@ -1373,12 +1333,11 @@ export default function LandingClient({
                       <Navigation className="h-4 w-4" />
                     </div>
                     <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white sm:text-lg">
-                      Interactive Discovery Map
+                      Interactive Local Map
                     </h3>
                     <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      Explore clustered local shops, clinics, sports turfs, and
-                      land plots with GPS routing, 360° panoramas, and drawn
-                      real-estate polygons.
+                      Find local shops, clinics, turfs, and land plots with turn-by-turn
+                      directions, 360° views, and plot boundaries.
                     </p>
                   </div>
                   <span className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200/80 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">
@@ -1389,10 +1348,10 @@ export default function LandingClient({
 
                 <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {[
-                    'Live Clusters',
+                    'Live Map Pins',
                     '360° Views',
-                    'Land Polygons',
-                    'GPS Routing',
+                    'Plot Boundaries',
+                    'Directions',
                   ].map((item) => (
                     <div
                       key={item}
@@ -1404,13 +1363,13 @@ export default function LandingClient({
                 </div>
 
                 <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-theme-primary group-hover:underline">
-                  <span>Open Interactive Map</span>
+                  <span>Open Map</span>
                   <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                 </div>
               </Link>
             </motion.div>
 
-            {/* Pillar 2: Local Marketplace (5 cols) */}
+            {/* Pillar 2: Shop & Food (5 cols) */}
             <motion.div
               variants={ITEM_VARIANTS}
               whileHover={{ y: -3 }}
@@ -1431,16 +1390,16 @@ export default function LandingClient({
                     </span>
                   </div>
                   <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white sm:text-lg">
-                    Local Marketplace
+                    Shop &amp; Food
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    Browse direct shop catalogues with real-time stock status,
-                    transparent unit pricing, and one-tap WhatsApp enquiry.
+                    Order from neighborhood shops and kitchens with live stock,
+                    clear prices, and direct WhatsApp enquiry.
                   </p>
                 </div>
 
                 <div className="mt-4 flex flex-wrap gap-1.5 text-[11px] font-medium">
-                  {['Shop Catalogues', 'Live Stock', 'WhatsApp Direct'].map(
+                  {['Shop Catalogues', 'Live Menus', 'WhatsApp Direct'].map(
                     (tag) => (
                       <span
                         key={tag}
@@ -1453,7 +1412,7 @@ export default function LandingClient({
                 </div>
 
                 <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-theme-primary group-hover:underline">
-                  <span>Browse Marketplace</span>
+                  <span>Browse Shop &amp; Food</span>
                   <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                 </div>
               </Link>
@@ -1483,8 +1442,8 @@ export default function LandingClient({
                     Community Bulletin
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    Accountable local announcements, verified job boards, event
-                    flyers, and embedded YouTube video notices from subscribers.
+                    Local announcements, job boards, event flyers, and YouTube
+                    video updates from verified publishers.
                   </p>
                 </div>
 
@@ -1502,13 +1461,13 @@ export default function LandingClient({
                 </div>
 
                 <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-theme-primary group-hover:underline">
-                  <span>Read District Bulletin</span>
+                  <span>Read Community Bulletin</span>
                   <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                 </div>
               </Link>
             </motion.div>
 
-            {/* Pillar 4: Pick N Drop Logistics (7 cols) */}
+            {/* Pillar 4: Pick N Drop Delivery & Rides (7 cols) */}
             <motion.div
               variants={ITEM_VARIANTS}
               whileHover={{ y: -3 }}
@@ -1525,16 +1484,16 @@ export default function LandingClient({
                       <Truck className="h-4 w-4" />
                     </div>
                     <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white sm:text-lg">
-                      Pick N Drop Logistics
+                      Pick N Drop Deliveries &amp; Rides
                     </h3>
                     <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      Pin Point A &amp; Point B right on the Explore map for
-                      one-way or round-trip Parcel delivery, Taxi rides, or LPG
-                      Gas cylinder refills with OTP-verified handovers.
+                      Pin Pickup &amp; Dropoff on the map for one-way or round-trip
+                      Parcel delivery, Taxi rides, or LPG Gas refills with safe
+                      pickup &amp; drop codes.
                     </p>
                   </div>
                   <span className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-md bg-theme-primary/10 px-2 py-1 text-[10px] font-semibold text-theme-primary">
-                    Escrow Protected
+                    Protected UPI Payments
                   </span>
                 </div>
 
@@ -1586,14 +1545,14 @@ export default function LandingClient({
             >
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
-                  Private Vault • 48h Auto-Delete
+                  Files auto-deleted after 48h
                 </p>
                 <h2 className="mt-0.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
                   Print &amp; Digital Hub in {activeHubName}
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                  Upload PDFs or phone photos, get instant quotes, and collect
-                  with an OTP or Pick N Drop delivery.
+                  Upload PDFs or phone photos, see instant prices, and collect
+                  with a pickup code or Pick N Drop delivery.
                 </p>
               </div>
               <Link
@@ -1715,9 +1674,9 @@ export default function LandingClient({
                 );
               })()}
 
-            {/* Local Subscribed Print Pro Shops Grid (up to 4) */}
+            {/* Local Subscribed Print Pro Shops (Mobile snap-rail, Desktop grid) */}
             {(liveSnapshot.printSpotlight?.printProShops?.length ?? 0) > 0 && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory md:grid md:grid-cols-2 lg:grid-cols-4 md:overflow-visible md:pb-0">
                 {liveSnapshot.printSpotlight!.printProShops.map((shop) => {
                   const turnaround =
                     TURNAROUND_BADGE_LABELS[shop.turnaroundBadge];
@@ -1735,7 +1694,7 @@ export default function LandingClient({
                     <motion.div
                       key={shop.listingId}
                       variants={ITEM_VARIANTS}
-                      className="flex flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm transition-colors hover:border-theme-primary/45"
+                      className="flex w-[248px] shrink-0 snap-start md:w-auto flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm transition-colors hover:border-theme-primary/45"
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
@@ -1783,13 +1742,13 @@ export default function LandingClient({
                       <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2.5">
                         <Link
                           href={`/listing/${encodeURIComponent(shop.listingId)}`}
-                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                          className="inline-flex min-h-[44px] items-center text-[11px] font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                         >
                           Shop Details
                         </Link>
                         <Link
                           href={`/listing/${encodeURIComponent(shop.listingId)}/print`}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg bg-theme-primary px-2.5 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-theme-primary px-3 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
                         >
                           <span>Order Online</span>
                           <ArrowRight className="h-3 w-3" />
@@ -1808,7 +1767,7 @@ export default function LandingClient({
       {/* 3. INTERACTIVE PICK N DROP MODE SHOWCASE                           */}
       {/* ================================================================= */}
       <section className="border-y border-slate-200/70 dark:border-slate-800/70 bg-white dark:bg-slate-900/40">
-        <div className="mx-auto max-w-6xl px-4 py-9 sm:px-6 sm:py-12 lg:px-8">
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10 lg:px-8">
           <motion.div
             initial="hidden"
             whileInView="visible"
@@ -1821,10 +1780,10 @@ export default function LandingClient({
             >
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
-                  Live Vehicle Pool &amp; Rates
+                  Deliveries &amp; Rides
                 </p>
-                <h2 className="mt-0.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-                  Pick N Drop — Transparent Local Fares
+                <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+                  Pick N Drop — Clear Local Fares
                 </h2>
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                   {activeModeMeta.shortDesc}
@@ -1847,7 +1806,7 @@ export default function LandingClient({
                       role="tab"
                       aria-selected={isActive}
                       onClick={() => setActivePndMode(mode.id)}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all ${
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all cursor-pointer ${
                         isActive
                           ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1861,8 +1820,8 @@ export default function LandingClient({
               </div>
             </motion.div>
 
-            {/* Animated Vehicle Cards Grid */}
-            <div className="mt-5">
+            {/* Mobile: Compact Horizontal Mini Fare Pills; Desktop: Full Cards Grid */}
+            <div className="mt-4 sm:mt-5">
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activePndMode}
@@ -1870,89 +1829,107 @@ export default function LandingClient({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                  className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
                 >
-                  {filteredVehicles.map((vehicle) => {
-                    const oneWayStart = Math.round(vehicle.base_fare_inr);
-                    const twoWayStart = Math.round(
-                      vehicle.base_fare_inr * (vehicle.two_way_multiplier || 1.7)
-                    );
-                    return (
-                      <div
-                        key={vehicle.id}
-                        className="flex flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm transition-colors hover:border-theme-primary/40"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
-                              {renderVehicleIcon(vehicle.slug, 'h-4 w-4')}
+                  {/* Mobile compact horizontal mini fare pills */}
+                  <div className="flex gap-2 overflow-x-auto pb-1 snap-x snap-mandatory md:hidden">
+                    {filteredVehicles.map((vehicle) => {
+                      const oneWayStart = Math.round(vehicle.base_fare_inr);
+                      return (
+                        <Link
+                          key={vehicle.id}
+                          href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&mode=pick_n_drop&serviceType=${encodeURIComponent(activePndMode)}`}
+                          className="flex shrink-0 snap-start items-center gap-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2.5 shadow-2xs"
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
+                            {renderVehicleIcon(vehicle.slug, 'h-4 w-4')}
+                          </div>
+                          <div className="whitespace-nowrap">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white">
+                              {vehicle.name}
+                            </p>
+                            <p className="text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-400">
+                              ₹{oneWayStart} base · ₹{vehicle.per_km_rate_inr}/km
+                            </p>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop full fare cards */}
+                  <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {filteredVehicles.map((vehicle) => {
+                      const oneWayStart = Math.round(vehicle.base_fare_inr);
+                      const twoWayStart = Math.round(
+                        vehicle.base_fare_inr * (vehicle.two_way_multiplier || 1.7)
+                      );
+                      return (
+                        <div
+                          key={vehicle.id}
+                          className="flex flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm transition-colors hover:border-theme-primary/40"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
+                                {renderVehicleIcon(vehicle.slug, 'h-4 w-4')}
+                              </div>
+                              <div>
+                                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                                  {vehicle.name}
+                                </h3>
+                                <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                                  Up to {vehicle.max_weight_kg} kg • ₹
+                                  {vehicle.per_km_rate_inr}/km
+                                </p>
+                              </div>
                             </div>
-                            <div>
-                              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                                {vehicle.name}
-                              </h3>
-                              <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
-                                Up to {vehicle.max_weight_kg} kg • ₹
-                                {vehicle.per_km_rate_inr}/km
+                            {vehicle.max_dimensions && (
+                              <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:text-slate-300">
+                                {vehicle.max_dimensions}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-3.5 grid grid-cols-2 gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-3">
+                            <div className="rounded-lg bg-slate-100/90 dark:bg-slate-800/80 px-2.5 py-1.5">
+                              <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                One-Way Base
+                              </p>
+                              <p className="mt-0.5 text-sm font-extrabold tabular-nums text-slate-900 dark:text-white">
+                                ₹{oneWayStart}
+                              </p>
+                            </div>
+                            <div className="rounded-lg bg-theme-primary/10 px-2.5 py-1.5">
+                              <p className="text-[10px] font-medium uppercase tracking-wide text-theme-primary">
+                                Two-Way Base
+                              </p>
+                              <p className="mt-0.5 text-sm font-extrabold tabular-nums text-theme-primary">
+                                ₹{twoWayStart}
                               </p>
                             </div>
                           </div>
-                          {vehicle.max_dimensions && (
-                            <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:text-slate-300">
-                              {vehicle.max_dimensions}
-                            </span>
-                          )}
                         </div>
-
-                        <div className="mt-3.5 grid grid-cols-2 gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-3">
-                          <div className="rounded-lg bg-slate-100/90 dark:bg-slate-800/80 px-2.5 py-1.5">
-                            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                              One-Way Base
-                            </p>
-                            <p className="mt-0.5 text-sm font-extrabold tabular-nums text-slate-900 dark:text-white">
-                              ₹{oneWayStart}
-                            </p>
-                          </div>
-                          <div className="rounded-lg bg-theme-primary/10 px-2.5 py-1.5">
-                            <p className="text-[10px] font-medium uppercase tracking-wide text-theme-primary">
-                              Two-Way Base
-                            </p>
-                            <p className="mt-0.5 text-sm font-extrabold tabular-nums text-theme-primary">
-                              ₹{twoWayStart}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </motion.div>
               </AnimatePresence>
             </div>
 
             <motion.div
               variants={ITEM_VARIANTS}
-              className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-4 py-3"
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3.5 py-2.5 sm:px-4 sm:py-3"
             >
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                Live distance quotes calculate automatically when you drop
-                Point A &amp; Point B pins on the map.
+                Drop Pickup &amp; Dropoff pins on the map for instant fare calculation.
               </p>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <Link
-                  href="/explore?mode=pick_n_drop"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-theme-primary px-3.5 text-xs font-semibold text-[hsl(var(--color-primary-foreground))] shadow-xs transition-opacity hover:opacity-90"
-                >
-                  <span>Book Pick N Drop</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-                <Link
-                  href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&mode=pick_n_drop&serviceType=${encodeURIComponent(activePndMode)}`}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-theme-primary hover:text-theme-primary transition-colors"
-                >
-                  <MapPin className="h-3.5 w-3.5" />
-                  <span>Pin on Map</span>
-                </Link>
-              </div>
+              <Link
+                href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&mode=pick_n_drop&serviceType=${encodeURIComponent(activePndMode)}`}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-xs transition-opacity hover:opacity-90 shrink-0"
+              >
+                <span>Check Fare &amp; Book</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             </motion.div>
           </motion.div>
         </div>
@@ -1990,11 +1967,11 @@ export default function LandingClient({
             </Link>
           </motion.div>
 
-          {liveSnapshot.featuredListings.length > 0 ? (
+          {deduplicatedFeaturedListings.length > 0 ? (
             <div className="flex gap-3 overflow-x-auto pb-2 snap-x snap-mandatory md:grid md:grid-cols-2 lg:grid-cols-4 md:overflow-visible md:pb-0">
-              {liveSnapshot.featuredListings.map((listing) => {
+              {deduplicatedFeaturedListings.map((listing) => {
                 const clean = splitSamplePrefix(listing.title);
-                const catLabel = formatCategoryLabel(listing.category);
+                const catLabel = resolveListingHumanLabel(listing);
                 return (
                   <motion.div
                     key={listing.id}
@@ -2121,10 +2098,10 @@ export default function LandingClient({
           >
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
-                Direct Shop Catalogues
+                Local Shops &amp; Menus
               </p>
               <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
-                Fresh on Marketplace
+                Fresh in Shop &amp; Food
               </h2>
             </div>
             <Link
@@ -2282,9 +2259,13 @@ export default function LandingClient({
           </motion.div>
 
           {liveSnapshot.latestBulletins.length > 0 ? (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="flex gap-3 overflow-x-auto pb-2 snap-x snap-mandatory md:grid md:grid-cols-3 md:overflow-visible md:pb-0">
               {liveSnapshot.latestBulletins.map((bulletin) => (
-                <motion.div key={bulletin.id} variants={ITEM_VARIANTS}>
+                <motion.div
+                  key={bulletin.id}
+                  variants={ITEM_VARIANTS}
+                  className="w-[268px] shrink-0 snap-start md:w-auto"
+                >
                   <Link
                     href={`/bulletin?hub=${encodeURIComponent(activeHubSlug)}&post=${encodeURIComponent(bulletin.id)}`}
                     className="group flex h-full flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm transition-colors hover:border-theme-primary/40"
@@ -2387,7 +2368,7 @@ export default function LandingClient({
 
           {liveSnapshot.featuredVehicles &&
           liveSnapshot.featuredVehicles.length > 0 ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="flex gap-3 overflow-x-auto pb-2 snap-x snap-mandatory md:grid md:grid-cols-2 lg:grid-cols-4 md:overflow-visible md:pb-0">
               {liveSnapshot.featuredVehicles.map((vehicle) => {
                 const modeLabel =
                   vehicle.bookingMode === 'per_seat'
@@ -2400,7 +2381,11 @@ export default function LandingClient({
                   vehicle.destinationHubIds
                 );
                 return (
-                  <motion.div key={vehicle.id} variants={ITEM_VARIANTS}>
+                  <motion.div
+                    key={vehicle.id}
+                    variants={ITEM_VARIANTS}
+                    className="w-[256px] shrink-0 snap-start md:w-auto"
+                  >
                     <Link
                       href={buildVehicleDetailRoute(vehicle.id)}
                       className="group flex h-full flex-col overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-theme-primary/40 hover:shadow-md"
@@ -2485,46 +2470,46 @@ export default function LandingClient({
       </section>
 
       {/* ================================================================= */}
-      {/* 5. TRUST, SECURITY & ESCROW BAND                                   */}
+      {/* 5. TRUST & SAFETY BADGE STRIP                                      */}
       {/* ================================================================= */}
       <section className="border-y border-slate-200/70 dark:border-slate-800/70 bg-white dark:bg-slate-900/40">
-        <div className="mx-auto max-w-6xl px-4 py-9 sm:px-6 sm:py-11 lg:px-8">
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
           <motion.div
             initial="hidden"
             whileInView="visible"
             viewport={SECTION_VIEWPORT}
             variants={CONTAINER_VARIANTS}
           >
-            <motion.div variants={ITEM_VARIANTS} className="mb-5">
+            <motion.div variants={ITEM_VARIANTS} className="mb-4">
               <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
-                Trust &amp; Accountability
+                Trust &amp; Safety
               </p>
-              <h2 className="mt-0.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-                Built on verified handovers and transparent local escrow
+              <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+                Verified handovers and protected local payments
               </h2>
             </motion.div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3">
               {[
                 {
                   icon: BadgeCheck,
                   title: 'Verified Local Businesses',
-                  desc: 'Listings tied to real Churachandpur owners, direct phone contacts, and accurate map pins.',
+                  desc: `Real ${activeHubName} owners, direct contacts & accurate map pins.`,
                 },
                 {
                   icon: KeyRound,
-                  title: 'Asymmetric OTP Handovers',
-                  desc: 'Distinct Pickup, Dropoff, and Return OTPs stay hidden from drivers until physical verification.',
+                  title: 'Safe Pickup & Drop Codes',
+                  desc: 'Private handover codes verified only when you meet.',
                 },
                 {
                   icon: Wallet,
-                  title: 'Mediator-Verified UPI Escrow',
-                  desc: 'Prepaid UPI fares are verified by vetted dispatch bookers and released only on safe delivery.',
+                  title: 'Protected UPI Payments',
+                  desc: 'Prepaid fares are checked and released after safe delivery.',
                 },
                 {
                   icon: ShieldCheck,
-                  title: '48-Hour Private POD Audit',
-                  desc: 'Proof-of-Delivery images live in private encrypted storage with automated 48-hour privacy purge.',
+                  title: 'Private Delivery Photos',
+                  desc: 'Proof photos stay private and auto-delete after 48 hours.',
                 },
               ].map((pillar) => {
                 const Icon = pillar.icon;
@@ -2532,15 +2517,15 @@ export default function LandingClient({
                   <motion.div
                     key={pillar.title}
                     variants={ITEM_VARIANTS}
-                    className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm"
+                    className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 shadow-sm"
                   >
                     <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
                       <Icon className="h-4 w-4" />
                     </div>
-                    <h3 className="mt-2.5 text-sm font-semibold text-slate-900 dark:text-white">
+                    <h3 className="mt-2 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white leading-snug">
                       {pillar.title}
                     </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    <p className="mt-1 text-[11px] sm:text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                       {pillar.desc}
                     </p>
                   </motion.div>
@@ -2559,23 +2544,102 @@ export default function LandingClient({
       {/* ================================================================= */}
       {/* 6. PARTNER & ROLE FUNNELS ("BUILT FOR EVERY LOCAL ROLE")           */}
       {/* ================================================================= */}
-      <section className="mx-auto max-w-6xl px-4 py-9 sm:px-6 sm:py-12 lg:px-8">
+      <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10 lg:px-8">
         <motion.div
           initial="hidden"
           whileInView="visible"
           viewport={SECTION_VIEWPORT}
           variants={CONTAINER_VARIANTS}
         >
-          <motion.div variants={ITEM_VARIANTS} className="mb-5">
+          <motion.div variants={ITEM_VARIANTS} className="mb-4">
             <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
               Partner With DD oodle
             </p>
-            <h2 className="mt-0.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+            <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
               Built for every local role
             </h2>
           </motion.div>
 
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+          {/* Mobile: Compact 3-CTA Partner Strip */}
+          {(() => {
+            const isSignedIn = Boolean(authUser?.id);
+            const ownerHref = !isSignedIn
+              ? `/login?next=${encodeURIComponent('/onboarding?track=business')}`
+              : userHats.hasOwnerHat
+                ? '/workspace/owner'
+                : '/onboarding?track=business';
+            const driverHref = !isSignedIn
+              ? `/login?next=${encodeURIComponent('/onboarding?track=driver')}`
+              : userHats.hasDriverHat
+                ? '/workspace/driver'
+                : '/onboarding?track=driver';
+            const bulletinHref = !isSignedIn
+              ? `/login?next=${encodeURIComponent('/onboarding?track=advertiser')}`
+              : userHats.hasAdvertiserHat
+                ? '/workspace/advertiser'
+                : '/bulletin';
+
+            return (
+              <div className="space-y-3 md:hidden">
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm space-y-2.5">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Grow your shop, drive locally, or post community notices in {activeHubName}.
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Link
+                      href={ownerHref}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-theme-primary px-2.5 text-xs font-bold text-[hsl(var(--color-primary-foreground))] text-center"
+                    >
+                      <Store className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">List Business</span>
+                    </Link>
+                    <Link
+                      href={driverHref}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 text-center"
+                    >
+                      <Truck className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
+                      <span className="truncate">Drive</span>
+                    </Link>
+                    <Link
+                      href={bulletinHref}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 text-center"
+                    >
+                      <Megaphone className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
+                      <span className="truncate">Post Notice</span>
+                    </Link>
+                  </div>
+                </div>
+
+                {/* Mobile Compact Pricing Summary Bar */}
+                {Array.isArray(liveSnapshot.featuredPlans) &&
+                  liveSnapshot.featuredPlans.length > 0 && (
+                    <div
+                      data-testid="landing-mobile-pricing-summary"
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-theme-primary/25 bg-theme-primary/5 px-3.5 py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          Business Plans
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                          Start free · Paid plans from ₹{lowestPaidPlanPrice.toLocaleString('en-IN')}/mo
+                        </p>
+                      </div>
+                      <Link
+                        href="/pricing"
+                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-[hsl(var(--color-primary-foreground))]"
+                      >
+                        <span>Compare Plans</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  )}
+              </div>
+            );
+          })()}
+
+          {/* Desktop: 3 Full Partner Role Cards */}
+          <div className="hidden md:grid grid-cols-1 gap-3.5 md:grid-cols-3">
             {(() => {
               const isSignedIn = Boolean(authUser?.id);
               const ownerPrimary = !isSignedIn
@@ -2605,7 +2669,7 @@ export default function LandingClient({
                   }
                 : userHats.hasDriverHat
                   ? {
-                      label: 'Open Driver Console',
+                      label: 'Open Driver Desk',
                       href: '/workspace/driver',
                     }
                   : pendingAppTracks.driver
@@ -2631,9 +2695,9 @@ export default function LandingClient({
                 },
                 {
                   icon: Truck,
-                  badge: 'Fleet Pool',
+                  badge: 'Drivers',
                   title: 'Local Drivers & Riders',
-                  desc: 'Join the DD oodle Vehicle Pool with your Scooty, Cycle Rickshaw, E-Rickshaw, Van, or Pickup for steady jobs and transparent payouts.',
+                  desc: 'Join the DD oodle Vehicle Pool with your Scooty, Cycle Rickshaw, E-Rickshaw, Van, or Pickup for steady jobs and clear payouts.',
                   primaryLabel: driverPrimary.label,
                   primaryHref: driverPrimary.href,
                   secondaryLabel: null as string | null,
@@ -2643,8 +2707,8 @@ export default function LandingClient({
                   icon: Users,
                   badge: 'Publishers',
                   title: 'Advertisers & Organizers',
-                  desc: 'Publish structured rich-text notices, recruitment drives, and YouTube video updates directly to Community Bulletin readers.',
-                  primaryLabel: 'Compare Unified Plans',
+                  desc: 'Publish local notices, job listings, and YouTube video updates directly to Community Bulletin readers.',
+                  primaryLabel: 'Compare Plans',
                   primaryHref: '/pricing',
                   secondaryLabel: !isSignedIn
                     ? 'Sign In to Apply'
@@ -2690,7 +2754,7 @@ export default function LandingClient({
                   <div className="mt-4 flex flex-wrap items-center gap-2 pt-2">
                     <Link
                       href={role.primaryHref}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-semibold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-theme-primary px-3.5 text-xs font-semibold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
                     >
                       <span>{role.primaryLabel}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -2698,7 +2762,7 @@ export default function LandingClient({
                     {role.secondaryLabel && role.secondaryHref && (
                       <Link
                         href={role.secondaryHref}
-                        className="inline-flex h-8 items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
+                        className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
                       >
                         {role.secondaryLabel}
                       </Link>
@@ -2710,13 +2774,13 @@ export default function LandingClient({
           </div>
         </motion.div>
 
-        {/* 6B. FEATURED BUSINESS PLANS STRIP (Auto-hides if 0 featured plans) */}
+        {/* 6B. FEATURED BUSINESS PLANS STRIP (Desktop full grid; mobile uses compact bar above) */}
         {Array.isArray(liveSnapshot.featuredPlans) && liveSnapshot.featuredPlans.length > 0 && (
           <motion.div
             initial={false}
             animate="visible"
             variants={CONTAINER_VARIANTS}
-            className="mt-8 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm"
+            className="hidden md:block mt-8 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm"
             data-testid="landing-featured-plans-strip"
           >
             <motion.div
@@ -2727,7 +2791,7 @@ export default function LandingClient({
             >
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
-                  Unified Business Plans
+                  Business Plans
                 </p>
                 <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
                   Grow Your Business on DD oodle
@@ -2738,7 +2802,7 @@ export default function LandingClient({
               </div>
               <Link
                 href="/pricing"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-theme-primary/30 bg-theme-primary/10 px-3.5 py-2 text-xs font-bold text-theme-primary transition-colors hover:bg-theme-primary/20"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-theme-primary/30 bg-theme-primary/10 px-3.5 py-2 text-xs font-bold text-theme-primary transition-colors hover:bg-theme-primary/20"
               >
                 <span>Compare All Plans →</span>
               </Link>
@@ -2800,16 +2864,20 @@ export default function LandingClient({
                         <span>Monthly Bulletin Posts</span>
                         <span className="font-bold text-theme-primary">
                           {plan.canPostBulletin === false
-                            ? 'Pay-Per Only'
+                            ? 'Pay-Per Post'
                             : `${plan.monthlyBulletinPosts}/mo`}
                         </span>
                       </li>
                       <li className="flex items-center justify-between">
-                        <span>Gallery &amp; 360° Media</span>
-                        <span className="font-bold">{plan.maxGalleryPhotos} photos • {plan.max360Views} 360°</span>
+                        <span>Photos &amp; 360° Views</span>
+                        <span className="font-bold">
+                          {plan.maxGalleryPhotos}{' '}
+                          {plan.maxGalleryPhotos === 1 ? 'photo' : 'photos'}
+                          {plan.max360Views > 0 ? ` · ${plan.max360Views} 360°` : ''}
+                        </span>
                       </li>
                       <li className="flex items-center justify-between">
-                        <span>Bookings &amp; Seat Matrix</span>
+                        <span>Bookings &amp; Seat Map</span>
                         <span className={`font-bold ${plan.canAcceptBookings ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
                           {plan.canAcceptBookings
                             ? plan.canUseSeatBuilder
@@ -2830,7 +2898,7 @@ export default function LandingClient({
                   <div className="mt-4 pt-2">
                     <Link
                       href={`/pricing?plan=${encodeURIComponent(plan.slug)}`}
-                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg bg-theme-primary px-3 py-2 text-xs font-bold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-theme-primary px-3 py-2 text-xs font-bold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
                     >
                       <span>{plan.priceInr === 0 ? 'Get Started' : 'View Plan & Subscribe'}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -2844,9 +2912,9 @@ export default function LandingClient({
       </section>
 
       {/* ================================================================= */}
-      {/* 7. REGIONAL ACCESSIBILITY & CUSTOMIZATION STRIP                    */}
+      {/* 7. REGIONAL ACCESSIBILITY & CUSTOMIZATION STRIP (Desktop only)     */}
       {/* ================================================================= */}
-      <section className="mx-auto max-w-6xl px-4 pb-9 sm:px-6 sm:pb-12 lg:px-8">
+      <section className="hidden md:block mx-auto max-w-6xl px-4 pb-9 sm:px-6 sm:pb-12 lg:px-8">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -2858,10 +2926,10 @@ export default function LandingClient({
             <div className="max-w-xl">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-theme-primary">
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Designed for Local Accessibility</span>
+                <span>Made for Everyday Comfort</span>
               </div>
               <h2 className="mt-1 text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                Your language, your palette, your reading density
+                Your language, theme, and text size
               </h2>
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
@@ -2870,15 +2938,15 @@ export default function LandingClient({
                 </div>
                 <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <Palette className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
-                  <span>Unified 3-tier custom themes &amp; dark mode</span>
+                  <span>Custom color themes &amp; dark mode</span>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <Sliders className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
-                  <span>Adjustable root UI scaling for comfort</span>
+                  <span>Adjustable text size for comfortable reading</span>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <Wifi className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
-                  <span>Lightweight, resilient mobile performance</span>
+                  <span>Fast on mobile networks</span>
                 </div>
               </div>
             </div>
@@ -2886,7 +2954,7 @@ export default function LandingClient({
             <div className="flex shrink-0 items-center gap-2">
               <Link
                 href="/settings"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
               >
                 <Palette className="h-3.5 w-3.5 text-theme-primary" />
                 <span>Customize in Settings</span>
@@ -2899,15 +2967,15 @@ export default function LandingClient({
       {/* ================================================================= */}
       {/* 8. COMMERCIAL DISTRICT FOOTER                                      */}
       {/* ================================================================= */}
-      <footer className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 pt-8 pb-20 sm:pt-10 landscape:pb-8 lg:pb-10">
+      <footer className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 pt-7 pb-20 sm:pt-10 landscape:pb-8 lg:pb-10">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 gap-7 md:grid-cols-12">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
             {/* Brand Block */}
-            <div className="md:col-span-4">
+            <div className="md:col-span-5">
               <DDoodleLogo variant="full" size={32} />
               <p className="mt-2.5 max-w-sm text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                 {identity.tagline ||
-                  'Your daily regional discovery platform for local places, marketplace items, community bulletins, and fast Pick N Drop delivery.'}
+                  'Your local app for nearby places, shop & food orders, community notices, and Pick N Drop delivery.'}
               </p>
               {(office.address || office.phone) && (
                 <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
@@ -2916,27 +2984,34 @@ export default function LandingClient({
                     .join(' • ')}
                 </p>
               )}
+              {/* Mobile 1-line Settings & Preferences link */}
+              <Link
+                href="/settings"
+                className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 text-xs font-semibold text-theme-primary hover:underline md:hidden"
+              >
+                <Palette className="h-3.5 w-3.5" />
+                <span>Language, Theme &amp; Text Size</span>
+                <ArrowRight className="h-3 w-3" />
+              </Link>
             </div>
 
             {/* Quick Navigation */}
-            <div className="md:col-span-2">
+            <div className="md:col-span-4">
               <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                Navigation
+                Explore
               </h3>
-              <ul className="mt-2.5 space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+              <ul className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
                 {[
-                  { label: 'Home', href: '/' },
                   { label: 'Explore Map', href: '/explore' },
-                  { label: 'Marketplace & Food', href: '/marketplace' },
+                  { label: 'Shop & Food', href: '/marketplace' },
                   { label: 'Bookings & Stays', href: '/bookings' },
-                  { label: 'Vehicles & Charters', href: '/vehicles' },
-                  { label: 'Pick N Drop Courier', href: '/pick-n-drop' },
+                  { label: 'Vehicles & Rides', href: '/vehicles' },
+                  { label: 'Pick N Drop', href: '/pick-n-drop' },
                   { label: 'Community Bulletin', href: '/bulletin' },
                   { label: 'Plans & Pricing', href: '/pricing' },
                   { label: 'Civic & Helplines', href: '/civic' },
-                  { label: 'User Guide & Help', href: '/guides' },
-                  { label: 'About Us', href: '/about' },
-                  { label: 'Contact Us', href: '/contact' },
+                  { label: 'User Guide', href: '/guides' },
+                  { label: 'Settings', href: '/settings' },
                 ].map((item) => (
                   <li key={item.href}>
                     <Link
@@ -2950,20 +3025,21 @@ export default function LandingClient({
               </ul>
             </div>
 
-            {/* Legal & Policies (Mandatory Razorpay-KYC links) */}
-            <div className="md:col-span-2">
+            {/* Legal & Support */}
+            <div className="md:col-span-3">
               <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                Policies
+                Company &amp; Policies
               </h3>
               <ul className="mt-2.5 space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
                 {[
+                  { label: 'About Us', href: '/about' },
+                  { label: 'Contact Support', href: '/contact' },
                   { label: 'Terms & Conditions', href: '/legal/terms' },
                   { label: 'Privacy Policy', href: '/legal/privacy' },
                   {
                     label: 'Refund & Cancellation',
                     href: '/legal/refund-policy',
                   },
-                  { label: 'Preferences', href: '/settings' },
                 ].map((item) => (
                   <li key={item.href}>
                     <Link
@@ -2976,59 +3052,16 @@ export default function LandingClient({
                 ))}
               </ul>
             </div>
-
-            {/* Popular Localities */}
-            <div className="md:col-span-4">
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                Popular Localities ({activeHubName})
-              </h3>
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {footerLocalities.map((locality) => (
-                  <Link
-                    key={locality.slug}
-                    href={locality.href}
-                    onClick={() =>
-                      trackAppEvent({
-                        event_type: 'shortcut_click',
-                        feature_area: 'home',
-                        target_id: locality.slug,
-                        locality: locality.name,
-                      })
-                    }
-                    className="inline-flex items-center rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 transition-colors hover:border-theme-primary hover:text-theme-primary"
-                  >
-                    {locality.name}
-                  </Link>
-                ))}
-              </div>
-            </div>
           </div>
 
-          <div className="mt-7 flex flex-col gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-4 text-[11px] text-slate-500 dark:text-slate-400 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mt-6 flex flex-col gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-4 text-[11px] text-slate-500 dark:text-slate-400 sm:flex-row sm:items-center sm:justify-between">
             <p>
               © {currentYear} {identity.app_name || 'DD oodle'} • {activeHubName} Hub,{' '}
               {activeHubState}
             </p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <Link href="/about" className="hover:text-theme-primary">
-                About
-              </Link>
-              <Link href="/contact" className="hover:text-theme-primary">
-                Contact
-              </Link>
-              <Link href="/legal/terms" className="hover:text-theme-primary">
-                Terms
-              </Link>
-              <Link href="/legal/privacy" className="hover:text-theme-primary">
-                Privacy
-              </Link>
-              <Link
-                href="/legal/refund-policy"
-                className="hover:text-theme-primary"
-              >
-                Refund Policy
-              </Link>
-            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Built for {activeHubName}
+            </p>
           </div>
         </div>
       </footer>

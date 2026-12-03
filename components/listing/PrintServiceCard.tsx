@@ -175,8 +175,8 @@ export function PrintServiceCard({
                 )}
               </div>
               <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-                First-party DD oodle print &amp; document counter with platform
-                escrow protection
+                Official DD oodle print &amp; document counter with protected
+                online payment
               </p>
             </div>
           </div>
@@ -244,7 +244,7 @@ export function PrintServiceCard({
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ps-text-muted)]">
               <span className="inline-flex items-center gap-1 font-semibold text-[var(--ps-text)]">
                 <Wallet className="h-3.5 w-3.5 text-theme-primary" />
-                <span>DD oodle Escrow Protected</span>
+                <span>Protected Online Pay</span>
               </span>
               {profile.payment_policy.allow_escrow && (
                 <span className="inline-flex items-center gap-1">
@@ -260,7 +260,7 @@ export function PrintServiceCard({
                 <Link
                   href={`/listing/${encodeURIComponent(listingId)}/print`}
                   data-testid="official-printswift-start-cta"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition-opacity hover:opacity-90 active:scale-[0.98]"
+                  className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition-opacity hover:opacity-90 active:scale-[0.98]"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Start a Print Order</span>
@@ -273,7 +273,7 @@ export function PrintServiceCard({
                   type="button"
                   disabled
                   data-testid="official-printswift-prelaunch-btn"
-                  className="inline-flex h-9 cursor-not-allowed items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 text-xs font-bold text-amber-800 dark:text-amber-300 opacity-90"
+                  className="inline-flex min-h-[44px] h-11 cursor-not-allowed items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 text-xs font-bold text-amber-800 dark:text-amber-300 opacity-90"
                 >
                   <Clock className="h-3.5 w-3.5" />
                   <span>Pre-Launch Preview — Ordering Opening Soon</span>
@@ -443,7 +443,7 @@ export function PrintServiceCard({
             )}
             <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 font-medium text-[var(--ps-text)]">
               <Wallet className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-              <span>DD oodle Escrow</span>
+              <span>Protected Online Pay</span>
             </span>
             {profile.payment_policy.allow_escrow && (
               <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 font-medium text-[var(--ps-text)]">
@@ -460,7 +460,7 @@ export function PrintServiceCard({
                 <Link
                   href={`/listing/${encodeURIComponent(listingId)}/print`}
                   data-testid="print-pro-order-cta"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition-opacity hover:opacity-90 active:scale-[0.98]"
+                  className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition-opacity hover:opacity-90 active:scale-[0.98]"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Upload &amp; Order Print</span>
@@ -470,7 +470,7 @@ export function PrintServiceCard({
                   <Link
                     href={`/listing/${encodeURIComponent(listingId)}/print?mode=custom_digital`}
                     data-testid="print-pro-custom-digital-cta"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary"
+                    className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     <span>Request Custom Digital Job</span>
@@ -481,7 +481,7 @@ export function PrintServiceCard({
               <button
                 type="button"
                 disabled
-                className="inline-flex h-9 cursor-not-allowed items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 text-xs font-bold text-amber-800 dark:text-amber-300"
+                className="inline-flex min-h-[44px] h-11 cursor-not-allowed items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 text-xs font-bold text-amber-800 dark:text-amber-300"
               >
                 <Clock className="h-3.5 w-3.5" />
                 <span>Online Print Queue Temporarily Paused</span>
@@ -595,7 +595,7 @@ export function PrintServiceCard({
           {phoneDigits && (
             <a
               href={`tel:${phoneDigits}`}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary"
+              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary"
             >
               <Phone className="h-3.5 w-3.5 text-theme-primary" />
               <span>Call</span>
@@ -606,7 +606,7 @@ export function PrintServiceCard({
               href={waHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
             >
               <MessageCircle className="h-3.5 w-3.5" />
               <span>WhatsApp / Enquire</span>

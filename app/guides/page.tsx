@@ -1,12 +1,14 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
   BookOpen,
   Building2,
+  Bus,
+  CalendarCheck,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -14,7 +16,9 @@ import {
   Compass,
   Crown,
   HelpCircle,
+  Lock,
   Megaphone,
+  Printer,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -27,27 +31,65 @@ import {
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import {
-  getAllowedGuideRoles,
-  getRoleGuideById,
-  readRoleChecklistProgress,
-  resetRoleChecklistProgress,
-  resolveRoleGuideId,
-  toggleRoleChecklistItem,
+  ALL_GUIDE_ROLE_ORDER,
+  GUIDE_REGISTRY_MAP,
+  PUBLIC_OPERATIONAL_GUIDE_ORDER,
+  getGuideById,
+  getVisibleGuideRoles,
+  readGuideChecklistProgress,
+  resetGuideChecklistProgress,
+  resolveGuideRoleId,
+  resolvePrimaryUserGuideRole,
+  toggleGuideChecklistItem,
+  type GuideRoleDefinition,
+  type GuideRoleId,
   type GuideUserContext,
-  type RoleGuideDefinition,
-  type RoleGuideId,
-} from '@/lib/guides/role-guides';
+} from '@/lib/guides/registry';
 
-const ROLE_ICON_MAP: Record<RoleGuideId, typeof Compass> = {
-  visitor: Compass,
-  owner: Store,
-  staff: Users,
-  driver: Truck,
+const ROLE_ICON_MAP: Record<GuideRoleId, typeof Compass> = {
+  customer: Compass,
+  shop_cafe_owner: Store,
+  staff_pos: Users,
+  print_shop: Printer,
+  venue_property_host: CalendarCheck,
+  bus_vehicle_operator: Bus,
+  pnd_driver: Truck,
+  bulletin_publisher: Megaphone,
   mediator: ShieldCheck,
   hub_manager: Building2,
-  advertiser: Megaphone,
   super_admin: Crown,
 };
+
+function createEmptyChecklistMap(): Record<GuideRoleId, Record<string, boolean>> {
+  return {
+    customer: {},
+    shop_cafe_owner: {},
+    staff_pos: {},
+    print_shop: {},
+    venue_property_host: {},
+    bus_vehicle_operator: {},
+    pnd_driver: {},
+    bulletin_publisher: {},
+    mediator: {},
+    hub_manager: {},
+    super_admin: {},
+  };
+}
+
+function findRoleForArticle(
+  articleId: string,
+  visibleRoleIds: readonly GuideRoleId[]
+): GuideRoleId | null {
+  const clean = articleId.trim();
+  if (!clean) return null;
+  for (const rId of visibleRoleIds) {
+    const def = GUIDE_REGISTRY_MAP[rId];
+    if (def.articles.some((a) => a.id === clean)) {
+      return rId;
+    }
+  }
+  return null;
+}
 
 function RoleGuidesHubInner() {
   const router = useRouter();
@@ -55,10 +97,12 @@ function RoleGuidesHubInner() {
   const { user, role: authRole, realRole, isLoading: authLoading } = useAuth();
 
   const roleParam = searchParams.get('role');
+  const articleParam = searchParams.get('article')?.trim() || '';
   const queryParam = searchParams.get('q') || '';
 
   const [hatsContext, setHatsContext] = useState<Partial<GuideUserContext>>({});
   const [hatsLoading, setHatsLoading] = useState(false);
+  const scrolledArticleRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -132,88 +176,103 @@ function RoleGuidesHubInner() {
     };
   }, [user?.id]);
 
-  const allowedRoleIds = useMemo<RoleGuideId[]>(
-    () =>
-      getAllowedGuideRoles({
-        isAuthenticated: Boolean(user?.id),
-        email: user?.email,
-        role: authRole || hatsContext.role,
-        realRole: realRole || hatsContext.role,
-        hasOwnerHat: hatsContext.hasOwnerHat,
-        hasStaffHat: hatsContext.hasStaffHat,
-        hasDriverHat: hatsContext.hasDriverHat,
-        hasMediatorHat: hatsContext.hasMediatorHat,
-        hasHubManagerHat: hatsContext.hasHubManagerHat,
-        hasAdvertiserHat: hatsContext.hasAdvertiserHat,
-        ownedListingsCount: hatsContext.ownedListingsCount,
-        ownedVehiclesCount: hatsContext.ownedVehiclesCount,
-        staffDelegationsCount: hatsContext.staffDelegationsCount,
-        managedHubsCount: hatsContext.managedHubsCount,
-        bulletinsCount: hatsContext.bulletinsCount,
-        driverActive: hatsContext.driverActive,
-      }),
+  const userContext = useMemo<GuideUserContext>(
+    () => ({
+      isAuthenticated: Boolean(user?.id),
+      email: user?.email,
+      role: authRole || hatsContext.role,
+      realRole: realRole || hatsContext.role,
+      hasOwnerHat: hatsContext.hasOwnerHat,
+      hasStaffHat: hatsContext.hasStaffHat,
+      hasDriverHat: hatsContext.hasDriverHat,
+      hasMediatorHat: hatsContext.hasMediatorHat,
+      hasHubManagerHat: hatsContext.hasHubManagerHat,
+      hasAdvertiserHat: hatsContext.hasAdvertiserHat,
+      ownedListingsCount: hatsContext.ownedListingsCount,
+      ownedVehiclesCount: hatsContext.ownedVehiclesCount,
+      staffDelegationsCount: hatsContext.staffDelegationsCount,
+      managedHubsCount: hatsContext.managedHubsCount,
+      bulletinsCount: hatsContext.bulletinsCount,
+      driverActive: hatsContext.driverActive,
+    }),
     [user?.id, user?.email, authRole, realRole, hatsContext]
   );
 
-  const allowedGuides = useMemo<RoleGuideDefinition[]>(
-    () => allowedRoleIds.map((id) => getRoleGuideById(id)),
-    [allowedRoleIds]
+  const visibleRoleIds = useMemo<GuideRoleId[]>(
+    () => getVisibleGuideRoles(userContext),
+    [userContext]
   );
 
-  const defaultUserRole = useMemo<RoleGuideId>(() => {
-    const resolved = resolveRoleGuideId(authRole || realRole || 'visitor');
-    if (allowedRoleIds.includes(resolved)) return resolved;
-    const primaryOp = allowedRoleIds.find((r) => r !== 'visitor');
-    return primaryOp || 'visitor';
-  }, [authRole, realRole, allowedRoleIds]);
+  const visibleGuides = useMemo<GuideRoleDefinition[]>(
+    () => visibleRoleIds.map((id) => getGuideById(id)),
+    [visibleRoleIds]
+  );
 
-  const [selectedRole, setSelectedRole] = useState<RoleGuideId>(() => {
-    const requested = roleParam ? resolveRoleGuideId(roleParam) : defaultUserRole;
-    return allowedRoleIds.includes(requested) ? requested : defaultUserRole;
+  const primaryUserRole = useMemo<GuideRoleId>(
+    () => resolvePrimaryUserGuideRole(userContext),
+    [userContext]
+  );
+
+  const [selectedRole, setSelectedRole] = useState<GuideRoleId>(() => {
+    if (roleParam) {
+      const requested = resolveGuideRoleId(roleParam);
+      if (visibleRoleIds.includes(requested)) return requested;
+    }
+    if (articleParam) {
+      const owningRole = findRoleForArticle(articleParam, visibleRoleIds);
+      if (owningRole) return owningRole;
+    }
+    return primaryUserRole;
   });
+
   const [searchQuery, setSearchQuery] = useState<string>(queryParam);
-  const [searchScope, setSearchScope] = useState<'active' | 'all'>(() =>
-    queryParam.trim().length > 0 && allowedRoleIds.length > 1 ? 'all' : 'active'
-  );
+  const [searchScope, setSearchScope] = useState<'all' | 'active'>('all');
   const [checkedByRole, setCheckedByRole] = useState<
-    Record<RoleGuideId, Record<string, boolean>>
-  >({
-    visitor: {},
-    owner: {},
-    staff: {},
-    driver: {},
-    mediator: {},
-    hub_manager: {},
-    advertiser: {},
-    super_admin: {},
-  });
-  const [openWorkflowIds, setOpenWorkflowIds] = useState<Record<string, boolean>>(
+    Record<GuideRoleId, Record<string, boolean>>
+  >(() => createEmptyChecklistMap());
+  const [openArticleIds, setOpenArticleIds] = useState<Record<string, boolean>>(
     {}
   );
   const [openFaqIds, setOpenFaqIds] = useState<Record<string, boolean>>({});
+  const [highlightedArticleId, setHighlightedArticleId] = useState<string | null>(
+    articleParam || null
+  );
 
-  // Silently clamp ?role= query param strictly to the user's authorized roles
+  // Sync ?role= and ?article= safely against visible roles (silently clamping unauthorized internal ops)
   useEffect(() => {
     if (authLoading || hatsLoading) return;
+
+    const articleOwner = articleParam
+      ? findRoleForArticle(articleParam, visibleRoleIds)
+      : null;
+
     if (roleParam) {
-      const requested = resolveRoleGuideId(roleParam);
-      if (allowedRoleIds.includes(requested)) {
+      const requested = resolveGuideRoleId(roleParam);
+      if (visibleRoleIds.includes(requested)) {
         setSelectedRole(requested);
-      } else {
-        setSelectedRole(defaultUserRole);
-        const params = new URLSearchParams(searchParams.toString());
-        params.set('role', defaultUserRole);
-        router.replace(`/guides?${params.toString()}`, { scroll: false });
+        return;
       }
-    } else {
-      setSelectedRole(defaultUserRole);
+      const fallbackRole = articleOwner || primaryUserRole;
+      setSelectedRole(fallbackRole);
+      const params = new URLSearchParams(searchParams.toString());
+      params.set('role', fallbackRole);
+      router.replace(`/guides?${params.toString()}`, { scroll: false });
+      return;
     }
+
+    if (articleOwner) {
+      setSelectedRole(articleOwner);
+      return;
+    }
+
+    setSelectedRole(primaryUserRole);
   }, [
     authLoading,
     hatsLoading,
     roleParam,
-    allowedRoleIds,
-    defaultUserRole,
+    articleParam,
+    visibleRoleIds,
+    primaryUserRole,
     searchParams,
     router,
   ]);
@@ -221,54 +280,70 @@ function RoleGuidesHubInner() {
   useEffect(() => {
     if (queryParam) {
       setSearchQuery(queryParam);
+      setSearchScope('all');
     }
   }, [queryParam]);
 
+  // Hydrate persisted checklist progress across all roles
   useEffect(() => {
-    if (allowedRoleIds.length <= 1 && searchScope !== 'active') {
-      setSearchScope('active');
+    const nextMap = createEmptyChecklistMap();
+    for (const rId of ALL_GUIDE_ROLE_ORDER) {
+      nextMap[rId] = readGuideChecklistProgress(rId);
     }
-  }, [allowedRoleIds.length, searchScope]);
-
-  // Hydrate persisted checklist progress for authorized roles
-  useEffect(() => {
-    const nextMap: Record<RoleGuideId, Record<string, boolean>> = {
-      visitor: readRoleChecklistProgress('visitor'),
-      owner: readRoleChecklistProgress('owner'),
-      staff: readRoleChecklistProgress('staff'),
-      driver: readRoleChecklistProgress('driver'),
-      mediator: readRoleChecklistProgress('mediator'),
-      hub_manager: readRoleChecklistProgress('hub_manager'),
-      advertiser: readRoleChecklistProgress('advertiser'),
-      super_admin: readRoleChecklistProgress('super_admin'),
-    };
     setCheckedByRole(nextMap);
   }, []);
 
   const activeGuide = useMemo(
     () =>
-      getRoleGuideById(
-        allowedRoleIds.includes(selectedRole) ? selectedRole : defaultUserRole
+      getGuideById(
+        visibleRoleIds.includes(selectedRole) ? selectedRole : primaryUserRole
       ),
-    [allowedRoleIds, selectedRole, defaultUserRole]
+    [visibleRoleIds, selectedRole, primaryUserRole]
   );
 
-  // Auto-open the first 2 workflows of the active role
+  // Auto-open the first 2 articles (plus any deep-linked ?article= target)
   useEffect(() => {
     const initialOpen: Record<string, boolean> = {};
-    activeGuide.workflows.slice(0, 2).forEach((wf) => {
-      initialOpen[wf.id] = true;
+    activeGuide.articles.slice(0, 2).forEach((article) => {
+      initialOpen[article.id] = true;
     });
-    setOpenWorkflowIds(initialOpen);
-  }, [activeGuide]);
+    if (
+      articleParam &&
+      activeGuide.articles.some((article) => article.id === articleParam)
+    ) {
+      initialOpen[articleParam] = true;
+      setHighlightedArticleId(articleParam);
+    }
+    setOpenArticleIds(initialOpen);
+  }, [activeGuide, articleParam]);
 
-  const handleSelectRole = (nextRole: RoleGuideId) => {
-    const safeRole = allowedRoleIds.includes(nextRole)
+  // Smooth-scroll to deep-linked ?article= once rendered
+  useEffect(() => {
+    if (!articleParam) return;
+    if (scrolledArticleRef.current === `${selectedRole}:${articleParam}`) return;
+    const hasMatch = activeGuide.articles.some((a) => a.id === articleParam);
+    if (!hasMatch) return;
+
+    const timer = window.setTimeout(() => {
+      const targetEl = document.getElementById(`guide-article-${articleParam}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        scrolledArticleRef.current = `${selectedRole}:${articleParam}`;
+      }
+    }, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [articleParam, selectedRole, activeGuide.articles]);
+
+  const handleSelectRole = (nextRole: GuideRoleId) => {
+    const safeRole = visibleRoleIds.includes(nextRole)
       ? nextRole
-      : defaultUserRole;
+      : primaryUserRole;
     setSelectedRole(safeRole);
+    setHighlightedArticleId(null);
     const params = new URLSearchParams(searchParams.toString());
     params.set('role', safeRole);
+    params.delete('article');
     if (searchQuery.trim()) {
       params.set('q', searchQuery.trim());
     } else {
@@ -277,16 +352,16 @@ function RoleGuidesHubInner() {
     router.replace(`/guides?${params.toString()}`, { scroll: false });
   };
 
-  const handleToggleChecklist = (roleId: RoleGuideId, itemId: string) => {
-    const updatedRoleProgress = toggleRoleChecklistItem(roleId, itemId);
+  const handleToggleChecklist = (roleId: GuideRoleId, itemId: string) => {
+    const updatedRoleProgress = toggleGuideChecklistItem(roleId, itemId);
     setCheckedByRole((prev) => ({
       ...prev,
       [roleId]: updatedRoleProgress,
     }));
   };
 
-  const handleResetChecklist = (roleId: RoleGuideId) => {
-    resetRoleChecklistProgress(roleId);
+  const handleResetChecklist = (roleId: GuideRoleId) => {
+    resetGuideChecklistProgress(roleId);
     setCheckedByRole((prev) => ({
       ...prev,
       [roleId]: {},
@@ -295,59 +370,55 @@ function RoleGuidesHubInner() {
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
-  const guidesToRender = useMemo<RoleGuideDefinition[]>(() => {
+  const guidesToRender = useMemo<GuideRoleDefinition[]>(() => {
     const baseList =
-      normalizedQuery && searchScope === 'all' && allowedGuides.length > 1
-        ? [...allowedGuides]
+      normalizedQuery && searchScope === 'all'
+        ? [...visibleGuides]
         : [activeGuide];
 
     if (!normalizedQuery) return baseList;
 
+    const tokens = normalizedQuery
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2);
+
+    const matchesText = (haystack: string) => {
+      const lower = haystack.toLowerCase();
+      if (lower.includes(normalizedQuery)) return true;
+      if (tokens.length === 0) return false;
+      return tokens.every((tok) => lower.includes(tok));
+    };
+
     return baseList
       .map((g) => {
-        const matchesRoleMeta =
-          g.title.toLowerCase().includes(normalizedQuery) ||
-          g.tagline.toLowerCase().includes(normalizedQuery);
+        const matchesRoleMeta = matchesText(
+          `${g.title} ${g.shortTitle} ${g.tagline} ${g.keywords.join(' ')}`
+        );
 
         const quickChecklist = matchesRoleMeta
           ? g.quickChecklist
-          : g.quickChecklist.filter(
-              (c) =>
-                c.label.toLowerCase().includes(normalizedQuery) ||
-                c.detail.toLowerCase().includes(normalizedQuery)
+          : g.quickChecklist.filter((c) =>
+              matchesText(`${c.label} ${c.detail}`)
             );
 
-        const workflows = g.workflows.filter(
-          (w) =>
-            w.title.toLowerCase().includes(normalizedQuery) ||
-            w.category.toLowerCase().includes(normalizedQuery) ||
-            w.summary.toLowerCase().includes(normalizedQuery) ||
-            w.flowBadges.some((b) =>
-              b.toLowerCase().includes(normalizedQuery)
-            ) ||
-            w.steps.some((s) => s.toLowerCase().includes(normalizedQuery)) ||
-            (w.proTip && w.proTip.toLowerCase().includes(normalizedQuery)) ||
-            (w.caution && w.caution.toLowerCase().includes(normalizedQuery))
+        const articles = g.articles.filter((a) =>
+          matchesText(
+            `${a.title} ${a.shortHint} ${a.category} ${a.summary} ${a.flowBadges.join(' ')} ${a.steps.join(' ')} ${a.keywords.join(' ')} ${a.proTip || ''} ${a.caution || ''}`
+          )
         );
 
-        const rulesAndSafety = g.rulesAndSafety.filter(
-          (r) =>
-            r.title.toLowerCase().includes(normalizedQuery) ||
-            r.badge.toLowerCase().includes(normalizedQuery) ||
-            r.description.toLowerCase().includes(normalizedQuery)
+        const rulesAndSafety = g.rulesAndSafety.filter((r) =>
+          matchesText(`${r.title} ${r.badge} ${r.description}`)
         );
 
-        const faqs = g.faqs.filter(
-          (f) =>
-            f.question.toLowerCase().includes(normalizedQuery) ||
-            f.answer.toLowerCase().includes(normalizedQuery) ||
-            f.keywords.some((k) => k.toLowerCase().includes(normalizedQuery))
+        const faqs = g.faqs.filter((f) =>
+          matchesText(`${f.question} ${f.answer} ${f.keywords.join(' ')}`)
         );
 
         return {
           ...g,
           quickChecklist,
-          workflows,
+          articles,
           rulesAndSafety,
           faqs,
         };
@@ -355,25 +426,23 @@ function RoleGuidesHubInner() {
       .filter(
         (g) =>
           g.quickChecklist.length > 0 ||
-          g.workflows.length > 0 ||
+          g.articles.length > 0 ||
           g.rulesAndSafety.length > 0 ||
           g.faqs.length > 0
       );
-  }, [activeGuide, allowedGuides, normalizedQuery, searchScope]);
+  }, [activeGuide, visibleGuides, normalizedQuery, searchScope]);
 
-  const hasMultipleRoles = allowedGuides.length > 1;
+  const internalOpsCount = visibleRoleIds.length - PUBLIC_OPERATIONAL_GUIDE_ORDER.length;
   const heroRoleBadgeLabel =
-    allowedGuides.length >= 8
-      ? 'DD oodle Playbook • All 8 Roles'
-      : hasMultipleRoles
-        ? `DD oodle Playbook • ${allowedGuides.length} Active Roles`
-        : `DD oodle Playbook • ${activeGuide.shortTitle} Guide`;
+    internalOpsCount > 0
+      ? `DD oodle Help Hub • 8 Roles + ${internalOpsCount} Ops`
+      : 'DD oodle Help Hub • All 8 Roles';
 
   return (
     <main className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] pb-24">
       {/* Top Hero & Search Header */}
       <section className="border-b border-[var(--ps-border)] bg-[var(--ps-surface)]">
-        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-5">
+        <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8 space-y-4">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="space-y-1.5 max-w-2xl">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ps-accent)]/12 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[var(--ps-accent)]">
@@ -381,18 +450,16 @@ function RoleGuidesHubInner() {
                 <span>{heroRoleBadgeLabel}</span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--ps-text)]">
-                {hasMultipleRoles
-                  ? 'Interactive Role Guides & Workflows'
-                  : `${activeGuide.shortTitle} Guide & Workflows`}
+                How DD oodle Works — Step-by-Step Guides
               </h1>
               <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] leading-relaxed">
-                {hasMultipleRoles
-                  ? 'Step-by-step checklists, escrow & asymmetric OTP safety rules, and live workspace links tailored for your active DD oodle roles.'
-                  : 'Step-by-step checklists, Pick N Drop OTP safety rules, and quick actions tailored for your DD oodle account.'}
+                Plain-English checklists, guides, and quick links for customers,
+                local shop owners, counter staff, print shops, venue hosts, bus
+                operators, drivers, and bulletin publishers in Lamka.
               </p>
             </div>
 
-            {/* Instant Search Bar + Scope Toggle */}
+            {/* Instant Cross-Role Search Bar + Scope Toggle */}
             <div className="w-full lg:max-w-md space-y-2">
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[var(--ps-text-muted)]" />
@@ -400,33 +467,44 @@ function RoleGuidesHubInner() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search OTPs, Sangam plots, UPI escrow, KYC, staff..."
-                  aria-label="Search role guides, checklists, and FAQs"
+                  placeholder="Search Sangam plots, POS counter, bus seats, print, LPG..."
+                  aria-label="Search all role guides, checklists, and FAQs"
                   data-testid="guides-search-input"
-                  className="h-11 min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-10 pr-10 text-xs font-medium text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                  className="h-11 min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-10 pr-12 text-xs font-medium text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Clear guide search"
-                    className="absolute right-1.5 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
+                    className="absolute right-0 inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-4 w-4" />
                   </button>
                 )}
               </div>
 
-              {normalizedQuery && hasMultipleRoles && (
-                <div className="flex items-center justify-between gap-2 text-[11px]">
+              {normalizedQuery && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className="text-[var(--ps-text-muted)]">
                     Search scope:
                   </span>
-                  <div className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5">
+                  <div className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5 gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSearchScope('all')}
+                      className={`min-h-[44px] rounded-lg px-3 text-[11px] font-bold transition-colors cursor-pointer ${
+                        searchScope === 'all'
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      All Guides ({visibleGuides.length})
+                    </button>
                     <button
                       type="button"
                       onClick={() => setSearchScope('active')}
-                      className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                      className={`min-h-[44px] rounded-lg px-3 text-[11px] font-bold transition-colors cursor-pointer ${
                         searchScope === 'active'
                           ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                           : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -434,40 +512,32 @@ function RoleGuidesHubInner() {
                     >
                       {activeGuide.shortTitle} Only
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setSearchScope('all')}
-                      className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
-                        searchScope === 'all'
-                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                      }`}
-                    >
-                      All My Roles ({allowedGuides.length})
-                    </button>
                   </div>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Role Switcher Strip — hidden for single-role Visitors */}
+          {/* Horizontal Scrollable 8-Role (+ Authorized Internal Ops) Switcher Strip */}
           {hatsLoading ? (
-            <div className="flex items-center gap-2 pt-1 pb-1">
-              <div className="dd-shimmer h-11 w-32 rounded-xl" />
-              <div className="dd-shimmer h-11 w-36 rounded-xl" />
+            <div className="flex items-center gap-2 pt-1 pb-1 overflow-hidden">
+              <div className="dd-shimmer h-11 w-28 shrink-0 rounded-xl" />
+              <div className="dd-shimmer h-11 w-32 shrink-0 rounded-xl" />
+              <div className="dd-shimmer h-11 w-28 shrink-0 rounded-xl" />
+              <div className="dd-shimmer h-11 w-32 shrink-0 rounded-xl" />
             </div>
-          ) : hasMultipleRoles ? (
+          ) : (
             <div
               role="tablist"
               aria-label="Select Role Guide"
               data-testid="guides-role-switcher"
               className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1 pb-1"
             >
-              {allowedGuides.map((role) => {
+              {visibleGuides.map((role) => {
                 const Icon = ROLE_ICON_MAP[role.id];
                 const isSelected = selectedRole === role.id;
-                const isCurrentUserRole = defaultUserRole === role.id;
+                const isCurrentUserRole = primaryUserRole === role.id;
+                const isInternalOps = role.visibility === 'internal_ops';
                 const roleProgress = checkedByRole[role.id] || {};
                 const roleDone = role.quickChecklist.filter(
                   (i) => roleProgress[i.id]
@@ -489,7 +559,19 @@ function RoleGuidesHubInner() {
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     <span>{role.shortTitle}</span>
-                    {isCurrentUserRole && (
+                    {isInternalOps && (
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                          isSelected
+                            ? 'bg-white/20 text-[var(--ps-accent-fg)]'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        <Lock className="h-2.5 w-2.5" />
+                        <span>{role.id === 'super_admin' ? 'Admin' : 'Ops'}</span>
+                      </span>
+                    )}
+                    {isCurrentUserRole && !isInternalOps && (
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
                           isSelected
@@ -515,7 +597,7 @@ function RoleGuidesHubInner() {
                 );
               })}
             </div>
-          ) : null}
+          )}
         </div>
       </section>
 
@@ -528,18 +610,18 @@ function RoleGuidesHubInner() {
               No guide topics matched &ldquo;{searchQuery}&rdquo;
             </h2>
             <p className="text-xs text-[var(--ps-text-muted)] max-w-md mx-auto">
-              {hasMultipleRoles
-                ? 'Try searching across all of your active roles or clear your search query to browse the step-by-step workflows.'
-                : 'Try a different keyword or clear your search query to browse all visitor steps.'}
+              Try searching a simpler word like &ldquo;print&rdquo;, &ldquo;POS&rdquo;,
+              &ldquo;Sangam&rdquo;, &ldquo;bus&rdquo;, or &ldquo;LPG&rdquo;, or clear
+              your search to browse all step-by-step guides.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              {hasMultipleRoles && searchScope !== 'all' && (
+              {searchScope !== 'all' && (
                 <button
                   type="button"
                   onClick={() => setSearchScope('all')}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                 >
-                  <span>Search My Active Roles</span>
+                  <span>Search All Guides</span>
                 </button>
               )}
               <button
@@ -555,9 +637,9 @@ function RoleGuidesHubInner() {
           guidesToRender.map((guide) => {
             const RoleIcon = ROLE_ICON_MAP[guide.id];
             const roleChecklist = checkedByRole[guide.id] || {};
-            const doneCount = ROLE_ICON_MAP[guide.id]
-              ? guide.quickChecklist.filter((i) => roleChecklist[i.id]).length
-              : 0;
+            const doneCount = guide.quickChecklist.filter(
+              (i) => roleChecklist[i.id]
+            ).length;
             const totalCount = guide.quickChecklist.length;
 
             return (
@@ -578,7 +660,13 @@ function RoleGuidesHubInner() {
                           <span className="rounded-full bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
                             {guide.audienceBadge}
                           </span>
-                          {guide.id === defaultUserRole && (
+                          {guide.visibility === 'internal_ops' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                              <Lock className="h-3 w-3" />
+                              <span>Internal Operations</span>
+                            </span>
+                          )}
+                          {guide.id === primaryUserRole && (
                             <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                               Active Account Role
                             </span>
@@ -606,11 +694,11 @@ function RoleGuidesHubInner() {
                   </div>
                 </section>
 
-                {/* Grid: Left Column (Interactive Quick-Start Checklist + Safety Rules), Right Column (Step-by-Step Workflows & FAQs) */}
+                {/* Grid: Left Rail (Checklist + Safety Rules), Right Column (Step-by-Step Guides & FAQs) */}
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-                  {/* Left Rail (lg:col-span-5): Checklist & Safety Rules */}
+                  {/* Left Rail */}
                   <div className="lg:col-span-5 space-y-6">
-                    {/* Interactive Quick-Start Checklist */}
+                    {/* Quick-Start Checklist */}
                     {guide.quickChecklist.length > 0 && (
                       <section
                         data-testid={`guide-checklist-${guide.id}`}
@@ -619,7 +707,7 @@ function RoleGuidesHubInner() {
                         <div className="flex items-center justify-between gap-2">
                           <div>
                             <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
-                              Interactive Quick-Start Checklist
+                              Quick-Start Checklist
                             </h3>
                             <p className="text-xs text-[var(--ps-text-muted)]">
                               {doneCount} of {totalCount} steps completed (saved
@@ -687,7 +775,7 @@ function RoleGuidesHubInner() {
                                       onClick={() =>
                                         handleToggleChecklist(guide.id, item.id)
                                       }
-                                      className="text-left w-full cursor-pointer"
+                                      className="text-left w-full min-h-[44px] flex flex-col justify-center cursor-pointer"
                                     >
                                       <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-accent)] block">
                                         Step {idx + 1}
@@ -709,7 +797,7 @@ function RoleGuidesHubInner() {
                                       <div className="pt-1">
                                         <Link
                                           href={item.ctaHref}
-                                          className="inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-[var(--ps-accent)] hover:underline"
+                                          className="inline-flex min-h-[44px] items-center gap-1 text-xs font-bold text-[var(--ps-accent)] hover:underline"
                                         >
                                           <span>{item.ctaLabel}</span>
                                           <ArrowRight className="h-3 w-3" />
@@ -725,13 +813,13 @@ function RoleGuidesHubInner() {
                       </section>
                     )}
 
-                    {/* Rules, Escrow & Privacy Guardrails */}
+                    {/* Safety & Privacy Rules */}
                     {guide.rulesAndSafety.length > 0 && (
                       <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-3.5 shadow-xs">
                         <div className="flex items-center gap-2">
                           <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                           <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
-                            Escrow, OTP &amp; Permission Guardrails
+                            Safety &amp; Trust Guidelines
                           </h3>
                         </div>
 
@@ -759,58 +847,72 @@ function RoleGuidesHubInner() {
                     )}
                   </div>
 
-                  {/* Right Column (lg:col-span-7): Expandable Workflows & FAQ Accordions */}
+                  {/* Right Column: Expandable Step-by-Step Guides & FAQs */}
                   <div className="lg:col-span-7 space-y-6">
-                    {/* Expandable Step-by-Step Workflows */}
-                    {guide.workflows.length > 0 && (
+                    {guide.articles.length > 0 && (
                       <section className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <Sparkles className="h-4 w-4 text-[var(--ps-accent)]" />
                             <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
-                              Step-by-Step Operational Workflows
+                              Step-by-Step Guides
                             </h3>
                           </div>
                           <span className="text-xs text-[var(--ps-text-muted)]">
-                            {guide.workflows.length} workflows
+                            {guide.articles.length}{' '}
+                            {guide.articles.length === 1 ? 'guide' : 'guides'}
                           </span>
                         </div>
 
                         <div className="space-y-3">
-                          {guide.workflows.map((wf) => {
+                          {guide.articles.map((article) => {
                             const isExpanded =
-                              Boolean(openWorkflowIds[wf.id]) ||
+                              Boolean(openArticleIds[article.id]) ||
                               Boolean(normalizedQuery);
+                            const isHighlighted =
+                              highlightedArticleId === article.id;
 
                             return (
                               <article
-                                key={wf.id}
-                                data-testid={`guide-workflow-card-${wf.id}`}
-                                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden shadow-xs"
+                                key={article.id}
+                                id={`guide-article-${article.id}`}
+                                data-testid={`guide-workflow-card-${article.id}`}
+                                className={`scroll-mt-24 rounded-2xl border bg-[var(--ps-surface)] overflow-hidden shadow-xs transition-all ${
+                                  isHighlighted
+                                    ? 'border-[var(--ps-accent)] ring-2 ring-[var(--ps-ring)]'
+                                    : 'border-[var(--ps-border)]'
+                                }`}
                               >
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    setOpenWorkflowIds((prev) => ({
+                                    setOpenArticleIds((prev) => ({
                                       ...prev,
-                                      [wf.id]: !isExpanded,
+                                      [article.id]: !isExpanded,
                                     }))
                                   }
                                   aria-expanded={isExpanded}
                                   className="flex w-full min-h-[56px] items-center justify-between gap-3 px-4 py-3.5 sm:px-5 text-left hover:bg-[var(--ps-surface-alt)]/50 transition-colors cursor-pointer"
                                 >
                                   <div className="space-y-1 min-w-0">
-                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent)] block">
-                                      {wf.category}
-                                    </span>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent)]">
+                                        {article.category}
+                                      </span>
+                                      {isHighlighted && (
+                                        <span className="rounded-full bg-[var(--ps-accent)]/15 px-2 py-0.5 text-[9px] font-extrabold uppercase text-[var(--ps-accent)]">
+                                          Selected Guide
+                                        </span>
+                                      )}
+                                    </div>
                                     <h4 className="text-sm font-extrabold text-[var(--ps-text)]">
-                                      {wf.title}
+                                      {article.title}
                                     </h4>
                                     <p className="text-xs text-[var(--ps-text-muted)] line-clamp-2">
-                                      {wf.summary}
+                                      {article.summary}
                                     </p>
                                   </div>
-                                  <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]">
+                                  <span className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]">
                                     {isExpanded ? (
                                       <ChevronUp className="h-4 w-4" />
                                     ) : (
@@ -821,11 +923,11 @@ function RoleGuidesHubInner() {
 
                                 {isExpanded && (
                                   <div className="border-t border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-4 sm:px-5 space-y-4">
-                                    {/* Visual Status / Flow Badges */}
+                                    {/* Visual Flow Badges */}
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                      {wf.flowBadges.map((badge, bIdx) => (
+                                      {article.flowBadges.map((badge, bIdx) => (
                                         <React.Fragment
-                                          key={`${wf.id}-flow-${bIdx}`}
+                                          key={`${article.id}-flow-${bIdx}`}
                                         >
                                           <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text)]">
                                             <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--ps-accent)]/15 text-[10px] font-extrabold text-[var(--ps-accent)]">
@@ -833,18 +935,18 @@ function RoleGuidesHubInner() {
                                             </span>
                                             <span>{badge}</span>
                                           </span>
-                                          {bIdx < wf.flowBadges.length - 1 && (
+                                          {bIdx < article.flowBadges.length - 1 && (
                                             <ArrowRight className="h-3 w-3 text-[var(--ps-text-muted)] shrink-0" />
                                           )}
                                         </React.Fragment>
                                       ))}
                                     </div>
 
-                                    {/* Numbered Steps */}
+                                    {/* Numbered Plain-English Steps */}
                                     <ol className="space-y-2.5">
-                                      {wf.steps.map((stepText, sIdx) => (
+                                      {article.steps.map((stepText, sIdx) => (
                                         <li
-                                          key={`${wf.id}-step-${sIdx}`}
+                                          key={`${article.id}-step-${sIdx}`}
                                           className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--ps-text)]"
                                         >
                                           <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ps-accent)] text-[10px] font-extrabold text-[var(--ps-accent-fg)]">
@@ -855,25 +957,26 @@ function RoleGuidesHubInner() {
                                       ))}
                                     </ol>
 
-                                    {wf.proTip && (
+                                    {article.proTip && (
                                       <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 text-xs text-emerald-800 dark:text-emerald-200">
-                                        <strong>Pro Tip:</strong> {wf.proTip}
+                                        <strong>Helpful Tip:</strong>{' '}
+                                        {article.proTip}
                                       </div>
                                     )}
 
-                                    {wf.caution && (
+                                    {article.caution && (
                                       <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
-                                        <strong>Important Guardrail:</strong>{' '}
-                                        {wf.caution}
+                                        <strong>Good to Know:</strong>{' '}
+                                        {article.caution}
                                       </div>
                                     )}
 
                                     <div className="pt-1 flex items-center justify-end">
                                       <Link
-                                        href={wf.ctaHref}
+                                        href={article.ctaHref}
                                         className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 transition-opacity"
                                       >
-                                        <span>{wf.ctaLabel}</span>
+                                        <span>{article.ctaLabel}</span>
                                         <ArrowRight className="h-3.5 w-3.5" />
                                       </Link>
                                     </div>
@@ -886,13 +989,13 @@ function RoleGuidesHubInner() {
                       </section>
                     )}
 
-                    {/* Troubleshooting FAQ Accordions */}
+                    {/* Common Questions & FAQs */}
                     {guide.faqs.length > 0 && (
                       <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-3.5 shadow-xs">
                         <div className="flex items-center gap-2">
                           <HelpCircle className="h-4 w-4 text-[var(--ps-accent)]" />
                           <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
-                            {guide.shortTitle} Troubleshooting &amp; FAQs
+                            {guide.shortTitle} Common Questions
                           </h3>
                         </div>
 
@@ -932,7 +1035,7 @@ function RoleGuidesHubInner() {
                                       <div>
                                         <Link
                                           href={faq.deepLinkUrl}
-                                          className="inline-flex min-h-[38px] items-center gap-1 text-xs font-bold text-[var(--ps-accent)] hover:underline"
+                                          className="inline-flex min-h-[44px] items-center gap-1 text-xs font-bold text-[var(--ps-accent)] hover:underline"
                                         >
                                           <span>
                                             {faq.deepLinkLabel || 'Open Section'}

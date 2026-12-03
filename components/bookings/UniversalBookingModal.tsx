@@ -1135,7 +1135,7 @@ export function UniversalBookingModal({
                   <div className="flex items-center justify-between text-[11px] text-[var(--ps-text-muted)] pt-1 border-t border-emerald-500/20">
                     <span className="flex items-center gap-1">
                       <ShieldCheck className="h-3 w-3 text-emerald-600" />
-                      <span>{calculatedQuote.advancePercent}% Advance Escrow</span>
+                      <span>{calculatedQuote.advancePercent}% Advance Deposit</span>
                     </span>
                     <span className="font-mono font-bold text-emerald-800 dark:text-emerald-300">
                       {formatBookingInr(calculatedQuote.advanceAmount)}

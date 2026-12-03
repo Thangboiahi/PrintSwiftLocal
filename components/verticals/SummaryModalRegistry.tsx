@@ -255,8 +255,8 @@ export function SummaryModalRegistry({
             <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
               <Lock className="h-3.5 w-3.5 shrink-0" />
               <span>
-                Encrypted private vault · Customer files auto-delete 48 hours
-                after collection.
+                Private file protection · Your files auto-delete 48 hours after
+                collection.
               </span>
             </div>
 

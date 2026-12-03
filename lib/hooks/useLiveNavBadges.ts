@@ -64,6 +64,7 @@ export interface LiveNavBadges {
 
 export interface LiveNavBadgeOptions {
   userId?: string | null;
+  activeHubId?: string | null;
   hasOwnerHat?: boolean;
   hasStaffHat?: boolean;
   hasAdvertiserHat?: boolean;
@@ -109,19 +110,34 @@ function toNonNegInt(value: unknown): number {
   return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
 }
 
-async function fetchUnreadBulletinsCount(): Promise<number> {
+async function fetchUnreadBulletinsCount(
+  activeHubId?: string | null
+): Promise<number> {
   if (!isSupabaseConfigured()) return 0;
   try {
     const lastSeenIso =
       getLastSeenBulletinAt() ||
       new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
     const nowIso = new Date().toISOString();
+    const cleanHubId =
+      activeHubId && UUID_RE.test(activeHubId.trim()) ? activeHubId.trim() : '';
+
+    const clauses: string[] = [
+      `or(paid_until.is.null,paid_until.gt.${nowIso})`,
+      `or(expires_at.is.null,expires_at.gt.${nowIso})`,
+    ];
+    if (cleanHubId) {
+      clauses.push(
+        `or(is_global.eq.true,hub_id.eq.${cleanHubId},target_hub_ids.cs.{${cleanHubId}})`
+      );
+    }
+
     const { count, error } = await supabase
       .from('bulletins')
       .select('id', { count: 'exact', head: true })
-      .eq('status', 'published')
+      .in('status', ['published', 'active'])
       .gt('created_at', lastSeenIso)
-      .or(`paid_until.is.null,paid_until.gt.${nowIso}`);
+      .or(`and(${clauses.join(',')})`);
     if (error) return 0;
     return toNonNegInt(count);
   } catch {
@@ -233,6 +249,8 @@ async function fetchFallbackBasicBadges(
 export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
   const rawUserId = (options.userId || '').trim();
   const userId = UUID_RE.test(rawUserId) ? rawUserId : '';
+  const rawHubId = (options.activeHubId || '').trim();
+  const activeHubId = UUID_RE.test(rawHubId) ? rawHubId : '';
   const hasOwnerHat = Boolean(options.hasOwnerHat);
   const hasStaffHat = Boolean(options.hasStaffHat);
   const hasAdvertiserHat = Boolean(options.hasAdvertiserHat);
@@ -247,7 +265,7 @@ export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
 
   const fetchAllCounts = useCallback(async () => {
     const cartCount = getCartCount();
-    const newBulletinsCount = await fetchUnreadBulletinsCount();
+    const newBulletinsCount = await fetchUnreadBulletinsCount(activeHubId);
 
     if (!userId || !isSupabaseConfigured()) {
       if (mountedRef.current) {
@@ -378,6 +396,7 @@ export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
     }
   }, [
     userId,
+    activeHubId,
     hasOwnerHat,
     hasStaffHat,
     hasAdvertiserHat,

@@ -64,7 +64,7 @@ const ROLE_INTENT_CARDS: Array<{
     id: 'owner',
     title: 'List a Business / Property',
     subtitle:
-      'Manage shops, restaurants, rooms, print orders, or real estate listings.',
+      'Run your shop, café, print counter, turf, stay, or property listing with online orders & POS billing.',
     route: '/onboarding?track=business',
     icon: Store,
   },
@@ -72,7 +72,7 @@ const ROLE_INTENT_CARDS: Array<{
     id: 'driver',
     title: 'Drive & Deliver',
     subtitle:
-      'Accept Pick N Drop parcel/passenger trips or list scheduled vehicles.',
+      'Take Pick N Drop deliveries across 5 vehicle types or list your bus, van, or cab for bookings.',
     route: '/onboarding?track=driver',
     icon: Truck,
   },
@@ -80,7 +80,7 @@ const ROLE_INTENT_CARDS: Array<{
     id: 'advertiser',
     title: 'Publish Bulletins',
     subtitle:
-      'Post district announcements, job openings, events & YouTube notices.',
+      'Share verified local notices, job openings, community events, and shop promotions.',
     route: '/onboarding?track=advertiser',
     icon: Megaphone,
   },
@@ -902,8 +902,8 @@ function GuidedOnboardingInner() {
         {step === 2 && (
           <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-6 space-y-4 shadow-xs">
             <p className="text-xs text-[var(--ps-text-muted)]">
-              Pick your main goal right now — you can switch hats or apply for
-              verified Partner/Driver KYC anytime later.
+              Pick your main goal right now — you can switch roles or complete
+              Partner &amp; Driver verification anytime later.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -988,7 +988,7 @@ function GuidedOnboardingInner() {
             <div className="flex items-center gap-2.5 min-w-0">
               <Briefcase className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
               <span className="text-[var(--ps-text-muted)]">
-                Submitting Business Owner, Driver, or Advertiser KYC documents?
+                Verifying as a Business Owner, Driver, or Bulletin Publisher?
               </span>
             </div>
             <button
@@ -996,7 +996,7 @@ function GuidedOnboardingInner() {
               onClick={() => setShowPartnerKyc(true)}
               className="min-h-[44px] shrink-0 font-bold text-[var(--ps-accent)] hover:underline cursor-pointer px-2"
             >
-              Open KYC Center
+              Open Verification
             </button>
           </div>
 
@@ -1004,7 +1004,7 @@ function GuidedOnboardingInner() {
             <div className="flex items-center gap-2.5 min-w-0">
               <Compass className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
               <span className="text-[var(--ps-text-muted)]">
-                Want a walkthrough of all 8 roles, escrow rules &amp; quick checklists?
+                Want a plain-English walkthrough of all 8 roles, safety tips &amp; quick checklists?
               </span>
             </div>
             <Link

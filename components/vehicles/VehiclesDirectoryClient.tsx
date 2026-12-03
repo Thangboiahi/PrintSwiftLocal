@@ -561,7 +561,7 @@ export function VehiclesDirectoryClient() {
                   setTypeFilter('all');
                   setScopeFilter('all');
                 }}
-                className="mt-2 h-8 px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+                className="mt-2 min-h-[44px] h-11 px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
               >
                 Reset Filters
               </button>
@@ -629,14 +629,14 @@ export function VehiclesDirectoryClient() {
                         aria-label={
                           saved ? 'Remove saved vehicle' : 'Save vehicle'
                         }
-                        className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center border backdrop-blur-sm transition-colors cursor-pointer ${
+                        className={`absolute top-2 right-2 min-h-[44px] min-w-[44px] h-11 w-11 rounded-full flex items-center justify-center border backdrop-blur-sm transition-colors cursor-pointer ${
                           saved
                             ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
                             : 'bg-black/45 text-white border-white/25 hover:bg-black/65'
                         }`}
                       >
                         <Bookmark
-                          className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`}
+                          className={`w-4 h-4 ${saved ? 'fill-current' : ''}`}
                           aria-hidden="true"
                         />
                       </button>
@@ -693,7 +693,7 @@ export function VehiclesDirectoryClient() {
                         </div>
                         <div className="text-right">
                           <div className="text-[var(--ps-text-muted)]">
-                            Escrow Advance
+                            Booking Deposit
                           </div>
                           <div className="font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
                             {Math.max(0, Number(item.advance_percent ?? 20))}% to hold

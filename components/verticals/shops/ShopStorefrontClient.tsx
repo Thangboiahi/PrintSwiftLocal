@@ -790,7 +790,7 @@ export function ShopStorefrontClient({
                   </span>
                   {forcesEscrow && (
                     <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                      Escrow Required (
+                      Online Pay Required (
                       {effectiveHandoverMode === 'pick_n_drop'
                         ? 'Rider Delivery'
                         : `> ₹${directPayMax}`}
@@ -811,7 +811,7 @@ export function ShopStorefrontClient({
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                        DD oodle Escrow (UPI / Razorpay)
+                        Protected Online Pay (UPI)
                       </span>
                       {effectiveRail === 'platform_escrow' && (
                         <Check className="h-3.5 w-3.5" />
@@ -935,7 +935,7 @@ export function ShopStorefrontClient({
                   )}
                   <span>
                     {effectiveRail === 'platform_escrow'
-                      ? `Pay ₹${Math.round(totalAmountInr).toLocaleString('en-IN')} via Escrow`
+                      ? `Pay ₹${Math.round(totalAmountInr).toLocaleString('en-IN')} Online`
                       : 'Confirm Order'}
                   </span>
                 </button>

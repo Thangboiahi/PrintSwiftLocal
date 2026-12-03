@@ -57,6 +57,7 @@ import {
   type CachedCustomerOtpsRecord,
 } from '@/lib/offline/pwa-store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { formatHumanStatus } from '@/lib/utils/human-status';
 import { resolveInitialRole } from '@/lib/validators';
 
 function formatRoleLabel(rawRole: string): string {
@@ -720,7 +721,7 @@ function ProfileContent() {
     const accepted = await confirm({
       title: 'Sign out of DD oodle?',
       description:
-        'Signing out will end your session on this device and clear any cached offline booking OTPs for privacy.',
+        'Signing out will end your session on this device and clear any saved offline booking codes for privacy.',
       confirmLabel: 'Sign Out',
       cancelLabel: 'Stay Signed In',
       variant: 'danger',
@@ -886,8 +887,8 @@ function ProfileContent() {
                         <BadgeCheck className="h-3 w-3" />
                         <span>
                           {hubStats.driverKycVerified
-                            ? 'KYC Verified'
-                            : 'KYC Pending'}
+                            ? 'ID Verified'
+                            : 'Verification Pending'}
                         </span>
                       </span>
                     )}
@@ -923,7 +924,7 @@ function ProfileContent() {
                 <Link
                   href="/profile/edit"
                   data-testid="profile-hub-edit-link"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
                 >
                   <Edit3 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                   <span>Edit Profile</span>
@@ -933,7 +934,7 @@ function ProfileContent() {
                     type="button"
                     data-testid="open-role-toggle-modal-btn"
                     onClick={() => setIsRoleModalOpen(true)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-purple-500/35 bg-purple-500/10 px-3 text-xs font-bold text-purple-700 dark:text-purple-300 hover:bg-purple-500/20 transition-colors cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-purple-500/35 bg-purple-500/10 px-3.5 text-xs font-bold text-purple-700 dark:text-purple-300 hover:bg-purple-500/20 transition-colors cursor-pointer"
                   >
                     <Shield className="h-3.5 w-3.5" />
                     <span>
@@ -960,7 +961,7 @@ function ProfileContent() {
                     rel="noopener noreferrer"
                     title={platform}
                     aria-label={platform}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-medium text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
                   >
                     <SocialPlatformIcon
                       platform={platform}
@@ -1018,7 +1019,7 @@ function ProfileContent() {
                   </div>
                   <p className="text-xs text-[var(--ps-text-muted)] truncate">
                     {isDriverRole
-                      ? 'Manage Pick N Drop dispatches, Scheduled Vehicle Bookings, GPS shift & OTPs'
+                      ? 'Manage Pick N Drop deliveries, Vehicle Bookings, live shift & handover codes'
                       : getDisplayRoleLabel(profileState.role)
                         ? `Open ${getDisplayRoleLabel(profileState.role)} tools, queues, and live operations`
                         : 'Open your workspace tools, queues, and live operations'}
@@ -1041,10 +1042,10 @@ function ProfileContent() {
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                    Become a Partner, Driver, or Advertiser
+                    Become a Partner, Driver, or Bulletin Publisher
                   </h2>
                   <p className="text-xs text-[var(--ps-text-muted)]">
-                    Submit a quick KYC onboarding application to list your shop, join the Pick N Drop fleet, or publish local bulletins.
+                    Submit a quick verification application to list your shop, join the Pick N Drop fleet, or publish local bulletins.
                   </p>
                 </div>
               </div>
@@ -1091,7 +1092,7 @@ function ProfileContent() {
                 className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
               >
                 <Megaphone className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-                <span className="truncate">Advertiser Desk</span>
+                <span className="truncate">Bulletin &amp; Ads Desk</span>
               </Link>
               {(normalizedRole === 'owner' ||
                 normalizedRole === 'admin' ||
@@ -1178,7 +1179,7 @@ function ProfileContent() {
                 <div className="flex items-center gap-2">
                   <Ticket className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                    Active Booking OTPs (Available Offline)
+                    Safe Pickup &amp; Drop Codes (Available Offline)
                   </h2>
                 </div>
                 <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
@@ -1196,7 +1197,7 @@ function ProfileContent() {
                         {item.code}
                       </span>
                       <span className="rounded-md bg-[var(--ps-accent)]/15 px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]">
-                        {item.status.replace(/_/g, ' ')}
+                        {formatHumanStatus(item.status)}
                       </span>
                     </div>
                     <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
@@ -1250,7 +1251,7 @@ function ProfileContent() {
               </div>
               <Link
                 href="/bulletin"
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
               >
                 <span>Post Bulletin / Plans</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -1279,7 +1280,7 @@ function ProfileContent() {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}`
-                    : 'Subscribe or purchase a Single Post Pass on /bulletin'}
+                    : 'Subscribe or buy a Single Post Pass on the Bulletin Board'}
                 </p>
               </div>
 
@@ -1320,7 +1321,7 @@ function ProfileContent() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-bold text-[var(--ps-text)] group-hover:text-theme-primary transition-colors">
-                        My Activity &amp; Ledger
+                        My Orders &amp; Activity
                       </p>
                       <span className="font-mono text-xs font-extrabold px-2 py-0.5 rounded-full bg-theme-primary/10 text-theme-primary tabular-nums">
                         {totalSavedCount +
@@ -1333,7 +1334,7 @@ function ProfileContent() {
                       </span>
                     </div>
                     <p className="text-xs text-[var(--ps-text-muted)] truncate">
-                      Personal ledger, saved bookmarks, prints, active trips &amp; receipts
+                      Orders, bookings, saved places, prints, active trips &amp; receipts
                     </p>
                   </div>
                 </Link>
@@ -1347,7 +1348,7 @@ function ProfileContent() {
                     }}
                     aria-expanded={isLedgerExpanded}
                     aria-label="Toggle activity shortcuts"
-                    className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     <ChevronDown
                       className={`w-5 h-5 transition-transform duration-200 ${
@@ -1422,7 +1423,7 @@ function ProfileContent() {
                             Venues &amp; Stays Bookings
                           </span>
                           <span className="text-[11px] text-[var(--ps-text-muted)] truncate block">
-                            Turf slots, halls, hotels &amp; check-in OTPs
+                            Turf slots, halls, hotels &amp; check-in codes
                           </span>
                         </div>
                       </div>
@@ -1485,7 +1486,7 @@ function ProfileContent() {
                             Print &amp; Digital Orders
                           </span>
                           <span className="text-[11px] text-[var(--ps-text-muted)] truncate block">
-                            Uploads, custom quotes &amp; OTPs
+                            Uploads, custom quotes &amp; pickup codes
                           </span>
                         </div>
                       </div>
@@ -1506,7 +1507,7 @@ function ProfileContent() {
                             Site Visits, Enquiries &amp; Activity Timeline
                           </span>
                           <span className="text-[11px] text-[var(--ps-text-muted)] truncate block">
-                            Property visit approvals &amp; chronological audit feed
+                            Property visit approvals &amp; recent activity history
                           </span>
                         </div>
                       </div>

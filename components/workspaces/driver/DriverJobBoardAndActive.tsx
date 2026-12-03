@@ -156,7 +156,7 @@ export function DriverOverviewAndActive({
 
         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
           <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-            <span>Escrow Held</span>
+            <span>Payment Held</span>
             <Wallet className="h-4 w-4 text-amber-500" />
           </div>
           <p className="mt-2 font-mono text-2xl font-extrabold text-[var(--ps-text)]">
@@ -176,7 +176,7 @@ export function DriverOverviewAndActive({
             {payoutSummary?.completed_trips_count ?? 0}
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
-            Verified OTP handovers
+            Verified code handovers
           </p>
         </div>
 
@@ -210,7 +210,7 @@ export function DriverOverviewAndActive({
               Active Trip Execution
             </h2>
             <p className="text-xs text-[var(--ps-text-muted)]">
-              Follow the live route, confirm milestones, and verify OTP handovers securely.
+              Follow the live route, confirm milestones, and verify handover codes securely.
             </p>
           </div>
           <button
@@ -232,8 +232,8 @@ export function DriverOverviewAndActive({
               </p>
               <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
                 {availableCount > 0
-                  ? `${availableCount} escrow-funded job${availableCount === 1 ? '' : 's'} matching your fleet tier are ready on the Job Board.`
-                  : 'Stay Online so funded Pick N Drop orders matching your fleet tier appear here.'}
+                  ? `${availableCount} prepaid job${availableCount === 1 ? '' : 's'} matching your fleet tier are ready on the Job Board.`
+                  : 'Stay Online so prepaid Pick N Drop orders matching your fleet tier appear here.'}
               </p>
             </div>
             <button
@@ -363,10 +363,10 @@ export function DriverOverviewAndActive({
                   {/* Live Zero-Secret OTP Milestone Stepper */}
                   <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-2">
                     <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      <span>OTP Handover Milestones</span>
+                      <span>Handover Milestones</span>
                       <span className="inline-flex items-center gap-1 text-[10px] font-semibold">
                         <ShieldCheck className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                        Zero-Trust Verified
+                        Verified Securely
                       </span>
                     </div>
                     <div
@@ -377,15 +377,15 @@ export function DriverOverviewAndActive({
                       {[
                         {
                           key: 'pickup',
-                          label: '1. Pickup OTP',
+                          label: '1. Pickup Code',
                           done: pickupDone,
                           active: nextStage === 'pickup',
                         },
                         {
                           key: 'dropoff',
                           label: podRequired
-                            ? '2. Dropoff + POD'
-                            : '2. Dropoff OTP',
+                            ? '2. Dropoff + Photo'
+                            : '2. Dropoff Code',
                           done: dropoffDone,
                           active: nextStage === 'dropoff',
                         },
@@ -393,7 +393,7 @@ export function DriverOverviewAndActive({
                           ? [
                               {
                                 key: 'return',
-                                label: '3. Return OTP',
+                                label: '3. Return Code',
                                 done: returnDone,
                                 active: nextStage === 'return',
                               },
@@ -502,18 +502,18 @@ export function DriverOverviewAndActive({
                         <KeyRound className="h-4 w-4" />
                         <span>
                           {nextStage === 'pickup'
-                            ? 'Verify Pickup OTP'
+                            ? 'Verify Pickup Code'
                             : nextStage === 'dropoff'
                               ? podRequired
-                                ? 'Verify Dropoff OTP & POD'
-                                : 'Verify Dropoff OTP'
-                              : 'Verify Return OTP'}
+                                ? 'Verify Dropoff Code & Photo'
+                                : 'Verify Dropoff Code'
+                              : 'Verify Return Code'}
                         </span>
                       </button>
                     ) : (
                       <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/12 px-4 text-xs font-bold text-amber-800 dark:text-amber-200">
                         <Clock className="h-4 w-4" />
-                        Handover Complete · Awaiting Mediator Payout Release
+                        Handover Complete · Payout Pending Release
                       </span>
                     )}
                   </div>
@@ -557,10 +557,10 @@ export function DriverOverviewAndActive({
             ? `Release ${releaseOrder.order_code} Back to Dispatch Pool`
             : 'Release Assigned Trip'
         }
-        subtitle="Only allowed before Pickup OTP verification. Escrow remains safely funded for the next driver."
+        subtitle="Only allowed before Pickup Code verification. Payment stays safely held for the next driver."
         cautions={[
-          'Frequent unexcused cancellations are audited by Hub Mediators.',
-          'Once released, another verified driver can immediately accept this funded job.',
+          'Frequent unexcused cancellations are reviewed by dispatch support.',
+          'Once released, another verified driver can immediately accept this prepaid job.',
         ]}
         isDirty={releaseReason.trim().length > 0}
         isValid={!releaseReasonError}
@@ -681,7 +681,7 @@ export function DriverAvailableJobBoard({
         <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            <p className="font-bold">Job Acceptance Paused Until KYC Approval</p>
+            <p className="font-bold">Job Acceptance Paused Until ID Approval</p>
             <p className="mt-0.5 opacity-90">
               You can preview available trips now, and accepting jobs will unlock automatically once your driver profile is verified and active.
             </p>
@@ -693,10 +693,10 @@ export function DriverAvailableJobBoard({
         <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2">
           <Package className="mx-auto h-9 w-9 text-[var(--ps-text-muted)] opacity-60" />
           <p className="text-sm font-bold text-[var(--ps-text)]">
-            No unassigned funded jobs right now
+            No unassigned prepaid jobs right now
           </p>
           <p className="text-xs text-[var(--ps-text-muted)]">
-            New Pick N Drop orders verified by Dispatch Mediators appear here automatically.
+            New verified Pick N Drop orders appear here automatically.
           </p>
         </div>
       ) : (
@@ -721,7 +721,7 @@ export function DriverAvailableJobBoard({
                         </span>
                         {job.escrow_funded && (
                           <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                            Escrow Funded
+                            Prepaid
                           </span>
                         )}
                       </div>
@@ -759,7 +759,7 @@ export function DriverAvailableJobBoard({
                   className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>Accept Funded Job</span>
+                  <span>Accept Prepaid Job</span>
                 </button>
               </div>
             ))}
@@ -797,7 +797,7 @@ export function DriverAvailableJobBoard({
                               </span>
                               {job.escrow_funded && (
                                 <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                                  Escrow Funded
+                                  Prepaid
                                 </span>
                               )}
                             </div>
@@ -851,8 +851,8 @@ export function DriverAvailableJobBoard({
             ? `Accept Job ${selectedJob.order_code}?`
             : 'Accept Pick N Drop Job'
         }
-        description="This job is atomically locked to your driver account upon confirmation."
-        caution="Only accept if you can head to the pickup location immediately. Pickup & Dropoff OTP verification is required to release escrow payout."
+        description="This job is locked to your driver account once you confirm."
+        caution="Only accept if you can head to pickup right away. Pickup & Dropoff code verification is required to release your payout."
         impactSummary={
           selectedJob
             ? [

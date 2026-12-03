@@ -1148,7 +1148,7 @@ export function RestaurantMenuClient({
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
                     }`}
                   >
-                    DD oodle Escrow
+                    Protected Online Pay
                   </button>
                   {canPayManual && (
                     <button
@@ -1236,7 +1236,7 @@ export function RestaurantMenuClient({
                   )}
                   <span>
                     {effectiveRail === 'platform_escrow'
-                      ? `Pay ₹${Math.round(totalAmountInr)} via Escrow`
+                      ? `Pay ₹${Math.round(totalAmountInr)} Online`
                       : 'Place Takeaway Order'}
                   </span>
                 </button>

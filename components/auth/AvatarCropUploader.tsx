@@ -12,7 +12,8 @@ import {
   Upload,
   ZoomIn,
 } from 'lucide-react';
-import { mapSupabaseAuthError, safeFetchJson } from '@/lib/validators';
+import { mapSupabaseAuthError } from '@/lib/validators';
+import { uploadFileViaMediaApi } from '@/hooks/useStagedMedia';
 
 const ALLOWED_AVATAR_MIME_TYPES = [
   'image/jpeg',
@@ -24,17 +25,51 @@ const MAX_RAW_AVATAR_SIZE_BYTES = 10 * 1024 * 1024; // 10MB raw limit
 const EXPORT_DIMENSION_PX = 400;
 const PREVIEW_DIMENSION_PX = 208;
 
+/**
+ * Submit-time helper for parent forms using `AvatarCropUploader` in deferred mode.
+ * Uploads the staged WebP avatar via `/api/media/upload` (`entityType: 'profile'`)
+ * and returns `{ url, storagePath }` so callers can roll back on DB save errors.
+ */
+export async function uploadStagedAvatarFile(
+  file: File,
+  options?: { userId?: string; accessToken?: string }
+): Promise<{ url: string; storagePath: string }> {
+  const uid =
+    options?.userId && options.userId !== 'user' && options.userId !== 'signup'
+      ? options.userId
+      : undefined;
+  const uploaded = await uploadFileViaMediaApi(file, {
+    entityType: 'profile',
+    entityId: uid,
+    accessToken: options?.accessToken,
+  });
+  if (!uploaded.url) {
+    throw new Error('Could not resolve public URL for uploaded avatar.');
+  }
+  return {
+    url: uploaded.url,
+    storagePath: uploaded.storagePath || '',
+  };
+}
+
 export interface AvatarCropUploaderProps {
   userId?: string;
   currentAvatarUrl?: string | null;
-  onUploadComplete: (url: string) => void;
+  /** Called with the locally staged WebP File and object-URL preview (zero upload until form submit). */
+  onStageFile?: (file: File | null, previewUrl: string | null) => void;
+  /** Optional callback invoked when a URL is ready (immediate mode) or cleared on skip. */
+  onUploadComplete?: (url: string) => void;
+  /** Default false: stages cropped WebP locally until parent form submits. */
+  uploadImmediately?: boolean;
   className?: string;
 }
 
 export function AvatarCropUploader({
   userId = 'user',
   currentAvatarUrl,
+  onStageFile,
   onUploadComplete,
+  uploadImmediately = false,
   className = '',
 }: AvatarCropUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -57,11 +92,29 @@ export function AvatarCropUploader({
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(
     null
   );
+  const stagedObjectUrlRef = useRef<string | null>(null);
   const [lastCompressedBlob, setLastCompressedBlob] = useState<Blob | null>(
     null
   );
   const [compressedSizeKb, setCompressedSizeKb] = useState<number | null>(null);
   const [skippedPhoto, setSkippedPhoto] = useState(false);
+
+  const revokeStagedObjectUrl = useCallback(() => {
+    if (stagedObjectUrlRef.current) {
+      try {
+        URL.revokeObjectURL(stagedObjectUrlRef.current);
+      } catch {
+        // ignore revoke failures
+      }
+      stagedObjectUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeStagedObjectUrl();
+    };
+  }, [revokeStagedObjectUrl]);
 
   const displayAvatarUrl = uploadedPreviewUrl || currentAvatarUrl || null;
 
@@ -294,35 +347,23 @@ export function AvatarCropUploader({
       try {
         const safeUserId =
           (userId || 'signup').replace(/[^a-zA-Z0-9_-]/g, '-') || 'signup';
-
-        const formData = new FormData();
-        formData.append('file', blobToUpload, `${safeUserId}.webp`);
-        formData.append('entityType', 'profile');
-        if (userId && userId !== 'user' && userId !== 'signup') {
-          formData.append('entityId', userId);
-        }
-        formData.append('userId', safeUserId);
-
-        const payload = await safeFetchJson<{
-          url?: string;
-          success?: boolean;
-          error?: string;
-        }>('/api/media/upload', {
-          method: 'POST',
-          body: formData,
+        const webpFile = new File([blobToUpload], `${safeUserId}.webp`, {
+          type: 'image/webp',
         });
 
-        if (!payload?.url) {
-          throw new Error(
-            payload?.error ||
-              'Could not resolve public URL for uploaded avatar.'
-          );
-        }
+        const uploaded = await uploadStagedAvatarFile(webpFile, {
+          userId:
+            userId && userId !== 'user' && userId !== 'signup'
+              ? userId
+              : undefined,
+        });
 
-        setUploadedPreviewUrl(payload.url);
+        revokeStagedObjectUrl();
+        setUploadedPreviewUrl(uploaded.url);
         setImageLoaded(false);
         setLastCompressedBlob(null);
-        onUploadComplete(payload.url);
+        onStageFile?.(null, null);
+        onUploadComplete?.(uploaded.url);
       } catch (err) {
         const mapped = mapSupabaseAuthError(err);
         const lower = mapped.toLowerCase();
@@ -337,7 +378,7 @@ export function AvatarCropUploader({
         setIsUploading(false);
       }
     },
-    [onUploadComplete, userId]
+    [onStageFile, onUploadComplete, revokeStagedObjectUrl, userId]
   );
 
   const handleConfirmCropAndUpload = async () => {
@@ -346,6 +387,23 @@ export function AvatarCropUploader({
       const blob = await exportCroppedWebpBlob();
       setLastCompressedBlob(blob);
       setCompressedSizeKb(Math.max(1, Math.round(blob.size / 102.4) / 10));
+
+      if (!uploadImmediately) {
+        const safeUserId =
+          (userId || 'signup').replace(/[^a-zA-Z0-9_-]/g, '-') || 'signup';
+        const stagedFile = new File([blob], `${safeUserId}.webp`, {
+          type: 'image/webp',
+        });
+        revokeStagedObjectUrl();
+        const localUrl = URL.createObjectURL(stagedFile);
+        stagedObjectUrlRef.current = localUrl;
+        setUploadedPreviewUrl(localUrl);
+        setImageLoaded(false);
+        setSkippedPhoto(false);
+        onStageFile?.(stagedFile, localUrl);
+        return;
+      }
+
       await executeBlobUpload(blob);
     } catch (err) {
       setErrorMessage(
@@ -357,7 +415,7 @@ export function AvatarCropUploader({
   };
 
   const handleRetryUpload = async () => {
-    if (lastCompressedBlob) {
+    if (lastCompressedBlob && uploadImmediately) {
       await executeBlobUpload(lastCompressedBlob);
     } else if (imageLoaded) {
       await handleConfirmCropAndUpload();
@@ -366,11 +424,14 @@ export function AvatarCropUploader({
 
   const handleSkipPhotoForNow = () => {
     loadedImageRef.current = null;
+    revokeStagedObjectUrl();
+    setUploadedPreviewUrl(null);
     setImageLoaded(false);
     setErrorMessage(null);
     setLastCompressedBlob(null);
     setSkippedPhoto(true);
-    onUploadComplete('');
+    onStageFile?.(null, null);
+    onUploadComplete?.('');
   };
 
   return (
@@ -505,7 +566,7 @@ export function AvatarCropUploader({
                     setZoom(1);
                     setOffset({ x: 0, y: 0 });
                   }}
-                  className="text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] inline-flex items-center gap-1 py-1 px-2 rounded-lg"
+                  className="min-h-[44px] text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] inline-flex items-center gap-1 px-2.5 rounded-lg"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Reset</span>
@@ -557,7 +618,11 @@ export function AvatarCropUploader({
                 ) : (
                   <>
                     <Check className="h-4 w-4" />
-                    <span>Confirm &amp; Upload Avatar</span>
+                    <span>
+                      {uploadImmediately
+                        ? 'Confirm & Upload Photo'
+                        : 'Apply Crop'}
+                    </span>
                   </>
                 )}
               </button>

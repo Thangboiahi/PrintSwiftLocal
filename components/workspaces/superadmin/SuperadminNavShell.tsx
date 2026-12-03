@@ -174,6 +174,7 @@ export function SuperadminNavShell({
           {!collapsed && (
             <WorkspaceHelpButton
               roleId="super_admin"
+              activeTab={activeContext.item?.label || activeId}
               compact
               testId={`${testId}-help-btn`}
             />
@@ -396,6 +397,7 @@ export function SuperadminNavShell({
           trailingSlot={
             <WorkspaceHelpButton
               roleId="super_admin"
+              activeTab={activeContext.item?.label || activeId}
               compact
               testId="superadmin-mobile-help-btn"
             />

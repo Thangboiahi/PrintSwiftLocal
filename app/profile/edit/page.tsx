@@ -46,6 +46,7 @@ import {
 import { GoogleGIcon } from '@/components/ui/GoogleGIcon';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastMessage } from '@/lib/hooks/useToastNotice';
+import { useStagedMedia } from '@/hooks/useStagedMedia';
 
 const CHURACHANDPUR_LOCALITIES = [
   'Churachandpur Central (Lamka)',
@@ -168,6 +169,7 @@ function ProfileEditContent() {
   const [cropSourceFile, setCropSourceFile] = useState<File | null>(null);
   const [avatarInfo, setAvatarInfo] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const stagedAvatar = useStagedMedia({ preset: 'none', maxFiles: 1 });
 
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -336,7 +338,7 @@ function ProfileEditContent() {
   const isDirty = Boolean(
     !isLoadingProfile &&
       initialSnapshot !== '' &&
-      currentSnapshot !== initialSnapshot
+      (currentSnapshot !== initialSnapshot || stagedAvatar.items.length > 0)
   );
 
   // Browser tab close / reload dirty-state guard
@@ -658,7 +660,7 @@ function ProfileEditContent() {
     setCropSourceFile(file);
   };
 
-  const uploadAvatarFile = async (file: File) => {
+  const stageAvatarFile = async (file: File) => {
     setErrorMessage(null);
     setSuccessMessage(null);
     setAvatarInfo(null);
@@ -666,52 +668,19 @@ function ProfileEditContent() {
 
     try {
       const compressed = await compressAvatarToWebp(file);
-
-      if (!isSupabaseConfigured()) {
-        const previewDataUrl = URL.createObjectURL(compressed.blob);
-        setAvatarUrl(previewDataUrl);
-        setAvatarInfo(
-          `Compressed to ${compressed.compressedKb} KB WebP (${compressed.width}×${compressed.height}px). Click Save Changes to apply.`
-        );
-        return;
-      }
-
-      const { data: sessionData } = await supabase.auth.getSession();
-      const userId = sessionData?.session?.user?.id || authUser?.id;
-      if (!userId) {
-        throw new Error('Please sign in to upload a profile photo.');
-      }
-
-      const objectPath = `${userId}/${compressed.fileName}`;
-      const { error: uploadError } = await supabase.storage
-        .from('avatars')
-        .upload(objectPath, compressed.blob, {
-          contentType: compressed.mimeType,
-          cacheControl: '31536000',
-          upsert: true,
-        });
-
-      if (uploadError) {
-        throw new Error(uploadError.message);
-      }
-
-      const { data: publicData } = supabase.storage
-        .from('avatars')
-        .getPublicUrl(objectPath);
-
-      if (!publicData?.publicUrl) {
-        throw new Error('Uploaded photo could not generate a public URL.');
-      }
-
-      setAvatarUrl(publicData.publicUrl);
+      const webpFile = new File([compressed.blob], compressed.fileName, {
+        type: compressed.mimeType,
+      });
+      stagedAvatar.clearAll();
+      stagedAvatar.stageFiles([webpFile]);
       setAvatarInfo(
-        `Optimized to ${compressed.compressedKb} KB WebP (${compressed.width}×${compressed.height}px). Click Save Profile Changes to apply.`
+        `Ready to save (${compressed.compressedKb} KB WebP, ${compressed.width}×${compressed.height}px). Click Save Changes to upload.`
       );
     } catch (err) {
       setErrorMessage(
         err instanceof Error
           ? err.message
-          : 'Could not upload avatar photo. Please try again.'
+          : 'Could not prepare profile photo. Please try again.'
       );
     } finally {
       setIsUploadingAvatar(false);
@@ -734,6 +703,7 @@ function ProfileEditContent() {
       variant: 'danger',
     });
     if (discard) {
+      stagedAvatar.clearAll();
       router.push('/profile');
     }
   };
@@ -772,12 +742,28 @@ function ProfileEditContent() {
       if (val) socialPayload[key] = val;
     }
 
+    let uploadedAvatarPaths: string[] = [];
+    let sessionAccessToken: string | undefined;
     try {
+      let nextAvatarUrl = avatarUrl.trim();
       if (isSupabaseConfigured()) {
         const { data: sessionData } = await supabase.auth.getSession();
+        sessionAccessToken = sessionData?.session?.access_token;
         const user = sessionData?.session?.user ?? authUser;
         if (!user?.id) {
           throw new Error('You must be signed in to update your profile.');
+        }
+
+        if (stagedAvatar.items.length > 0) {
+          const uploaded = await stagedAvatar.uploadAll({
+            entityType: 'profile',
+            entityId: user.id,
+            accessToken: sessionAccessToken,
+          });
+          uploadedAvatarPaths = uploaded.storagePaths;
+          if (uploaded.urls[0]) {
+            nextAvatarUrl = uploaded.urls[0];
+          }
         }
 
         const resolvedHubUuid = isRealHubUuid(activeHubId)
@@ -798,7 +784,7 @@ function ProfileEditContent() {
               : {}),
             ...(resolvedHubUuid ? { default_hub_id: resolvedHubUuid } : {}),
             bio: bio.trim() || null,
-            avatar_url: avatarUrl.trim() || null,
+            avatar_url: nextAvatarUrl || null,
             social_links: socialPayload,
             updated_at: new Date().toISOString(),
           })
@@ -815,17 +801,22 @@ function ProfileEditContent() {
         await supabase.auth.updateUser({
           data: {
             full_name: cleanName,
-            avatar_url: avatarUrl.trim() || null,
+            avatar_url: nextAvatarUrl || null,
             phone: normalizedPhone || null,
           },
         });
+      } else if (stagedAvatar.items[0]?.previewUrl) {
+        nextAvatarUrl = stagedAvatar.items[0].previewUrl;
       }
+
+      setAvatarUrl(nextAvatarUrl);
+      stagedAvatar.clearAll();
 
       const optimisticPayload: OptimisticProfilePayload = {
         userId: authUser?.id,
         fullName: cleanName,
         phone: normalizedPhone,
-        avatarUrl: avatarUrl.trim(),
+        avatarUrl: nextAvatarUrl,
         socialLinks: socialPayload,
       };
       if (typeof window !== 'undefined') {
@@ -844,10 +835,23 @@ function ProfileEditContent() {
         );
       }
 
-      setInitialSnapshot(currentSnapshot);
+      const savedSnapshot = JSON.stringify({
+        fullName,
+        username,
+        phone,
+        preferredLocality,
+        selectedLocalityId,
+        bio,
+        avatarUrl: nextAvatarUrl,
+        socials,
+      });
+      setInitialSnapshot(savedSnapshot);
       setSuccessMessage('Profile saved successfully.');
       showToast({ type: 'success', message: 'Profile saved successfully.' });
     } catch (err) {
+      if (uploadedAvatarPaths.length > 0) {
+        await stagedAvatar.rollback(uploadedAvatarPaths, sessionAccessToken);
+      }
       const msg =
         err instanceof Error
           ? err.message
@@ -915,17 +919,17 @@ function ProfileEditContent() {
           onCancel={() => {
             if (!isUploadingAvatar) setCropSourceFile(null);
           }}
-          onApply={(cropped) => uploadAvatarFile(cropped)}
+          onApply={(cropped) => stageAvatarFile(cropped)}
         />
         <div
           data-testid="profile-avatar-section"
           className="flex flex-row items-center gap-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4"
         >
           <div className="relative h-20 w-20 shrink-0">
-            {avatarUrl ? (
+            {stagedAvatar.items[0]?.previewUrl || avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={avatarUrl}
+                src={stagedAvatar.items[0]?.previewUrl || avatarUrl}
                 alt={fullName || 'Avatar preview'}
                 referrerPolicy="no-referrer"
                 className="h-20 w-20 rounded-full object-cover border-2 border-[var(--ps-accent)]/40"
@@ -948,7 +952,7 @@ function ProfileEditContent() {
               />
               <button
                 type="button"
-                disabled={isUploadingAvatar}
+                disabled={isUploadingAvatar || isSaving}
                 onClick={() => fileInputRef.current?.click()}
                 data-testid="profile-avatar-upload-btn"
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-60 cursor-pointer"
@@ -966,10 +970,11 @@ function ProfileEditContent() {
                 )}
               </button>
 
-              {avatarUrl && (
+              {(stagedAvatar.items.length > 0 || avatarUrl) && (
                 <button
                   type="button"
                   onClick={() => {
+                    stagedAvatar.clearAll();
                     setAvatarUrl('');
                     setAvatarInfo('Photo removed. Click Save Changes to confirm.');
                   }}

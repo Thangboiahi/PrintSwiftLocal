@@ -231,6 +231,7 @@ export function WorkspaceNavShell({
           {!collapsed && (
             <WorkspaceHelpButton
               roleId={resolvedGuideRole}
+              activeTab={activeContext.item?.label || activeId}
               compact
               testId={`${testId}-help-btn`}
             />
@@ -496,6 +497,7 @@ export function WorkspaceNavShell({
           })}
           <WorkspaceHelpButton
             roleId={resolvedGuideRole}
+            activeTab={activeContext.item?.label || activeId}
             compact
             testId={`${testIdPrefix}-mobile-help-btn`}
           />

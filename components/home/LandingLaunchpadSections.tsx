@@ -11,7 +11,6 @@ import {
   Building2,
   Calendar,
   Car,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -1254,7 +1253,7 @@ export function HubServiceLauncherAndCivicStrip({
       {enabledDynamicBanners.length > 0 && (
         <div
           data-testid="landing-featured-banners-strip"
-          className="grid grid-cols-1 gap-2.5 md:grid-cols-2"
+          className="flex gap-2.5 overflow-x-auto pb-1 snap-x snap-mandatory md:grid md:grid-cols-2 md:overflow-visible md:pb-0"
         >
           {enabledDynamicBanners.map((banner) => {
             const Icon = getIconByKey(banner.icon_key);
@@ -1271,7 +1270,7 @@ export function HubServiceLauncherAndCivicStrip({
                   borderColor: `${banner.accent_color}38`,
                   backgroundColor: `${banner.accent_color}0D`,
                 }}
-                className="group flex items-center justify-between gap-3 rounded-2xl border p-3.5 transition-all hover:shadow-xs"
+                className="group flex w-[84vw] max-w-[320px] shrink-0 snap-start items-center justify-between gap-3 rounded-2xl border p-3.5 transition-all hover:shadow-xs md:w-auto md:max-w-none"
               >
                 <div className="flex items-start gap-3 min-w-0">
                   <div
@@ -1346,14 +1345,13 @@ export function HubVerticalSpotlights({
   foodAndShops,
   venuesAndStays,
   realEstate,
-  isPartnerUser,
 }: {
   activeHubName: string;
   moduleSwitches?: HubModuleSwitchesMap;
   foodAndShops: LandingFoodShopItem[];
   venuesAndStays: LandingVenueStayItem[];
   realEstate: LandingRealEstateItem[];
-  isPartnerUser: boolean;
+  isPartnerUser?: boolean;
 }) {
   const showFoodShops =
     (isHubModuleEnabled(moduleSwitches, 'food_orders') ||
@@ -1366,8 +1364,83 @@ export function HubVerticalSpotlights({
   const showRealEstate =
     isHubModuleEnabled(moduleSwitches, 'real_estate') && realEstate.length > 0;
 
+  const availableTabs = useMemo(() => {
+    const tabs: Array<{
+      id: 'food_shops' | 'venues_stays' | 'real_estate';
+      label: string;
+      count: number;
+    }> = [];
+    if (showFoodShops) {
+      tabs.push({ id: 'food_shops', label: 'Food & Shops', count: foodAndShops.length });
+    }
+    if (showVenuesStays) {
+      tabs.push({ id: 'venues_stays', label: 'Book & Stay', count: venuesAndStays.length });
+    }
+    if (showRealEstate) {
+      tabs.push({ id: 'real_estate', label: 'Properties', count: realEstate.length });
+    }
+    return tabs;
+  }, [
+    showFoodShops,
+    showVenuesStays,
+    showRealEstate,
+    foodAndShops.length,
+    venuesAndStays.length,
+    realEstate.length,
+  ]);
+
+  const [mobileTab, setMobileTab] = useState<'food_shops' | 'venues_stays' | 'real_estate'>(
+    () => availableTabs[0]?.id ?? 'food_shops'
+  );
+  const effectiveMobileTab = availableTabs.some((t) => t.id === mobileTab)
+    ? mobileTab
+    : (availableTabs[0]?.id ?? 'food_shops');
+
+  if (availableTabs.length === 0) {
+    return null;
+  }
+
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8 space-y-10 py-6">
+    <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8 space-y-5 md:space-y-9 py-5 md:py-6">
+      {/* Mobile-Only Compact Category Tab Switcher */}
+      {availableTabs.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Featured categories"
+          data-testid="landing-spotlights-mobile-tabs"
+          className="flex gap-1.5 overflow-x-auto pb-0.5 md:hidden"
+        >
+          {availableTabs.map((tab) => {
+            const active = effectiveMobileTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setMobileTab(tab.id)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    active
+                      ? 'bg-white/20 text-[var(--ps-accent-fg)]'
+                      : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {Math.min(tab.count, 4)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* 1. Order Local Food & Daily Shops */}
       {showFoodShops && (
         <motion.section
@@ -1376,7 +1449,9 @@ export function HubVerticalSpotlights({
           viewport={{ once: true, amount: 0.15 }}
           transition={{ duration: 0.35 }}
           data-testid="landing-spotlight-food-shops"
-          className="space-y-4"
+          className={`space-y-3.5 ${
+            effectiveMobileTab === 'food_shops' ? 'block' : 'hidden md:block'
+          }`}
         >
           <div className="flex items-end justify-between gap-3">
             <div>
@@ -1397,11 +1472,11 @@ export function HubVerticalSpotlights({
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-3.5 md:overflow-visible md:pb-0">
             {foodAndShops.slice(0, 4).map((item) => (
               <div
                 key={item.id}
-                className="group relative rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden hover:border-[var(--ps-accent)]/50 transition-all shadow-2xs flex flex-col justify-between"
+                className="group relative w-[260px] shrink-0 snap-start md:w-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden hover:border-[var(--ps-accent)]/50 transition-all shadow-2xs flex flex-col justify-between"
               >
                 <div className="absolute top-2 right-2 z-10">
                   <ShareButton
@@ -1494,7 +1569,9 @@ export function HubVerticalSpotlights({
           viewport={{ once: true, amount: 0.15 }}
           transition={{ duration: 0.35 }}
           data-testid="landing-spotlight-venues-stays"
-          className="space-y-4"
+          className={`space-y-3.5 ${
+            effectiveMobileTab === 'venues_stays' ? 'block' : 'hidden md:block'
+          }`}
         >
           <div className="flex items-end justify-between gap-3">
             <div>
@@ -1515,20 +1592,28 @@ export function HubVerticalSpotlights({
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-3.5 md:overflow-visible md:pb-0">
             {venuesAndStays.slice(0, 4).map((item) => {
               const targetHref =
-                item.vertical === 'booking_venue'
+                item.vertical === 'booking_venue' && !item.isBusTravel
                   ? `/listing/${encodeURIComponent(item.id)}/book`
                   : `/listing/${encodeURIComponent(item.id)}`;
+              const resolvedUnit = item.isBusTravel ? '/seat' : item.rateUnit;
+              const resolvedBadge =
+                item.badgeLabel ||
+                (item.isBusTravel
+                  ? 'Bus & Travel'
+                  : item.vertical === 'hotel_stay'
+                    ? 'Hotel & Stay'
+                    : 'Turf / Hall');
               const priceText =
                 item.startingRateInr > 0
-                  ? `₹${item.startingRateInr.toLocaleString('en-IN')}${item.rateUnit}`
+                  ? `₹${item.startingRateInr.toLocaleString('en-IN')}${resolvedUnit}`
                   : null;
               return (
                 <div
                   key={item.id}
-                  className="group relative rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden hover:border-[var(--ps-accent)]/50 transition-all shadow-2xs flex flex-col justify-between"
+                  className="group relative w-[260px] shrink-0 snap-start md:w-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden hover:border-[var(--ps-accent)]/50 transition-all shadow-2xs flex flex-col justify-between"
                 >
                   <div className="absolute top-2 right-2 z-10">
                     <ShareButton
@@ -1536,11 +1621,7 @@ export function HubVerticalSpotlights({
                       title={item.title}
                       url={`/listing/${encodeURIComponent(item.id)}`}
                       imageUrl={item.imageUrl || null}
-                      verticalBadge={
-                        item.vertical === 'hotel_stay'
-                          ? 'Hotel & Stay'
-                          : 'Venue & Slots'
-                      }
+                      verticalBadge={resolvedBadge}
                       locality={item.locality}
                       priceLabel={priceText}
                       label={`Share ${item.title}`}
@@ -1573,9 +1654,7 @@ export function HubVerticalSpotlights({
                     <div className="p-3.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[10.5px]">
                         <span className="font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
-                          {item.vertical === 'hotel_stay'
-                            ? 'Hotel & Stay'
-                            : 'Turf / Hall'}
+                          {resolvedBadge}
                         </span>
                         {priceText && (
                           <span className="font-extrabold text-[var(--ps-text)] tabular-nums">
@@ -1607,7 +1686,9 @@ export function HubVerticalSpotlights({
           viewport={{ once: true, amount: 0.15 }}
           transition={{ duration: 0.35 }}
           data-testid="landing-spotlight-real-estate"
-          className="space-y-4"
+          className={`space-y-3.5 ${
+            effectiveMobileTab === 'real_estate' ? 'block' : 'hidden md:block'
+          }`}
         >
           <div className="flex items-end justify-between gap-3">
             <div>
@@ -1628,7 +1709,7 @@ export function HubVerticalSpotlights({
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-3.5 md:overflow-visible md:pb-0">
             {realEstate.slice(0, 4).map((prop) => {
               const formattedPrice = formatIndianPropertyPrice(
                 prop.priceInr,
@@ -1637,7 +1718,7 @@ export function HubVerticalSpotlights({
               return (
                 <div
                   key={prop.id}
-                  className="group relative rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden hover:border-violet-500/60 transition-all shadow-2xs flex flex-col justify-between"
+                  className="group relative w-[260px] shrink-0 snap-start md:w-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden hover:border-violet-500/60 transition-all shadow-2xs flex flex-col justify-between"
                 >
                   <div className="absolute top-2 right-2 z-10">
                     <ShareButton
@@ -1676,7 +1757,7 @@ export function HubVerticalSpotlights({
                       )}
                       <div className="absolute top-2 left-2 flex flex-wrap gap-1 max-w-[72%]">
                         <span className="px-2 py-0.5 rounded-full bg-violet-700/95 text-white text-[10px] font-extrabold uppercase">
-                          FOR {prop.transactionType || 'RENT'}
+                          FOR {prop.transactionType || 'SALE'}
                         </span>
                         {prop.isBoosted && (
                           <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold">
@@ -1725,35 +1806,6 @@ export function HubVerticalSpotlights({
           </div>
         </motion.section>
       )}
-
-      {/* 4. Partner Growth Footer Card */}
-      <section
-        data-testid="landing-partner-growth-card"
-        className="rounded-2xl border border-theme-primary/25 bg-gradient-to-r from-theme-primary/10 via-white dark:via-slate-900 to-theme-primary/5 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-      >
-        <div className="space-y-1 max-w-2xl">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-theme-primary">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Zero-Commission Local Partner Tools</span>
-          </div>
-          <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
-            Own a shop, café, hotel, turf, or vehicle in {activeHubName}?
-          </h3>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            Zero-commission local tools on DD oodle — online storefronts, live digital menus, slot calendars, and Pick N Drop dispatch built for hill-district businesses.
-          </p>
-        </div>
-        <Link
-          href={isPartnerUser ? '/workspace' : '/onboarding?track=business'}
-          data-testid="landing-partner-growth-cta"
-          className="h-11 min-h-[44px] px-5 rounded-xl bg-theme-primary text-[hsl(var(--color-primary-foreground))] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity shrink-0 whitespace-nowrap"
-        >
-          <span>
-            {isPartnerUser ? 'Open Partner Workspace' : 'List Your Business'}
-          </span>
-          <ArrowRight className="w-4 h-4" />
-        </Link>
-      </section>
     </div>
   );
 }

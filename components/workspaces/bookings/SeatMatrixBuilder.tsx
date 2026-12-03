@@ -346,9 +346,9 @@ export function SeatMatrixBuilder({
                   aria-label="Decrease rows"
                   disabled={safeRows <= 1}
                   onClick={() => handleResize(safeRows - 1, safeCols)}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
                 >
-                  <Minus className="h-3.5 w-3.5" />
+                  <Minus className="h-4 w-4" />
                 </button>
                 <span className="w-7 text-center font-mono text-xs font-extrabold text-[var(--ps-text)]">
                   {safeRows}
@@ -358,9 +358,9 @@ export function SeatMatrixBuilder({
                   aria-label="Increase rows"
                   disabled={safeRows >= 20}
                   onClick={() => handleResize(safeRows + 1, safeCols)}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-4 w-4" />
                 </button>
               </div>
 
@@ -373,9 +373,9 @@ export function SeatMatrixBuilder({
                   aria-label="Decrease columns"
                   disabled={safeCols <= 1}
                   onClick={() => handleResize(safeRows, safeCols - 1)}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
                 >
-                  <Minus className="h-3.5 w-3.5" />
+                  <Minus className="h-4 w-4" />
                 </button>
                 <span className="w-7 text-center font-mono text-xs font-extrabold text-[var(--ps-text)]">
                   {safeCols}
@@ -385,9 +385,9 @@ export function SeatMatrixBuilder({
                   aria-label="Increase columns"
                   disabled={safeCols >= 8}
                   onClick={() => handleResize(safeRows, safeCols + 1)}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-4 w-4" />
                 </button>
               </div>
             </div>
@@ -396,9 +396,9 @@ export function SeatMatrixBuilder({
               type="button"
               data-testid="seat-apply-base-fare-btn"
               onClick={handleApplyBaseFareToAll}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-[11px] font-extrabold text-[var(--ps-text)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3.5 text-xs font-extrabold text-[var(--ps-text)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
             >
-              <IndianRupee className="h-3 w-3 text-[var(--ps-accent)]" />
+              <IndianRupee className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
               <span>
                 Apply ₹{Math.max(0, Math.round(baseFareInr || 0))} to All Seats
               </span>
@@ -418,10 +418,10 @@ export function SeatMatrixBuilder({
                 <button
                   type="button"
                   onClick={() => setSelectedCoord(null)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer"
+                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer"
                   aria-label="Close cell editor"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
 

@@ -49,6 +49,7 @@ import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBus
 import {
   QuickImageUploadField,
   discardUploadedTempPaths,
+  uploadQuickImageFile,
 } from '@/components/workspaces/shared/QuickImageUploadField';
 import { useAuth } from '@/lib/store';
 import {
@@ -369,7 +370,7 @@ export function OwnerBookingManager({
     addons: [],
   });
   const [isSavingResource, setIsSavingResource] = useState(false);
-  const [resourceTempPaths, setResourceTempPaths] = useState<string[]>([]);
+  const [resourceStagedFile, setResourceStagedFile] = useState<File | null>(null);
 
   // Sub-Tab 2: Hotel Profile Editor
   const [isStayTypePickerOpen, setIsStayTypePickerOpen] = useState(false);
@@ -978,16 +979,13 @@ export function OwnerBookingManager({
       : baseResourceQuotaLimit;
 
   const handleCancelResourceModal = useCallback(() => {
-    if (resourceTempPaths.length > 0) {
-      void discardUploadedTempPaths(resourceTempPaths);
-      setResourceTempPaths([]);
-    }
+    setResourceStagedFile(null);
     setIsResourceModalOpen(false);
-  }, [resourceTempPaths]);
+  }, []);
 
   // Open Resource Add/Edit modal
   const openResourceModal = (res?: ListingBookingResource) => {
-    setResourceTempPaths([]);
+    setResourceStagedFile(null);
     if (res) {
       setEditingResourceId(res.id);
       setResForm({
@@ -1078,7 +1076,23 @@ export function OwnerBookingManager({
     });
     if (!ok) return;
     setIsSavingResource(true);
+    let uploadedResourcePath: string | null = null;
+    let accessToken: string | null = null;
     try {
+      let resolvedCoverUrl = resForm.cover_photo_url.trim();
+      if (resourceStagedFile) {
+        const { data: sessData } = await supabase.auth.getSession();
+        accessToken = sessData.session?.access_token ?? null;
+        const uploaded = await uploadQuickImageFile(resourceStagedFile, {
+          entityType: 'resource_photo',
+          entityId: selectedListing.id,
+          hubId: selectedListing.hubId || resources[0]?.hub_id || null,
+          accessToken,
+        });
+        resolvedCoverUrl = uploaded.url;
+        uploadedResourcePath = uploaded.storagePath;
+      }
+
       const parsedBaseRate = Math.max(0, Number(resForm.base_rate_inr || 0));
       const parsedPeakRate = resForm.peak_rate_inr.trim()
         ? Math.max(0, Number(resForm.peak_rate_inr))
@@ -1121,9 +1135,7 @@ export function OwnerBookingManager({
         advance_percent: parsedAdvancePct,
         deposit_percent: parsedAdvancePct,
         floodlight_included: isHotel ? false : Boolean(resForm.floodlight_included),
-        photos: resForm.cover_photo_url.trim()
-          ? [resForm.cover_photo_url.trim()]
-          : [],
+        photos: resolvedCoverUrl ? [resolvedCoverUrl] : [],
         is_active: resForm.is_active,
         addons: resForm.addons
           .filter((a) => a.label.trim().length > 0)
@@ -1157,10 +1169,13 @@ export function OwnerBookingManager({
         'success',
         editingResourceId ? 'Resource updated.' : 'New resource added.'
       );
-      setResourceTempPaths([]);
+      setResourceStagedFile(null);
       setIsResourceModalOpen(false);
       await loadWorkspaceData();
     } catch (err) {
+      if (uploadedResourcePath) {
+        await discardUploadedTempPaths([uploadedResourcePath], accessToken);
+      }
       emitNotice(
         'error',
         err instanceof Error ? err.message : 'Failed to save resource.'
@@ -1706,7 +1721,7 @@ export function OwnerBookingManager({
                                   type="text"
                                   maxLength={4}
                                   inputMode="numeric"
-                                  placeholder="4-digit OTP"
+                                  placeholder="4-digit code"
                                   value={otpInputs[b.id] || ''}
                                   onChange={(e) =>
                                     setOtpInputs((prev) => ({
@@ -1714,7 +1729,7 @@ export function OwnerBookingManager({
                                       [b.id]: e.target.value.replace(/\D/g, ''),
                                     }))
                                   }
-                                  className="h-7 w-24 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs font-bold text-center"
+                                  className="min-h-[44px] w-28 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-center"
                                 />
                                 <button
                                   type="button"
@@ -1725,17 +1740,17 @@ export function OwnerBookingManager({
                                       'verify_checkin_otp'
                                     )
                                   }
-                                  className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 px-2.5 text-[11px] font-bold text-white disabled:opacity-50"
+                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
                                 >
                                   {isBusy ? (
-                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                   ) : (
-                                    <KeyRound className="h-3 w-3" />
+                                    <KeyRound className="h-3.5 w-3.5" />
                                   )}
                                   <span>Check In</span>
                                 </button>
                               </div>
-                              <div className="flex items-center gap-2 text-[10px]">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
                                 <label className="inline-flex items-center gap-1 cursor-pointer text-[var(--ps-text-muted)]">
                                   <input
                                     type="checkbox"
@@ -1755,7 +1770,7 @@ export function OwnerBookingManager({
                                   onClick={() =>
                                     void handleBookingAction(b, 'mark_no_show')
                                   }
-                                  className="font-semibold text-amber-700 hover:underline dark:text-amber-300"
+                                  className="inline-flex min-h-[44px] items-center px-2 font-semibold text-amber-700 hover:underline dark:text-amber-300 cursor-pointer"
                                 >
                                   No-Show
                                 </button>
@@ -1768,7 +1783,7 @@ export function OwnerBookingManager({
                                       'cancel_booking'
                                     )
                                   }
-                                  className="font-semibold text-rose-600 hover:underline dark:text-rose-400"
+                                  className="inline-flex min-h-[44px] items-center px-2 font-semibold text-rose-600 hover:underline dark:text-rose-400 cursor-pointer"
                                 >
                                   Cancel
                                 </button>
@@ -1783,12 +1798,12 @@ export function OwnerBookingManager({
                               onClick={() =>
                                 void handleBookingAction(b, 'mark_completed')
                               }
-                              className="inline-flex h-7 items-center gap-1 rounded-md bg-sky-600 hover:bg-sky-700 px-2.5 text-[11px] font-bold text-white disabled:opacity-50"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 px-3.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
                             >
                               {isBusy ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               ) : (
-                                <CheckCircle2 className="h-3 w-3" />
+                                <CheckCircle2 className="h-3.5 w-3.5" />
                               )}
                               <span>Mark Completed</span>
                             </button>
@@ -1804,12 +1819,12 @@ export function OwnerBookingManager({
                                   'release_walk_in_block'
                                 )
                               }
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-2.5 text-[11px] font-bold text-indigo-800 dark:text-indigo-200 disabled:opacity-50"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-3.5 text-xs font-bold text-indigo-800 dark:text-indigo-200 disabled:opacity-50 cursor-pointer"
                             >
                               {isBusy ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               ) : (
-                                <Unlock className="h-3 w-3" />
+                                <Unlock className="h-3.5 w-3.5" />
                               )}
                               <span>Release Block</span>
                             </button>
@@ -2291,7 +2306,7 @@ export function OwnerBookingManager({
               setSettlementFilter('all');
             }}
           >
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(
                 ['all', 'locked', 'eligible', 'settled', 'reversed'] as const
               ).map((st) => (
@@ -2299,13 +2314,21 @@ export function OwnerBookingManager({
                   key={st}
                   type="button"
                   onClick={() => setSettlementFilter(st)}
-                  className={`h-7 rounded-md px-2 text-[11px] font-semibold capitalize ${
+                  className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold capitalize cursor-pointer ${
                     settlementFilter === st
                       ? 'bg-slate-900 text-white dark:bg-theme-primary dark:text-[hsl(var(--color-primary-foreground))]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
                   }`}
                 >
-                  {st}
+                  {st === 'locked'
+                    ? 'Held'
+                    : st === 'eligible'
+                      ? 'Ready'
+                      : st === 'settled'
+                        ? 'Paid Out'
+                        : st === 'reversed'
+                          ? 'Refunded'
+                          : 'All'}
                 </button>
               ))}
             </div>
@@ -2316,7 +2339,7 @@ export function OwnerBookingManager({
               <thead className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)]/80 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
                 <tr>
                   <th className="px-3 py-2.5">Booking Code</th>
-                  <th className="px-3 py-2.5">Gross Escrow</th>
+                  <th className="px-3 py-2.5">Gross Paid</th>
                   <th className="px-3 py-2.5">Fee</th>
                   <th className="px-3 py-2.5">Net Payout</th>
                   <th className="px-3 py-2.5">Status</th>
@@ -2330,7 +2353,7 @@ export function OwnerBookingManager({
                       colSpan={6}
                       className="px-4 py-8 text-center text-xs text-[var(--ps-text-muted)]"
                     >
-                      No booking escrow settlements recorded yet.
+                      No booking payouts recorded yet.
                     </td>
                   </tr>
                 ) : (
@@ -2673,14 +2696,13 @@ export function OwnerBookingManager({
                   <QuickImageUploadField
                     label="Space / Room Cover Photo (Optional)"
                     value={resForm.cover_photo_url}
-                    entityType="listing_gallery"
+                    entityType="resource_photo"
                     entityId={selectedListing?.id}
                     hubId={selectedListing?.hubId}
-                    onUploaded={(nextUrl, storagePath) => {
+                    stagedFile={resourceStagedFile}
+                    onStageFile={setResourceStagedFile}
+                    onUploaded={(nextUrl) => {
                       setResForm((p) => ({ ...p, cover_photo_url: nextUrl }));
-                      if (storagePath) {
-                        setResourceTempPaths((prev) => [...prev, storagePath]);
-                      }
                     }}
                   />
                 </div>
@@ -3102,7 +3124,7 @@ export function OwnerBookingManager({
         confirmSubmitVariant="danger"
         maxWidthClassName="max-w-md"
         cautions={[
-          'Cancelling immediately releases the reserved slot/room and notifies the guest. Paid escrow deposits follow platform refund rules.',
+          'Cancelling immediately releases the reserved slot/room and notifies the guest. Prepaid deposits follow platform refund rules.',
         ]}
         onSubmit={async () => {
           const trimmed = cancelBookingReason.trim();
@@ -3144,7 +3166,7 @@ export function OwnerBookingManager({
         open={Boolean(upgradeIntent)}
         intent={upgradeIntent}
         title={upgradePlanLabel || 'Pro Subscription'}
-        subtitle="Activate instant online bookings & escrow"
+        subtitle="Activate instant online bookings & protected payments"
         onSubmitted={() => {
           setUpgradeIntent(null);
           emitNotice(

@@ -6,6 +6,7 @@ import {
   BadgeCheck,
   Bookmark,
   CalendarDays,
+  Clock,
   Mail,
   MapPin,
   Megaphone,
@@ -59,6 +60,15 @@ export interface ListingDetailHeroClientProps {
   canDispatchPnd?: boolean;
   bookingEnabled?: boolean;
   bookingMode?: string | null;
+  openStatus?: {
+    isOpen: boolean;
+    statusLabel: string;
+    detailLabel?: string | null;
+  } | null;
+  quickFacts?: Array<{
+    label: string;
+    tone?: 'neutral' | 'emerald' | 'sky' | 'amber';
+  }>;
 }
 
 const VERTICAL_BADGE_LABELS: Record<string, string> = {
@@ -114,6 +124,8 @@ export function ListingDetailHeroClient({
   canDispatchPnd = true,
   bookingEnabled,
   bookingMode,
+  openStatus = null,
+  quickFacts = [],
 }: ListingDetailHeroClientProps) {
   const { openShareSheet, openShareToBulletin } = useShare();
   const { isSaved, toggleSave } = useSavedInterests();
@@ -291,6 +303,22 @@ export function ListingDetailHeroClient({
               {reviewCount > 0 && <span className="opacity-75">({reviewCount})</span>}
             </span>
           )}
+          {openStatus && (
+            <span
+              data-testid="listing-detail-open-status"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                openStatus.isOpen
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{openStatus.statusLabel}</span>
+              {openStatus.detailLabel && (
+                <span className="font-medium opacity-85">· {openStatus.detailLabel}</span>
+              )}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
@@ -324,6 +352,31 @@ export function ListingDetailHeroClient({
                 <span className="truncate">{contactEmail}</span>
               </a>
             )}
+          </div>
+        )}
+        {quickFacts.length > 0 && (
+          <div
+            data-testid="listing-detail-quick-facts"
+            className="flex flex-wrap items-center gap-1.5 pt-1"
+          >
+            {quickFacts.map((fact) => {
+              const toneClass =
+                fact.tone === 'emerald'
+                  ? 'border-emerald-500/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-300'
+                  : fact.tone === 'sky'
+                    ? 'border-sky-500/25 bg-sky-500/8 text-sky-800 dark:text-sky-300'
+                    : fact.tone === 'amber'
+                      ? 'border-amber-500/25 bg-amber-500/8 text-amber-800 dark:text-amber-300'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]';
+              return (
+                <span
+                  key={fact.label}
+                  className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${toneClass}`}
+                >
+                  {fact.label}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>

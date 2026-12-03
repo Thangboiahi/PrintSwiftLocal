@@ -563,14 +563,14 @@ export function CivicDirectoryPageClient() {
                 placeholder="Search hospital, police, DC office, helpline..."
                 aria-label="Search civic directory"
                 data-testid="civic-directory-search"
-                className="w-full min-h-[44px] pl-9 pr-9 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                className="w-full min-h-[44px] pl-9 pr-11 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear civic search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+                  className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -653,7 +653,7 @@ export function CivicDirectoryPageClient() {
                 <button
                   type="button"
                   onClick={() => setSelectedEntry(entry)}
-                  className="h-7 px-2.5 rounded-lg bg-amber-600 text-white text-[11px] font-bold hover:bg-amber-700 transition-colors shrink-0 cursor-pointer"
+                  className="min-h-[44px] h-11 px-3.5 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors shrink-0 cursor-pointer"
                 >
                   View Helplines
                 </button>
@@ -677,7 +677,7 @@ export function CivicDirectoryPageClient() {
           <button
             type="button"
             onClick={() => void loadCivicDirectory()}
-            className="h-9 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5"
+            className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Retry</span>
@@ -712,7 +712,7 @@ export function CivicDirectoryPageClient() {
                 setDepartmentFilter('all');
                 setOnly24x7(false);
               }}
-              className="mt-2 h-8 px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+              className="mt-2 min-h-[44px] h-11 px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
               Reset Filters
             </button>

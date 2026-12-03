@@ -19,6 +19,9 @@ export function formatIndianPropertyPrice(
   period: RealEstatePricePeriod = 'total'
 ): string {
   const amount = Number.isFinite(priceInr) ? Math.max(0, priceInr) : 0;
+  if (amount <= 0) {
+    return 'Price on request';
+  }
   const suffix =
     period === 'monthly' ? '/mo' : period === 'yearly' ? '/yr' : '';
 

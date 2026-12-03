@@ -31,7 +31,7 @@ import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
-import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
+import { ScrollableTabRail } from '@/components/ui/ScrollableTabRail';
 import { InterCityBusTab } from '@/components/verticals/bookings/InterCityBusTab';
 import { MyTicketsPassesTab } from '@/components/verticals/bookings/MyTicketsPassesTab';
 import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
@@ -1387,7 +1387,7 @@ export function UnifiedBookingsHub({
               <button
                 type="button"
                 onClick={() => void loadBookingsData()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>Retry</span>
@@ -1405,12 +1405,12 @@ export function UnifiedBookingsHub({
                 <h2 className="text-sm font-extrabold text-[var(--ps-text)]">
                   {effectiveTab === 'events'
                     ? `No upcoming events listed in ${activeHubName} yet`
-                    : 'No matching scheduled bookings found'}
+                    : 'No matching bookings found'}
                 </h2>
                 <p className="text-xs text-[var(--ps-text-muted)] max-w-md mx-auto">
                   {effectiveTab === 'events'
                     ? 'Organizing a tournament, concert, workshop, or gathering? Post it to the community bulletin so residents can discover and RSVP.'
-                    : 'Try clearing a filter, switching to All categories, or opening the live map directory.'}
+                    : 'Try clearing a filter, switching to All categories, or browsing the local map.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1418,7 +1418,7 @@ export function UnifiedBookingsHub({
                   <Link
                     href="/bulletin"
                     data-testid="bookings-list-event-cta"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+                    className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
                   >
                     <span>List Your Event →</span>
                   </Link>
@@ -1432,7 +1432,7 @@ export function UnifiedBookingsHub({
                       setDateFilter('any');
                       setVehicleSubFilter('all');
                     }}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                    className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                   >
                     <span>Reset All Filters</span>
                   </button>

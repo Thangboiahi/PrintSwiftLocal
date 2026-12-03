@@ -24,7 +24,6 @@ import {
   MapPin,
   Maximize2,
   Megaphone,
-  Navigation,
   Phone,
   PhoneCall,
   Radar,
@@ -85,6 +84,8 @@ import {
   normalizeClientPrintProfile,
 } from '@/lib/print-orders/client-helpers';
 import type { ListingPrintProfile } from '@/lib/print-orders/types';
+import { evaluateOpeningStatusIST } from '@/lib/hours/daywise';
+import { formatSangamArea } from '@/lib/real-estate/helpers';
 import type {
   ListingRealEstateProfile,
   PropertyVisitRequest,
@@ -1013,6 +1014,111 @@ export default async function ListingDetailPage({
         }))
       : relatedMarketplaceItems.slice(0, 4);
 
+  const heroFallbackHoursText =
+    businessOpeningHours ||
+    serviceOpeningHours ||
+    listing.sportsDetails?.openingHours ||
+    listing.opening_hours ||
+    null;
+
+  const evaluatedOpenStatus = listing.vertical_summary?.is_24x7
+    ? {
+        isOpen: true,
+        statusLabel: 'Open now',
+        detailLabel: 'Open 24 hours',
+      }
+    : (() => {
+        const res = evaluateOpeningStatusIST(
+          listing.daywise_hours ?? null,
+          heroFallbackHoursText
+        );
+        return res.hasSchedule
+          ? {
+              isOpen: res.isOpen,
+              statusLabel: res.statusLabel,
+              detailLabel: res.detailLabel,
+            }
+          : null;
+      })();
+
+  const heroQuickFacts: Array<{
+    label: string;
+    tone?: 'neutral' | 'emerald' | 'sky' | 'amber';
+  }> = [];
+
+  // Accepted payment modes
+  const activePaymentPolicy =
+    shopProfile?.payment_policy ||
+    restaurantProfile?.payment_policy ||
+    printProfile?.payment_policy ||
+    null;
+  if (activePaymentPolicy) {
+    const acceptsOnline =
+      Boolean(activePaymentPolicy.allow_escrow) ||
+      Boolean(activePaymentPolicy.shop_upi_id);
+    const acceptsCounter = Boolean(activePaymentPolicy.allow_direct_pay);
+    if (acceptsOnline && acceptsCounter) {
+      heroQuickFacts.push({ label: 'UPI & Cash at Counter', tone: 'emerald' });
+    } else if (acceptsOnline) {
+      heroQuickFacts.push({ label: 'Protected Online UPI', tone: 'emerald' });
+    } else if (acceptsCounter) {
+      heroQuickFacts.push({ label: 'Pay at Counter', tone: 'neutral' });
+    }
+  }
+
+  // Delivery / pickup / table booking
+  if (shopProfile) {
+    if (shopProfile.allow_pick_n_drop) {
+      heroQuickFacts.push({ label: 'Pick N Drop Delivery', tone: 'sky' });
+    }
+    if (shopProfile.allow_counter_pickup) {
+      heroQuickFacts.push({ label: 'Counter Pickup', tone: 'neutral' });
+    }
+  } else if (restaurantProfile) {
+    if (restaurantProfile.allow_pick_n_drop) {
+      heroQuickFacts.push({ label: 'Food Delivery', tone: 'sky' });
+    }
+    if (restaurantProfile.allow_takeaway) {
+      heroQuickFacts.push({ label: 'Takeaway Ready', tone: 'neutral' });
+    }
+    if (restaurantProfile.allow_table_booking) {
+      heroQuickFacts.push({ label: 'Table Booking', tone: 'amber' });
+    }
+  }
+
+  // Real Estate deal type + Sangam / Acre / Sq.Ft area
+  if (isRealEstateVertical || listingType === 'real_estate') {
+    const dealType = realEstateProfile?.deal_type;
+    const dealLabel =
+      dealType === 'rent'
+        ? 'For Rent'
+        : dealType === 'lease'
+          ? 'For Lease'
+          : dealType === 'pg_hostel'
+            ? 'PG / Hostel'
+            : dealType === 'sale'
+              ? 'For Sale'
+              : isRental
+                ? 'For Rent'
+                : 'For Sale';
+    heroQuickFacts.push({ label: dealLabel, tone: 'emerald' });
+
+    const effectiveAreaSqft =
+      realEstateProfile?.area_sqft ??
+      (Number(resolvedAreaSqft) > 0 ? Number(resolvedAreaSqft) : null);
+    if (effectiveAreaSqft && effectiveAreaSqft > 0) {
+      const sangamText = formatSangamArea(effectiveAreaSqft);
+      if (sangamText) {
+        heroQuickFacts.push({ label: sangamText, tone: 'sky' });
+      }
+    } else if (realEstateProfile?.land_area_text?.trim()) {
+      heroQuickFacts.push({
+        label: realEstateProfile.land_area_text.trim(),
+        tone: 'sky',
+      });
+    }
+  }
+
   return (
     <main className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 pt-2 pb-20 sm:px-6 lg:px-8 lg:pb-10">
       <div className="mx-auto max-w-5xl space-y-5">
@@ -1122,9 +1228,9 @@ export default async function ListingDetailPage({
             className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200"
           >
             <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>
+            <span className="min-w-0">
               <strong className="font-bold">Temporarily Closed / Archived:</strong>{' '}
-              This listing is not currently accepting new public discovery orders. Existing orders and receipts remain accessible in your Activity ledger.
+              This listing is not currently accepting new orders. Your past orders and receipts remain in My Orders &amp; Activity.
             </span>
           </div>
         )}
@@ -1173,6 +1279,8 @@ export default async function ListingDetailPage({
                   ? 'slot_hourly'
                   : null)
             }
+            openStatus={evaluatedOpenStatus}
+            quickFacts={heroQuickFacts}
           />
         </div>
 
@@ -1515,7 +1623,8 @@ export default async function ListingDetailPage({
                   {Number(resolvedAreaSqft).toLocaleString('en-IN')} sq.ft.
                 </p>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  ({Number(resolvedAreaSqm).toLocaleString('en-IN')} m²)
+                  {formatSangamArea(Number(resolvedAreaSqft)) ||
+                    `(${Number(resolvedAreaSqm).toLocaleString('en-IN')} m²)`}
                 </p>
               </div>
 
@@ -1736,48 +1845,20 @@ export default async function ListingDetailPage({
           data-testid="detail-section-boundary-map"
           className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs space-y-3.5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-                <MapPin className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Location, Hours &amp; Logistics</span>
-              </h2>
-              <p className="text-xs text-[var(--ps-text-muted)]">
-                {listing.locality}
-                {listing.address ? ` · ${listing.address}` : ''}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-                  `${listing.coordinates.lat},${listing.coordinates.lng}`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-              >
-                <Navigation className="h-4 w-4 text-[var(--ps-accent)]" />
-                <span>Get Directions</span>
-              </a>
-              {(!hasPublicCapabilitiesRpc || publicCapabilities.can_dispatch_pnd) && (
-                <Link
-                  href={`/pick-n-drop?dropoffLat=${encodeURIComponent(
-                    String(listing.coordinates.lat)
-                  )}&dropoffLng=${encodeURIComponent(
-                    String(listing.coordinates.lng)
-                  )}&dropoffLabel=${encodeURIComponent(
-                    listing.locality ? `${listing.title}, ${listing.locality}` : listing.title
-                  )}`}
-                  className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95"
-                >
-                  <Truck className="h-4 w-4" />
-                  <span>Book Pick N Drop</span>
-                </Link>
-              )}
-            </div>
+          <div>
+            <h2 className="text-base font-bold text-[var(--ps-text)] flex items-center gap-1.5">
+              <MapPin className="h-4 w-4 text-[var(--ps-accent)]" />
+              <span>Location &amp; Opening Hours</span>
+            </h2>
+            <p className="text-xs text-[var(--ps-text-muted)]">
+              {stripRawCoordinates(listing.locality) || 'Churachandpur'}
+              {stripRawCoordinates(listing.address)
+                ? ` · ${stripRawCoordinates(listing.address)}`
+                : ''}
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs items-start">
+          <div className="text-xs">
             <DaywiseHoursSheet
               listingId={listing.id}
               listingTitle={listing.title}
@@ -1791,18 +1872,6 @@ export default async function ListingDetailPage({
               }
               is24x7={Boolean(listing.vertical_summary?.is_24x7)}
             />
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 flex items-start gap-2">
-              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-              <div className="min-w-0">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  Address &amp; Landmark
-                </span>
-                <p className="font-semibold text-[var(--ps-text)]">
-                  {stripRawCoordinates(listing.address) ||
-                    `${stripRawCoordinates(listing.locality) || 'Churachandpur'}, Churachandpur`}
-                </p>
-              </div>
-            </div>
           </div>
 
           <DynamicListingLocationMap
@@ -1850,10 +1919,10 @@ export default async function ListingDetailPage({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
             <div>
               <h2 className="text-base font-bold text-[var(--ps-text)]">
-                Explore Connected Local Services &amp; Feeds
+                More Nearby on DD oodle
               </h2>
               <p className="text-xs text-[var(--ps-text-muted)]">
-                Related marketplace items, active owner bulletins, and Pick N Drop dispatch from {listing.locality}
+                Related Shop &amp; Food items, owner notices, and Pick N Drop delivery from {listing.locality}
               </p>
             </div>
             <Link
@@ -1868,13 +1937,13 @@ export default async function ListingDetailPage({
           </div>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {/* 1. Related Marketplace Items */}
+            {/* 1. Related Shop & Food Items */}
             <div className="flex flex-col justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3">
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
                     <ShoppingBag className="h-4 w-4 text-sky-600" />
-                    <span>Marketplace Items</span>
+                    <span>Shop &amp; Food Items</span>
                   </span>
                   <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
                     {shopProducts.length > 0 ? 'This Store' : 'Local Hub'}
@@ -1905,7 +1974,7 @@ export default async function ListingDetailPage({
                   </ul>
                 ) : (
                   <p className="text-xs text-[var(--ps-text-muted)]">
-                    Browse verified shop catalogues, digital restaurant menus, and express print services across the hub.
+                    Browse verified shop catalogues, restaurant menus, and express print shops nearby.
                   </p>
                 )}
               </div>
@@ -1914,7 +1983,7 @@ export default async function ListingDetailPage({
                 className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]/50"
               >
                 <ShoppingBag className="h-3.5 w-3.5 text-sky-600" />
-                <span>Browse Marketplace</span>
+                <span>Browse Shop &amp; Food</span>
               </Link>
             </div>
 

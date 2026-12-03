@@ -86,6 +86,8 @@ interface RawListingPreviewRow {
   title: string | null;
   category: string | null;
   subcategory: string | null;
+  listing_vertical?: string | null;
+  vertical_summary?: Record<string, unknown> | null;
   locality: string | null;
   address: string | null;
   rating: number | null;
@@ -95,6 +97,46 @@ interface RawListingPreviewRow {
   logo_url?: string | null;
   is_featured?: boolean | null;
   featured_order?: number | null;
+}
+
+const BUS_TRAVEL_RE =
+  /\b(bus|buses|travel|travels|shuttle|coach|transport|sumo|winger|inter-?city|inter-?hub)\b/i;
+
+function isBusOrTravelListingRow(row: {
+  title?: unknown;
+  subcategory?: unknown;
+  vertical_summary?: unknown;
+}): boolean {
+  const s =
+    row.vertical_summary && typeof row.vertical_summary === 'object'
+      ? (row.vertical_summary as Record<string, unknown>)
+      : {};
+  if (
+    s.booking_mode === 'per_seat' ||
+    Boolean(s.has_bus_routes) ||
+    Boolean(s.is_bus_operator) ||
+    Number(s.bus_routes_count ?? 0) > 0
+  ) {
+    return true;
+  }
+  const text = `${String(row.subcategory || '')} ${String(row.title || '')}`;
+  return BUS_TRAVEL_RE.test(text);
+}
+
+function buildActiveBulletinOrFilter(
+  nowIso: string,
+  hubId?: string | null
+): string {
+  const parts = [
+    `or(paid_until.is.null,paid_until.gt.${nowIso})`,
+    `or(expires_at.is.null,expires_at.gt.${nowIso})`,
+  ];
+  if (hubId) {
+    parts.push(
+      `or(is_global.eq.true,hub_id.eq.${hubId},target_hub_ids.cs.{${hubId}})`
+    );
+  }
+  return `and(${parts.join(',')})`;
 }
 
 interface RawMarketProductRow {
@@ -322,16 +364,17 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       .select('id', { count: 'exact', head: true })
       .eq('is_active', true)
       .or(`paid_until.is.null,paid_until.gt.${nowIso}`);
+    const bulletinOrFilter = buildActiveBulletinOrFilter(nowIso, ssrHubId);
+
     let bulletinsCountQuery = serverSupabase
       .from('bulletins')
       .select('id', { count: 'exact', head: true })
       .in('status', ['published', 'active'])
-      .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
-      .or(`expires_at.is.null,expires_at.gt.${nowIso}`);
+      .or(bulletinOrFilter);
     let featuredListingsQuery = serverSupabase
       .from('listings')
       .select(
-        'id, title, category, subcategory, locality, address, rating, review_count, cover_image, logo_url, is_featured, featured_order'
+        'id, title, category, subcategory, listing_vertical, vertical_summary, locality, address, rating, review_count, cover_image, logo_url, is_featured, featured_order'
       )
       .eq('status', 'published')
       .eq('lifecycle_status', 'active')
@@ -340,7 +383,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       .order('featured_order', { ascending: true, nullsFirst: false })
       .order('rating', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false })
-      .limit(8);
+      .limit(12);
     let latestProductsQuery = serverSupabase
       .from('marketplace_products')
       .select('*, listings(id, title, locality)')
@@ -355,24 +398,27 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
         'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, linked_listing_id, linked_product_id, linked_url, created_at'
       )
       .in('status', ['published', 'active'])
-      .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
-      .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+      .or(bulletinOrFilter)
       .order('is_pinned', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(3);
+
+    const vehicleOrFilter = ssrHubId
+      ? `and(or(paid_until.is.null,paid_until.gt.${nowIso}),or(origin_hub_id.eq.${ssrHubId},destination_hub_ids.cs.{${ssrHubId}}))`
+      : `paid_until.is.null,paid_until.gt.${nowIso}`;
 
     let vehicleListingsCountQuery = serverSupabase
       .from('vehicle_listings')
       .select('id', { count: 'exact', head: true })
       .eq('is_active', true)
-      .or(`paid_until.is.null,paid_until.gt.${nowIso}`);
+      .or(vehicleOrFilter);
     let featuredVehiclesQuery = serverSupabase
       .from('vehicle_listings')
       .select(
         'id, origin_hub_id, destination_hub_ids, title, stand_locality, booking_mode, total_seats, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, thumbnail_url, is_verified'
       )
       .eq('is_active', true)
-      .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
+      .or(vehicleOrFilter)
       .order('is_verified', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(4);
@@ -380,20 +426,8 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
     if (ssrHubId) {
       listingsCountQuery = listingsCountQuery.eq('hub_id', ssrHubId);
       marketCountQuery = marketCountQuery.eq('hub_id', ssrHubId);
-      bulletinsCountQuery = bulletinsCountQuery.or(
-        `is_global.eq.true,target_hub_ids.cs.{${ssrHubId}}`
-      );
       featuredListingsQuery = featuredListingsQuery.eq('hub_id', ssrHubId);
       latestProductsQuery = latestProductsQuery.eq('hub_id', ssrHubId);
-      latestBulletinsQuery = latestBulletinsQuery.or(
-        `is_global.eq.true,target_hub_ids.cs.{${ssrHubId}}`
-      );
-      vehicleListingsCountQuery = vehicleListingsCountQuery.or(
-        `origin_hub_id.eq.${ssrHubId},destination_hub_ids.cs.{${ssrHubId}}`
-      );
-      featuredVehiclesQuery = featuredVehiclesQuery.or(
-        `origin_hub_id.eq.${ssrHubId},destination_hub_ids.cs.{${ssrHubId}}`
-      );
     }
 
     if (hideSamples) {
@@ -553,11 +587,13 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
 
     const featuredListings: LandingListingPreview[] =
       sortedFeaturedRows.length > 0
-        ? sortedFeaturedRows.slice(0, 6).map((row) => ({
+        ? sortedFeaturedRows.slice(0, 10).map((row) => ({
             id: row.id,
             title: row.title || 'Local Place',
             category: row.category || 'business',
             subcategory: row.subcategory || 'General',
+            listingVertical: row.listing_vertical || null,
+            isBusTravel: isBusOrTravelListingRow(row),
             locality: row.locality || 'Churachandpur',
             address: row.address || 'Churachandpur',
             rating:
@@ -717,16 +753,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
           'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, linked_listing_id, created_at'
         )
         .in('status', ['published', 'active'])
-        .or(`paid_until.is.null,paid_until.gt.${nowIso}`)
-        .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+        .or(bulletinOrFilter)
         .order('is_pinned', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(3);
-      if (ssrHubId) {
-        fallbackBulletinQ = fallbackBulletinQ.or(
-          `is_global.eq.true,target_hub_ids.cs.{${ssrHubId}}`
-        );
-      }
       if (hideSamples) {
         fallbackBulletinQ = fallbackBulletinQ.not('title', 'ilike', '[SAMPLE]%');
       }
@@ -1014,7 +1044,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       let verticalListingsQuery = serverSupabase
         .from('listings')
         .select(
-          'id, hub_id, title, locality, listing_vertical, vertical_summary, cover_image, logo_url, lifecycle_status'
+          'id, hub_id, title, subcategory, price, locality, listing_vertical, vertical_summary, cover_image, logo_url, lifecycle_status'
         )
         .eq('status', 'published')
         .eq('lifecycle_status', 'active')
@@ -1026,6 +1056,11 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
           'real_estate',
         ])
         .order('created_at', { ascending: false })
+        .limit(40);
+
+      let reProfilesQuery = serverSupabase
+        .from('listing_real_estate_profiles')
+        .select('listing_id, deal_type, price_inr, price_period')
         .limit(40);
 
       let civicQuery = serverSupabase
@@ -1046,14 +1081,37 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
 
       if (ssrHubId) {
         verticalListingsQuery = verticalListingsQuery.eq('hub_id', ssrHubId);
+        reProfilesQuery = reProfilesQuery.eq('hub_id', ssrHubId);
         civicQuery = civicQuery.eq('listings.hub_id', ssrHubId);
       }
 
-      const [vertRes, civicRes, dishesRes] = await Promise.allSettled([
-        verticalListingsQuery,
-        civicQuery,
-        dishesQuery,
-      ]);
+      const [vertRes, civicRes, dishesRes, reProfilesRes] =
+        await Promise.allSettled([
+          verticalListingsQuery,
+          civicQuery,
+          dishesQuery,
+          reProfilesQuery,
+        ]);
+
+      const reProfileByListingId = new Map<
+        string,
+        { deal_type?: string | null; price_inr?: number | string | null; price_period?: string | null }
+      >();
+      if (
+        reProfilesRes.status === 'fulfilled' &&
+        !reProfilesRes.value.error &&
+        Array.isArray(reProfilesRes.value.data)
+      ) {
+        for (const p of reProfilesRes.value.data as Array<Record<string, unknown>>) {
+          if (p.listing_id) {
+            reProfileByListingId.set(String(p.listing_id), {
+              deal_type: p.deal_type ? String(p.deal_type) : null,
+              price_inr: (p.price_inr as number | string | null) ?? null,
+              price_period: p.price_period ? String(p.price_period) : null,
+            });
+          }
+        }
+      }
 
       const nowMs = Date.now();
 
@@ -1100,6 +1158,12 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               inStockCount: Number(s.in_stock_count ?? 0),
             });
           } else if (vertical === 'booking_venue' || vertical === 'hotel_stay') {
+            const isBusTravel =
+              vertical === 'booking_venue' && isBusOrTravelListingRow(row);
+            // Exclude bus/travel operators from Turf/Hall & Stay cards — they belong under Vehicles & Routes
+            if (isBusTravel) {
+              continue;
+            }
             const rawRate = Number(
               s.min_rate_inr ?? s.starting_price_inr ?? s.hourly_rate_inr ?? 0
             );
@@ -1113,11 +1177,34 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               rateUnit: vertical === 'hotel_stay' ? '/night' : '/hr',
             });
           } else if (vertical === 'real_estate') {
-            const rawPrice = Number(s.price_inr ?? 0);
-            const period =
-              s.price_period === 'monthly' || s.price_period === 'yearly'
-                ? s.price_period
-                : 'total';
+            const reProfile = reProfileByListingId.get(id);
+            const resolvedDealType = String(
+              s.deal_type || s.transaction_type || reProfile?.deal_type || 'sale'
+            )
+              .trim()
+              .toLowerCase();
+            const parsedSummaryPrice = Number(s.price_inr ?? 0);
+            const parsedProfilePrice = Number(reProfile?.price_inr ?? 0);
+            const parsedListingPrice = Number(row.price ?? 0);
+            const rawPrice =
+              (Number.isFinite(parsedSummaryPrice) && parsedSummaryPrice > 0
+                ? parsedSummaryPrice
+                : 0) ||
+              (Number.isFinite(parsedProfilePrice) && parsedProfilePrice > 0
+                ? parsedProfilePrice
+                : 0) ||
+              (Number.isFinite(parsedListingPrice) && parsedListingPrice > 0
+                ? parsedListingPrice
+                : 0);
+            const rawPeriod = s.price_period || reProfile?.price_period;
+            const period: 'total' | 'monthly' | 'yearly' =
+              rawPeriod === 'monthly' || rawPeriod === 'yearly'
+                ? rawPeriod
+                : rawPeriod === 'total'
+                  ? 'total'
+                  : resolvedDealType === 'rent' || resolvedDealType === 'pg_hostel'
+                    ? 'monthly'
+                    : 'total';
             featuredRealEstate.push({
               id,
               title: cleanTitle,
@@ -1125,7 +1212,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
               imageUrl: img,
               priceInr: Number.isFinite(rawPrice) ? rawPrice : 0,
               pricePeriod: period,
-              transactionType: String(s.transaction_type || 'rent'),
+              transactionType:
+                resolvedDealType === 'pg_hostel'
+                  ? 'PG / Hostel'
+                  : resolvedDealType || 'sale',
               pattaVerified: Boolean(
                 s.patta_verified || s.land_title_type === 'patta'
               ),

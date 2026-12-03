@@ -3485,7 +3485,10 @@ export function DiscoveryWorkspace({
     const attrParamRaw = params.get('attr')?.trim() || '';
     const qParam = params.get('q')?.trim();
     const categoryParam = params.get('category')?.trim().toLowerCase();
-    const localityParam = params.get('locality')?.trim();
+    const rawLocalityParam = params.get('locality')?.trim();
+    const localityParam = rawLocalityParam
+      ? rawLocalityParam.replace(/_/g, '-')
+      : undefined;
     const modeParam = params.get('mode')?.trim().toLowerCase() || '';
     const openNowParamRaw = (
       params.get('openNow') ||
@@ -3749,7 +3752,11 @@ export function DiscoveryWorkspace({
       if (localityParam) {
         const localityPool =
           hubLocalities.length > 0 ? hubLocalities : appConfigLocalities;
-        const matchedLoc = findLocalityNode(localityParam, localityPool);
+        const matchedLoc =
+          findLocalityNode(localityParam, localityPool) ||
+          (rawLocalityParam && rawLocalityParam !== localityParam
+            ? findLocalityNode(rawLocalityParam, localityPool)
+            : null);
         const resolvedName =
           matchedLoc?.display_name ||
           localityParam

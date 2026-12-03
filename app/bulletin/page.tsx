@@ -1275,7 +1275,7 @@ export default function BulletinPage() {
                 setSelectedSubcategoryId('all');
                 setSearchInput('');
               }}
-              className="h-8 px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold hover:opacity-95 transition-opacity"
+              className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
             >
               Reset Filters
             </button>
@@ -1445,7 +1445,7 @@ export default function BulletinPage() {
                       const chipSub = hasProduct
                         ? item.linkedProduct?.price != null
                           ? `₹${Number(item.linkedProduct.price).toLocaleString('en-IN')}/${item.linkedProduct.unit || 'item'}`
-                          : item.linkedListing?.title || 'Marketplace Catalog'
+                          : item.linkedListing?.title || 'Shop & Food'
                         : hasListing
                           ? item.linkedListing?.locality || activeHubName
                           : item.linked_url;
@@ -1927,7 +1927,7 @@ export default function BulletinPage() {
                           <p className="text-xs font-bold text-[var(--ps-text)] truncate">
                             {hasProduct
                               ? activeBulletin.linkedProduct?.title ||
-                                'Linked Marketplace Product'
+                                'Linked Shop & Food Item'
                               : hasListing
                                 ? activeBulletin.linkedListing?.title ||
                                   'Linked Local Business'

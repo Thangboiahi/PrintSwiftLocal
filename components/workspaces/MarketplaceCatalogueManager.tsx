@@ -34,7 +34,7 @@ import {
 import { FormModal } from '@/components/ui/FormModal';
 import { NestedCategoryPicker } from '@/components/ui/NestedCategoryPicker';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
-import { compressImageWithPreset } from '@/lib/media/image-compressor';
+import { useStagedMedia } from '@/hooks/useStagedMedia';
 import {
   evaluateOwnerQuotaStatus,
   type OwnerQuotaEvaluation,
@@ -178,7 +178,7 @@ export function MarketplaceCatalogueManager({
   const [isImportingCsv, setIsImportingCsv] = useState(false);
   const [inStock, setInStock] = useState(true);
   const [thumbnailUrl, setThumbnailUrl] = useState('');
-  const [isUploadingThumb, setIsUploadingThumb] = useState(false);
+  const stagedThumb = useStagedMedia({ preset: 'gallery', maxFiles: 1 });
   const [initialFormSnapshot, setInitialFormSnapshot] = useState<string>('');
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>(
     {}
@@ -370,7 +370,8 @@ export function MarketplaceCatalogueManager({
   );
 
   const isFormDirty =
-    isFormOpen && currentFormSnapshot !== initialFormSnapshot;
+    isFormOpen &&
+    (currentFormSnapshot !== initialFormSnapshot || stagedThumb.items.length > 0);
 
   const formFieldErrors = useMemo(() => {
     const errors: Record<string, string> = {};
@@ -433,6 +434,7 @@ export function MarketplaceCatalogueManager({
     setDescription('');
     setInStock(true);
     setThumbnailUrl('');
+    stagedThumb.clearAll();
     setSku('');
     setStockQuantity('0');
     setTrackInventory(true);
@@ -479,6 +481,7 @@ export function MarketplaceCatalogueManager({
     setDescription(nextDesc);
     setInStock(nextStock);
     setThumbnailUrl(nextThumb);
+    stagedThumb.clearAll();
     const nextSku = item.sku || '';
     const nextQty = String(item.stock_quantity ?? 0);
     const nextTrack = item.track_inventory === true;
@@ -524,50 +527,14 @@ export function MarketplaceCatalogueManager({
     return null;
   }, [quickPrice]);
 
-  const handleUploadThumbnail = async (file: File | null) => {
+  const handleStageThumbnail = (file: File | null) => {
+    stagedThumb.clearAll();
     if (!file) return;
-    setIsUploadingThumb(true);
-    setAppStatus('saving', 'Compressing & uploading product image…');
-    try {
-      const compressed = await compressImageWithPreset(file, 'gallery');
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const formData = new FormData();
-      formData.append('file', compressed.file);
-      formData.append('entityType', 'product_image');
-      formData.append('retentionClass', 'ephemeral_ttl');
-      formData.append('ttlDays', '30');
-      if (listingId) {
-        formData.append('entityId', listingId);
-      }
-      const headers: Record<string, string> = {};
-      if (session?.access_token) {
-        headers.Authorization = `Bearer ${session.access_token}`;
-      }
-      const res = await fetch('/api/media/upload', {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
-      const json = (await res.json()) as {
-        url?: string;
-        success?: boolean;
-        error?: string;
-      };
-      if (!res.ok || !json.success || !json.url) {
-        throw new Error(json.error || 'Thumbnail upload failed.');
-      }
-      setThumbnailUrl(json.url);
-      setAppStatus('success', 'Thumbnail uploaded');
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Thumbnail upload failed.';
-      setBanner({ type: 'error', text: msg });
-      setAppStatus('error', 'Upload failed');
-    } finally {
-      setIsUploadingThumb(false);
-    }
+    stagedThumb.stageFiles([file]);
+    setBanner({
+      type: 'info',
+      text: 'Photo ready — it will upload when you save this product.',
+    });
   };
 
   const handleCsvFileSelected = async (
@@ -707,12 +674,31 @@ export function MarketplaceCatalogueManager({
 
     setIsSaving(true);
     setAppStatus('saving', 'Saving product…');
+    let uploadedThumbPaths: string[] = [];
+    let sessionAccessToken: string | undefined;
     try {
       const {
         data: { session },
       } = await supabase.auth.getSession();
+      sessionAccessToken = session?.access_token;
       const uid = session?.user?.id || authUser?.id;
       if (!uid) throw new Error('Sign in required to manage products.');
+
+      let finalThumbnailUrl = thumbnailUrl.trim() || null;
+      if (stagedThumb.items.length > 0) {
+        setAppStatus('saving', 'Uploading product photo…');
+        const uploaded = await stagedThumb.uploadAll({
+          entityType: 'product_image',
+          entityId: listingId || undefined,
+          retentionClass: 'ephemeral_ttl',
+          ttlDays: 30,
+          accessToken: sessionAccessToken,
+        });
+        uploadedThumbPaths = uploaded.storagePaths;
+        if (uploaded.urls[0]) {
+          finalThumbnailUrl = uploaded.urls[0];
+        }
+      }
 
       if (editingProductId) {
         const updatePayload: Record<string, unknown> = {
@@ -724,7 +710,7 @@ export function MarketplaceCatalogueManager({
           category_id: categoryId || null,
           description: description.trim() || null,
           in_stock: trackInventory ? Number(stockQuantity) > 0 : inStock,
-          thumbnail_url: thumbnailUrl.trim() || null,
+          thumbnail_url: finalThumbnailUrl,
         };
         if (hasInventoryColumns) {
           updatePayload.sku = sku.trim() || null;
@@ -746,6 +732,8 @@ export function MarketplaceCatalogueManager({
         }
         if (error) throw new Error(error.message);
 
+        stagedThumb.clearAll();
+        setThumbnailUrl(finalThumbnailUrl || '');
         const msg = `Updated "${trimmedTitle}".`;
         setBanner({ type: 'success', text: msg });
         onNotice?.({ type: 'success', text: msg });
@@ -770,7 +758,7 @@ export function MarketplaceCatalogueManager({
           category_id: categoryId || null,
           description: description.trim() || null,
           in_stock: trackInventory ? Number(stockQuantity) > 0 : inStock,
-          thumbnail_url: thumbnailUrl.trim() || null,
+          thumbnail_url: finalThumbnailUrl,
           is_active: withinQuota,
         };
         if (hasInventoryColumns) {
@@ -796,6 +784,8 @@ export function MarketplaceCatalogueManager({
         }
         if (error) throw new Error(error.message);
 
+        stagedThumb.clearAll();
+        setThumbnailUrl(finalThumbnailUrl || '');
         const insertedId = String((insertedRow as { id?: string })?.id || '');
         setIsFormOpen(false);
         await loadProducts();
@@ -821,6 +811,9 @@ export function MarketplaceCatalogueManager({
         }
       }
     } catch (err) {
+      if (uploadedThumbPaths.length > 0) {
+        await stagedThumb.rollback(uploadedThumbPaths, sessionAccessToken);
+      }
       const msg =
         err instanceof Error ? err.message : 'Failed to save product.';
       setBanner({ type: 'error', text: msg });
@@ -1102,12 +1095,12 @@ export function MarketplaceCatalogueManager({
           <div>
             <h2 className="text-base font-bold text-[var(--ps-text)]">
               {mode === 'owner'
-                ? `Marketplace Catalogue (${products.length})`
+                ? `Shop & Food Catalogue (${products.length})`
                 : `Delegated Shop Stock (${products.length})`}
             </h2>
             <p className="text-xs text-[var(--ps-text-muted)]">
               {mode === 'owner'
-                ? 'Manage live shop products on /marketplace with quota tracking, Pay-Per soft-expiry renewals, and instant stock controls.'
+                ? 'Manage live products in Shop & Food with plan limits, easy renewals, and instant stock controls.'
                 : 'Update stock availability and prices on your assigned listings using the Business Owner’s active subscription.'}
             </p>
           </div>
@@ -1218,7 +1211,7 @@ export function MarketplaceCatalogueManager({
                       },
                       {
                         key: 'inv',
-                        label: 'Total Inventory (2× vault)',
+                        label: 'Total Saved Stock (Live + Hidden)',
                         value: u.inventoryCount,
                         max: u.inventoryLimit,
                         pct: invPct,
@@ -1262,7 +1255,7 @@ export function MarketplaceCatalogueManager({
               [
                 { id: 'all', label: 'All Inventory' },
                 { id: 'published', label: 'Published (Live)' },
-                { id: 'vault', label: 'Unpublished (Vault)' },
+                { id: 'vault', label: 'Hidden Drafts' },
                 { id: 'low_stock', label: 'Low / Out of Stock' },
                 { id: 'pay_per', label: 'Pay-Per' },
                 { id: 'archived', label: 'Archived' },
@@ -1387,7 +1380,7 @@ export function MarketplaceCatalogueManager({
                             : 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300'
                         }`}
                       >
-                        {item.is_published !== false ? 'Live' : 'In Vault'}
+                        {item.is_published !== false ? 'Live' : 'Hidden'}
                       </span>
                     )}
                     {item.sku && (
@@ -1703,9 +1696,12 @@ export function MarketplaceCatalogueManager({
             ? [saveAsPublished ? 'Visibility: Published (live)' : 'Visibility: Inventory Vault (hidden)']
             : []),
         ]}
-        isSubmitting={isSaving || isUploadingThumb}
+        isSubmitting={isSaving || stagedThumb.isUploading}
         onSubmit={handleSaveProduct}
-        onClose={() => setIsFormOpen(false)}
+        onClose={() => {
+          stagedThumb.clearAll();
+          setIsFormOpen(false);
+        }}
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1961,24 +1957,46 @@ export function MarketplaceCatalogueManager({
           )}
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
+            {(stagedThumb.items[0]?.previewUrl || thumbnailUrl) && (
+              <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={stagedThumb.items[0]?.previewUrl || thumbnailUrl}
+                  alt="Product preview"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            )}
             <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]">
               <ImagePlus className="h-4 w-4 text-[var(--ps-accent)]" />
               <span>
-                {isUploadingThumb
+                {stagedThumb.isUploading
                   ? 'Uploading…'
-                  : thumbnailUrl
-                    ? 'Change Thumbnail'
-                    : 'Upload Thumbnail'}
+                  : stagedThumb.items.length > 0 || thumbnailUrl
+                    ? 'Change Photo'
+                    : 'Choose Photo'}
               </span>
               <input
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={(e) =>
-                  void handleUploadThumbnail(e.target.files?.[0] ?? null)
-                }
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  e.target.value = '';
+                  handleStageThumbnail(file);
+                }}
               />
             </label>
+            {stagedThumb.items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => stagedThumb.clearAll()}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-rose-600 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Clear Photo</span>
+              </button>
+            )}
 
             {!(hasInventoryColumns && trackInventory) && (
             <button

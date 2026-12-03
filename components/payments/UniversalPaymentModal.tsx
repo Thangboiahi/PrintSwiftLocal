@@ -36,6 +36,7 @@ import {
   UTR_FORMAT_HINT,
 } from '@/lib/payments/utr';
 import { mapDuplicateUtrError } from '@/lib/mediator/types';
+import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 
 const PAYMENT_PURPOSE_LABELS: Record<PaymentPurpose, string> = {
   pick_n_drop: 'Pick N Drop Escrow',
@@ -786,6 +787,8 @@ export function UniversalPaymentModal({
     setIsSubmitting(true);
     setStatus('saving', 'Submitting UPI proof...');
 
+    let newlyUploadedProofPath: string | null = null;
+    let sessionAccessToken: string | undefined;
     try {
       const {
         data: { session },
@@ -794,6 +797,7 @@ export function UniversalPaymentModal({
       if (!accessToken) {
         throw new Error('Please sign in again to submit payment proof.');
       }
+      sessionAccessToken = accessToken;
 
       let uploadedProofPath: string | null =
         activeIntent.payment_proof_path || null;
@@ -828,6 +832,7 @@ export function UniversalPaymentModal({
         }
         // Bucket-relative private path; viewers mint short-lived signed URLs
         uploadedProofPath = uploadJson.path;
+        newlyUploadedProofPath = uploadJson.path;
       }
 
       const submitRes = await fetch('/api/payments/submit-utr', {
@@ -865,6 +870,12 @@ export function UniversalPaymentModal({
       setStatus('success', 'UTR submitted for verification');
       onSubmitted(submitJson.intent);
     } catch (err) {
+      if (newlyUploadedProofPath) {
+        await discardStagedStoragePaths(
+          [newlyUploadedProofPath],
+          sessionAccessToken
+        );
+      }
       const rawMsg =
         err instanceof Error ? err.message : 'Failed to submit payment proof.';
       setErrorMessage(mapDuplicateUtrError(rawMsg));
@@ -886,7 +897,7 @@ export function UniversalPaymentModal({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4 overscroll-none"
+      className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4 overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-labelledby="universal-payment-modal-title"

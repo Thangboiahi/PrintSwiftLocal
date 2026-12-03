@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Pricing & Subscription Plans | DD oodle Local Super-App',
   description:
-    'Compare unified DD oodle subscription plans for local business storefronts, 1× Live / 2× Vault marketplace inventory, storage-safe gallery & 360° media, and monthly Community Bulletin shares.',
+    'Compare DD oodle partner plans for local storefronts, active Shop & Food items (plus saved drafts), photo galleries & 360° views, and monthly Community Bulletin posts.',
   openGraph: {
     title: 'Pricing & Subscription Plans | DD oodle',
     description:

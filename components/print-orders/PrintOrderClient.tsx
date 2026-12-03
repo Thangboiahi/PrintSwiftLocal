@@ -47,6 +47,7 @@ import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { generateQrCodeDataUrl } from '@/lib/payments/qr-code';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { convertImagesToPdfFile } from '@/lib/print-orders/client-photo-to-pdf';
+import { calculatePrintQuote } from '@/lib/print-orders/quote-engine';
 import type {
   ListingPrintProfile,
   PagesPerSheetOption,
@@ -419,10 +420,12 @@ export function PrintOrderClient({
     null
   );
 
-  // File input refs & object URL registry for leak-free revocation
+  // File input refs, staged local blobs, & object URL registry for leak-free revocation
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const customFileInputRef = useRef<HTMLInputElement | null>(null);
+  const stagedInstantBlobsRef = useRef<Record<string, File>>({});
+  const stagedCustomBlobsRef = useRef<Record<string, File>>({});
   const createdObjectUrlsRef = useRef<Set<string>>(new Set());
 
   const createTrackedObjectUrl = useCallback((blob: Blob): string => {
@@ -454,6 +457,25 @@ export function PrintOrderClient({
     return data.session?.access_token ?? null;
   }, []);
 
+  const discardDraftPrintOrder = useCallback(
+    async (draftOrderId: string | null, token: string | null) => {
+      if (!draftOrderId || !token) return;
+      try {
+        await fetch('/api/print-orders/upload', {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ orderId: draftOrderId }),
+        });
+      } catch {
+        // Non-blocking cleanup best effort
+      }
+    },
+    []
+  );
+
   const copyText = useCallback(async (key: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -466,18 +488,12 @@ export function PrintOrderClient({
     }
   }, []);
 
-  // Upload files for Instant Print (supports multiple PDFs + multi-photo auto-stitching)
+  // Stage files locally for Instant Print (supports multiple PDFs + multi-photo auto-stitching; ZERO upload until submit)
   const handleInstantFilesSelected = useCallback(
     async (fileList: FileList | File[] | null) => {
       if (!fileList || fileList.length === 0) return;
       setUploadError(null);
       setSubmitError(null);
-
-      const token = await getAccessToken();
-      if (!token) {
-        setUploadError('Please sign in first to upload documents for printing.');
-        return;
-      }
 
       const rawFiles = Array.from(fileList);
       const imageFiles: File[] = [];
@@ -506,12 +522,22 @@ export function PrintOrderClient({
 
       if (unsupportedNames.length > 0 && pdfFiles.length === 0 && imageFiles.length === 0) {
         setUploadError(
-          `Unsupported file format (${unsupportedNames[0]}). Please upload PDF documents or JPEG/PNG/WebP photos.`
+          `Unsupported file format (${unsupportedNames[0]}). Please choose PDF documents or JPEG/PNG/WebP photos.`
         );
         return;
       }
 
-      // Immediately generate local object-URL previews BEFORE stitching or uploading
+      const maxMb = Math.min(25, Math.max(1, Number(profile?.max_file_size_mb || 25)));
+      const maxBytes = maxMb * 1024 * 1024;
+      const oversized = [...pdfFiles, ...imageFiles].find((f) => f.size > maxBytes);
+      if (oversized) {
+        setUploadError(
+          `"${oversized.name}" exceeds this shop's ${maxMb} MB file limit.`
+        );
+        return;
+      }
+
+      // Immediately generate local object-URL previews BEFORE stitching
       const immediateStaged: StagedLocalFilePreview[] = [];
       const pdfLocalPreviews = new Map<File, { objectUrl: string; detectedPages: number }>();
       const photoLocalUrls: string[] = [];
@@ -549,7 +575,7 @@ export function PrintOrderClient({
         setStagedInstantPreviews(immediateStaged);
       }
 
-      const filesToUpload: Array<{
+      const preparedItems: Array<{
         file: File;
         localUrl: string;
         originalFileName: string;
@@ -572,14 +598,14 @@ export function PrintOrderClient({
         if (imageFiles.length > 0) {
           setIsStitchingPhotos(true);
           setUploadProgressText(
-            `Compressing & stitching ${imageFiles.length} photo${imageFiles.length === 1 ? '' : 's'} to PDF...`
+            `Preparing ${imageFiles.length} photo${imageFiles.length === 1 ? '' : 's'} into PDF preview...`
           );
           const stitchedPdf = await convertImagesToPdfFile(
             imageFiles,
             `scanned-photos-${Date.now()}.pdf`
           );
           const stitchedObjectUrl = createTrackedObjectUrl(stitchedPdf);
-          filesToUpload.push({
+          preparedItems.push({
             file: stitchedPdf,
             localUrl: stitchedObjectUrl,
             originalFileName:
@@ -593,77 +619,50 @@ export function PrintOrderClient({
           setIsStitchingPhotos(false);
         }
 
-        if (filesToUpload.length === 0) return;
+        if (preparedItems.length === 0) return;
 
-        setIsUploading(true);
-        let currentOrderId = instantOrderId;
+        const nowIso = new Date().toISOString();
+        const baseIdx = instantFiles.length;
+        const newRecords: PrintOrderFile[] = [];
+        const newConfigs: Record<string, LocalFileConfig> = {};
+        const newPreviews: Record<string, LocalUploadPreview> = {};
+        const newExpanded: Record<string, boolean> = {};
 
-        for (let i = 0; i < filesToUpload.length; i += 1) {
-          const uploadItem = filesToUpload[i];
-          setUploadProgressText(
-            `Uploading & verifying document ${i + 1} of ${filesToUpload.length}...`
-          );
+        preparedItems.forEach((item, idx) => {
+          const localId = `local-print-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
+          stagedInstantBlobsRef.current[localId] = item.file;
+          const record: PrintOrderFile = {
+            id: localId,
+            print_order_id: instantOrderId || 'pending-draft',
+            storage_object_key: '',
+            display_label_masked: `Document ${baseIdx + idx + 1} (${item.detectedPages} pages)`,
+            mime_type: item.file.type || 'application/pdf',
+            file_size_bytes: item.file.size,
+            server_verified_pages: item.detectedPages,
+            print_options: {},
+            purge_status: 'active',
+            purged_at: null,
+            created_at: nowIso,
+          };
+          newRecords.push(record);
+          newConfigs[localId] = { ...defaultFileConfigRef.current };
+          newPreviews[localId] = {
+            localUrl: item.localUrl,
+            signedUrl: null,
+            originalFileName: item.originalFileName,
+            mimeType: item.file.type || 'application/pdf',
+            fileSizeBytes: item.file.size,
+            detectedPages: item.detectedPages,
+            isFromPhotos: item.isFromPhotos,
+            sourcePhotoUrls: item.sourcePhotoUrls,
+          };
+          newExpanded[localId] = true;
+        });
 
-          const formData = new FormData();
-          formData.append('file', uploadItem.file);
-          formData.append('listingId', listing.id);
-          formData.append('jobMode', 'instant_print');
-          if (currentOrderId) {
-            formData.append('orderId', currentOrderId);
-          }
-
-          const res = await fetch('/api/print-orders/upload', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            body: formData,
-          });
-
-          const payload = (await res.json().catch(() => null)) as {
-            orderId?: string;
-            fileRecord?: PrintOrderFile;
-            previewUrl?: string | null;
-            error?: string;
-            code?: string;
-          } | null;
-
-          if (!res.ok || !payload?.fileRecord || !payload?.orderId) {
-            const friendlyError =
-              payload?.code === 'PDF_ENCRYPTED'
-                ? 'This PDF is password-protected or encrypted. Please unlock/print-to-PDF without a password and try again.'
-                : payload?.error || 'Could not upload and verify this document.';
-            setUploadError(friendlyError);
-            break;
-          }
-
-          currentOrderId = payload.orderId;
-          setInstantOrderId(payload.orderId);
-          const uploadedRecord = payload.fileRecord;
-          setInstantFiles((prev) => [...prev, uploadedRecord]);
-          setFileConfigs((prev) => ({
-            ...prev,
-            [uploadedRecord.id]: { ...defaultFileConfigRef.current },
-          }));
-          setFilePreviewMap((prev) => ({
-            ...prev,
-            [uploadedRecord.id]: {
-              localUrl: uploadItem.localUrl,
-              signedUrl: payload.previewUrl ?? null,
-              originalFileName: uploadItem.originalFileName,
-              mimeType: uploadedRecord.mime_type || uploadItem.file.type || 'application/pdf',
-              fileSizeBytes: uploadedRecord.file_size_bytes || uploadItem.file.size,
-              detectedPages:
-                uploadedRecord.server_verified_pages || uploadItem.detectedPages,
-              isFromPhotos: uploadItem.isFromPhotos,
-              sourcePhotoUrls: uploadItem.sourcePhotoUrls,
-            },
-          }));
-          setExpandedPreviewIds((prev) => ({
-            ...prev,
-            [uploadedRecord.id]: true,
-          }));
-        }
+        setInstantFiles((prev) => [...prev, ...newRecords]);
+        setFileConfigs((prev) => ({ ...prev, ...newConfigs }));
+        setFilePreviewMap((prev) => ({ ...prev, ...newPreviews }));
+        setExpandedPreviewIds((prev) => ({ ...prev, ...newExpanded }));
       } catch (err) {
         const hasHeic = imageFiles.some((img) =>
           /\.(heic|heif)$/i.test(img.name) || /heic|heif/i.test(img.type)
@@ -673,21 +672,21 @@ export function PrintOrderClient({
             ? 'This browser cannot decode HEIC/HEIF photos. Please pick JPEG/PNG (iPhone: Settings → Camera → Formats → Most Compatible) and try again.'
             : err instanceof Error
               ? err.message
-              : 'Failed to prepare or upload your document.'
+              : 'Failed to prepare your document preview.'
         );
       } finally {
         setIsStitchingPhotos(false);
-        setIsUploading(false);
         setUploadProgressText(null);
         setStagedInstantPreviews([]);
       }
     },
-    [createTrackedObjectUrl, getAccessToken, instantOrderId, listing.id]
+    [createTrackedObjectUrl, instantFiles.length, instantOrderId, profile?.max_file_size_mb]
   );
 
   // Remove a file locally from draft list and revoke its tracked preview URLs
   const handleRemoveLocalInstantFile = useCallback(
     (fileId: string) => {
+      delete stagedInstantBlobsRef.current[fileId];
       setFilePreviewMap((prev) => {
         const target = prev[fileId];
         if (target) {
@@ -806,103 +805,61 @@ export function PrintOrderClient({
     ]
   );
 
+  // Live client-side quote calculation from staged files (zero network upload until final submit)
   useEffect(() => {
     if (
       !isOrderable ||
       jobMode !== 'instant_print' ||
-      !instantOrderId ||
+      !profile ||
       instantFiles.length === 0
     ) {
+      setQuoteSnapshot(null);
+      setQuoteError(null);
       return;
     }
 
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      const token = await getAccessToken();
-      if (!token || cancelled) return;
-
-      setIsQuoting(true);
+    try {
       setQuoteError(null);
-
-      try {
-        const res = await fetch('/api/print-orders/quote', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            orderId: instantOrderId,
-            listingId: listing.id,
-            handoverMode,
-            sealedEnvelopeRequested: canSealedEnvelope ? sealedEnvelope : false,
-            fileOptions: fileOptionsPayload,
-          }),
-        });
-
-        const payload = (await res.json().catch(() => null)) as {
-          quoteSnapshot?: PrintQuoteSnapshot;
-          allowedPaymentRails?: PrintPaymentRail[];
-          forcedEscrow?: boolean;
-          forcedEscrowReason?: string | null;
-          error?: string;
-        } | null;
-
-        if (cancelled) return;
-
-        if (!res.ok || !payload?.quoteSnapshot) {
-          setQuoteError(
-            payload?.error || 'Unable to compute live quote right now.'
-          );
-          return;
-        }
-
-        const rails = payload.allowedPaymentRails || ['platform_escrow'];
-        setQuoteSnapshot(payload.quoteSnapshot);
-        setAllowedRails(rails);
-        setForcedEscrow(Boolean(payload.forcedEscrow));
-        setForcedEscrowReason(payload.forcedEscrowReason || null);
-
-        setSelectedRail((prev) => {
-          if (payload.forcedEscrow) return 'platform_escrow';
-          if (rails.includes(prev)) return prev;
-          return rails[0] || 'platform_escrow';
-        });
-      } catch (err) {
-        if (!cancelled) {
-          setQuoteError(
-            err instanceof Error ? err.message : 'Network error calculating quote.'
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setIsQuoting(false);
-        }
-      }
-    }, 400);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
+      const quoteResult = calculatePrintQuote({
+        profile,
+        files: instantFiles,
+        requestedOptions: fileOptionsPayload,
+        handoverMode,
+        sealedEnvelopeRequested: canSealedEnvelope ? sealedEnvelope : false,
+        jobMode: 'instant_print',
+      });
+      const rails = quoteResult.allowedPaymentRails || ['platform_escrow'];
+      setQuoteSnapshot(quoteResult.quoteSnapshot);
+      setAllowedRails(rails);
+      setForcedEscrow(Boolean(quoteResult.forcedEscrow));
+      setForcedEscrowReason(quoteResult.forcedEscrowReason || null);
+      setSelectedRail((prev) => {
+        if (quoteResult.forcedEscrow) return 'platform_escrow';
+        if (rails.includes(prev)) return prev;
+        return rails[0] || 'platform_escrow';
+      });
+    } catch (err) {
+      setQuoteError(
+        err instanceof Error ? err.message : 'Unable to calculate live quote.'
+      );
+    }
   }, [
     serializedQuoteDeps,
     isOrderable,
     jobMode,
-    instantOrderId,
-    instantFiles.length,
-    listing.id,
+    profile,
+    instantFiles,
     handoverMode,
     sealedEnvelope,
     canSealedEnvelope,
     fileOptionsPayload,
-    getAccessToken,
   ]);
 
-  // Submit Instant Print Order
+  // Submit Instant Print Order: upload staged files + create order atomically, discarding draft on failure
   const handleSubmitInstantOrder = async () => {
-    if (!instantOrderId || instantFiles.length === 0) return;
+    if (instantFiles.length === 0) return;
     setSubmitError(null);
+    setUploadError(null);
 
     const token = await getAccessToken();
     if (!token) {
@@ -911,7 +868,77 @@ export function PrintOrderClient({
     }
 
     setIsSubmitting(true);
+    setIsUploading(true);
+    let createdDraftOrderId: string | null = instantOrderId;
+    let createdFreshDraft = false;
+
     try {
+      const localToServerFileId = new Map<string, string>();
+      const uploadedFiles: PrintOrderFile[] = [];
+
+      for (let i = 0; i < instantFiles.length; i += 1) {
+        const localFile = instantFiles[i];
+        const stagedBlob = stagedInstantBlobsRef.current[localFile.id];
+        if (!stagedBlob) {
+          localToServerFileId.set(localFile.id, localFile.id);
+          uploadedFiles.push(localFile);
+          continue;
+        }
+
+        setUploadProgressText(
+          `Uploading & verifying document ${i + 1} of ${instantFiles.length}...`
+        );
+
+        const formData = new FormData();
+        formData.append('file', stagedBlob);
+        formData.append('listingId', listing.id);
+        formData.append('jobMode', 'instant_print');
+        if (createdDraftOrderId) {
+          formData.append('orderId', createdDraftOrderId);
+        }
+
+        const uploadRes = await fetch('/api/print-orders/upload', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          body: formData,
+        });
+
+        const uploadPayload = (await uploadRes.json().catch(() => null)) as {
+          orderId?: string;
+          fileRecord?: PrintOrderFile;
+          previewUrl?: string | null;
+          error?: string;
+          code?: string;
+        } | null;
+
+        if (!uploadRes.ok || !uploadPayload?.fileRecord || !uploadPayload?.orderId) {
+          const friendlyError =
+            uploadPayload?.code === 'PDF_ENCRYPTED'
+              ? 'This PDF is password-protected or encrypted. Please unlock/print-to-PDF without a password and try again.'
+              : uploadPayload?.error || 'Could not upload and verify this document.';
+          throw new Error(friendlyError);
+        }
+
+        if (!createdDraftOrderId) {
+          createdFreshDraft = true;
+        }
+        createdDraftOrderId = uploadPayload.orderId;
+        localToServerFileId.set(localFile.id, uploadPayload.fileRecord.id);
+        uploadedFiles.push(uploadPayload.fileRecord);
+      }
+
+      if (!createdDraftOrderId) {
+        throw new Error('Could not prepare your print order draft.');
+      }
+
+      setUploadProgressText('Finalizing print order...');
+      const mappedFileOptions = fileOptionsPayload.map((entry) => ({
+        fileId: localToServerFileId.get(entry.fileId) || entry.fileId,
+        options: entry.options,
+      }));
+
       const effectiveRail: PrintPaymentRail = forcedEscrow
         ? 'platform_escrow'
         : selectedRail;
@@ -923,13 +950,13 @@ export function PrintOrderClient({
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          orderId: instantOrderId,
+          orderId: createdDraftOrderId,
           listingId: listing.id,
           jobMode: 'instant_print',
           handoverMode,
           sealedEnvelopeRequested: canSealedEnvelope ? sealedEnvelope : false,
           paymentRail: effectiveRail,
-          fileOptions: fileOptionsPayload,
+          fileOptions: mappedFileOptions,
           customerInstructions: combinedInstantInstructions,
         }),
       });
@@ -940,14 +967,22 @@ export function PrintOrderClient({
         upiDetails?: { upiId?: string; payeeName?: string };
         collectionOtp?: string;
         shopUpi?: ShopDirectUpiDetails | null;
+        quoteSnapshot?: PrintQuoteSnapshot;
         error?: string;
       } | null;
 
       if (!res.ok || !payload?.order) {
-        setSubmitError(
+        throw new Error(
           payload?.error || 'Could not submit your print order. Please try again.'
         );
-        return;
+      }
+
+      // Clear staged local blobs now that server order is committed
+      stagedInstantBlobsRef.current = {};
+      setInstantOrderId(createdDraftOrderId);
+      setInstantFiles(uploadedFiles);
+      if (payload.quoteSnapshot) {
+        setQuoteSnapshot(payload.quoteSnapshot);
       }
 
       const otp =
@@ -974,27 +1009,26 @@ export function PrintOrderClient({
         });
       }
     } catch (err) {
+      if (createdFreshDraft && createdDraftOrderId) {
+        await discardDraftPrintOrder(createdDraftOrderId, token);
+      }
       setSubmitError(
         err instanceof Error
           ? err.message
           : 'Unexpected network error submitting your print order.'
       );
     } finally {
+      setIsUploading(false);
+      setUploadProgressText(null);
       setIsSubmitting(false);
     }
   };
 
-  // Upload optional reference file for Custom Digital Job
+  // Stage optional reference file locally for Custom Digital Job (ZERO upload until submit)
   const handleCustomFilesSelected = useCallback(
     async (fileList: FileList | File[] | null) => {
       if (!fileList || fileList.length === 0) return;
       setCustomUploadError(null);
-
-      const token = await getAccessToken();
-      if (!token) {
-        setCustomUploadError('Please sign in first to attach reference files.');
-        return;
-      }
 
       const rawFiles = Array.from(fileList);
       const imageFiles = rawFiles.filter(
@@ -1043,7 +1077,7 @@ export function PrintOrderClient({
         setStagedCustomPreviews(stagedItems);
       }
 
-      const filesToUpload: Array<{
+      const preparedItems: Array<{
         file: File;
         localUrl: string;
         originalFileName: string;
@@ -1069,7 +1103,7 @@ export function PrintOrderClient({
             imageFiles,
             `reference-${Date.now()}.pdf`
           );
-          filesToUpload.push({
+          preparedItems.push({
             file: stitched,
             localUrl: createTrackedObjectUrl(stitched),
             originalFileName:
@@ -1082,84 +1116,68 @@ export function PrintOrderClient({
           });
         }
 
-        if (filesToUpload.length === 0) {
+        if (preparedItems.length === 0) {
           setCustomUploadError(
             'Please select a PDF document or JPEG/PNG/WebP reference photo.'
           );
           return;
         }
 
-        let currentOrderId = customOrderId;
-        for (const item of filesToUpload) {
-          const formData = new FormData();
-          formData.append('file', item.file);
-          formData.append('listingId', listing.id);
-          formData.append('jobMode', 'custom_digital');
-          if (currentOrderId) {
-            formData.append('orderId', currentOrderId);
-          }
+        const nowIso = new Date().toISOString();
+        const baseIdx = customFiles.length;
+        const newRecords: PrintOrderFile[] = [];
+        const newPreviews: Record<string, LocalUploadPreview> = {};
+        const newExpanded: Record<string, boolean> = {};
 
-          const res = await fetch('/api/print-orders/upload', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            body: formData,
+        preparedItems.forEach((item, idx) => {
+          const localId = `local-custom-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
+          stagedCustomBlobsRef.current[localId] = item.file;
+          newRecords.push({
+            id: localId,
+            print_order_id: customOrderId || 'pending-draft',
+            storage_object_key: '',
+            display_label_masked: `Reference ${baseIdx + idx + 1} (${item.detectedPages} pages)`,
+            mime_type: item.file.type || 'application/pdf',
+            file_size_bytes: item.file.size,
+            server_verified_pages: item.detectedPages,
+            print_options: {},
+            purge_status: 'active',
+            purged_at: null,
+            created_at: nowIso,
           });
+          newPreviews[localId] = {
+            localUrl: item.localUrl,
+            signedUrl: null,
+            originalFileName: item.originalFileName,
+            mimeType: item.file.type || 'application/pdf',
+            fileSizeBytes: item.file.size,
+            detectedPages: item.detectedPages,
+            isFromPhotos: item.isFromPhotos,
+            sourcePhotoUrls: item.sourcePhotoUrls,
+          };
+          newExpanded[localId] = true;
+        });
 
-          const payload = (await res.json().catch(() => null)) as {
-            orderId?: string;
-            fileRecord?: PrintOrderFile;
-            previewUrl?: string | null;
-            error?: string;
-          } | null;
-
-          if (!res.ok || !payload?.fileRecord || !payload?.orderId) {
-            setCustomUploadError(
-              payload?.error || 'Failed to upload reference document.'
-            );
-            break;
-          }
-
-          currentOrderId = payload.orderId;
-          setCustomOrderId(payload.orderId);
-          const uploadedRecord = payload.fileRecord;
-          setCustomFiles((prev) => [...prev, uploadedRecord]);
-          setCustomFilePreviewMap((prev) => ({
-            ...prev,
-            [uploadedRecord.id]: {
-              localUrl: item.localUrl,
-              signedUrl: payload.previewUrl ?? null,
-              originalFileName: item.originalFileName,
-              mimeType: uploadedRecord.mime_type || item.file.type || 'application/pdf',
-              fileSizeBytes: uploadedRecord.file_size_bytes || item.file.size,
-              detectedPages:
-                uploadedRecord.server_verified_pages || item.detectedPages,
-              isFromPhotos: item.isFromPhotos,
-              sourcePhotoUrls: item.sourcePhotoUrls,
-            },
-          }));
-          setExpandedCustomPreviewIds((prev) => ({
-            ...prev,
-            [uploadedRecord.id]: true,
-          }));
-        }
+        setCustomFiles((prev) => [...prev, ...newRecords]);
+        setCustomFilePreviewMap((prev) => ({ ...prev, ...newPreviews }));
+        setExpandedCustomPreviewIds((prev) => ({ ...prev, ...newExpanded }));
       } catch (err) {
         setCustomUploadError(
-          err instanceof Error ? err.message : 'Failed to upload reference file.'
+          err instanceof Error ? err.message : 'Failed to prepare reference file.'
         );
       } finally {
         setIsUploadingCustom(false);
         setStagedCustomPreviews([]);
       }
     },
-    [createTrackedObjectUrl, customOrderId, getAccessToken, listing.id]
+    [createTrackedObjectUrl, customFiles.length, customOrderId]
   );
 
-  // Submit Custom Digital Job
+  // Submit Custom Digital Job: upload any staged reference files + create quote request atomically
   const handleSubmitCustomDigital = async (e: React.FormEvent) => {
     e.preventDefault();
     setCustomSubmitError(null);
+    setCustomUploadError(null);
 
     if (customInstructions.trim().length < 5) {
       setCustomSubmitError(
@@ -1175,7 +1193,48 @@ export function PrintOrderClient({
     }
 
     setIsSubmittingCustom(true);
+    setIsUploadingCustom(true);
+    let createdDraftOrderId: string | null = customOrderId;
+    let createdFreshDraft = false;
     try {
+      for (const cf of customFiles) {
+        const stagedBlob = stagedCustomBlobsRef.current[cf.id];
+        if (!stagedBlob) continue;
+
+        const formData = new FormData();
+        formData.append('file', stagedBlob);
+        formData.append('listingId', listing.id);
+        formData.append('jobMode', 'custom_digital');
+        if (createdDraftOrderId) {
+          formData.append('orderId', createdDraftOrderId);
+        }
+
+        const uploadRes = await fetch('/api/print-orders/upload', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          body: formData,
+        });
+
+        const uploadPayload = (await uploadRes.json().catch(() => null)) as {
+          orderId?: string;
+          fileRecord?: PrintOrderFile;
+          error?: string;
+        } | null;
+
+        if (!uploadRes.ok || !uploadPayload?.fileRecord || !uploadPayload?.orderId) {
+          throw new Error(
+            uploadPayload?.error || 'Failed to upload reference document.'
+          );
+        }
+
+        if (!createdDraftOrderId) {
+          createdFreshDraft = true;
+        }
+        createdDraftOrderId = uploadPayload.orderId;
+      }
+
       const res = await fetch('/api/print-orders/create', {
         method: 'POST',
         headers: {
@@ -1183,7 +1242,7 @@ export function PrintOrderClient({
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          orderId: customOrderId || undefined,
+          orderId: createdDraftOrderId || undefined,
           listingId: listing.id,
           jobMode: 'custom_digital',
           serviceCategorySlug: customServiceSlug,
@@ -1198,26 +1257,32 @@ export function PrintOrderClient({
       } | null;
 
       if (!res.ok || !payload?.order) {
-        setCustomSubmitError(
+        throw new Error(
           payload?.error || 'Could not submit your custom digital quote request.'
         );
-        return;
       }
 
+      stagedCustomBlobsRef.current = {};
+      if (createdDraftOrderId) setCustomOrderId(createdDraftOrderId);
       setCustomConfirmation(payload.order);
     } catch (err) {
+      if (createdFreshDraft && createdDraftOrderId) {
+        await discardDraftPrintOrder(createdDraftOrderId, token);
+      }
       setCustomSubmitError(
         err instanceof Error
           ? err.message
           : 'Network error submitting custom quote request.'
       );
     } finally {
+      setIsUploadingCustom(false);
       setIsSubmittingCustom(false);
     }
   };
 
   // Reset Instant Print flow for a fresh order
   const handleResetInstantFlow = () => {
+    stagedInstantBlobsRef.current = {};
     Object.values(filePreviewMap).forEach((preview) => {
       revokeTrackedObjectUrls([preview.localUrl, ...preview.sourcePhotoUrls]);
     });
@@ -3119,7 +3184,7 @@ export function PrintOrderClient({
                               }
                               data-testid="print-submit-order-btn"
                               onClick={() => void handleSubmitInstantOrder()}
-                              className="w-full h-10 rounded-xl bg-theme-primary text-theme-primary-foreground text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer shadow-xs"
+                              className="w-full min-h-[44px] rounded-xl bg-theme-primary text-theme-primary-foreground text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer shadow-xs"
                             >
                               {isSubmitting ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -3128,10 +3193,10 @@ export function PrintOrderClient({
                               )}
                               <span>
                                 {isSubmitting
-                                  ? 'Submitting Order...'
+                                  ? uploadProgressText || 'Submitting Order...'
                                   : (forcedEscrow ||
                                         selectedRail === 'platform_escrow')
-                                    ? `Proceed to Escrow · ${formatInr(quoteSnapshot.total_amount_inr)}`
+                                    ? `Proceed to Payment · ${formatInr(quoteSnapshot.total_amount_inr)}`
                                     : `Confirm Print Order · ${formatInr(quoteSnapshot.total_amount_inr)}`}
                               </span>
                             </button>

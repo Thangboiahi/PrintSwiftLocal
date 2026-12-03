@@ -44,12 +44,12 @@ import {
   SortablePreviewItem,
   useTouchSafeSensors,
 } from '@/components/ui/SortablePreview';
-import { discardUploadedTempPaths } from '@/components/workspaces/shared/QuickImageUploadField';
 import {
   StructuredDestinationLinker,
   inferDestinationTypeFromRow,
 } from '@/components/workspaces/shared/StructuredDestinationLinker';
 import { useHub } from '@/components/providers/AppConfigProvider';
+import { useStagedMedia } from '@/hooks/useStagedMedia';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import type {
@@ -63,7 +63,6 @@ import type {
 import { buildTiptapDocFromPlainText } from '@/components/bulletin/BulletinContentRenderer';
 import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
-import { uploadImage } from '@/lib/supabase/storage';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import {
@@ -339,7 +338,7 @@ export function BannersOffersTab({
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [isSavingModal, setIsSavingModal] = useState(false);
-  const [tempUploadPaths, setTempUploadPaths] = useState<string[]>([]);
+  const stagedBannerImage = useStagedMedia({ preset: 'gallery', maxFiles: 1 });
 
   const duplicateActiveAnnouncement = useMemo(() => {
     if (!draft || draft.kind !== 'announcement' || !draft.isActive) return null;
@@ -551,7 +550,7 @@ export function BannersOffersTab({
     setDraft(next);
     setTouched({});
     setSubmitAttempted(false);
-    setTempUploadPaths([]);
+    stagedBannerImage.clearAll();
     setModalOpen(true);
   };
 
@@ -597,7 +596,7 @@ export function BannersOffersTab({
     setDraft(next);
     setTouched({});
     setSubmitAttempted(false);
-    setTempUploadPaths([]);
+    stagedBannerImage.clearAll();
     setModalOpen(true);
   };
 
@@ -643,15 +642,12 @@ export function BannersOffersTab({
     setDraft(next);
     setTouched({});
     setSubmitAttempted(false);
-    setTempUploadPaths([]);
+    stagedBannerImage.clearAll();
     setModalOpen(true);
   };
 
   const handleCloseModal = () => {
-    if (tempUploadPaths.length > 0) {
-      void discardUploadedTempPaths(tempUploadPaths);
-      setTempUploadPaths([]);
-    }
+    stagedBannerImage.clearAll();
     setModalOpen(false);
     setDraft(null);
     setInitialDraft(null);
@@ -707,8 +703,11 @@ export function BannersOffersTab({
 
   const isDirty = useMemo(() => {
     if (!draft || !initialDraft) return false;
-    return JSON.stringify(draft) !== JSON.stringify(initialDraft);
-  }, [draft, initialDraft]);
+    return (
+      JSON.stringify(draft) !== JSON.stringify(initialDraft) ||
+      stagedBannerImage.items.length > 0
+    );
+  }, [draft, initialDraft, stagedBannerImage.items.length]);
 
   const markTouched = (field: string) =>
     setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
@@ -907,30 +906,12 @@ export function BannersOffersTab({
     }
   };
 
-  // Image upload inside modal for Promo Banner
-  const handleBannerImageUpload = async (file: File) => {
+  // Stage image locally inside modal for Promo Banner (zero upload until Save)
+  const handleStageBannerImage = (file: File) => {
     if (!draft) return;
-    setBusyKey('modal:img');
-    setAppStatus('saving', 'Uploading banner image...');
-    try {
-      const uploaded = await uploadImage(file, {
-        folder: 'banners',
-        entityId: draft.id || `banner-${Date.now()}`,
-      });
-      setDraft((prev) => (prev ? { ...prev, imageUrl: uploaded.publicUrl } : prev));
-      if (uploaded.path) {
-        setTempUploadPaths((prev) => [...prev, uploaded.path]);
-      }
-      setAppStatus('success', 'Banner image uploaded.');
-      emitToast('success', 'Banner image ready.');
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to upload banner image.';
-      setAppStatus('error', msg);
-      emitToast('error', msg);
-    } finally {
-      setBusyKey(null);
-    }
+    stagedBannerImage.clearAll();
+    stagedBannerImage.stageFiles([file]);
+    emitToast('info', 'Banner image ready — it will upload when you save.');
   };
 
   // Save Modal (Create or Update with guardWrite + .select())
@@ -971,6 +952,8 @@ export function BannersOffersTab({
 
     setIsSavingModal(true);
     setAppStatus('saving', draft.id ? 'Saving changes...' : 'Publishing...');
+    let uploadedBannerPaths: string[] = [];
+    let sessionAccessToken: string | undefined;
     try {
       const targetingCols = buildTargetingDbColumns(
         {
@@ -1097,11 +1080,30 @@ export function BannersOffersTab({
         );
       } else {
         const titleClean = draft.title.trim();
+        let finalImageUrl = draft.imageUrl.trim() || null;
+        if (stagedBannerImage.items.length > 0) {
+          setAppStatus('saving', 'Uploading banner image...');
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          sessionAccessToken = session?.access_token;
+          const uploaded = await stagedBannerImage.uploadAll({
+            entityType: 'banner_image',
+            entityId: draft.id || undefined,
+            retentionClass: 'ephemeral_ttl',
+            ttlDays: 30,
+            accessToken: sessionAccessToken,
+          });
+          uploadedBannerPaths = uploaded.storagePaths;
+          if (uploaded.urls[0]) {
+            finalImageUrl = uploaded.urls[0];
+          }
+        }
         const payload: Record<string, unknown> = {
           title: titleClean,
           subtitle: draft.subtitle.trim() || null,
           badge_text: draft.badgeLabel.trim() || null,
-          image_url: draft.imageUrl.trim() || null,
+          image_url: finalImageUrl,
           cta_label: draft.ctaLabel.trim() || 'Learn More',
           target_url: draft.ctaUrl.trim(),
           promo_code: draft.promoCode.trim().toUpperCase() || null,
@@ -1178,7 +1180,7 @@ export function BannersOffersTab({
               draft.subtitle.trim() ||
               `${draft.badgeLabel.trim() ? `[${draft.badgeLabel.trim()}] ` : ''}${titleClean}`,
             promoCode: draft.promoCode.trim().toUpperCase() || null,
-            imageUrl: draft.imageUrl.trim() || null,
+            imageUrl: finalImageUrl,
             ctaLabel: draft.ctaLabel.trim() || 'Learn More',
             targetUrl: draft.ctaUrl.trim(),
             linkedEntityType: draft.linkedEntityType,
@@ -1200,7 +1202,7 @@ export function BannersOffersTab({
           }
         }
 
-        setTempUploadPaths([]);
+        stagedBannerImage.clearAll();
         setAppStatus('success', draft.id ? 'Banner updated.' : 'Banner published.');
         emitToast(
           'success',
@@ -1218,6 +1220,12 @@ export function BannersOffersTab({
       await loadAll();
       await refreshGlobalConfig();
     } catch (err) {
+      if (uploadedBannerPaths.length > 0) {
+        await stagedBannerImage.rollback(
+          uploadedBannerPaths,
+          sessionAccessToken
+        );
+      }
       const msg =
         err instanceof Error ? err.message : 'Failed to save changes.';
       setAppStatus('error', msg);
@@ -2610,11 +2618,46 @@ export function BannersOffersTab({
                   error={showFieldError('ctaUrl') ? validationErrors.ctaUrl : undefined}
                 />
 
-                {/* Banner Image URL + Direct Upload */}
-                <div className="space-y-1.5">
+                {/* Banner Image URL + Deferred Upload */}
+                <div className="space-y-2">
                   <label className="block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                     Banner Image (optional)
                   </label>
+                  {(stagedBannerImage.items[0]?.previewUrl || draft.imageUrl) && (
+                    <div className="flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={
+                          stagedBannerImage.items[0]?.previewUrl ||
+                          draft.imageUrl
+                        }
+                        alt="Banner preview"
+                        className="h-12 w-20 rounded-lg object-cover shrink-0 border border-[var(--ps-border)]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-[var(--ps-text)]">
+                          {stagedBannerImage.items[0]
+                            ? stagedBannerImage.items[0].file.name
+                            : 'Current banner image'}
+                        </p>
+                        <p className="text-[11px] text-[var(--ps-text-muted)]">
+                          {stagedBannerImage.items[0]
+                            ? 'Staged locally — uploads when you save.'
+                            : 'Saved URL'}
+                        </p>
+                      </div>
+                      {stagedBannerImage.items[0] && (
+                        <button
+                          type="button"
+                          onClick={() => stagedBannerImage.clearAll()}
+                          aria-label="Clear staged banner image"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-rose-600 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="url"
@@ -2622,23 +2665,27 @@ export function BannersOffersTab({
                       onChange={(e) =>
                         setDraft({ ...draft, imageUrl: e.target.value })
                       }
-                      placeholder="https://... or upload an image"
+                      placeholder="https://... or choose an image"
                       className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                     />
                     <label className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer">
-                      {busyKey === 'modal:img' ? (
+                      {stagedBannerImage.isUploading ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
                         <ImagePlus className="h-4 w-4" />
                       )}
-                      <span>Upload</span>
+                      <span>
+                        {stagedBannerImage.items.length > 0
+                          ? 'Change Image'
+                          : 'Choose Image'}
+                      </span>
                       <input
                         type="file"
                         accept="image/*"
                         className="hidden"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
-                          if (file) void handleBannerImageUpload(file);
+                          if (file) handleStageBannerImage(file);
                           e.target.value = '';
                         }}
                       />

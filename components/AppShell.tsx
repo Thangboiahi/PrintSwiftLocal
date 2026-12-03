@@ -13,13 +13,7 @@ import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import {
-  AlertTriangle,
-  Compass,
-  Home,
-  Newspaper,
-  Store,
-} from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import {
   AppProvider,
   setServerViewAsRoleOverride,
@@ -553,19 +547,6 @@ function AppShellInner({
     setMobileScrollDirection('up');
   };
 
-  const navItems: Array<{
-    id: GlobalNavDestination;
-    label: string;
-    href: string;
-    icon: React.ComponentType<{ className?: string }>;
-    badge?: number;
-  }> = [
-    { id: 'home', label: 'Home', href: '/', icon: Home },
-    { id: 'explore', label: 'Explore', href: '/explore', icon: Compass },
-    { id: 'market', label: 'Shop & Food', href: '/marketplace', icon: Store },
-    { id: 'bulletin', label: 'Bulletin', href: '/bulletin', icon: Newspaper },
-  ];
-
   const isExploreLocked =
     activeNav === 'explore' && !fullPageListing && !isRouteOverlayActive;
   const activeTab =
@@ -627,7 +608,6 @@ function AppShellInner({
                 setActiveNav('explore');
               }
             }}
-            navItems={navItems}
             activeNav={activeNav}
             isRouteOverlayActive={isRouteOverlayActive}
             fullPageListingId={fullPageListingId}
@@ -706,7 +686,6 @@ function AppShellInner({
           <div className="nav-vertical-responsive w-[78px] shrink-0 sticky top-[var(--header-visible-height,56px)] h-[calc(100dvh-var(--header-visible-height,56px))] self-start flex-col transition-[top,height] duration-300 ease-out">
             <BottomNav
               variant="rail"
-              navItems={navItems}
               activeNav={activeNav}
               fullPageListingId={fullPageListingId}
               onActivateNavDestination={handleActivateNavDestination}
@@ -761,7 +740,6 @@ function AppShellInner({
         <div className="nav-bottom-responsive">
           <BottomNav
             variant="bottom"
-            navItems={navItems}
             activeNav={activeNav}
             fullPageListingId={fullPageListingId}
             onActivateNavDestination={handleActivateNavDestination}

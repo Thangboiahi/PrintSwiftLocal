@@ -284,7 +284,7 @@ export function BookingSummaryModal({
           <ShieldCheck className="h-4 w-4 shrink-0" />
           <span>
             {advancePercent > 0
-              ? `Lock your slot with ${advancePercent}% advance via DD oodle Escrow · Pay balance at venue.`
+              ? `Lock your slot with a ${advancePercent}% protected online deposit · Pay balance at the venue.`
               : 'Direct instant booking · Pay directly at the venue counter.'}
           </span>
         </div>
