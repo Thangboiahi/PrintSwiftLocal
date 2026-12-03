@@ -145,6 +145,22 @@ export function MyTicketsPassesTab() {
             operator_name: lst?.title ? String(lst.title) : undefined,
           };
         });
+        // v37d-part2e: plaintext boarding OTPs live only in the customer-scoped RLS vault.
+        const busIds = mappedBus.map((t) => t.id);
+        if (busIds.length > 0) {
+          const { data: busVaultRows } = await supabase
+            .from('vertical_order_customer_otps')
+            .select('order_id, otp_display')
+            .eq('order_table', 'bus_ticket_bookings')
+            .in('order_id', busIds);
+          const busVault = new Map<string, string>();
+          for (const v of (busVaultRows || []) as Array<{ order_id: string; otp_display: string }>) {
+            busVault.set(v.order_id, v.otp_display);
+          }
+          for (const t of mappedBus) {
+            t.boarding_otp = busVault.get(t.id) ?? null;
+          }
+        }
         setBusTickets(mappedBus);
       } else {
         setBusTickets([]);

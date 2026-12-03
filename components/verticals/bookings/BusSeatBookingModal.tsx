@@ -406,8 +406,22 @@ export function BusSeatBookingModal({
         throw new Error('Could not create bus ticket booking. Please try again.');
       }
 
+      // v37d-part2e: the row never stores the boarding OTP. The RPC hands it to
+      // the caller in its response; fall back to the customer-only vault.
+      let boardingOtp = res.booking.boarding_otp ?? null;
+      if (!boardingOtp) {
+        const { data: vaultRow } = await supabase
+          .from('vertical_order_customer_otps')
+          .select('otp_display')
+          .eq('order_table', 'bus_ticket_bookings')
+          .eq('order_id', res.booking.id)
+          .maybeSingle();
+        boardingOtp = (vaultRow as { otp_display?: string } | null)?.otp_display ?? null;
+      }
+
       const hydratedBooking: BusTicketBookingRecord = {
         ...res.booking,
+        boarding_otp: boardingOtp,
         route_name: route?.route_name,
         origin_city: route?.origin_city,
         destination_city: route?.destination_city,

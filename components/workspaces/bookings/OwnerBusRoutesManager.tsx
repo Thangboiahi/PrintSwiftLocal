@@ -896,11 +896,28 @@ export function OwnerBusRoutesManager({
     }
     setVerifyingTicketId(ticket.id);
     try {
-      const { error } = await supabase.rpc('verify_bus_boarding_otp', {
+      const { data, error } = await supabase.rpc('verify_bus_boarding_otp', {
         p_booking_id: ticket.id,
         p_otp: code,
       });
       if (error) throw error;
+      // v37d-part2e: a wrong OTP returns {ok:false} (not an error) so the
+      // server-side attempt counter persists.
+      const res = (data || {}) as {
+        ok?: boolean;
+        error?: string;
+        attempts_remaining?: number;
+        locked?: boolean;
+      };
+      if (res.ok !== true) {
+        const remaining =
+          !res.locked && typeof res.attempts_remaining === 'number'
+            ? ` ${res.attempts_remaining} attempt(s) left.`
+            : '';
+        emitNotice('error', `${res.error || 'Invalid boarding OTP.'}${remaining}`);
+        setOtpInputs((prev) => ({ ...prev, [ticket.id]: '' }));
+        return;
+      }
       emitNotice(
         'success',
         `${ticket.passenger_name} (${ticket.seat_numbers.join(', ')}) marked Boarded!`
