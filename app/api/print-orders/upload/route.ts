@@ -273,7 +273,8 @@ export async function POST(req: NextRequest) {
 
     const { data: signedPreviewData } = await actor.supabaseAdmin.storage
       .from(PRINT_DOCUMENTS_BUCKET)
-      .createSignedUrl(storageObjectKey, 3600);
+      // v38b (L-04): private print docs get short-lived URLs only (AGENTS.md: 60-300 s)
+      .createSignedUrl(storageObjectKey, 300);
 
     return NextResponse.json(
       {

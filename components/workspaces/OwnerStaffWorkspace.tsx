@@ -542,7 +542,8 @@ export default function OwnerStaffWorkspace({
             ? 'in_progress'
             : 'open';
       const senderName = String(row.sender_name || 'Visitor');
-      const senderContact = String(row.sender_contact || '');
+      const senderPhone = String(row.sender_phone || '');
+      const senderEmailRaw = String(row.sender_email || '');
 
       return {
         id: String(row.id || `enq-${Date.now()}`),
@@ -550,8 +551,8 @@ export default function OwnerStaffWorkspace({
         listingTitle: matchedListing?.title || 'Owned Listing',
         ownerId: matchedListing?.ownerId || effectiveOwnerId,
         senderName,
-        senderPhone: senderContact,
-        senderEmail: senderContact.includes('@') ? senderContact : '',
+        senderPhone: senderPhone || senderEmailRaw,
+        senderEmail: senderEmailRaw,
         message: String(row.message || ''),
         source: 'Detail Page',
         createdAt,
@@ -578,7 +579,7 @@ export default function OwnerStaffWorkspace({
 
     supabase
       .from('enquiries')
-      .select('id, listing_id, sender_name, sender_contact, message, status, created_at')
+      .select('id, listing_id, sender_name, sender_phone, sender_email, message, status, created_at')
       .in('listing_id', ownedIds)
       .order('created_at', { ascending: false })
       .then(({ data, error }) => {

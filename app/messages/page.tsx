@@ -58,8 +58,8 @@ export default function MessagesPage() {
             listingTitle: matchedListing?.title || 'Lamka Directory Listing',
             ownerId: matchedListing?.ownerId || 'owner-1',
             senderName: String(row.sender_name || 'Visitor'),
-            senderPhone: String(row.sender_contact || ''),
-            senderEmail: String(row.sender_contact || ''),
+            senderPhone: String(row.sender_phone || ''),
+            senderEmail: String(row.sender_email || ''),
             message: String(row.message || ''),
             source: 'Detail Page',
             createdAt: row.created_at

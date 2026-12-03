@@ -46,6 +46,10 @@ import type {
 } from '@/lib/print-orders/types';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  bindEntityMedia,
+  mediaStoragePathFromPublicUrl,
+} from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface OfficialPrintSwiftManagerProps {
@@ -785,6 +789,13 @@ export function OfficialPrintSwiftManager({
       if (profRes.error) {
         throw new Error(profRes.error.message);
       }
+
+      // v38b (MEDIA-X2): bind the hub's current cover + logo so the daily purge-media
+      // cron keeps them (and a replaced cover/logo is marked for deletion).
+      const currentPaths = [resolvedCoverUrl, resolvedLogoUrl]
+        .map((u) => mediaStoragePathFromPublicUrl(u))
+        .filter((p): p is string => Boolean(p));
+      await bindEntityMedia(currentPaths, 'listing_cover', targetListingId);
 
       const msg = isProvision
         ? `Provisioned Official DD oodle Print Hub for ${activeHubObj?.name || 'hub'}.`

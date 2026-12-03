@@ -850,6 +850,7 @@ export function PartnerOnboardingClient({
       };
 
       let savedCode = '';
+      let savedApplicationId = '';
 
       if (editingApplicationId) {
         const { data, error } = await guardWrite(supabase
@@ -861,6 +862,7 @@ export function PartnerOnboardingClient({
 
         if (error) throw error;
         savedCode = String(data?.application_code || '');
+        savedApplicationId = String(data?.id || editingApplicationId);
       } else {
         const { data, error } = await supabase
           .from('partner_applications')
@@ -870,6 +872,27 @@ export function PartnerOnboardingClient({
 
         if (error) throw error;
         savedCode = String(data?.application_code || '');
+        savedApplicationId = String(data?.id || '');
+      }
+
+      // v38b (MEDIA-X2): link the KYC uploads to the saved application so the daily
+      // purge-media cron keeps them until review (non-blocking for the applicant).
+      if (savedApplicationId) {
+        try {
+          const attachRes = await fetch('/api/onboarding/attach-kyc', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+            },
+            body: JSON.stringify({ applicationId: savedApplicationId }),
+          });
+          if (!attachRes.ok) {
+            console.warn('attach-kyc failed with status', attachRes.status);
+          }
+        } catch (attachErr) {
+          console.warn('attach-kyc request failed:', attachErr);
+        }
       }
 
       // Clear client-memory staged previews only after DB persistence succeeds

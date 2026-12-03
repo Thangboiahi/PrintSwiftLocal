@@ -83,7 +83,9 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
         const { error } = await supabase.from('enquiries').insert({
           listing_id: listingId,
           sender_name: trimmedName,
-          sender_contact: trimmedContact,
+          // v38b (L-08): live table has sender_phone / sender_email (no sender_contact)
+          sender_phone: isEmailContact ? null : trimmedContact,
+          sender_email: isEmailContact ? trimmedContact : null,
           message: trimmedMessage,
           status: 'new',
         });

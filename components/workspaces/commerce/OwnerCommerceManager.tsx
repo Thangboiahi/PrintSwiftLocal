@@ -64,6 +64,7 @@ import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { getLimit } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { bindSavedEntityImage } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { PosReceiptModal } from '@/components/workspaces/pos/PosReceiptModal';
 import {
@@ -1086,6 +1087,7 @@ export function OwnerCommerceManager({
 
     setIsSavingDish(true);
     let uploadedDishPath: string | null = null;
+    let savedDishId: string | null = dishDraft.id || null;
     let accessToken: string | null = null;
     try {
       let resolvedImageUrl = dishDraft.image_url.trim() || null;
@@ -1142,17 +1144,30 @@ export function OwnerCommerceManager({
         }
         if (error) throw error;
       } else {
-        let { error } = await supabase
+        let { data: inserted, error } = await supabase
           .from('restaurant_menu_items')
-          .insert(extendedPayload);
+          .insert(extendedPayload)
+          .select('id')
+          .single();
         if (error && isMissingCol(error.message)) {
           const fallback = await supabase
             .from('restaurant_menu_items')
-            .insert(basePayload);
+            .insert(basePayload)
+            .select('id')
+            .single();
+          inserted = fallback.data;
           error = fallback.error;
         }
         if (error) throw error;
+        savedDishId = (inserted as { id?: string } | null)?.id ?? null;
       }
+      // v38b (MEDIA-X2): promote the upload so the daily purge-media cron keeps it
+      await bindSavedEntityImage(
+        'menu_item_image',
+        savedDishId,
+        uploadedDishPath,
+        !resolvedImageUrl && Boolean(dishDraft.id)
+      );
       setDishStagedFile(null);
       setIsDishModalOpen(false);
       setStatus('success', 'Menu item saved.');
@@ -1319,6 +1334,7 @@ export function OwnerCommerceManager({
 
     setIsSavingProduct(true);
     let uploadedProductPath: string | null = null;
+    let savedProductId: string | null = productDraft.id || null;
     let accessToken: string | null = null;
     try {
       let resolvedThumbUrl = productDraft.thumbnail_url.trim() || null;
@@ -1400,23 +1416,39 @@ export function OwnerCommerceManager({
         }
         if (error) throw error;
       } else {
-        let { error } = await supabase
+        let { data: inserted, error } = await supabase
           .from('marketplace_products')
-          .insert(inventoryPayload);
+          .insert(inventoryPayload)
+          .select('id')
+          .single();
         if (error && isMissingCol(error.message)) {
           const legacy = await supabase
             .from('marketplace_products')
-            .insert(extendedPayload);
+            .insert(extendedPayload)
+            .select('id')
+            .single();
+          inserted = legacy.data;
           error = legacy.error;
         }
         if (error && isMissingCol(error.message)) {
           const fallback = await supabase
             .from('marketplace_products')
-            .insert(basePayload);
+            .insert(basePayload)
+            .select('id')
+            .single();
+          inserted = fallback.data;
           error = fallback.error;
         }
         if (error) throw error;
+        savedProductId = (inserted as { id?: string } | null)?.id ?? null;
       }
+      // v38b (MEDIA-X2): promote the upload so the daily purge-media cron keeps it
+      await bindSavedEntityImage(
+        'product_image',
+        savedProductId,
+        uploadedProductPath,
+        !resolvedThumbUrl && Boolean(productDraft.id)
+      );
 
       setProductStagedFile(null);
       setIsProductModalOpen(false);

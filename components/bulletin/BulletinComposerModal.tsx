@@ -56,6 +56,10 @@ import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { LatLngPoint } from '@/lib/types';
+import {
+  bindEntityMedia,
+  mediaStoragePathFromPublicUrl,
+} from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
 const HUB_UUID_RE =
@@ -1022,6 +1026,15 @@ export function BulletinComposerModal({
         };
       }
 
+      const bindBulletinPhotos = (bulletinId: string) =>
+        bindEntityMedia(
+          finalImageUrls
+            .map((u) => mediaStoragePathFromPublicUrl(u))
+            .filter((p): p is string => Boolean(p)),
+          'bulletin_media',
+          bulletinId
+        );
+
       const contentDoc = buildTiptapDocFromPlainText(bodyText.trim());
       const expiresIso = expiresAtDate
         ? new Date(`${expiresAtDate}T23:59:59+05:30`).toISOString()
@@ -1072,6 +1085,8 @@ export function BulletinComposerModal({
           throw new Error(updErr.message);
         }
 
+        // v38b (MEDIA-X2): keep the bulletin's current photos past the purge-media cron
+        await bindBulletinPhotos(editingBulletin.id);
         stagedFlyers.clearAll();
         onPublished?.();
         onClose();
@@ -1143,6 +1158,7 @@ export function BulletinComposerModal({
         );
       }
 
+      await bindBulletinPhotos(String(insertRes.data.id));
       stagedFlyers.clearAll();
       if (requiresPayPerPublish) {
         setPayPerPostTarget({

@@ -64,6 +64,7 @@ import { buildTiptapDocFromPlainText } from '@/components/bulletin/BulletinConte
 import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
+import { bindSavedEntityImage } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import {
   TargetingScopeSelector,
@@ -1170,6 +1171,14 @@ export function BannersOffersTab({
           (Array.isArray(savedResult.data) && savedResult.data[0]?.id
             ? String(savedResult.data[0].id)
             : null);
+
+        // v38b (MEDIA-X2): promote the upload so the daily purge-media cron keeps it
+        await bindSavedEntityImage(
+          'banner_image',
+          savedBannerId,
+          uploadedBannerPaths[0],
+          !finalImageUrl && Boolean(draft.id)
+        );
 
         if (draft.alsoPostToBulletin) {
           const bulletinId = await upsertLinkedBulletinForPromo({

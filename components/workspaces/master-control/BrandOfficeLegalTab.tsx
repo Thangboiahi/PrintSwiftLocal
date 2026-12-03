@@ -34,6 +34,11 @@ import {
 } from '@/hooks/useStagedMedia';
 import { supabase } from '@/lib/supabase/client';
 import {
+  APP_IDENTITY_MEDIA_ENTITY_ID,
+  bindEntityMedia,
+  mediaStoragePathFromPublicUrl,
+} from '@/lib/supabase/storage';
+import {
   normalizeAppIdentity,
   normalizeLegalPages,
   normalizeOfficeAndContact,
@@ -299,6 +304,14 @@ export function BrandOfficeLegalTab({
         }
         return;
       }
+      // v38b (MEDIA-X2): bind the current raster logos so the daily purge-media cron keeps them
+      await bindEntityMedia(
+        [normalized.logo_light_url, normalized.logo_dark_url, normalized.logo_url]
+          .map((u) => mediaStoragePathFromPublicUrl(u))
+          .filter((p): p is string => Boolean(p)),
+        'banner_image',
+        APP_IDENTITY_MEDIA_ENTITY_ID
+      );
       setIdentityForm(normalized);
       stagedLightLogo.clearAll();
       stagedDarkLogo.clearAll();

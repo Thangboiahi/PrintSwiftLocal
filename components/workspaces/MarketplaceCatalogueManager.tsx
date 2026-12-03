@@ -43,6 +43,7 @@ import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
+import { bindSavedEntityImage } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { ModeSwitch } from '@/components/workspaces/shared/PndModeControls';
@@ -732,6 +733,13 @@ export function MarketplaceCatalogueManager({
         }
         if (error) throw new Error(error.message);
 
+        // v38b (MEDIA-X2): promote the upload so the daily purge-media cron keeps it
+        await bindSavedEntityImage(
+          'product_image',
+          editingProductId,
+          uploadedThumbPaths[0],
+          !finalThumbnailUrl
+        );
         stagedThumb.clearAll();
         setThumbnailUrl(finalThumbnailUrl || '');
         const msg = `Updated "${trimmedTitle}".`;
@@ -784,9 +792,10 @@ export function MarketplaceCatalogueManager({
         }
         if (error) throw new Error(error.message);
 
+        const insertedId = String((insertedRow as { id?: string })?.id || '');
+        await bindSavedEntityImage('product_image', insertedId, uploadedThumbPaths[0]);
         stagedThumb.clearAll();
         setThumbnailUrl(finalThumbnailUrl || '');
-        const insertedId = String((insertedRow as { id?: string })?.id || '');
         setIsFormOpen(false);
         await loadProducts();
 

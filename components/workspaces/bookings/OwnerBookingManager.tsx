@@ -83,6 +83,7 @@ import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { getLimit } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { bindSavedEntityImage } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface BookingManagerListingRef {
@@ -1077,6 +1078,7 @@ export function OwnerBookingManager({
     if (!ok) return;
     setIsSavingResource(true);
     let uploadedResourcePath: string | null = null;
+    let savedResourceId: string | null = editingResourceId || null;
     let accessToken: string | null = null;
     try {
       let resolvedCoverUrl = resForm.cover_photo_url.trim();
@@ -1159,11 +1161,21 @@ export function OwnerBookingManager({
           .eq('id', editingResourceId).select(), 'Listing booking resources');
         if (error) throw error;
       } else {
-        const { error } = await supabase
+        const { data: inserted, error } = await supabase
           .from('listing_booking_resources')
-          .insert(payload);
+          .insert(payload)
+          .select('id')
+          .single();
         if (error) throw error;
+        savedResourceId = (inserted as { id?: string } | null)?.id ?? null;
       }
+      // v38b (MEDIA-X2): promote the upload so the daily purge-media cron keeps it
+      await bindSavedEntityImage(
+        'resource_photo',
+        savedResourceId,
+        uploadedResourcePath,
+        !resolvedCoverUrl && Boolean(editingResourceId)
+      );
 
       emitNotice(
         'success',

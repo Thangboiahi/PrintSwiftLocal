@@ -15,6 +15,8 @@ export interface BreadcrumbsProps {
   items: BreadcrumbItem[];
   className?: string;
   onUnmountOverlay?: () => void;
+  /** Single horizontally scrollable row instead of wrapping onto several lines. */
+  singleRow?: boolean;
 }
 
 export function triggerUnmountOverlaysToMap() {
@@ -27,6 +29,7 @@ export function Breadcrumbs({
   items,
   className = '',
   onUnmountOverlay,
+  singleRow = false,
 }: BreadcrumbsProps) {
   const router = useRouter();
 
@@ -46,7 +49,7 @@ export function Breadcrumbs({
     <nav
       aria-label="Breadcrumb"
       data-testid="breadcrumb-navigation"
-      className={`flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--ps-text-muted)] ${className}`}
+      className={`flex ${singleRow ? 'w-max min-w-full flex-nowrap whitespace-nowrap' : 'flex-wrap'} items-center gap-1.5 text-xs font-medium text-[var(--ps-text-muted)] ${className}`}
     >
       <Link
         href="/"

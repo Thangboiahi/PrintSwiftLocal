@@ -1,3 +1,4 @@
+import { stripOperatorSecrets } from '@/lib/commerce/server-helpers';
 import { NextRequest, NextResponse } from 'next/server';
 import { isUuid } from '@/lib/payments/types';
 import {
@@ -201,7 +202,7 @@ export async function POST(
       return NextResponse.json({
         ok: true,
         checkin: rpcResult,
-        booking: refreshedBooking,
+        booking: stripOperatorSecrets(refreshedBooking),
       });
     }
 
@@ -256,7 +257,7 @@ export async function POST(
 
       return NextResponse.json({
         ok: true,
-        booking: updatedBooking,
+        booking: stripOperatorSecrets(updatedBooking),
       });
     }
 
@@ -338,7 +339,7 @@ export async function POST(
 
       return NextResponse.json({
         ok: true,
-        booking: updatedBooking,
+        booking: stripOperatorSecrets(updatedBooking),
       });
     }
 
@@ -391,7 +392,7 @@ export async function POST(
 
       return NextResponse.json({
         ok: true,
-        booking: updatedBooking,
+        booking: stripOperatorSecrets(updatedBooking),
       });
     }
 

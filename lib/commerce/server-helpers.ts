@@ -525,3 +525,26 @@ export async function adjustTrackedShopStock(
   }
   return { ok: true };
 }
+
+/**
+ * v38b (L-03): OTP secrets that must never reach shop/kitchen/booking operators.
+ * Operator routes read full rows server-side, so strip these before responding:
+ * the hash is an unsalted SHA-256 of a short numeric OTP (offline brute-force),
+ * and the `*_display_for_customer` columns hold the plaintext OTP.
+ */
+const OPERATOR_HIDDEN_COLUMNS = [
+  'pickup_otp_hash',
+  'pickup_otp_display_for_customer',
+  'checkin_otp',
+  'checkin_otp_hash',
+  'checkin_otp_display_for_customer',
+  'collection_otp_hash',
+  'collection_otp_display_for_customer',
+] as const;
+
+export function stripOperatorSecrets<T>(row: T): T {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+  const copy = { ...(row as Record<string, unknown>) };
+  for (const key of OPERATOR_HIDDEN_COLUMNS) delete copy[key];
+  return copy as T;
+}

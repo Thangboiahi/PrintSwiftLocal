@@ -64,6 +64,11 @@ import {
   discardStagedStoragePaths,
   useStagedMedia,
 } from '@/hooks/useStagedMedia';
+import {
+  APP_IDENTITY_MEDIA_ENTITY_ID,
+  bindEntityMedia,
+  mediaStoragePathFromPublicUrl,
+} from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface PlatformSettingsConsoleProps {
@@ -696,6 +701,14 @@ export function PlatformSettingsConsole({
         }
         return;
       }
+      // v38b (MEDIA-X2): bind the current raster logos so the daily purge-media cron keeps them
+      await bindEntityMedia(
+        [normalized.logo_light_url, normalized.logo_dark_url, normalized.logo_url]
+          .map((u) => mediaStoragePathFromPublicUrl(u))
+          .filter((p): p is string => Boolean(p)),
+        'banner_image',
+        APP_IDENTITY_MEDIA_ENTITY_ID
+      );
       stagedLightLogo.clearAll();
       stagedDarkLogo.clearAll();
       setBrandModalOpen(false);

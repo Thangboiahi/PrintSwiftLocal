@@ -1145,7 +1145,8 @@ export default async function ListingDetailPage({
           )}&focusLat=${encodeURIComponent(
             String(listing.coordinates.lat)
           )}&focusLng=${encodeURIComponent(String(listing.coordinates.lng))}`}
-          backLabel="Back to Map"
+          backLabel="Map"
+          singleRow
           trailing={
             <>
               {manageWorkspaceHat && (
@@ -1164,8 +1165,9 @@ export default async function ListingDetailPage({
             </>
           }
         >
-          <div className="min-w-0 overflow-x-auto no-scrollbar">
+          <div className="min-w-0 flex-1 overflow-x-auto no-scrollbar">
             <Breadcrumbs
+              singleRow
               items={[
                 {
                   label: 'Explore',

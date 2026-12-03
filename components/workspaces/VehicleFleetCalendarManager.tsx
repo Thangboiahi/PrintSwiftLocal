@@ -55,6 +55,10 @@ import { getLimit } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
+import {
+  bindEntityMedia,
+  mediaStoragePathFromPublicUrl,
+} from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
@@ -767,6 +771,21 @@ export function VehicleFleetCalendarManager({
       const isMissingCol = (msg?: string) =>
         /column|schema cache|42703|PGRST204/i.test(String(msg || ''));
 
+      // v38b (MEDIA-X2): bind every photo the saved vehicle still shows so the daily
+      // purge-media cron keeps them (and removed photos are marked for deletion).
+      const bindVehiclePhotos = (row: VehicleListingRecord) =>
+        bindEntityMedia(
+          [
+            row.thumbnail_url,
+            row.panorama_url,
+            ...(Array.isArray(row.image_urls) ? row.image_urls : []),
+          ]
+            .map((u) => mediaStoragePathFromPublicUrl(u))
+            .filter((p): p is string => Boolean(p)),
+          'vehicle_photo',
+          row.id
+        );
+
       if (selectedListingId === 'new') {
         let { data, error } = await supabase
           .from('vehicle_listings')
@@ -784,6 +803,7 @@ export function VehicleFleetCalendarManager({
         }
         if (error) throw new Error(error.message);
         const created = data as VehicleListingRecord;
+        await bindVehiclePhotos(created);
         setMyListings((prev) => [created, ...prev]);
         setSelectedListingId(created.id);
         setBlockListingId(created.id);
@@ -815,6 +835,7 @@ export function VehicleFleetCalendarManager({
         }
         if (error) throw new Error(error.message);
         const updated = data as VehicleListingRecord;
+        await bindVehiclePhotos(updated);
         setMyListings((prev) =>
           prev.map((l) => (l.id === updated.id ? updated : l))
         );

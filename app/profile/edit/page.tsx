@@ -44,6 +44,7 @@ import {
   getPasswordStrength,
 } from '@/lib/validators';
 import { GoogleGIcon } from '@/components/ui/GoogleGIcon';
+import { bindSavedEntityImage } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastMessage } from '@/lib/hooks/useToastNotice';
 import { useStagedMedia } from '@/hooks/useStagedMedia';
@@ -797,6 +798,14 @@ function ProfileEditContent() {
               : dbError.message
           );
         }
+
+        // v38b (MEDIA-X2): promote the new avatar so the daily purge-media cron keeps it
+        await bindSavedEntityImage(
+          'avatar',
+          user.id,
+          uploadedAvatarPaths[0],
+          !nextAvatarUrl
+        );
 
         await supabase.auth.updateUser({
           data: {

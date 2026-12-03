@@ -5,6 +5,7 @@ import {
   CommerceApiError,
   createUserScopedSupabaseClient,
   verifyIsCommerceOperatorForListing,
+  stripOperatorSecrets,
 } from '@/lib/commerce/server-helpers';
 import { isUuid } from '@/lib/payments/types';
 
@@ -146,7 +147,7 @@ export async function POST(
       return NextResponse.json({
         ok: true,
         handover: rpcRes,
-        order: refreshed,
+        order: stripOperatorSecrets(refreshed),
       });
     }
 
@@ -184,7 +185,7 @@ export async function POST(
           { status: 500 }
         );
       }
-      return NextResponse.json({ ok: true, order: updated });
+      return NextResponse.json({ ok: true, order: stripOperatorSecrets(updated) });
     }
 
     if (action === 'mark_ready') {
@@ -211,7 +212,7 @@ export async function POST(
           { status: 500 }
         );
       }
-      return NextResponse.json({ ok: true, order: updated });
+      return NextResponse.json({ ok: true, order: stripOperatorSecrets(updated) });
     }
 
     // action === 'reject_order'
@@ -258,7 +259,7 @@ export async function POST(
     return NextResponse.json({
       ok: true,
       refundRequired: isEscrowHeld,
-      order: updated,
+      order: stripOperatorSecrets(updated),
     });
   } catch (err) {
     if (err instanceof CommerceApiError) {

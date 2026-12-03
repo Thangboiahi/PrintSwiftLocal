@@ -686,7 +686,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
           ? supabase
               .from('enquiries')
               .select(
-                'id, listing_id, sender_name, sender_contact, message, status, created_at, listings(id, title, locality)'
+                'id, listing_id, sender_name, sender_phone, sender_email, message, status, created_at, listings(id, title, locality)'
               )
               .order('created_at', { ascending: false })
               .limit(30)
@@ -1030,7 +1030,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                 'Churachandpur'
             ),
             senderName: String(row.sender_name || 'Visitor'),
-            senderContact: String(row.sender_contact || ''),
+            senderContact: String(row.sender_phone || row.sender_email || ''),
             message: String(row.message || ''),
             status: String(row.status || 'new'),
             createdAt: String(row.created_at || new Date().toISOString()),

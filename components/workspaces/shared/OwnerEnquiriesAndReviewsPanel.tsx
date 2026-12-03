@@ -174,8 +174,8 @@ export function OwnerEnquiriesAndReviewsPanel({
                   row.sender_name || row.customer_name || 'Visitor'
                 ),
                 senderPhone: String(
-                  row.sender_contact ||
-                    row.sender_phone ||
+                  row.sender_phone ||
+                    row.sender_email ||
                     row.customer_phone ||
                     'Not provided'
                 ),

@@ -360,6 +360,7 @@ export type BindableMediaEntityType =
   | 'product_image'
   | 'menu_item_image'
   | 'resource_photo'
+  | 'vehicle_photo'
   | 'bulletin_media'
   | 'print_document'
   | 'delivery_pod'
@@ -367,6 +368,11 @@ export type BindableMediaEntityType =
   | 'civic_report_proof'
   | 'kyc_document'
   | 'banner_image';
+
+/** Fixed media_assets entity id for platform brand logos (`app_identity` has no uuid row). */
+export const APP_IDENTITY_MEDIA_ENTITY_ID = '00000000-0000-4000-8000-00000000a1d0';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type MediaRetentionClass =
   | 'permanent_bound'
@@ -385,16 +391,61 @@ export async function bindEntityMedia(
   ttlHours?: number
 ): Promise<void> {
   const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
-  if (!entityId) return;
+  if (!entityId || !UUID_PATTERN.test(entityId)) return;
   try {
-    await supabase.rpc('bind_media_assets', {
+    const { error } = await supabase.rpc('bind_media_assets', {
       p_storage_paths: cleanPaths,
       p_entity_type: entityType,
       p_entity_id: entityId,
       p_retention_class: retentionClass,
       p_ttl_hours: ttlHours ?? null,
     });
+    if (error) {
+      console.warn(`bindEntityMedia(${entityType}) failed:`, error.message);
+    }
+  } catch (err) {
+    // Non-blocking: the entity row is already saved; log so a missed bind is visible.
+    console.warn(`bindEntityMedia(${entityType}) failed:`, err);
+  }
+}
+
+/**
+ * v38b (MEDIA-X2): call after a single-image entity row is saved so the upload is
+ * promoted from `pending_attach` (purged by `/api/system/purge-media`) to
+ * `permanent_bound`, and any image it replaced is marked for deletion.
+ * - `uploadedPath` set: binds the new upload.
+ * - `cleared` true (image removed, no new upload): marks the old bound image for deletion.
+ * - otherwise (image unchanged): no-op, so the existing bound image is kept.
+ */
+export async function bindSavedEntityImage(
+  entityType: BindableMediaEntityType,
+  entityId: string | null | undefined,
+  uploadedPath: string | null | undefined,
+  cleared = false
+): Promise<void> {
+  if (!entityId) return;
+  if (uploadedPath) {
+    await bindEntityMedia([uploadedPath], entityType, entityId);
+  } else if (cleared) {
+    await bindEntityMedia([], entityType, entityId);
+  }
+}
+
+/**
+ * Derives the `media` bucket storage path from a public Supabase Storage URL
+ * (`…/storage/v1/object/public/media/<path>`). Returns null for other URLs.
+ */
+export function mediaStoragePathFromPublicUrl(
+  url: string | null | undefined
+): string | null {
+  if (!url) return null;
+  const marker = `/storage/v1/object/public/${MEDIA_BUCKET}/`;
+  const idx = url.indexOf(marker);
+  if (idx < 0) return null;
+  const path = url.slice(idx + marker.length).split('?')[0];
+  try {
+    return decodeURIComponent(path) || null;
   } catch {
-    // Non-blocking fallback if RPC not yet provisioned
+    return path || null;
   }
 }

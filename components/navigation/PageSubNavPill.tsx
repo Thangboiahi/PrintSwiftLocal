@@ -12,6 +12,8 @@ export interface PageSubNavPillProps {
   trailing?: React.ReactNode;
   className?: string;
   pillClassName?: string;
+  /** Keep the back link + children on one row; children scroll horizontally. */
+  singleRow?: boolean;
 }
 
 /**
@@ -20,6 +22,8 @@ export interface PageSubNavPillProps {
  * with zero awkward full-width white strip or empty top gap.
  * Inside AppShell's route scroll container, `--page-subnav-top` resolves to `0px`;
  * on standalone window-scrolled routes it falls back to `var(--app-header-height)`.
+ * v38b: the sticky wrapper is painted with the page background so content scrolling
+ * underneath does not show through the gap above the pill (read as top-clipping on mobile).
  */
 export function PageSubNavPill({
   backHref,
@@ -29,14 +33,15 @@ export function PageSubNavPill({
   trailing,
   className = '',
   pillClassName = '',
+  singleRow = false,
 }: PageSubNavPillProps) {
   return (
     <div
       data-testid="page-subnav-pill-wrapper"
-      className={`sticky top-[var(--header-visible-height,56px)] z-[40] pointer-events-none pt-2 pb-1 flex flex-wrap items-center justify-between gap-2 transition-[top] duration-300 ease-out ${className}`}
+      className={`sticky top-[var(--header-visible-height,56px)] z-[40] pointer-events-none bg-[var(--ps-bg)] pt-2 pb-1 flex ${singleRow ? 'flex-nowrap' : 'flex-wrap'} items-center justify-between gap-2 transition-[top] duration-300 ease-out ${className}`}
     >
       <div
-        className={`pointer-events-auto inline-flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-[var(--ps-border)]/85 bg-[var(--ps-surface)]/92 px-2.5 py-1.5 shadow-sm backdrop-blur-md ${pillClassName}`}
+        className={`pointer-events-auto inline-flex ${singleRow ? 'min-w-0 shrink flex-nowrap' : 'flex-wrap'} w-fit max-w-full items-center gap-2 rounded-2xl border border-[var(--ps-border)]/85 bg-[var(--ps-surface)]/92 px-2.5 py-1.5 shadow-sm backdrop-blur-md ${pillClassName}`}
       >
         {backHref && backLabel && (
           <Link
@@ -52,7 +57,7 @@ export function PageSubNavPill({
       </div>
 
       {trailing && (
-        <div className="pointer-events-auto inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--ps-border)]/85 bg-[var(--ps-surface)]/92 px-2 py-1 shadow-sm backdrop-blur-md">
+        <div className="pointer-events-auto inline-flex w-fit max-w-full shrink-0 flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--ps-border)]/85 bg-[var(--ps-surface)]/92 px-2 py-1 shadow-sm backdrop-blur-md">
           {trailing}
         </div>
       )}
