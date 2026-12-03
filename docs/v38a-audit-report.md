@@ -13,6 +13,15 @@
 >
 > **Teardown status:** the DB was verified back at baseline after every run (see §9).
 
+> **⚠ Addendum: concurrent upstream commit `69d9df4`.** That commit ("update media/print management and refine UI", 87 files) landed on `main` while this report was being written. All line anchors refer to `bb00d83`. A spot re-check of `69d9df4` found:
+> - **Fixed:** MEDIA-X1. `discard-temp` now receives `{ storagePaths }` through `hooks/useStagedMedia.ts`.
+> - **Partly done:** a staged-upload hook now exists and is used by 10 components (Bulletin, Marketplace, Banners, BrandOffice, PlatformSettings, ListingEditor, Onboarding, Payment, QuickImageUploadField, AvatarCropUploader). `uploadImage()` is no longer called from Banners or Vehicle Fleet. Re-verify U1–U13 per surface; for example, `OwnerCommerceManager` still mounts `QuickImageUploadField` with `onUploaded`.
+> - **Still open:**
+>   - **MEDIA-X2 (P0):** `bindEntityMedia` still has no callers, so the purge-media risk to saved images remains.
+>   - **L-03:** owner-action still uses `select('*')`.
+>   - **L-04:** the print signed URL is still 3600 s.
+>   - **All live DB findings (L-01, L-02, L-08) are unaffected.**
+
 ---
 
 ## 1. Executive Metrics
