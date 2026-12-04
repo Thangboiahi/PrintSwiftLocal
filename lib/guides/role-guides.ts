@@ -192,7 +192,9 @@ export function getAssistantTopicsForAllowedRoles(
         ],
         response: `${article.summary}\n\nSteps:\n${article.steps
           .map((s, idx) => `${idx + 1}. ${s}`)
-          .join('\n')}${article.proTip ? `\n\nTip: ${article.proTip}` : ''}`,
+          .join('\n')}${article.proTip ? `\n\nTip: ${article.proTip}` : ''}${
+          article.caution ? `\n\nImportant: ${article.caution}` : ''
+        }`,
         deepLinkUrl: article.ctaHref || guide.entryHref,
       });
     }

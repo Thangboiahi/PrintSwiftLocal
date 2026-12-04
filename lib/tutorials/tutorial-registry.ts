@@ -137,6 +137,13 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
         description:
           'Reserve seats or slots directly, locate any venue on the map, or drop its coordinates straight into Pick N Drop.',
       },
+      {
+        id: 'bookings-otp-escrow',
+        targetSelector: '[data-tour="bookings-cards"]',
+        title: 'Boarding & Check-In OTP Protection',
+        description:
+          'Bus tickets stay Pending Payment until approved (then flip to Confirmed for 4-digit Boarding OTP entry). Venue & hotel bookings confirm arrival with your Check-In OTP—releasing Locked escrow to Eligible automatically. Operators cannot overwrite your OTP.',
+      },
     ],
   },
   {
@@ -201,9 +208,9 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
       {
         id: 'activity-tracker',
         targetSelector: '[data-tour="activity-tracker"]',
-        title: 'Receipts & Full Tracking',
+        title: 'Receipts, Escrow & Full Tracking',
         description:
-          'Open any card for real-time status milestones, driver details, and verifiable payment UTR records.',
+          'Track live milestones, bus 4-digit Boarding OTPs, and venue Check-In OTPs. Standard UTRs are verified by Super Admins or permitted Hub Managers; Pick N Drop & vehicle UPI escrow (15% commission) is released by Mediators, Hub Managers, or Admins; only a Super Admin can issue refunds.',
       },
     ],
   },
@@ -224,7 +231,7 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
         targetSelector: '[data-testid="workspace-hat-role-guide-btn"]',
         title: 'Contextual Role Guide (?) & Checklist',
         description:
-          'Tap "Role Guide" anytime for an interactive quick-start checklist, step-by-step escrow/OTP workflows, and safety rules for your active hat.',
+          'Tap "Role Guide" anytime for checklists and rules: POS Counter Sales (Cash, UPI, Card, Split; instant stock deduction; no OTP/escrow), Bus Boarding OTPs, and Venue Check-In OTPs (5 attempts / 15-minute lockout, Locked → Eligible escrow).',
       },
       {
         id: 'ws-business',
@@ -238,7 +245,7 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
         targetSelector: '[data-tour="workspace-quota-meters"]',
         title: 'Plan Entitlements, Trials & Pay-Per Quotas',
         description:
-          'Track Default Free baseline features, one-time free trials, active Pro quotas, max_staff seats, and soft-expired Pay-Per renewals in one place.',
+          'Track Default Free baseline features, one-time free trials, active Pro quotas, staff seat limits, and soft-expired Pay-Per renewals in one place.',
       },
     ],
   },

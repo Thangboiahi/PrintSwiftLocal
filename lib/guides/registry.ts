@@ -305,17 +305,17 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         title: 'Book Turfs, Halls, Stays & Pay Advance Deposits',
         shortHint: 'Turf & Stays',
         category: 'Bookings',
-        flowBadges: ['Pick Date & Slot', 'Check Deposit', 'Pay & Confirm', 'Show Check-In Code'],
+        flowBadges: ['Pick Date & Slot', 'Check Deposit', 'Pay & Confirm', 'Check-In OTP'],
         summary:
-          'Reserve futsal turfs, community halls, homestays, and hotel rooms with clear slot pricing and instant check-in codes.',
+          'Reserve futsal turfs, community halls, homestays, and hotel rooms with clear slot pricing, protected booking escrow, and private Check-In OTPs.',
         steps: [
           'Open Bookings to browse verified futsal turfs, event halls, and local stays in your town.',
           'Pick your date and available time slot (or check-in and check-out dates for rooms).',
-          'Review the total price and advance deposit required to lock the slot, then submit your payment reference.',
-          'Once confirmed, your check-in code is saved in My Orders & Activity for quick verification at the venue.',
+          'Review the total price and advance deposit required to lock the slot. For escrow bookings, your payment stays Locked in protection until you check in.',
+          'At arrival, read your private Check-In OTP from My Orders & Activity so the host or staff can mark you Checked In (escrow automatically unlocks to Eligible once verified; up to 5 attempts are allowed before a 15-minute lockout).',
         ],
         caution:
-          'Advance deposits lock your time slot exclusively for you—check the venue cancellation note before confirming.',
+          'Hosts and staff cannot reset or overwrite your Check-In OTP. Keep it private until arrival, and check the venue cancellation note before confirming.',
         ctaLabel: 'Browse Bookings',
         ctaHref: '/bookings',
         routePrefixes: ['/bookings', '/listing', '/activity'],
@@ -331,25 +331,30 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'slot',
           'deposit',
           'advance',
+          'check-in',
+          'otp',
+          'escrow',
         ],
       },
       {
         id: 'cust-bus-seat-map',
         roleId: 'customer',
-        title: 'Pick Your Bus Seat on the 2D Seat Map & Board Smoothly',
-        shortHint: 'Bus Seats',
+        title: 'Bus Ticket Booking, Confirmation & 4-Digit Boarding OTP',
+        shortHint: 'Bus Seats & Boarding',
         category: 'Buses & Travel',
-        flowBadges: ['Choose Route', 'Tap Seats on Map', 'Confirm Fare', 'Boarding Code'],
+        flowBadges: ['Tap Seats on Map', 'Pending Payment', 'Confirmed Ticket', '4-Digit Boarding OTP'],
         summary:
-          'Book individual seats on scheduled Lamka–Imphal or inter-town buses, Wingers, and Boleros, or charter a full vehicle.',
+          'Book individual seats on scheduled Lamka–Imphal or inter-town buses, Wingers, and Boleros, and board cleanly once confirmed.',
         steps: [
-          'Open Buses & Vehicles and select your departure town, destination, and travel date.',
-          'Choose a scheduled trip and tap available seats directly on the visual 2D seat map (window, aisle, or sleeper), or choose Full Vehicle Charter.',
-          'Enter passenger details and complete payment to lock your seat numbers immediately.',
-          'Open My Orders & Activity at the counter or boarding point and read out your private boarding code to the operator.',
+          'Open Buses & Vehicles, select your route and travel date, and tap available seats directly on the visual 2D seat map (or choose Full Vehicle Charter).',
+          'After submitting payment, your ticket stays in Pending Payment until payment is approved, which flips the ticket to Confirmed automatically.',
+          'Only Confirmed tickets can board—unpaid or pending tickets are rejected at boarding.',
+          'At the boarding point, open My Orders & Activity (or your Profile offline copy) and share your platform-generated 4-digit Boarding OTP so the bus owner or staff marks your ticket Boarded.',
         ],
         proTip:
-          'Your boarding code stays saved offline on your phone inside your Profile so weak signal at the bus stand will not hold you up.',
+          'Your 4-digit Boarding OTP stays saved offline on your phone inside your Profile so weak signal at the bus stand will not hold you up.',
+        caution:
+          'Bus owners and staff cannot generate or overwrite your Boarding OTP. Never travel to the stand assuming an unapproved Pending Payment ticket will board.',
         ctaLabel: 'Browse Buses & Vehicles',
         ctaHref: '/vehicles',
         routePrefixes: ['/vehicles', '/bookings', '/activity'],
@@ -363,7 +368,13 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'charter',
           'travel',
           'ticket',
+          'pending payment',
+          'confirmed',
+          'boarded',
+          '4-digit',
+          'boarding otp',
           'boarding code',
+          'otp',
           'imphal',
           'lamka',
         ],
@@ -380,7 +391,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         steps: [
           'Open Pick N Drop and set your Pickup pin (Point A) and Dropoff pin (Point B) on the map.',
           'Select the service mode (Parcel, Local Ride, or LPG Refill) and choose from 5 local vehicle sizes (Cycle Rickshaw, Scooty, E-Rickshaw, Mini Van, or Pickup Truck).',
-          'Pay via UPI and enter your 12-digit transaction reference so the local dispatch team can confirm and assign a verified rider.',
+          'Pay via UPI and enter your 12-digit transaction reference so Dispatch Mediators, Hub Managers, or Admins can verify payment and assign a verified rider.',
           'Give the Pickup code when handing over the item, and share the Dropoff code ONLY after the rider arrives at the destination.',
         ],
         caution:
@@ -410,10 +421,10 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     rulesAndSafety: [
       {
         id: 'cust-rule-codes',
-        title: 'Your Handover Codes Stay Private',
+        title: 'Your Handover & Boarding Codes Stay Private',
         badge: 'Customer Only',
         description:
-          'Drivers and dispatchers cannot see your pickup, dropoff, or boarding codes. Only share each code face-to-face when that step happens.',
+          'Drivers, dispatchers, venue hosts, and bus operators cannot view, generate, or overwrite your private OTPs. Only share each code face-to-face when that step happens.',
       },
       {
         id: 'cust-rule-48h',
@@ -424,21 +435,30 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
       {
         id: 'cust-rule-cancel',
-        title: 'Simple Cancellations & Refund Review',
+        title: 'Simple Cancellations & Super Admin Refunds',
         badge: 'Protected UPI',
         description:
-          'Unpaid orders cancel immediately in My Orders & Activity. If you already paid by UPI, tap Request Refund to send it straight to our local dispatch team.',
+          'Unpaid orders cancel immediately in My Orders & Activity. If you already paid by UPI, tap Request Refund—our team verifies handover status and only a Super Admin can issue refunds.',
       },
     ],
     faqs: [
       {
         id: 'cust-faq-otp',
-        question: 'Where do I find my pickup, dropoff, print, or bus boarding code?',
+        question: 'Where do I find my pickup, dropoff, print, venue check-in, or 4-digit bus boarding OTP?',
         answer:
-          'Open My Orders & Activity to see the active code on your order or ticket. If your mobile data is weak, open your Profile page to view your offline-saved codes.',
-        keywords: ['otp', 'code', 'pickup', 'dropoff', 'boarding', 'offline', 'activity'],
+          'Open My Orders & Activity to see the active OTP on your confirmed order, booking, or ticket. If your mobile data is weak, open your Profile page to view your offline-saved codes.',
+        keywords: ['otp', 'code', 'pickup', 'dropoff', 'boarding', 'check-in', 'offline', 'activity'],
         deepLinkUrl: '/activity',
         deepLinkLabel: 'Open My Orders & Activity',
+      },
+      {
+        id: 'cust-faq-bus-boarding',
+        question: 'Why does my bus ticket say Pending Payment and when can I board?',
+        answer:
+          'New bus tickets stay in Pending Payment until payment is approved, which flips the ticket to Confirmed automatically. Only Confirmed tickets can board—unpaid tickets are rejected. At boarding, share your platform-generated 4-digit Boarding OTP so the bus owner or staff marks your ticket Boarded.',
+        keywords: ['bus', 'ticket', 'pending payment', 'confirmed', 'boarded', 'boarding otp', '4-digit'],
+        deepLinkUrl: '/activity',
+        deepLinkLabel: 'Check Ticket Status',
       },
       {
         id: 'cust-faq-realestate',
@@ -451,10 +471,10 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
       {
         id: 'cust-faq-refund',
-        question: 'What if I need to cancel a Pick N Drop or bus booking after paying?',
+        question: 'What if I need to cancel a Pick N Drop, venue, or bus booking after paying by UPI?',
         answer:
-          'Open the booking inside My Orders & Activity and tap Cancel / Request Refund. Our local dispatch desk reviews your UPI reference and handles the refund directly.',
-        keywords: ['cancel', 'refund', 'upi', 'utr', 'booking', 'pick n drop'],
+          'Open the booking inside My Orders & Activity and tap Cancel / Request Refund. Dispatch Mediators or Hub Managers verify trip or booking status and escalate the request, while only a Super Admin can issue refunds.',
+        keywords: ['cancel', 'refund', 'upi', 'utr', 'booking', 'pick n drop', 'super admin'],
         deepLinkUrl: '/activity',
         deepLinkLabel: 'Track & Manage Orders',
       },
@@ -592,17 +612,17 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       {
         id: 'owner-live-orders-pos',
         roleId: 'shop_cafe_owner',
-        title: 'Handling Live Orders, POS Counter Access & Plans',
-        shortHint: 'Orders & POS',
+        title: 'Handling Live Online Orders, POS Access & Plans',
+        shortHint: 'Orders & Plans',
         category: 'Orders & Billing',
-        flowBadges: ['Accept Order', 'Prepare', 'Verify Code', 'POS Counter'],
+        flowBadges: ['Accept Order', 'Prepare', 'Handover', 'Plans & Trials'],
         summary:
-          'Track online orders from acceptance to handover and unlock the built-in POS counter for walk-in billing.',
+          'Track online orders from acceptance to handover and unlock the built-in POS counter desk for walk-in billing.',
         steps: [
-          'Check the Orders tab in your Owner Workspace whenever a new order alert arrives.',
+          'Check the Shop & Kitchen Desk in your Owner Workspace whenever a new online order alert arrives.',
           'Accept the order, update status as Preparing and Ready, and verify the customer collection code at pickup (or hand off to the assigned Pick N Drop rider).',
-          'For walk-in shop billing with barcode scanning, receipt printing, and customer display sync, open the POS Counter from your workspace.',
-          'Every owner starts free; check Plans & Billing in your workspace to start a free trial or upgrade to a Pro plan that includes full POS access.',
+          'For walk-in billing with Cash, UPI, Card, or Split payment, open POS Counter—walk-in POS sales deduct inventory directly with no OTP and no escrow.',
+          'Every owner starts free; check Plans & Billing in your workspace to start a one-time free trial or upgrade to a Pro plan that includes full POS access.',
         ],
         caution:
           'If a paid plan expires, your business data stays safe—extra items simply pause from public feeds until you renew.',
@@ -623,6 +643,43 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         ],
       },
       {
+        id: 'owner-pos-counter-sales',
+        roleId: 'shop_cafe_owner',
+        title: 'POS Counter Sales (Walk-In Cash, UPI, Card & Split)',
+        shortHint: 'POS Counter Sales',
+        category: 'POS Counter',
+        flowBadges: ['Open POS Counter', 'Add Items or Scan', 'Cash / UPI / Card / Split', 'Auto Stock Deduction'],
+        summary:
+          'Ring up walk-in shop and restaurant sales directly from the POS counter desk with instant order completion and live stock deduction.',
+        steps: [
+          'Authorized shop or restaurant owners (and delegated counter staff) open the POS Counter desk inside their workspace.',
+          'Tap catalogue items, restaurant dishes, or scan product barcodes to add walk-in purchases to the bill.',
+          'Collect payment via Cash, UPI, Card, or Split payment across methods and confirm the sale.',
+          'The POS automatically records a completed order and deducts live inventory stock immediately.',
+        ],
+        caution:
+          'No OTP and no escrow are used for in-person POS counter sales—every walk-in sale completes directly at the counter.',
+        ctaLabel: 'Open POS Counter',
+        ctaHref: '/workspace/pos',
+        routePrefixes: ['/workspace/pos', '/workspace/owner', '/workspace/staff'],
+        keywords: [
+          'pos',
+          'pos counter',
+          'counter sales',
+          'walk-in',
+          'cash',
+          'upi',
+          'card',
+          'split',
+          'inventory',
+          'stock',
+          'no otp',
+          'no escrow',
+          'restaurant',
+          'shop',
+        ],
+      },
+      {
         id: 'owner-staff-delegation',
         roleId: 'shop_cafe_owner',
         title: 'Delegating Counter & Kitchen Duties to Staff',
@@ -633,7 +690,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'Give employees their own Staff Desk login so they can run the counter or kitchen while your billing and account settings stay protected.',
         steps: [
           'Open the Team & Staff section inside your Owner Workspace.',
-          'Enter your staff member’s email address and pick the exact business and permissions they need (such as managing orders, updating stock, or running the POS counter).',
+          'Enter your staff member’s email address and pick the exact business and permissions they need (such as managing orders, updating stock, running the POS counter, or handling booking check-ins).',
           'Your staff member accepts the invite from their notification bell and immediately sees their Staff Desk.',
           'Pause or remove a staff member’s access anytime in one tap—changes apply immediately.',
         ],
@@ -655,10 +712,10 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     rulesAndSafety: [
       {
         id: 'owner-rule-commission',
-        title: '0% Commission on Direct Shop Sales',
+        title: '0% Commission on Direct Shop & POS Sales',
         badge: 'Keep 100%',
         description:
-          'Customers pay you directly via cash at the counter or your shop UPI. DD oodle never takes a cut from your store or menu sales.',
+          'Walk-in POS counter sales (Cash, UPI, Card, or Split) and direct shop orders use zero OTP and zero escrow—DD oodle never takes a cut from your store or menu sales.',
       },
       {
         id: 'owner-rule-plan',
@@ -671,12 +728,12 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     faqs: [
       {
         id: 'owner-faq-pos',
-        question: 'Why does the POS Counter ask me to upgrade my plan?',
+        question: 'How do POS Counter walk-in sales handle OTPs, escrow, and stock?',
         answer:
-          'The full POS Counter (shift tracking, barcode scanning, split cash/UPI checkout, and second-screen display) is included in Shop Pro plans. You can activate a one-time free trial or upgrade from Plans & Billing inside your workspace.',
-        keywords: ['pos', 'upgrade', 'plan', 'trial', 'counter', 'shop pro'],
-        deepLinkUrl: '/pricing',
-        deepLinkLabel: 'Compare Plans',
+          'POS Counter sales support Cash, UPI, Card, or Split payments, automatically record a completed order, and deduct live inventory stock right away. No OTP and no escrow are used for in-person POS sales.',
+        keywords: ['pos', 'otp', 'escrow', 'cash', 'upi', 'card', 'split', 'stock', 'counter'],
+        deepLinkUrl: '/workspace/pos',
+        deepLinkLabel: 'Open POS Counter',
       },
       {
         id: 'owner-faq-staff',
@@ -699,16 +756,18 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     title: 'Staff & POS Operator Guide',
     shortTitle: 'Staff & POS',
     tagline:
-      'Run the shop counter or kitchen smoothly—open and close cash shifts, scan barcodes, process split Cash + UPI sales, and hand off orders accurately.',
+      'Run the shop counter, restaurant desk, or venue check-ins smoothly—ring up Cash, UPI, Card, or Split POS sales, reconcile shifts, and handle orders accurately.',
     audienceBadge: 'Cashiers & Counter Staff',
     entryHref: '/workspace/staff',
     entryLabel: 'Open Staff Desk',
     keywords: [
       'staff',
       'pos',
+      'pos counter',
       'shift',
       'cash',
       'upi',
+      'card',
       'split payment',
       'barcode',
       'scanner',
@@ -716,6 +775,8 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       'counter',
       'handoff',
       'receipt',
+      'no otp',
+      'no escrow',
     ],
     quickChecklist: [
       {
@@ -736,9 +797,9 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
       {
         id: 'staff-chk-3',
-        label: 'Pair a barcode scanner or optional customer display',
+        label: 'Ring up Cash, UPI, Card, or Split counter sales',
         detail:
-          'USB or Bluetooth scanners work automatically on the POS screen, and you can open the customer-facing display on a second screen.',
+          'Use a barcode scanner or item grid at the POS counter—completed walk-in sales deduct stock automatically with no OTP and no escrow.',
         ctaLabel: 'Launch POS Counter',
         ctaHref: '/workspace/pos',
       },
@@ -746,12 +807,49 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         id: 'staff-chk-4',
         label: 'Reconcile and close your shift at day end',
         detail:
-          'Enter the final cash count when finishing your shift so the owner sees an exact summary of cash, UPI, and total sales.',
+          'Enter the final cash count when finishing your shift so the owner sees an exact summary of cash, UPI, card, and total sales.',
         ctaLabel: 'Open Staff Desk',
         ctaHref: '/workspace/staff',
       },
     ],
     articles: [
+      {
+        id: 'staff-pos-counter-sales',
+        roleId: 'staff_pos',
+        title: 'POS Counter Sales (Cash, UPI, Card & Split Billing)',
+        shortHint: 'POS Counter Sales',
+        category: 'POS Counter',
+        flowBadges: ['Open POS Desk', 'Select or Scan Items', 'Cash / UPI / Card / Split', 'Instant Stock Update'],
+        summary:
+          'Authorized shop and restaurant staff ring up walk-in sales directly from the POS counter desk with automatic order logging and stock deduction.',
+        steps: [
+          'Open the POS Counter desk for your authorized shop or restaurant inside Staff Desk.',
+          'Add walk-in items by tapping dishes/products or scanning barcodes—customer displays update live.',
+          'Select Cash, UPI, Card, or Split payment (dividing the bill across payment modes) and confirm checkout.',
+          'The sale automatically records a completed order and deducts live inventory stock immediately.',
+        ],
+        caution:
+          'No OTP and no escrow are used for in-person POS counter sales. Only online deliveries, bus tickets, and venue/hotel bookings use OTP verification.',
+        ctaLabel: 'Launch POS Counter',
+        ctaHref: '/workspace/pos',
+        routePrefixes: ['/workspace/pos', '/workspace/pos/display', '/workspace/staff'],
+        keywords: [
+          'pos',
+          'pos counter',
+          'counter',
+          'walk-in',
+          'cash',
+          'upi',
+          'card',
+          'split',
+          'inventory',
+          'stock',
+          'no otp',
+          'no escrow',
+          'restaurant',
+          'shop',
+        ],
+      },
       {
         id: 'staff-pos-shift',
         roleId: 'staff_pos',
@@ -787,17 +885,17 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       {
         id: 'staff-pos-barcode-split',
         roleId: 'staff_pos',
-        title: 'Barcode Scanning, Counter Billing & Split Cash + UPI Sales',
+        title: 'Barcode Scanning, Customer Display & Split Checkout',
         shortHint: 'Scan & Bill',
         category: 'Counter Checkout',
-        flowBadges: ['Scan or Tap Item', 'Review Cart', 'Cash / UPI / Split', 'Print Receipt'],
+        flowBadges: ['Scan or Tap Item', 'Review Cart', 'Cash / UPI / Card / Split', 'Print Receipt'],
         summary:
-          'Check out walk-in shoppers quickly using a barcode scanner or touch grid, including mixed Cash + UPI payments.',
+          'Check out walk-in shoppers quickly using a barcode scanner or touch grid, including Card and Split Cash + UPI payments.',
         steps: [
           'Scan any product barcode with your USB/Bluetooth scanner (or search by product name/SKU) to add it instantly to the cart.',
           'Adjust quantities or apply an authorized item discount if needed; connected customer displays update live.',
-          'Tap Checkout and choose Cash, UPI, or Split Payment (entering both the cash portion and the UPI portion so the total matches).',
-          'Confirm the sale to update shop stock automatically and print or share the customer receipt.',
+          'Tap Checkout and choose Cash, UPI, Card, or Split Payment (entering each portion so the total matches).',
+          'Confirm the sale to record a completed order and deduct shop stock automatically—no OTP or escrow is needed.',
         ],
         ctaLabel: 'Launch POS Counter',
         ctaHref: '/workspace/pos',
@@ -810,6 +908,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'split',
           'cash',
           'upi',
+          'card',
           'checkout',
           'receipt',
           'customer display',
@@ -831,7 +930,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'If the owner temporarily closes the shop or pauses the listing, your Staff Desk shows a clear Paused notice—no new edits are saved until the owner reopens the store.',
         ],
         caution:
-          'Only actions granted by the shop owner appear in your desk. Ask the owner if you need extra permissions like editing prices or replying to reviews.',
+          'Only actions granted by the shop owner appear in your desk. Ask the owner if you need extra permissions like editing prices, booking check-ins, or replying to reviews.',
         ctaLabel: 'Open Staff Desk',
         ctaHref: '/workspace/staff',
         routePrefixes: ['/workspace/staff'],
@@ -850,10 +949,10 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     rulesAndSafety: [
       {
         id: 'staff-rule-scope',
-        title: 'Scoped to Assigned Shops Only',
+        title: 'Scoped to Assigned Businesses Only',
         badge: 'Role Safe',
         description:
-          'You only see orders, stock, and POS shifts for shops where the owner invited you. Owner billing and deletion controls stay locked.',
+          'You only see orders, stock, booking check-ins, and POS shifts for businesses where the owner invited you. Owner billing and deletion controls stay locked.',
       },
       {
         id: 'staff-rule-pause',
@@ -875,10 +974,10 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
       {
         id: 'staff-faq-split',
-        question: 'How do I record a customer paying part cash and part UPI at the POS?',
+        question: 'Which payment modes work at the POS Counter, and do walk-in sales need an OTP?',
         answer:
-          'At checkout, choose Split Payment, enter the exact Cash amount received and the remaining UPI amount, then confirm. Both totals are tracked accurately in your shift closing report.',
-        keywords: ['split', 'cash', 'upi', 'pos', 'payment'],
+          'The POS Counter supports Cash, UPI, Card, and Split payments. Confirming the sale records a completed order and deducts live inventory stock immediately—no OTP and no escrow apply to in-person POS sales.',
+        keywords: ['split', 'cash', 'upi', 'card', 'pos', 'payment', 'otp', 'escrow'],
         deepLinkUrl: '/workspace/pos',
         deepLinkLabel: 'Open POS Counter',
       },
@@ -1158,7 +1257,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'Open your venue or stay listing in Owner Workspace and open the Bookings & Resources tab.',
           'Add each bookable pitch, hall, or room type with its hourly or nightly price and optional advance deposit percentage.',
           'Use Blackout Dates whenever you have maintenance, tournaments, or walk-in reservations so those slots stay unavailable online.',
-          'Review incoming bookings, confirm deposits, and check in guests using their private check-in code when they arrive.',
+          'Review incoming bookings and check guests in with their private Check-In OTP—escrow bookings move from Locked to Eligible automatically upon check-in.',
         ],
         proTip:
           'Setting a 20%–30% advance deposit sharply reduces last-minute no-shows for evening futsal slots and weekend stays.',
@@ -1177,6 +1276,51 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'deposit',
           'booking',
           'calendar',
+        ],
+      },
+      {
+        id: 'host-venue-checkin',
+        roleId: 'venue_property_host',
+        title: 'Turf & Venue Host Check-In (Check-In OTP & Escrow Unlock)',
+        shortHint: 'Host Check-In',
+        category: 'Check-In & Settlement',
+        flowBadges: ['Guest Arrives', 'Enter Check-In OTP', '5-Attempt Guard', 'Escrow Eligible'],
+        summary:
+          'Check arriving guests in with their private Check-In OTP to mark bookings Checked In and automatically unlock venue or hotel booking escrow.',
+        steps: [
+          'When the customer arrives at your turf, hall, or stay, open the booking inside Bookings & Stays Desk (or Staff Bookings & Walk-Ins).',
+          'Ask the customer for their private Check-In OTP and enter it to mark the booking Checked In.',
+          'Up to 5 attempts are allowed before a 15-minute lockout triggers for security—ask the customer to double-check their digits before trying again.',
+          'If you mark any remaining balance as collected at the venue, payment updates to direct-confirmed; for escrow bookings, settlement moves from Locked → Eligible automatically upon OTP check-in.',
+        ],
+        caution:
+          'Operators and staff cannot reset or overwrite the customer’s Check-In OTP. Never guess digits—have the guest open My Orders & Activity to read their code.',
+        ctaLabel: 'Open Bookings Desk',
+        ctaHref: '/workspace/owner',
+        routePrefixes: ['/workspace/owner', '/workspace/staff', '/bookings'],
+        keywords: [
+          'turf',
+          'venue',
+          'hall',
+          'hotel',
+          'stay',
+          'bookings',
+          'stays',
+          'walk-ins',
+          'check-in',
+          'checkin',
+          'checked in',
+          'otp',
+          '5 attempts',
+          '15-minute',
+          'lockout',
+          'locked',
+          'eligible',
+          'escrow',
+          'balance',
+          'direct-confirmed',
+          'host',
+          'staff',
         ],
       },
       {
@@ -1246,6 +1390,13 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     ],
     rulesAndSafety: [
       {
+        id: 'host-rule-checkin-otp',
+        title: 'Check-In OTP, 15-Minute Lockout & Automatic Escrow Unlock',
+        badge: 'Locked → Eligible',
+        description:
+          'Operators cannot reset or overwrite a customer’s Check-In OTP. Up to 5 attempts are allowed before a 15-minute lockout triggers. Once verified, escrow bookings move from Locked → Eligible automatically, and remaining balances marked collected at the venue update to direct-confirmed.',
+      },
+      {
         id: 'host-rule-privacy',
         title: 'Contact Privacy Until Visit Approval',
         badge: 'Less Spam',
@@ -1261,6 +1412,15 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
     ],
     faqs: [
+      {
+        id: 'host-faq-escrow-otp',
+        question: 'When does venue or hotel booking escrow unlock, and what happens if Check-In OTP attempts fail?',
+        answer:
+          'Venue and hotel booking escrow moves from Locked → Eligible automatically as soon as you or your staff verify the customer’s Check-In OTP (marking the booking Checked In). If you mark any remaining balance collected at the venue, payment updates to direct-confirmed. Up to 5 OTP attempts are allowed before a 15-minute security lockout, and operators cannot reset or overwrite the customer’s OTP.',
+        keywords: ['escrow', 'locked', 'eligible', 'check-in', 'otp', '5 attempts', '15-minute', 'lockout', 'direct-confirmed'],
+        deepLinkUrl: '/workspace/owner',
+        deepLinkLabel: 'Open Bookings Desk',
+      },
       {
         id: 'host-faq-sangam',
         question: 'How does DD oodle calculate Sangam from my map drawing?',
@@ -1419,50 +1579,72 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       {
         id: 'bus-manifest-boarding-otp',
         roleId: 'bus_vehicle_operator',
-        title: 'Passenger Manifest & Boarding Code Check-In',
-        shortHint: 'Boarding Check-In',
+        title: 'Bus Ticket Boarding (Confirmed Status & 4-Digit Boarding OTP)',
+        shortHint: 'Bus Ticket Boarding',
         category: 'Departure Operations',
-        flowBadges: ['Open Manifest', 'Seat Numbers', 'Enter Boarding Code', 'Depart On Time'],
+        flowBadges: ['Pending Payment', 'Auto-Confirmed', '4-Digit Boarding OTP', 'Ticket Boarded'],
         summary:
-          'Verify paid passengers at the stand smoothly using their seat list and private boarding code.',
+          'Verify Confirmed bus passengers at departure using their platform-generated 4-digit Boarding OTP—unpaid tickets are rejected.',
         steps: [
-          'Before departure, open the Trips & Bookings tab in Owner Workspace to view your passenger manifest by seat number.',
-          'Check each passenger’s name, pickup stop, and paid status.',
-          'When the passenger boards, ask for their private boarding code and enter it in the manifest to mark them Checked In.',
-          'If a trip is delayed or rescheduled, message affected passengers promptly using their listed contact details.',
+          'New ticket bookings remain in Pending Payment until payment is approved, which flips the ticket to Confirmed automatically.',
+          'Before departure, open the Vehicles & Schedule manifest in Owner Workspace (or Staff Desk)—only Confirmed tickets can board, and unpaid or pending tickets are rejected.',
+          'At boarding, ask each Confirmed passenger for their platform-generated 4-digit Boarding OTP and enter it to mark the ticket Boarded.',
+          'Prepaid UPI vehicle payments are verified and escrow payouts released by Dispatch Mediators, Hub Managers, or Admins (with a 15% platform commission).',
         ],
+        caution:
+          'Bus owners and staff cannot generate or overwrite a passenger’s 4-digit Boarding OTP. Never let an unpaid Pending Payment ticket board without approval.',
         ctaLabel: 'Open Passenger Manifest',
         ctaHref: '/workspace/owner',
-        routePrefixes: ['/workspace/owner', '/vehicles'],
+        routePrefixes: ['/workspace/owner', '/workspace/staff', '/vehicles', '/bookings'],
         keywords: [
           'manifest',
           'passenger',
+          'ticket',
           'boarding',
+          'boarding otp',
           'boarding code',
+          'pending payment',
+          'confirmed',
+          'boarded',
+          'unpaid',
+          '4-digit',
           'otp',
           'check-in',
           'bus',
+          'vehicles',
+          'schedule',
           'departure',
+          'escrow',
+          '15%',
         ],
       },
     ],
     rulesAndSafety: [
       {
         id: 'bus-rule-seats',
-        title: 'Live Seat Locks Prevent Overbooking',
+        title: 'Live Seat Locks & Confirmed-Only Boarding',
         badge: 'Auto-Synced',
         description:
-          'Online seat bookings lock immediately on the 2D seat map. Always mark offline counter sales in your manifest to stay 100% synced.',
+          'Tickets stay in Pending Payment until payment is approved, which automatically sets them to Confirmed. Only Confirmed tickets can board; unpaid tickets are rejected.',
       },
       {
         id: 'bus-rule-verify',
-        title: 'Boarding Code Confirms Real Handover',
-        badge: 'Verified Trip',
+        title: '4-Digit Boarding OTP & Vehicle UPI Escrow',
+        badge: '15% Commission',
         description:
-          'Checking in passengers with their boarding code creates a clean trip record and speeds up settlement.',
+          'Operators cannot generate or overwrite a passenger’s 4-digit Boarding OTP. Entering it marks the ticket Boarded, while prepaid vehicle UPI payments and escrow payouts are verified and released by Dispatch Mediators, Hub Managers, or Admins (15% platform commission).',
       },
     ],
     faqs: [
+      {
+        id: 'bus-faq-boarding-otp',
+        question: 'Can a bus owner or staff create a boarding OTP or board an unpaid ticket?',
+        answer:
+          'No. Tickets stay in Pending Payment until payment is approved (flipping automatically to Confirmed). Only Confirmed tickets can board, unpaid tickets are rejected, and operators cannot generate or overwrite the passenger’s platform-generated 4-digit Boarding OTP.',
+        keywords: ['boarding otp', '4-digit', 'pending payment', 'confirmed', 'boarded', 'unpaid', 'bus'],
+        deepLinkUrl: '/workspace/owner',
+        deepLinkLabel: 'Open Passenger Manifest',
+      },
       {
         id: 'bus-faq-charter',
         question: 'Can I offer both per-seat tickets and full-vehicle hire for my Bolero or Winger?',
@@ -1858,7 +2040,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     title: 'Dispatch Desk Guide',
     shortTitle: 'Dispatch Desk',
     tagline:
-      'Verify incoming UPI payments, assign online verified drivers to Pick N Drop orders, resolve code lockouts, and process refund requests fairly.',
+      'Verify Pick N Drop and vehicle prepaid UPI payments, assign online verified drivers, release Pick N Drop & vehicle escrow payouts (15% platform commission), resolve code lockouts, and escalate refund requests to a Super Admin.',
     audienceBadge: 'Internal Operations',
     entryHref: '/workspace/mediator',
     entryLabel: 'Open Dispatch Desk',
@@ -1867,18 +2049,22 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       'mediator',
       'upi',
       'utr',
+      'escrow',
+      '15%',
+      'commission',
       'assign driver',
       'refund',
       'dispute',
       'lockout',
       'pick n drop',
+      'vehicle',
     ],
     quickChecklist: [
       {
         id: 'med-chk-1',
-        label: 'Check the Pending UPI Payment queue first',
+        label: 'Check Pick N Drop & Vehicle Pending UPI payments first',
         detail:
-          'Match every 12-digit UTR reference against the settlement account before approving an order for dispatch.',
+          'Match every 12-digit UTR reference against the settlement account before approving Pick N Drop or vehicle escrow orders for dispatch.',
         ctaLabel: 'Open Dispatch Desk',
         ctaHref: '/workspace/mediator',
       },
@@ -1886,16 +2072,16 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         id: 'med-chk-2',
         label: 'Assign nearby online drivers matching the vehicle tier',
         detail:
-          'Pick an available driver whose vehicle matches the requested tier (Scooty, Rickshaw, Mini Van, or Pickup Truck).',
+          'Pick an available driver whose vehicle matches the requested tier (Scooty, Rickshaw, Mini Van, or Pickup Truck) and release escrow payouts (15% commission) once completed.',
         ctaLabel: 'View Dispatch Queue',
         ctaHref: '/workspace/mediator',
       },
       {
         id: 'med-chk-3',
-        label: 'Handle cancellation & refund flags promptly',
+        label: 'Escalate cancellation & refund requests to Super Admin',
         detail:
-          'Verify whether pickup occurred before approving full or partial UPI refunds with a clear note.',
-        ctaLabel: 'Review Refunds',
+          'Verify whether pickup or boarding occurred and log clear dispute notes—only a Super Admin can issue refunds.',
+        ctaLabel: 'Review Flagged Trips',
         ctaHref: '/workspace/mediator',
       },
     ],
@@ -1903,43 +2089,45 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       {
         id: 'med-upi-assign',
         roleId: 'mediator',
-        title: 'Verifying UPI Payments & Assigning Verified Drivers',
-        shortHint: 'Verify & Assign',
+        title: 'Verifying Pick N Drop & Vehicle UPI Escrow & Releasing Payouts',
+        shortHint: 'Escrow & Dispatch',
         category: 'Payment & Dispatch',
-        flowBadges: ['Check UTR Proof', 'Confirm Payment', 'Pick Online Driver', 'Track Milestones'],
+        flowBadges: ['Check UTR Proof', 'Confirm Escrow Payment', 'Assign Driver', 'Release Payout (15% Fee)'],
         summary:
-          'Approve genuine UPI payments quickly and match every Pick N Drop or vehicle order to the right rider.',
+          'Approve prepaid UPI payments for Pick N Drop and scheduled vehicle bookings, assign drivers, and release escrow payouts with the 15% platform commission.',
         steps: [
-          'Open Dispatch Desk and inspect incoming orders marked Payment Submitted.',
-          'Verify the customer’s 12-digit UTR number (and receipt screenshot if attached) against your hub payment account—the system blocks duplicate UTR reuse automatically.',
-          'Approve payment to release the order into Ready for Assignment, then choose an online driver matching the vehicle tier.',
-          'Monitor milestone status (Picked Up → In Transit → Delivered) without ever needing access to customer handover codes.',
+          'Open Dispatch Desk and inspect incoming Pick N Drop and vehicle bookings marked Payment Submitted.',
+          'Verify the customer’s 12-digit UTR reference against your settlement account—duplicate UTR reuse is blocked automatically.',
+          'Approve prepaid UPI payment to release Pick N Drop jobs for driver assignment (and flip paid bus tickets from Pending Payment → Confirmed automatically).',
+          'After confirmed completion, release the Pick N Drop or vehicle escrow payout cleanly (Dispatch Mediators, Hub Managers, or Admins handle escrow releases with a 15% platform commission).',
         ],
         caution:
-          'Never mark a payment verified without confirming the credit in your hub account first.',
+          'Standard UPI / UTR plan or feature payments are verified only by Super Admins or Hub Managers with manual payment permission for that hub—never approve unconfirmed credits.',
         ctaLabel: 'Open Dispatch Desk',
         ctaHref: '/workspace/mediator',
         routePrefixes: ['/workspace/mediator'],
-        keywords: ['mediator', 'dispatch', 'upi', 'utr', 'verify', 'assign driver'],
+        keywords: ['mediator', 'dispatch', 'upi', 'utr', 'escrow', '15%', 'payout', 'verify', 'assign driver', 'vehicle'],
       },
       {
         id: 'med-disputes-refunds',
         roleId: 'mediator',
-        title: 'Resolving Code Lockouts, Cancellations & Refund Requests',
-        shortHint: 'Refunds & Disputes',
+        title: 'Resolving Code Lockouts & Escalating Refund Requests',
+        shortHint: 'Disputes & Escalations',
         category: 'Dispute Resolution',
-        flowBadges: ['Review Flagged Trip', 'Call Both Parties', 'Log Decision', 'Settle'],
+        flowBadges: ['Review Flagged Trip', 'Call Both Parties', 'Log Handover Note', 'Escalate Refund to Super Admin'],
         summary:
-          'Step in calmly when a driver hits the 5-attempt code lock or a customer requests a cancellation refund.',
+          'Step in calmly when a driver hits the 5-attempt code lock or a customer requests a cancellation refund, and escalate refunds to a Super Admin.',
         steps: [
           'Open the Flagged / Refund Requests filter inside Dispatch Desk.',
           'Check trip milestones, timestamps, and any private delivery photo submitted by the driver.',
-          'Contact the customer and driver to confirm actual handover status, then record your resolution note and approve or reject the refund cleanly.',
+          'Contact the customer and driver to confirm actual handover status, record your resolution note, and escalate valid refund requests to a Super Admin.',
         ],
+        caution:
+          'Only a Super Admin can issue refunds. Mediators log verified handover facts and escalate refund approvals rather than issuing refunds directly.',
         ctaLabel: 'Open Flagged Queue',
         ctaHref: '/workspace/mediator',
         routePrefixes: ['/workspace/mediator'],
-        keywords: ['dispute', 'refund', 'cancel', 'lockout', '5 attempts', 'mediator'],
+        keywords: ['dispute', 'refund', 'cancel', 'lockout', '5 attempts', 'mediator', 'super admin'],
       },
     ],
     rulesAndSafety: [
@@ -1951,20 +2139,27 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'Dispatchers see whether Pickup and Dropoff steps are complete, never the raw customer codes. This keeps handovers tamper-proof.',
       },
       {
+        id: 'med-rule-refunds',
+        title: 'Pick N Drop & Vehicle Escrow vs Super Admin Refunds',
+        badge: 'Escrow Rules',
+        description:
+          'Dispatch Mediators, Hub Managers, and Admins verify Pick N Drop and vehicle prepaid UPI payments and release escrow payouts (15% commission), while only a Super Admin can issue refunds.',
+      },
+      {
         id: 'med-rule-audit',
         title: 'Every Decision Is Logged',
         badge: 'Accountable',
         description:
-          'All payment approvals, driver reassignments, and refund resolutions are recorded permanently with your name and reason.',
+          'All UPI escrow approvals, payout releases, driver reassignments, and refund escalations are recorded permanently with your name and reason.',
       },
     ],
     faqs: [
       {
         id: 'med-faq-otp',
-        question: 'Can I view a customer’s handover code to help a driver?',
+        question: 'Can I view a customer’s handover code or issue a refund from Dispatch Desk?',
         answer:
-          'No—handover codes are private to the customer by design. If a customer cannot read their code or a trip is locked after 5 failed attempts, verify delivery by phone and resolve the trip via Dispatch Desk.',
-        keywords: ['otp', 'code', 'mediator', 'dispatch', 'locked'],
+          'No—handover codes stay private to the customer, and only a Super Admin can issue refunds. In Dispatch Desk you verify Pick N Drop and vehicle prepaid UPI payments, release escrow payouts (15% platform commission), resolve locked handovers, and log notes to escalate refunds to a Super Admin.',
+        keywords: ['otp', 'code', 'mediator', 'dispatch', 'locked', 'refund', 'escrow', 'super admin'],
         deepLinkUrl: '/workspace/mediator',
         deepLinkLabel: 'Open Dispatch Desk',
       },
@@ -1980,7 +2175,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     title: 'Hub Manager Guide',
     shortTitle: 'Hub Manager',
     tagline:
-      'Oversee your assigned town hub—approve local businesses, driver IDs, and bulletins, maintain emergency helplines, and monitor service health.',
+      'Oversee your assigned town hub—approve local businesses, driver IDs, and bulletins, handle hub-permitted UTR & escrow checks, and maintain emergency helplines.',
     audienceBadge: 'Town Hub Operations',
     entryHref: '/workspace/hub',
     entryLabel: 'Open Hub Manager',
@@ -1990,6 +2185,11 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       'moderation',
       'approval',
       'kyc',
+      'utr',
+      'upi',
+      'escrow',
+      '15%',
+      'payments',
       'civic',
       'helplines',
       'localities',
@@ -2014,6 +2214,14 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
       {
         id: 'hub-chk-3',
+        label: 'Verify permitted hub UTRs & release PND/vehicle escrow',
+        detail:
+          'If granted manual payment confirmation permission for your hub, approve or reject standard UTRs; release Pick N Drop & vehicle escrow payouts (15% commission) and escalate refunds to a Super Admin.',
+        ctaLabel: 'Open Hub Payments',
+        ctaHref: '/workspace/hub',
+      },
+      {
+        id: 'hub-chk-4',
         label: 'Keep local Emergency & Civic Helplines accurate',
         detail:
           'Update hospital, ambulance, police, and utility phone numbers so residents always have reliable offline contacts.',
@@ -2043,6 +2251,28 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         keywords: ['hub manager', 'approve', 'listing', 'bulletin', 'kyc', 'driver id', 'moderation'],
       },
       {
+        id: 'hub-utr-escrow-governance',
+        roleId: 'hub_manager',
+        title: 'Hub UPI / UTR Verification & Pick N Drop / Vehicle Escrow',
+        shortHint: 'Payments & Escrow',
+        category: 'Hub Payments',
+        flowBadges: ['Check Permission', 'Verify UTR', 'Release Escrow (15% Fee)', 'Super Admin Refunds'],
+        summary:
+          'Understand when Hub Managers verify standard UTR submissions, release Pick N Drop & vehicle escrow payouts, and when to escalate refunds.',
+        steps: [
+          'Standard UPI / UTR verification: Only Super Admins—or a Hub Manager with manual payment confirmation permission for that hub—can verify, approve, or reject submitted UTRs.',
+          'Pick N Drop & Vehicle UPI escrow: Hub Managers (along with Dispatch Mediators and Admins) verify prepaid UPI payments and release escrow payouts with the 15% platform commission.',
+          'Venue & hotel booking escrow moves from Locked → Eligible automatically when the host verifies the customer’s Check-In OTP.',
+          'For customer cancellation refunds, record the hub’s verification note and escalate to a Super Admin—only a Super Admin can issue refunds.',
+        ],
+        caution:
+          'Hub Managers without manual payment confirmation permission cannot approve or reject standard UTRs, and Hub Managers cannot issue refunds directly.',
+        ctaLabel: 'Open Hub Payments',
+        ctaHref: '/workspace/hub',
+        routePrefixes: ['/workspace/hub'],
+        keywords: ['payments', 'utr', 'upi', 'escrow', '15%', 'refund', 'hub manager', 'permission', 'pick n drop', 'vehicle'],
+      },
+      {
         id: 'hub-civic-alerts',
         roleId: 'hub_manager',
         title: 'Managing Emergency Helplines & Local Civic Alerts',
@@ -2068,15 +2298,31 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         title: 'Scoped Strictly to Your Assigned Hub',
         badge: 'Hub Boundary',
         description:
-          'Hub Managers moderate businesses, bulletins, and drivers within their assigned town hubs only. Global pricing, plans, and platform roles stay with Admin Console.',
+          'Hub Managers moderate businesses, bulletins, and drivers within their assigned town hubs only. Standard UTR checks require manual payment confirmation permission for that hub, and global plans stay in Admin Console.',
+      },
+      {
+        id: 'hub-rule-refunds',
+        title: 'Escrow Releases vs Super Admin-Only Refunds',
+        badge: 'Refund Policy',
+        description:
+          'Hub Managers (with Mediators and Admins) verify Pick N Drop & vehicle UPI escrow and release payouts (15% commission), while only a Super Admin can issue refunds.',
       },
     ],
     faqs: [
       {
+        id: 'hub-faq-payments-refunds',
+        question: 'Which UPI payments can a Hub Manager approve, and can a Hub Manager issue refunds?',
+        answer:
+          'A Hub Manager with manual payment confirmation permission for their hub can verify, approve, or reject standard UTR submissions for that hub, and Hub Managers can also verify prepaid UPI and release escrow payouts for Pick N Drop and vehicle bookings (15% commission). However, only a Super Admin can issue refunds.',
+        keywords: ['utr', 'upi', 'refund', 'escrow', 'permission', 'hub manager', 'super admin'],
+        deepLinkUrl: '/workspace/hub',
+        deepLinkLabel: 'Open Hub Payments',
+      },
+      {
         id: 'hub-faq-global',
         question: 'Can a Hub Manager change global pricing plans or platform-wide categories?',
         answer:
-          'No. Pricing plans, global category merges, and new town hubs are managed exclusively in Admin Console to keep platform rules consistent across all hubs.',
+          'No. Pricing plans, global category merges, refunds, and new town hubs are managed exclusively in Admin Console to keep platform rules consistent across all hubs.',
         keywords: ['pricing', 'plans', 'categories', 'hub manager', 'global'],
         deepLinkUrl: '/workspace/hub',
         deepLinkLabel: 'Open Hub Manager',
@@ -2093,7 +2339,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     title: 'Admin Console Guide',
     shortTitle: 'Admin Console',
     tagline:
-      'Govern platform-wide town hubs, category trees, subscription plans, homepage layout, user role promotions, and permanent audit logs.',
+      'Govern platform-wide town hubs, category trees, subscription plans, UTR approvals, exclusive refund authority, user role promotions, and permanent audit logs.',
     audienceBadge: 'Platform Governance',
     entryHref: '/admin',
     entryLabel: 'Open Admin Console',
@@ -2107,6 +2353,10 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       'categories',
       'taxonomy',
       'homepage',
+      'utr',
+      'upi',
+      'escrow',
+      'refund',
       'audit',
       'roles',
     ],
@@ -2121,10 +2371,10 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
       {
         id: 'adm-chk-2',
-        label: 'Maintain plans, free tier defaults, and payment policies',
+        label: 'Verify standard UTRs & process refunds (Super Admin only)',
         detail:
-          'Keep one active Default Free plan alongside Pro plans, trials, and Pay-Per passes.',
-        ctaLabel: 'Manage Plans',
+          'Approve or reject standard UPI / UTR submissions (or delegate per-hub payment permission to a Hub Manager), release escrow payouts, and issue all customer refunds.',
+        ctaLabel: 'Open Payments & Refunds',
         ctaHref: '/admin',
       },
       {
@@ -2137,6 +2387,28 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
     ],
     articles: [
+      {
+        id: 'adm-utr-escrow-refunds',
+        roleId: 'super_admin',
+        title: 'UPI / UTR Verification, Escrow Releases & Exclusive Refund Authority',
+        shortHint: 'UTR, Escrow & Refunds',
+        category: 'Payments & Refunds',
+        flowBadges: ['Verify UTR', 'Monitor Escrow', '15% PND/Vehicle Split', 'Super Admin Refunds'],
+        summary:
+          'Authoritative settlement rules across standard UPI UTRs, Pick N Drop / vehicle escrow, venue check-in escrow, and customer refunds.',
+        steps: [
+          'Standard UPI / UTR verification: UTR submissions are verified, approved, or rejected by a Super Admin, or by a Hub Manager granted manual payment confirmation permission for that hub.',
+          'Pick N Drop & Vehicle UPI escrow: Prepaid UPI payments are verified and escrow payouts are released by Dispatch Mediators, Hub Managers, or Admins (15% platform commission).',
+          'Venue & Hotel booking escrow: Moves from Locked → Eligible automatically as soon as the host or staff verifies the customer’s Check-In OTP.',
+          'Refunds: Only a Super Admin can issue refunds—review mediator or hub escalation notes in Admin Console before issuing any refund.',
+        ],
+        caution:
+          'Never grant manual payment confirmation permission lightly—UTR approvals and Super Admin refunds are permanently recorded in the append-only audit log.',
+        ctaLabel: 'Open Payments & Refunds',
+        ctaHref: '/admin',
+        routePrefixes: ['/admin'],
+        keywords: ['utr', 'upi', 'escrow', 'refund', '15%', 'eligible', 'locked', 'payments', 'super admin', 'hub manager'],
+      },
       {
         id: 'adm-hubs-taxonomy-plans',
         roleId: 'super_admin',
@@ -2167,8 +2439,8 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         summary:
           'Promote trusted operators to Dispatch Desk or Hub Manager and track every sensitive governance action.',
         steps: [
-          'Open Users & Roles in Admin Console to promote verified accounts to Dispatch Mediator or assign Hub Managers to specific towns.',
-          'Use the Audit Log viewer to inspect every approval, payment verification, plan change, and role update across the platform.',
+          'Open Users & Roles in Admin Console to promote verified accounts to Dispatch Mediator or assign Hub Managers to specific towns (and toggle per-hub payment verification permission when needed).',
+          'Use the Audit Log viewer to inspect every approval, payment verification, refund, plan change, and role update across the platform.',
           'Test customer or partner screens using the View-As switcher in the header menu without changing real user roles.',
         ],
         ctaLabel: 'Open Users & Audit',
@@ -2179,6 +2451,13 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     ],
     rulesAndSafety: [
       {
+        id: 'adm-rule-refunds',
+        title: 'Only a Super Admin Can Issue Refunds',
+        badge: 'Exclusive Authority',
+        description:
+          'Dispatch Mediators and Hub Managers can review disputes and release Pick N Drop or vehicle escrow payouts, but refund issuance is strictly restricted to Super Admins.',
+      },
+      {
         id: 'adm-rule-immutable',
         title: 'Immutable Audit Trail & Protected Super-Admin',
         badge: 'Tamper-Proof',
@@ -2187,6 +2466,15 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
     ],
     faqs: [
+      {
+        id: 'adm-faq-refund-utr',
+        question: 'Who can verify UTRs, release escrow payouts, and issue refunds?',
+        answer:
+          'Standard UPI / UTR submissions are verified/approved or rejected by a Super Admin or a Hub Manager with manual payment confirmation permission for that hub. Pick N Drop and vehicle prepaid UPI escrow (15% commission) is verified and released by Dispatch Mediators, Hub Managers, or Admins. Venue and hotel escrow moves Locked → Eligible automatically when the host verifies Check-In OTP. Only a Super Admin can issue refunds.',
+        keywords: ['utr', 'escrow', 'refund', '15%', 'super admin', 'hub manager', 'mediator'],
+        deepLinkUrl: '/admin',
+        deepLinkLabel: 'Open Payments & Refunds',
+      },
       {
         id: 'adm-faq-free',
         question: 'Can the Default Free plan be deleted?',
@@ -2436,13 +2724,25 @@ export function getArticlesRankedForContext(
     .trim()
     .toLowerCase()
     .replace(/[_-]+/g, ' ');
-  const tabTokens = tab.split(/\s+/).filter((t) => t.length >= 2);
+  const tabStopWords = new Set([
+    'desk',
+    'suite',
+    'queue',
+    'all',
+    'and',
+    'the',
+    'for',
+    'overview',
+  ]);
+  const tabTokens = tab
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !tabStopWords.has(t));
 
-  // Owners manage Shops, Print Shops, Venues/Properties, and Buses under `/workspace/owner`
+  // Owners & staff manage Shops, Print Shops, Venues/Properties, and Buses under `/workspace/owner` & `/workspace/staff`
   const candidateRoles: GuideRoleId[] = [primaryRoleId];
   if (
     options?.includeRelatedOwnerVerticals !== false &&
-    primaryRoleId === 'shop_cafe_owner'
+    (primaryRoleId === 'shop_cafe_owner' || primaryRoleId === 'staff_pos')
   ) {
     candidateRoles.push(
       'print_shop',

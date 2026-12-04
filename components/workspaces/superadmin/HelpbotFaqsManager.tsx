@@ -86,8 +86,10 @@ interface FaqDraft {
 const DEFAULT_FAQ_CATEGORIES = [
   'general',
   'payments',
+  'pos_counter',
   'pick_n_drop',
   'vehicles',
+  'venues',
   'listings',
   'bookings',
   'marketplace',
@@ -860,7 +862,7 @@ export function HelpbotFaqsManager({ onNotice }: HelpbotFaqsManagerProps) {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         title={draft.id ? 'Edit HelpBot FAQ' : 'Add HelpBot FAQ'}
-        subtitle="Persists directly to public.helpbot_faqs and refreshes the live AssistantWidget."
+        subtitle="Publishes directly to the live HelpBot assistant across all user workspaces without redeployment."
         isDirty={isDirty}
         isValid={validationSummary.length === 0}
         validationSummary={submitAttempted ? validationSummary : []}
@@ -963,6 +965,9 @@ export function HelpbotFaqsManager({ onNotice }: HelpbotFaqsManagerProps) {
                 {validationErrors.answer}
               </p>
             )}
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
+              Policy reference: Standard UTRs are verified by Super Admins or permitted Hub Managers; only Super Admins issue refunds; Pick N Drop &amp; vehicle UPI escrow (15% commission) is released by Mediators, Hub Managers, or Admins; venue check-in OTP moves escrow Locked → Eligible (5 attempts / 15-min lockout); POS sales use no OTP or escrow; bus tickets board via the passenger&apos;s 4-digit Boarding OTP once Confirmed.
+            </p>
           </div>
 
           {/* Keywords Chip Builder */}

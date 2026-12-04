@@ -55,7 +55,19 @@ function isContextualMatch(
     .replace(/[_-]+/g, ' ');
 
   if (tab) {
-    const tokens = tab.split(/\s+/).filter((t) => t.length >= 2);
+    const tabStopWords = new Set([
+      'desk',
+      'suite',
+      'queue',
+      'all',
+      'and',
+      'the',
+      'for',
+      'overview',
+    ]);
+    const tokens = tab
+      .split(/\s+/)
+      .filter((t) => t.length >= 2 && !tabStopWords.has(t));
     const hay =
       `${article.title} ${article.category} ${article.shortHint} ${article.keywords.join(' ')}`.toLowerCase();
     if (tokens.some((tok) => hay.includes(tok))) return true;
@@ -134,10 +146,10 @@ export function WorkspaceHelpDrawer({
   );
 
   const topArticles = useMemo(
-    () => rankedArticles.slice(0, 4),
+    () => rankedArticles.slice(0, 6),
     [rankedArticles]
   );
-  const topFaqs = useMemo(() => guide.faqs.slice(0, 3), [guide.faqs]);
+  const topFaqs = useMemo(() => guide.faqs.slice(0, 4), [guide.faqs]);
 
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>({});
   const [expandedArticleId, setExpandedArticleId] = useState<string | null>(
