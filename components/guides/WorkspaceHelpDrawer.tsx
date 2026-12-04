@@ -146,7 +146,7 @@ export function WorkspaceHelpDrawer({
   );
 
   const topArticles = useMemo(
-    () => rankedArticles.slice(0, 6),
+    () => rankedArticles.slice(0, 8),
     [rankedArticles]
   );
   const topFaqs = useMemo(() => guide.faqs.slice(0, 4), [guide.faqs]);

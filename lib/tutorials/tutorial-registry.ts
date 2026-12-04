@@ -142,7 +142,7 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
         targetSelector: '[data-tour="bookings-cards"]',
         title: 'Boarding & Check-In OTP Protection',
         description:
-          'Bus tickets stay Pending Payment until approved (then flip to Confirmed for 4-digit Boarding OTP entry). Venue & hotel bookings confirm arrival with your Check-In OTP—releasing Locked escrow to Eligible automatically. Operators cannot overwrite your OTP.',
+          'Bus tickets stay Pending Payment until approved (then flip to Confirmed; unpaid tickets are refused). Confirmed seats board with your platform-generated 4-digit Boarding OTP. Venue & hotel Check-In OTPs (5 attempts before a 15-minute lockout) unlock escrow to Eligible automatically—operators cannot overwrite your OTP.',
       },
     ],
   },
@@ -210,7 +210,7 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
         targetSelector: '[data-tour="activity-tracker"]',
         title: 'Receipts, Escrow & Full Tracking',
         description:
-          'Track live milestones, bus 4-digit Boarding OTPs, and venue Check-In OTPs. Standard UTRs are verified by Super Admins or permitted Hub Managers; Pick N Drop & vehicle UPI escrow (15% commission) is released by Mediators, Hub Managers, or Admins; only a Super Admin can issue refunds.',
+          'Track live milestones, 4-digit bus Boarding OTPs, and venue Check-In OTPs. Manual UPI UTRs are verified by Super Admins or permitted Hub Managers; Pick N Drop & vehicle UPI escrow (15% commission) is released by Mediators, Hub Managers, or Admins; only a Super Admin can issue refunds.',
       },
     ],
   },

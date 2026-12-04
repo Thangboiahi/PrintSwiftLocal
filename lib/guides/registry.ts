@@ -1291,7 +1291,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'When the customer arrives at your turf, hall, or stay, open the booking inside Bookings & Stays Desk (or Staff Bookings & Walk-Ins).',
           'Ask the customer for their private Check-In OTP and enter it to mark the booking Checked In.',
           'Up to 5 attempts are allowed before a 15-minute lockout triggers for security—ask the customer to double-check their digits before trying again.',
-          'If you mark any remaining balance as collected at the venue, payment updates to direct-confirmed; for escrow bookings, settlement moves from Locked → Eligible automatically upon OTP check-in.',
+          'If you mark any remaining balance as collected at the venue, payment updates to direct-paid confirmed; for escrow bookings, settlement moves from Locked → Eligible automatically upon OTP check-in.',
         ],
         caution:
           'Operators and staff cannot reset or overwrite the customer’s Check-In OTP. Never guess digits—have the guest open My Orders & Activity to read their code.',
@@ -1394,7 +1394,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         title: 'Check-In OTP, 15-Minute Lockout & Automatic Escrow Unlock',
         badge: 'Locked → Eligible',
         description:
-          'Operators cannot reset or overwrite a customer’s Check-In OTP. Up to 5 attempts are allowed before a 15-minute lockout triggers. Once verified, escrow bookings move from Locked → Eligible automatically, and remaining balances marked collected at the venue update to direct-confirmed.',
+          'Operators cannot reset or overwrite a customer’s Check-In OTP. Up to 5 attempts are allowed before a 15-minute lockout triggers. Once verified, escrow bookings move from Locked → Eligible automatically, and remaining balances marked collected at the venue update to direct-paid confirmed.',
       },
       {
         id: 'host-rule-privacy',
@@ -1416,8 +1416,8 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         id: 'host-faq-escrow-otp',
         question: 'When does venue or hotel booking escrow unlock, and what happens if Check-In OTP attempts fail?',
         answer:
-          'Venue and hotel booking escrow moves from Locked → Eligible automatically as soon as you or your staff verify the customer’s Check-In OTP (marking the booking Checked In). If you mark any remaining balance collected at the venue, payment updates to direct-confirmed. Up to 5 OTP attempts are allowed before a 15-minute security lockout, and operators cannot reset or overwrite the customer’s OTP.',
-        keywords: ['escrow', 'locked', 'eligible', 'check-in', 'otp', '5 attempts', '15-minute', 'lockout', 'direct-confirmed'],
+          'Venue and hotel booking escrow moves from Locked → Eligible automatically as soon as you or your staff verify the customer’s Check-In OTP (marking the booking Checked In). If you mark any remaining balance collected at the venue, payment updates to direct-paid confirmed. Up to 5 OTP attempts are allowed before a 15-minute security lockout, and operators cannot reset or overwrite the customer’s OTP.',
+        keywords: ['escrow', 'locked', 'eligible', 'check-in', 'otp', '5 attempts', '15-minute', 'lockout', 'direct-paid confirmed'],
         deepLinkUrl: '/workspace/owner',
         deepLinkLabel: 'Open Bookings Desk',
       },
@@ -1502,9 +1502,9 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
       {
         id: 'bus-chk-4',
-        label: 'Check in passengers using boarding codes at departure',
+        label: 'Board Confirmed (paid) passengers with their 4-digit Boarding OTP',
         detail:
-          'Open the passenger manifest before departure and verify each traveller’s private boarding code.',
+          'Open the passenger manifest before departure—unpaid tickets are refused, and entering each Confirmed passenger’s platform-generated 4-digit Boarding OTP marks their seat Boarded.',
         ctaLabel: 'View Trips & Manifest',
         ctaHref: '/workspace/owner',
       },
@@ -1584,15 +1584,15 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         category: 'Departure Operations',
         flowBadges: ['Pending Payment', 'Auto-Confirmed', '4-Digit Boarding OTP', 'Ticket Boarded'],
         summary:
-          'Verify Confirmed bus passengers at departure using their platform-generated 4-digit Boarding OTP—unpaid tickets are rejected.',
+          'Verify Confirmed (paid) bus passengers at departure using their platform-generated 4-digit Boarding OTP—unpaid tickets are refused.',
         steps: [
           'New ticket bookings remain in Pending Payment until payment is approved, which flips the ticket to Confirmed automatically.',
-          'Before departure, open the Vehicles & Schedule manifest in Owner Workspace (or Staff Desk)—only Confirmed tickets can board, and unpaid or pending tickets are rejected.',
-          'At boarding, ask each Confirmed passenger for their platform-generated 4-digit Boarding OTP and enter it to mark the ticket Boarded.',
+          'Before departure, open the Vehicles & Schedule manifest in Owner Workspace (or Staff Desk)—only Confirmed (paid) tickets can board, and unpaid tickets are refused.',
+          'At boarding, ask each Confirmed passenger for their platform-generated 4-digit Boarding OTP and enter it to mark the seat Boarded.',
           'Prepaid UPI vehicle payments are verified and escrow payouts released by Dispatch Mediators, Hub Managers, or Admins (with a 15% platform commission).',
         ],
         caution:
-          'Bus owners and staff cannot generate or overwrite a passenger’s 4-digit Boarding OTP. Never let an unpaid Pending Payment ticket board without approval.',
+          'Boarding OTPs are generated only by the platform—bus owners and staff cannot generate or overwrite a passenger’s 4-digit Boarding OTP. Never let an unpaid Pending Payment ticket board.',
         ctaLabel: 'Open Passenger Manifest',
         ctaHref: '/workspace/owner',
         routePrefixes: ['/workspace/owner', '/workspace/staff', '/vehicles', '/bookings'],
@@ -1625,14 +1625,14 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         title: 'Live Seat Locks & Confirmed-Only Boarding',
         badge: 'Auto-Synced',
         description:
-          'Tickets stay in Pending Payment until payment is approved, which automatically sets them to Confirmed. Only Confirmed tickets can board; unpaid tickets are rejected.',
+          'Tickets stay in Pending Payment until payment is approved, which automatically flips them to Confirmed. Only Confirmed (paid) tickets can board; unpaid tickets are refused.',
       },
       {
         id: 'bus-rule-verify',
         title: '4-Digit Boarding OTP & Vehicle UPI Escrow',
         badge: '15% Commission',
         description:
-          'Operators cannot generate or overwrite a passenger’s 4-digit Boarding OTP. Entering it marks the ticket Boarded, while prepaid vehicle UPI payments and escrow payouts are verified and released by Dispatch Mediators, Hub Managers, or Admins (15% platform commission).',
+          'OTPs are generated only by the platform and cannot be overwritten by operators. Verifying the 4-digit Boarding OTP marks the seat Boarded, while prepaid vehicle UPI payments and escrow payouts are verified and released by Dispatch Mediators, Hub Managers, or Admins (15% platform commission).',
       },
     ],
     faqs: [
@@ -1640,7 +1640,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         id: 'bus-faq-boarding-otp',
         question: 'Can a bus owner or staff create a boarding OTP or board an unpaid ticket?',
         answer:
-          'No. Tickets stay in Pending Payment until payment is approved (flipping automatically to Confirmed). Only Confirmed tickets can board, unpaid tickets are rejected, and operators cannot generate or overwrite the passenger’s platform-generated 4-digit Boarding OTP.',
+          'No. Tickets stay in Pending Payment until payment is approved (flipping automatically to Confirmed). Only Confirmed (paid) tickets can board, unpaid tickets are refused, and OTPs are generated only by the platform so operators cannot overwrite the passenger’s 4-digit Boarding OTP.',
         keywords: ['boarding otp', '4-digit', 'pending payment', 'confirmed', 'boarded', 'unpaid', 'bus'],
         deepLinkUrl: '/workspace/owner',
         deepLinkLabel: 'Open Passenger Manifest',
@@ -2782,6 +2782,14 @@ export function getArticlesRankedForContext(
             score += 14;
           }
         }
+      } else if (
+        !isPrimary &&
+        (article.id === 'host-venue-checkin' ||
+          article.id === 'bus-manifest-boarding-otp' ||
+          article.id === 'print-orders-quotes-privacy')
+      ) {
+        // Surface key cross-vertical operational desks in the drawer when no specific tab is active
+        score += 4;
       }
 
       scored.push({ article, score, index: idx++ });
