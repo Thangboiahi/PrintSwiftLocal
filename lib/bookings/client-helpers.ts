@@ -123,6 +123,105 @@ export function formatIstDateTime(iso: string): string {
   });
 }
 
+const FIXED_PUBLIC_HOLIDAYS_MM_DD: Record<string, string> = {
+  '01-01': "New Year's Day",
+  '01-21': 'Manipur Statehood Day',
+  '01-26': 'Republic Day',
+  '08-15': 'Independence Day',
+  '10-02': 'Gandhi Jayanti',
+  '11-01': 'Kut Festival (Manipur)',
+  '12-25': 'Christmas Day',
+};
+
+function computeGoodFridayYmd(year: number): string {
+  // Anonymous Gregorian Easter Sunday algorithm, then subtract 2 days for Good Friday
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  const dt = new Date(Date.UTC(year, month - 1, day - 2));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function getPublicHolidayName(ymd: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+  const year = Number(ymd.slice(0, 4));
+  const mmDd = ymd.slice(5);
+  if (FIXED_PUBLIC_HOLIDAYS_MM_DD[mmDd]) {
+    return FIXED_PUBLIC_HOLIDAYS_MM_DD[mmDd];
+  }
+  if (Number.isFinite(year) && ymd === computeGoodFridayYmd(year)) {
+    return 'Good Friday';
+  }
+  return null;
+}
+
+export interface BookingCalendarDay {
+  ymd: string;
+  weekdayShort: string;
+  dayNumber: string;
+  monthShort: string;
+  isToday: boolean;
+  isSunday: boolean;
+  holidayName: string | null;
+}
+
+export function buildConsecutiveIstDateStrip(
+  startYmd: string = getTodayIstYmd(),
+  count = 21
+): BookingCalendarDay[] {
+  const safeStart = /^\d{4}-\d{2}-\d{2}$/.test(startYmd)
+    ? startYmd
+    : getTodayIstYmd();
+  const todayIst = getTodayIstYmd();
+  const days: BookingCalendarDay[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const ymd = addDaysToYmd(safeStart, i);
+    const dt = new Date(`${ymd}T06:00:00+05:30`);
+    const weekdayShort = dt.toLocaleDateString('en-IN', {
+      weekday: 'short',
+      timeZone: 'Asia/Kolkata',
+    });
+    const dayNumber = ymd.slice(8, 10);
+    const monthShort = dt.toLocaleDateString('en-IN', {
+      month: 'short',
+      timeZone: 'Asia/Kolkata',
+    });
+    const parts = ymd.split('-').map(Number);
+    const utcDay = new Date(
+      Date.UTC(parts[0], parts[1] - 1, parts[2])
+    ).getUTCDay();
+    const isSunday = utcDay === 0;
+    const holidayName = getPublicHolidayName(ymd);
+
+    days.push({
+      ymd,
+      weekdayShort,
+      dayNumber,
+      monthShort,
+      isToday: ymd === todayIst,
+      isSunday,
+      holidayName,
+    });
+  }
+
+  return days;
+}
+
 // Availability API response shapes matching GET /api/bookings/availability
 export interface ApiSlotAvailability {
   startAt: string;

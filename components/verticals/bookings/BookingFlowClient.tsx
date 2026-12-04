@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
@@ -36,12 +36,14 @@ import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import {
   addDaysToYmd,
+  buildConsecutiveIstDateStrip,
   diffYmdDays,
   formatBookingInr,
   formatIstDateTime,
   getAmenityLabel,
   getBookingUnitShortLabel,
   getHotelStayTypeLabel,
+  getPublicHolidayName,
   getTodayIstYmd,
   type ApiAvailabilityResponse,
   type ApiResourceAvailability,
@@ -145,6 +147,22 @@ export function BookingFlowClient({
 
   // Mode 1 (Venue) date & slot selection
   const [venueDate, setVenueDate] = useState<string>(defaultCheckIn);
+  const consecutiveDateStrip = useMemo(
+    () => buildConsecutiveIstDateStrip(todayYmd, 21),
+    [todayYmd]
+  );
+  const dateChipRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  useEffect(() => {
+    const activeBtn = dateChipRefs.current[venueDate];
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({
+        inline: 'center',
+        block: 'nearest',
+        behavior: 'smooth',
+      });
+    }
+  }, [venueDate]);
+
   const [selectedSlotRange, setSelectedSlotRange] = useState<{
     startIdx: number;
     endIdx: number;
@@ -1084,6 +1102,126 @@ export function BookingFlowClient({
                           testId="booking-venue-date"
                         />
                       </div>
+                    </div>
+
+                    {/* Horizontally scrollable 21-day IST date strip with Sunday & holiday markers */}
+                    <div className="space-y-1.5">
+                      <div
+                        role="radiogroup"
+                        aria-label="Quick select next 21 days"
+                        data-testid="booking-consecutive-date-strip"
+                        className="flex items-stretch gap-1.5 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1"
+                      >
+                        {consecutiveDateStrip.map((day) => {
+                          const isSelected = venueDate === day.ymd;
+                          const isHolidayOrSun =
+                            Boolean(day.holidayName) || day.isSunday;
+                          const badgeText = day.holidayName
+                            ? 'Holiday'
+                            : day.isSunday
+                              ? 'Sun'
+                              : day.isToday
+                                ? 'Today'
+                                : null;
+                          const dayTooltip = day.holidayName
+                            ? `${day.weekdayShort}, ${day.dayNumber} ${day.monthShort} — ${day.holidayName}`
+                            : day.isSunday
+                              ? `${day.weekdayShort}, ${day.dayNumber} ${day.monthShort} — Sunday`
+                              : `${day.weekdayShort}, ${day.dayNumber} ${day.monthShort}`;
+
+                          return (
+                            <button
+                              key={day.ymd}
+                              ref={(el) => {
+                                dateChipRefs.current[day.ymd] = el;
+                              }}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              title={dayTooltip}
+                              data-testid={`booking-date-chip-${day.ymd}`}
+                              onClick={() => setVenueDate(day.ymd)}
+                              className={`relative min-w-[58px] min-h-[64px] shrink-0 rounded-xl border px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+                                isSelected
+                                  ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                                  : day.holidayName
+                                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-900 dark:text-amber-200 hover:border-amber-500'
+                                    : day.isSunday
+                                      ? 'border-rose-500/40 bg-rose-500/8 text-rose-800 dark:text-rose-200 hover:border-rose-500'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-emerald-500/50'
+                              }`}
+                            >
+                              <span
+                                className={`text-[10px] font-bold uppercase tracking-wide leading-none ${
+                                  isSelected
+                                    ? 'text-emerald-100'
+                                    : day.holidayName
+                                      ? 'text-amber-700 dark:text-amber-300'
+                                      : day.isSunday
+                                        ? 'text-rose-600 dark:text-rose-300'
+                                        : 'text-[var(--ps-text-muted)]'
+                                }`}
+                              >
+                                {day.weekdayShort}
+                              </span>
+                              <span className="font-mono text-sm font-extrabold leading-tight tabular-nums">
+                                {day.dayNumber}
+                              </span>
+                              <span
+                                className={`text-[10px] font-semibold leading-none ${
+                                  isSelected
+                                    ? 'text-emerald-100'
+                                    : 'text-[var(--ps-text-muted)]'
+                                }`}
+                              >
+                                {day.monthShort}
+                              </span>
+                              {badgeText ? (
+                                <span
+                                  className={`mt-0.5 inline-flex items-center gap-0.5 rounded px-1 py-0.2 text-[8.5px] font-extrabold uppercase tracking-tight leading-tight ${
+                                    isSelected
+                                      ? 'bg-white/20 text-white'
+                                      : day.holidayName
+                                        ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                                        : day.isSunday
+                                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {isHolidayOrSun && (
+                                    <span
+                                      aria-hidden="true"
+                                      className={`h-1 w-1 rounded-full ${
+                                        isSelected
+                                          ? 'bg-white'
+                                          : day.holidayName
+                                            ? 'bg-amber-500'
+                                            : 'bg-rose-500'
+                                      }`}
+                                    />
+                                  )}
+                                  {badgeText}
+                                </span>
+                              ) : (
+                                <span className="mt-0.5 h-[11px]" aria-hidden="true" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {(() => {
+                        const selectedHoliday = getPublicHolidayName(venueDate);
+                        if (!selectedHoliday) return null;
+                        return (
+                          <p
+                            data-testid="booking-selected-holiday-note"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-200"
+                          >
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
+                            <span>Public Holiday: {selectedHoliday}</span>
+                          </p>
+                        );
+                      })()}
                     </div>
 
                     {isLoadingAvailability ? (

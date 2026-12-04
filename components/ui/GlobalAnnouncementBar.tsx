@@ -249,7 +249,7 @@ export function GlobalAnnouncementBar() {
     return () => observer.disconnect();
   }, [currentMessage, current?.id]);
 
-  if (visibleCount === 0 || !current) {
+  if (visibleCount === 0 || !current || !currentMessage) {
     return null;
   }
 

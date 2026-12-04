@@ -267,9 +267,10 @@ export function resolveCollisionFreeDockPosition(
   yRatio: number;
   minY: number;
   maxY: number;
+  maxAvailableHeight: number;
 } {
   const edgeMargin = opts.edgeMargin ?? DEFAULT_EDGE_MARGIN;
-  const peerGap = opts.peerGap ?? DEFAULT_PEER_GAP;
+  const peerGap = Math.max(8, opts.peerGap ?? DEFAULT_PEER_GAP);
   const containerTop = opts.containerViewportTop ?? 0;
 
   const leftX = edgeMargin;
@@ -297,6 +298,16 @@ export function resolveCollisionFreeDockPosition(
       ? Math.max(edgeMargin, Math.round(opts.bottomExclusionHeight))
       : edgeMargin;
 
+  // Bottom limit inside the container (top of bottom sheet / selected card / nav minus margin)
+  const dockBottomLimit =
+    typeof opts.bottomExclusionHeight === 'number' &&
+    Number.isFinite(opts.bottomExclusionHeight)
+      ? Math.max(
+          minY + 44,
+          Math.min(band.dockMaxY, Math.round(opts.containerHeight - bottomExclusion))
+        )
+      : Math.max(minY + 44, band.dockMaxY);
+
   const maxY = Math.max(
     minY,
     Math.min(
@@ -321,6 +332,7 @@ export function resolveCollisionFreeDockPosition(
   }
 
   let candidateLocalY = targetYRatio === 0 ? minY : maxY;
+  let maxAvailableHeight = Math.max(88, dockBottomLimit - minY);
 
   // Deterministic non-overlapping corner stacking between pnd-handle and map-toolbox
   if (opts.id === 'map-toolbox') {
@@ -338,24 +350,38 @@ export function resolveCollisionFreeDockPosition(
 
     if (sameCornerAsPnd) {
       if (targetYRatio === 0) {
-        // Top corner: Map Toolbox sits directly BELOW Pick N Drop
+        // Top corner: Map Toolbox sits strictly BELOW Pick N Drop by >= peerGap.
+        // Never clamp candidateLocalY upward onto pnd-handle when expanded!
         const pndTopY = livePndSlot ? livePndSlot.localY : minY;
-        candidateLocalY = Math.min(
-          maxY,
-          Math.max(minY, Math.round(pndTopY + pndHeight + peerGap))
+        candidateLocalY = Math.max(
+          minY,
+          Math.round(pndTopY + pndHeight + peerGap)
+        );
+        maxAvailableHeight = Math.max(
+          88,
+          Math.round(dockBottomLimit - candidateLocalY)
         );
       } else {
         // Bottom corner: Map Toolbox sits directly ABOVE Pick N Drop
         const pndBottomMaxY = Math.max(
           minY,
-          Math.round(opts.containerHeight - pndHeight - bottomExclusion)
+          Math.round(dockBottomLimit - pndHeight)
         );
         const pndTopY = livePndSlot ? livePndSlot.localY : pndBottomMaxY;
-        candidateLocalY = Math.max(
-          minY,
-          Math.min(maxY, Math.round(pndTopY - peerGap - opts.controlHeight))
-        );
+        const ceilingBottom = Math.max(minY + 44, Math.round(pndTopY - peerGap));
+        maxAvailableHeight = Math.max(88, ceilingBottom - minY);
+        const effectiveH = Math.min(opts.controlHeight, maxAvailableHeight);
+        candidateLocalY = Math.max(minY, Math.round(ceilingBottom - effectiveH));
       }
+    } else if (targetYRatio === 0) {
+      maxAvailableHeight = Math.max(
+        88,
+        Math.round(dockBottomLimit - candidateLocalY)
+      );
+    } else {
+      maxAvailableHeight = Math.max(88, Math.round(dockBottomLimit - minY));
+      const effectiveH = Math.min(opts.controlHeight, maxAvailableHeight);
+      candidateLocalY = Math.max(minY, Math.round(dockBottomLimit - effectiveH));
     }
   } else if (opts.id === 'pnd-handle') {
     // Pick N Drop always takes the primary corner anchor (minY at top corners, maxY at bottom corners)
@@ -372,7 +398,7 @@ export function resolveCollisionFreeDockPosition(
       const peerBottom = peer.localY + peer.height + peerGap;
       if (candidateLocalY < peerBottom && myBottom > peerTop) {
         if (targetYRatio === 0) {
-          candidateLocalY = Math.min(maxY, peer.localY + peer.height + peerGap);
+          candidateLocalY = Math.max(minY, peer.localY + peer.height + peerGap);
         } else {
           candidateLocalY = Math.max(
             minY,
@@ -388,12 +414,16 @@ export function resolveCollisionFreeDockPosition(
   if (commitSlot) {
     const prev = activeDockSlots.get(opts.id);
     const nextViewportY = Math.round(containerTop + candidateLocalY);
+    const effectiveCommittedH =
+      opts.id === 'map-toolbox'
+        ? Math.min(opts.controlHeight, maxAvailableHeight)
+        : opts.controlHeight;
     const changed =
       !prev ||
       prev.side !== opts.side ||
       prev.yRatio !== yRatio ||
       Math.abs(prev.localY - candidateLocalY) > 1 ||
-      prev.height !== opts.controlHeight;
+      prev.height !== effectiveCommittedH;
 
     activeDockSlots.set(opts.id, {
       id: opts.id,
@@ -401,7 +431,7 @@ export function resolveCollisionFreeDockPosition(
       yRatio,
       localY: candidateLocalY,
       viewportY: nextViewportY,
-      height: opts.controlHeight,
+      height: effectiveCommittedH,
       width: opts.controlWidth,
       updatedAt: Date.now(),
     });
@@ -418,6 +448,7 @@ export function resolveCollisionFreeDockPosition(
     yRatio,
     minY,
     maxY,
+    maxAvailableHeight,
   };
 }
 

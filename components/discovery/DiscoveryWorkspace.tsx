@@ -1923,7 +1923,7 @@ function ClusteredListingMarkers({
           setMarkerRef={setMarkerRef}
         />
       ))}
-      {selectedListing && (
+      {selectedListing && !extractExactRealEstatePolygon(selectedListing) && (
         <ClusteredMarkerItem
           key={`selected-independent-${selectedListing.id}`}
           listing={selectedListing}
@@ -3361,6 +3361,29 @@ export function DiscoveryWorkspace({
 
   // Fullscreen Map State (Native Fullscreen API + Graceful Viewport-Fill CSS Fallback on iOS/WebViews)
   const [isFullscreenMap, setIsFullscreenMap] = useState<boolean>(false);
+  const onFullscreenMapChangeRef = useRef(onFullscreenMapChange);
+  onFullscreenMapChangeRef.current = onFullscreenMapChange;
+
+  // Never keep fullscreen active across view deactivation or component unmount
+  useEffect(() => {
+    if (!isActiveView) {
+      setIsFullscreenMap(false);
+      onFullscreenMapChangeRef.current?.(false);
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    }
+  }, [isActiveView]);
+
+  useEffect(() => {
+    return () => {
+      onFullscreenMapChangeRef.current?.(false);
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    };
+  }, []);
+
   const toggleFullscreenMap = useCallback(() => {
     suppressNextCameraMoveRef.current = true;
     // Side effects run outside the state updater (updaters must stay pure)
@@ -6706,14 +6729,19 @@ export function DiscoveryWorkspace({
   // Sync DraggablePickNDropHandle & FloatingMapToolbar with sticky header / layout transitions
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const raf = window.requestAnimationFrame(() => {
+    const dispatchSync = () => {
       window.dispatchEvent(
         new CustomEvent(FLOATING_DOCK_SYNC_EVENT, {
           detail: { sourceId: 'discovery-header-sync' },
         })
       );
-    });
-    return () => window.cancelAnimationFrame(raf);
+    };
+    const raf = window.requestAnimationFrame(dispatchSync);
+    const settleTimer = window.setTimeout(dispatchSync, 240);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(settleTimer);
+    };
   }, [
     isHeaderVisible,
     headerHeight,
@@ -7773,7 +7801,14 @@ export function DiscoveryWorkspace({
   const realEstatePolygonLabelMarkers = useMemo(() => {
     if (!isRealEstateMode) return null;
     return filteredListings
-      .filter(hasValidRealEstatePolygon)
+      .filter(
+        (item) =>
+          hasValidRealEstatePolygon(item) &&
+          !(
+            item.id === selectedListingId &&
+            extractExactRealEstatePolygon(item) !== null
+          )
+      )
       .map((item) => {
         const boundary = item.realEstateDetails!.boundaryPolygon!;
         const centroid = getPolygonCentroid(boundary);
@@ -8341,7 +8376,13 @@ export function DiscoveryWorkspace({
               isRouting={pndIsRouting}
               routeError={pndRouteError}
               verticalOffsetPx={pndCrosshairOffsetYpx}
-              topOffsetPx={isHeaderVisible && !isFullscreenMap ? headerHeight + 12 : 12}
+              topOffsetPx={
+                isHeaderVisible && !isFullscreenMap
+                  ? headerHeight + 12
+                  : isFullscreenMap
+                    ? 60
+                    : 12
+              }
               routeMetrics={pndRouteMetrics}
               snappedListing={pndPickerSnappedListing}
               onSelectStep={(step) => {
@@ -8535,6 +8576,11 @@ export function DiscoveryWorkspace({
               {(isHidden || isFullscreenMap) && (
                 <div
                   data-testid="floating-minimized-logo"
+                  style={
+                    isFullscreenMap
+                      ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
+                      : undefined
+                  }
                   className="absolute left-2.5 top-2.5 z-20 pointer-events-auto h-9 flex items-center"
                 >
                   <BrandStatusLogo
@@ -8559,6 +8605,11 @@ export function DiscoveryWorkspace({
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={handleSearchThisArea}
                   data-testid="search-this-area-btn"
+                  style={
+                    isFullscreenMap
+                      ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
+                      : undefined
+                  }
                   className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-7 sm:h-8 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[var(--ps-accent)] shrink-0" />
@@ -8763,6 +8814,13 @@ export function DiscoveryWorkspace({
               data-testid="map-top-right-utility-stack"
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
+              style={
+                isFullscreenMap
+                  ? {
+                      top: 'calc(max(10px, env(safe-area-inset-top, 10px)) + 48px)',
+                    }
+                  : undefined
+              }
               className={`pointer-events-auto absolute left-3 ${
                 isHidden || isFullscreenMap ? 'top-14' : 'top-3'
               } z-[28] w-10 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 backdrop-blur-md shadow-lg flex flex-col items-center divide-y divide-[var(--ps-border)]/70 overflow-hidden transition-[top] duration-200`}
@@ -9393,7 +9451,11 @@ export function DiscoveryWorkspace({
                     isTwoWay={pndTripType === 'two_way'}
                     travelMode={journeyTravelMode}
                     topOffsetPx={
-                      isHeaderVisible && !isFullscreenMap ? headerHeight + 12 : 12
+                      isHeaderVisible && !isFullscreenMap
+                        ? headerHeight + 12
+                        : isFullscreenMap
+                          ? 60
+                          : 12
                     }
                     activeEditingTarget={
                       isPndPickerMode && pndPickerStep !== 'ready'
@@ -9563,6 +9625,8 @@ export function DiscoveryWorkspace({
               selectedOverlayLayout.shouldRenderFloatingOverlay && (
                 <div
                   data-testid="floating-selected-listing-overlay"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
                   className={`absolute ${selectedOverlayLayout.positionClasses} z-30 pointer-events-auto ps-animate-in-card`}
                 >
                   <SelectedListingCard
@@ -9580,7 +9644,15 @@ export function DiscoveryWorkspace({
                         ? activeRouteEstimate
                         : null
                     }
-                    onExpandDetails={() => setSummaryModalListing(selectedListing)}
+                    onExpandDetails={() => {
+                      if (
+                        typeof document !== 'undefined' &&
+                        document.fullscreenElement
+                      ) {
+                        void document.exitFullscreen?.().catch(() => {});
+                      }
+                      setSummaryModalListing(selectedListing);
+                    }}
                     onOpenFullPage={onOpenFullDetailPage}
                     showReopenSidebarAction={
                       selectedOverlayLayout.showReopenSidebarAction

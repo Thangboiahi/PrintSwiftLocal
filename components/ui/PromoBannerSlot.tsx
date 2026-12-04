@@ -311,7 +311,11 @@ export function PromoBannerSlot({
     return () => window.clearInterval(timer);
   }, [count, isPaused, hidden]);
 
-  if (hidden || !activeBanner) {
+  if (
+    hidden ||
+    !activeBanner ||
+    (!activeBanner.title?.trim() && !activeBanner.subtitle?.trim())
+  ) {
     return null;
   }
 

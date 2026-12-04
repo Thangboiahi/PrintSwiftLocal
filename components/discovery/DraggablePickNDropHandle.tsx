@@ -176,9 +176,21 @@ export function DraggablePickNDropHandle({
       computeAndCommitDock(dockRef.current, undefined, false);
     };
 
+    const handleLayoutShiftSync = () => {
+      if (dragSessionRef.current.active) return;
+      window.requestAnimationFrame(syncDock);
+      window.setTimeout(syncDock, 180);
+    };
+
     window.addEventListener('resize', syncDock);
     window.addEventListener('orientationchange', syncDock);
     window.addEventListener(FLOATING_DOCK_SYNC_EVENT, handlePeerSync);
+    window.addEventListener('dd:explore-selection-change', handleLayoutShiftSync);
+    window.addEventListener(
+      'printswift:announcement-dismissed',
+      handleLayoutShiftSync
+    );
+    window.addEventListener('printswift:banner-dismissed', handleLayoutShiftSync);
 
     let ro: ResizeObserver | null = null;
     if (host && typeof ResizeObserver !== 'undefined') {
@@ -201,6 +213,18 @@ export function DraggablePickNDropHandle({
       window.removeEventListener('resize', syncDock);
       window.removeEventListener('orientationchange', syncDock);
       window.removeEventListener(FLOATING_DOCK_SYNC_EVENT, handlePeerSync);
+      window.removeEventListener(
+        'dd:explore-selection-change',
+        handleLayoutShiftSync
+      );
+      window.removeEventListener(
+        'printswift:announcement-dismissed',
+        handleLayoutShiftSync
+      );
+      window.removeEventListener(
+        'printswift:banner-dismissed',
+        handleLayoutShiftSync
+      );
       ro?.disconnect();
       unregisterFloatingDockSlot('pnd-handle');
     };

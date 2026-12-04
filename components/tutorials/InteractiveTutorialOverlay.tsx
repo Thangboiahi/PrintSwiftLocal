@@ -389,8 +389,15 @@ export function InteractiveTutorialOverlay() {
             ? targetRect.top + targetRect.height + gap
             : targetRect.top - cardH - gap;
       }
-      const maxTop = Math.max(12, vh - cardH - 12);
-      const clampedTop = Math.max(12, Math.min(maxTop, Math.round(desiredTop)));
+      const hasTopFloatingLogo =
+        typeof document !== 'undefined' &&
+        Boolean(document.querySelector('[data-testid="floating-minimized-logo"]'));
+      const minSafeTop = hasTopFloatingLogo ? 56 : 16;
+      const maxTop = Math.max(minSafeTop, vh - cardH - 16);
+      const clampedTop = Math.max(
+        minSafeTop,
+        Math.min(maxTop, Math.round(desiredTop))
+      );
 
       return {
         left: 12,
@@ -590,7 +597,9 @@ export function InteractiveTutorialOverlay() {
         </motion.div>
       )}
     </AnimatePresence>,
-    document.body
+    document.fullscreenElement instanceof HTMLElement
+      ? document.fullscreenElement
+      : document.body
         )
       : null;
 

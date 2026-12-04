@@ -366,6 +366,11 @@ export function ListingSummarySheetShell({
   };
 
   if (!isHydrated || typeof document === 'undefined') return null;
+  const portalTarget =
+    document.fullscreenElement instanceof HTMLElement
+      ? document.fullscreenElement
+      : document.body;
+  if (!portalTarget) return null;
 
   return createPortal(
     <motion.div
@@ -378,7 +383,7 @@ export function ListingSummarySheetShell({
       aria-modal="true"
       aria-label={ariaLabel || `Quick summary for ${cleanTitle}`}
       data-testid={testId}
-      className="fixed inset-0 z-[85] flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:p-4 backdrop-blur-xs"
     >
       <motion.div
         initial={{ opacity: 0, y: 28, scale: 0.985 }}
@@ -656,7 +661,7 @@ export function ListingSummarySheetShell({
         )}
       </motion.div>
     </motion.div>,
-    document.body
+    portalTarget
   );
 }
 

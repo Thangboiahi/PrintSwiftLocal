@@ -42,6 +42,7 @@ import {
   getActiveModalLockCount,
   useModalLock,
 } from '@/hooks/useModalLock';
+import { FLOATING_DOCK_SYNC_EVENT } from '@/lib/map/floating-dock';
 import type { HelpbotFaqRecord } from '@/lib/config/types';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import {
@@ -445,7 +446,7 @@ function detectFloatingCartOpen(): boolean {
  * Dynamically measures top safe clearance and bottom safe clearance so the
  * floating launcher never overlaps headers, announcements, or nav bars.
  */
-function computeLauncherBounds() {
+function computeLauncherBounds(dockEdge?: DockSide) {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return {
       viewportW: 1280,
@@ -506,6 +507,28 @@ function computeLauncherBounds() {
     }
   }
 
+  const selectedOverlayEl = document.querySelector(
+    '[data-testid="floating-selected-listing-overlay"]'
+  );
+  if (selectedOverlayEl) {
+    const rect = selectedOverlayEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 20 && rect.top > 0) {
+      const overlapsLeftDock = rect.left <= leftClearance + LAUNCHER_SIZE + 8;
+      const overlapsRightDock =
+        rect.right >= viewportW - EDGE_MARGIN - LAUNCHER_SIZE - 8;
+      const overlapsEdge =
+        viewportW < 768 ||
+        (dockEdge === 'left'
+          ? overlapsLeftDock
+          : dockEdge === 'right'
+            ? overlapsRightDock
+            : overlapsLeftDock || overlapsRightDock);
+      if (overlapsEdge) {
+        bottomNavHeight = Math.max(bottomNavHeight, viewportH - rect.top);
+      }
+    }
+  }
+
   const topClearance = Math.round(maxTopChromeBottom + 12);
   const bottomClearance = Math.round(bottomNavHeight + 12);
 
@@ -525,7 +548,7 @@ function computeLauncherBounds() {
 }
 
 function dockStateToCoords(state: PersistedDockState): { x: number; y: number } {
-  const b = computeLauncherBounds();
+  const b = computeLauncherBounds(state.edge);
   const clampedRatio = Math.min(
     1,
     Math.max(0, Number.isFinite(state.yRatio) ? state.yRatio : 1)
@@ -538,9 +561,10 @@ function dockStateToCoords(state: PersistedDockState): { x: number; y: number } 
 }
 
 function resolveNearestHorizontalEdgeDock(x: number, y: number): PersistedDockState {
-  const b = computeLauncherBounds();
+  const probe = computeLauncherBounds();
   const cx = x + LAUNCHER_SIZE / 2;
-  const edge: DockSide = cx < b.viewportW / 2 ? 'left' : 'right';
+  const edge: DockSide = cx < probe.viewportW / 2 ? 'left' : 'right';
+  const b = computeLauncherBounds(edge);
   const clampedY = Math.min(b.bottomY, Math.max(b.topY, y));
   const span = b.bottomY - b.topY;
   const yRatio = span > 0 ? (clampedY - b.topY) / span : 1;
@@ -852,6 +876,8 @@ export function AssistantWidget() {
       return { x: clamped.x, y: clamped.y };
     });
 
+    let syncRaf = 0;
+    let syncTimer = 0;
     const handleViewportChange = () => {
       snapLauncherTo(dockStateRef.current, true);
       setPanelPos((prev) => {
@@ -859,12 +885,40 @@ export function AssistantWidget() {
         return { x: clamped.x, y: clamped.y };
       });
     };
+    const handleDynamicObstructionSync = () => {
+      if (syncRaf) window.cancelAnimationFrame(syncRaf);
+      if (syncTimer) window.clearTimeout(syncTimer);
+      syncRaf = window.requestAnimationFrame(() => {
+        snapLauncherTo(dockStateRef.current, true);
+      });
+      syncTimer = window.setTimeout(() => {
+        snapLauncherTo(dockStateRef.current, true);
+      }, 180);
+    };
 
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('orientationchange', handleViewportChange);
+    window.addEventListener(
+      'dd:explore-selection-change',
+      handleDynamicObstructionSync
+    );
+    window.addEventListener(
+      FLOATING_DOCK_SYNC_EVENT,
+      handleDynamicObstructionSync
+    );
     return () => {
+      if (syncRaf) window.cancelAnimationFrame(syncRaf);
+      if (syncTimer) window.clearTimeout(syncTimer);
       window.removeEventListener('resize', handleViewportChange);
       window.removeEventListener('orientationchange', handleViewportChange);
+      window.removeEventListener(
+        'dd:explore-selection-change',
+        handleDynamicObstructionSync
+      );
+      window.removeEventListener(
+        FLOATING_DOCK_SYNC_EVENT,
+        handleDynamicObstructionSync
+      );
     };
   }, [mounted, clampPanelPosition, pathname, snapLauncherTo]);
 

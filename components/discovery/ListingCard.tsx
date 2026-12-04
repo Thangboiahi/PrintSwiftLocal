@@ -45,7 +45,10 @@ import { useAppStore } from '@/lib/store';
 import { AreaUnit, Listing } from '@/lib/types';
 import { ListingThumbnail } from './SelectedListingCard';
 import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
-import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
+import {
+  CardLocalityWithDistance,
+  useCardDistanceLabel,
+} from '@/components/verticals/CardDistanceContext';
 
 export interface ListingCardProps {
   item: Listing;
@@ -217,6 +220,7 @@ export function ListingCard({
     return getListingPriceLabel(item);
   }, [vertical, summary, re, item]);
 
+  const contextDistanceLabel = useCardDistanceLabel();
   const distancePill = useMemo(
     () => computeDistancePill(locationAnchor, item.coordinates),
     [locationAnchor, item.coordinates]
@@ -469,7 +473,7 @@ export function ListingCard({
                 aria-hidden="true"
               />
               <CardLocalityWithDistance locality={item.locality} />
-              {distancePill && (
+              {!contextDistanceLabel && distancePill && (
                 <span className="shrink-0 rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--ps-text)] tabular-nums">
                   {distancePill}
                 </span>

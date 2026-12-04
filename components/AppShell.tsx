@@ -275,7 +275,18 @@ function AppShellInner({
     };
 
     syncHeight(true);
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    const handleBannerDismissed = () => {
+      window.requestAnimationFrame(() => syncHeight(false));
+      window.setTimeout(() => syncHeight(false), 60);
+    };
+    window.addEventListener('printswift:announcement-dismissed', handleBannerDismissed);
+    window.addEventListener('printswift:banner-dismissed', handleBannerDismissed);
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return () => {
+        window.removeEventListener('printswift:announcement-dismissed', handleBannerDismissed);
+        window.removeEventListener('printswift:banner-dismissed', handleBannerDismissed);
+      };
+    }
     const observer = new ResizeObserver(() => syncHeight(false));
     observer.observe(el);
     const handleResize = () => syncHeight(false);
@@ -283,8 +294,18 @@ function AppShellInner({
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('printswift:announcement-dismissed', handleBannerDismissed);
+      window.removeEventListener('printswift:banner-dismissed', handleBannerDismissed);
     };
   }, [isFullscreenMap, isHeaderHidden, headerHeight]);
+
+  // Never persist fullscreen map across route changes or upon returning to /explore
+  useEffect(() => {
+    setIsFullscreenMap(false);
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+  }, [pathname, isRouteOverlayActive]);
 
   const activeAuthUserId = authUser?.id || authSession?.user?.id || null;
 
@@ -500,10 +521,15 @@ function AppShellInner({
   // (the legacy in-shell CategoryDetailView overlay was removed).
   const handleOpenFullDetailPage = (listingId: string) => {
     if (!listingId) return;
+    setIsFullscreenMap(false);
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
     router.push(`/listing/${encodeURIComponent(listingId)}`);
   };
 
   const handleLocateListingOnMap = (listingId?: string) => {
+    setIsFullscreenMap(false);
     setFullPageListingId(null);
     setActiveNav('explore');
     if (listingId) {
@@ -515,6 +541,7 @@ function AppShellInner({
   };
 
   const handleInitiateListingFromGeometry = (_draftListing: Listing) => {
+    setIsFullscreenMap(false);
     setFullPageListingId(null);
     router.push(
       currentUser.roleType === 'staff' ? '/workspace/staff' : '/workspace/owner'
@@ -522,6 +549,7 @@ function AppShellInner({
   };
 
   const handleActivateNavDestination = (id: GlobalNavDestination) => {
+    setIsFullscreenMap(false);
     setFullPageListingId(null);
     if (id === 'home') {
       router.push('/');

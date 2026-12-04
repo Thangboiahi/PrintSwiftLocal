@@ -255,6 +255,9 @@ export function FloatingMapToolbar({
     x: DEFAULT_EDGE_MARGIN,
     y: 66,
   });
+  const [dynamicMaxHeightPx, setDynamicMaxHeightPx] = useState<number | null>(
+    null
+  );
   const [isDragging, setIsDragging] = useState(false);
 
   const dragSessionRef = useRef<{
@@ -341,6 +344,9 @@ export function FloatingMapToolbar({
       );
 
       coordsRef.current = { x: resolved.x, y: resolved.y };
+      setDynamicMaxHeightPx((prev) =>
+        prev === resolved.maxAvailableHeight ? prev : resolved.maxAvailableHeight
+      );
       setDockState((prev) =>
         prev.side === resolved.side && prev.yRatio === resolved.yRatio
           ? prev
@@ -416,9 +422,21 @@ export function FloatingMapToolbar({
       computeAndCommitDock(dockRef.current, undefined, false);
     };
 
+    const handleLayoutShiftSync = () => {
+      if (dragSessionRef.current.active) return;
+      window.requestAnimationFrame(syncDock);
+      window.setTimeout(syncDock, 180);
+    };
+
     window.addEventListener('resize', syncDock);
     window.addEventListener('orientationchange', syncDock);
     window.addEventListener(FLOATING_DOCK_SYNC_EVENT, handlePeerSync);
+    window.addEventListener('dd:explore-selection-change', handleLayoutShiftSync);
+    window.addEventListener(
+      'printswift:announcement-dismissed',
+      handleLayoutShiftSync
+    );
+    window.addEventListener('printswift:banner-dismissed', handleLayoutShiftSync);
 
     let ro: ResizeObserver | null = null;
     if (host && typeof ResizeObserver !== 'undefined') {
@@ -441,6 +459,18 @@ export function FloatingMapToolbar({
       window.removeEventListener('resize', syncDock);
       window.removeEventListener('orientationchange', syncDock);
       window.removeEventListener(FLOATING_DOCK_SYNC_EVENT, handlePeerSync);
+      window.removeEventListener(
+        'dd:explore-selection-change',
+        handleLayoutShiftSync
+      );
+      window.removeEventListener(
+        'printswift:announcement-dismissed',
+        handleLayoutShiftSync
+      );
+      window.removeEventListener(
+        'printswift:banner-dismissed',
+        handleLayoutShiftSync
+      );
       ro?.disconnect();
       unregisterFloatingDockSlot('map-toolbox');
     };
@@ -451,12 +481,20 @@ export function FloatingMapToolbar({
     const timer = window.setTimeout(() => {
       computeAndCommitDock(dockRef.current, undefined, true);
     }, 16);
-    return () => window.clearTimeout(timer);
+    const settleTimer = window.setTimeout(() => {
+      computeAndCommitDock(dockRef.current, undefined, true);
+    }, 240);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(settleTimer);
+    };
   }, [
     isCollapsed,
     isHidden,
     isFullscreenMap,
     mobileSheetState,
+    hasSelectedListing,
+    isPickNDropOpen,
     computeAndCommitDock,
   ]);
 
@@ -788,6 +826,10 @@ export function FloatingMapToolbar({
       style={{
         left: `${coords.x}px`,
         top: `${coords.y}px`,
+        maxHeight:
+          !isCollapsed && !isHorizontalLayout && dynamicMaxHeightPx !== null
+            ? `${dynamicMaxHeightPx}px`
+            : undefined,
         touchAction: 'none',
         transition: isDragging ? 'none' : FLOATING_DOCK_SPRING_TRANSITION,
         willChange: 'left, top',
@@ -799,7 +841,11 @@ export function FloatingMapToolbar({
       onPointerCancel={finishToolbarPointer}
       className={`absolute z-[28] flex flex-col pointer-events-auto select-none ${
         isDragging ? 'cursor-grabbing scale-[1.02]' : 'cursor-grab'
-      } ${getMaxWidthClasses()} ${getMaxHeightClasses()}`}
+      } ${getMaxWidthClasses()} ${
+        !isCollapsed && !isHorizontalLayout && dynamicMaxHeightPx !== null
+          ? ''
+          : getMaxHeightClasses()
+      }`}
       role="toolbar"
       aria-label="Floating map utilities toolbar"
     >
@@ -840,6 +886,11 @@ export function FloatingMapToolbar({
         /* EXPANDED STATE: Phase 57-B 3-zone layout (Pinned Drag Handle | Scrollable Tool Buttons | Pinned Collapse Chevron) */
         <div
           data-testid="map-toolbar-expanded-bar"
+          style={
+            !isHorizontalLayout && dynamicMaxHeightPx !== null
+              ? { maxHeight: `${dynamicMaxHeightPx}px` }
+              : undefined
+          }
           className={`flex ${
             isHorizontalLayout
               ? 'flex-row flex-nowrap items-center min-w-0 max-w-full overflow-hidden'

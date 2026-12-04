@@ -203,7 +203,12 @@ export function PickNDropCrosshairPicker({
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.16 }}
             data-testid="pnd-picker-instructions-pill"
-            style={{ top: `${topOffsetPx}px` }}
+            style={{
+              top:
+                topOffsetPx <= 64
+                  ? `calc(${topOffsetPx}px + env(safe-area-inset-top, 0px))`
+                  : `${topOffsetPx}px`,
+            }}
             className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-[32] w-max max-w-[min(260px,calc(100%-96px))] px-1"
           >
             <div className="pointer-events-none rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md px-3 py-2 shadow-xl text-xs">
