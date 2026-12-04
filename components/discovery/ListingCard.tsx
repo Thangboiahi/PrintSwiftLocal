@@ -1,53 +1,32 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import Image from 'next/image';
-import Link from 'next/link';
+import React, { useMemo } from 'react';
 import {
   BadgeCheck,
-  Bookmark,
-  Crosshair,
-  Expand,
   FileCheck2,
   MapPin,
-  Navigation,
   Package,
   Pentagon,
-  Share2,
   Star,
-  Truck,
-  X,
   Zap,
-  ZoomIn,
 } from 'lucide-react';
-import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
-import { splitSamplePrefix } from '@/lib/utils/display-title';
-import { useShare } from '@/components/ui/ShareSheetModal';
-import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
-import { LISTING_ACTION_ICONS } from '@/components/actions/action-icons';
-import {
-  resolveListingPrimaryAction,
-  toUniversalActionTarget,
-} from '@/lib/discovery/listing-actions';
-import { buildListingSharePayload } from '@/lib/utils/share';
-import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
-import {
-  CATEGORY_LABELS,
-  formatArea,
-  getListingPriceLabel,
-  shouldShowPlotAndBoundary,
-} from '@/lib/rules';
-import { formatSangamArea, formatIndianPropertyPrice } from '@/lib/real-estate/helpers';
-import { useLiveOwnerProfile } from '@/lib/supabase/profiles';
-import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
-import { useAppStore } from '@/lib/store';
-import { AreaUnit, Listing } from '@/lib/types';
-import { ListingThumbnail } from './SelectedListingCard';
-import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
+import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
 import {
   CardLocalityWithDistance,
   useCardDistanceLabel,
 } from '@/components/verticals/CardDistanceContext';
+import { formatIndianPropertyPrice, formatSangamArea } from '@/lib/real-estate/helpers';
+import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
+import {
+  formatArea,
+  getListingPriceLabel,
+  shouldShowPlotAndBoundary,
+} from '@/lib/rules';
+import { useAppStore } from '@/lib/store';
+import { AreaUnit, Listing } from '@/lib/types';
+import { splitSamplePrefix } from '@/lib/utils/display-title';
+import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
+import { ListingThumbnail } from './SelectedListingCard';
 
 export interface ListingCardProps {
   item: Listing;
@@ -98,33 +77,29 @@ function computeDistancePill(
 
 export function ListingCard({
   item,
-  isSaved,
   isHovered,
   isSelected,
   isInlineHighlighted,
   isMobileLandscape,
-  isCompactGrid = false,
-  context = 'list-grid',
   areaUnit,
   showOutsideViewportBadge = false,
   activeRouteEstimate = null,
   onMouseEnter,
   onMouseLeave,
   onSelect,
-  onCenterOnMap,
-  onToggleSave,
   onExpandDetails,
-  onZoomToItem,
-  onGetDirections,
-  onStartPickNDrop,
   onBook,
-  onClearSelection,
   printProfile = null,
 }: ListingCardProps) {
-  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
-  const { openShareSheet } = useShare();
   const { customDefaultCenter } = useAppStore();
-  const locationAnchor = customDefaultCenter;
+  const contextDistanceLabel = useCardDistanceLabel();
+  const fallbackDistance = useMemo(
+    () =>
+      contextDistanceLabel
+        ? null
+        : computeDistancePill(customDefaultCenter, item.coordinates),
+    [contextDistanceLabel, customDefaultCenter, item.coordinates]
+  );
 
   const isAcceptingPrintOnline = Boolean(
     printProfile &&
@@ -158,18 +133,12 @@ export function ListingCard({
     (Array.isArray(re?.panoramas) &&
       re.panoramas.some((p) => Boolean(p?.imageUrl?.trim())));
 
-  // F1: ONE canonical vertical (print listings with a printProfile → print_digital)
   const verticalConfig = useMemo(
     () => getListingVerticalConfig(item, { printProfile }),
     [item, printProfile]
   );
   const eyebrowLabel = verticalConfig.eyebrowLabel;
   const vertical = verticalConfig.vertical;
-  const primaryAction = useMemo(
-    () => resolveListingPrimaryAction(item, { printProfile }),
-    [item, printProfile]
-  );
-  const { startAction } = useUniversalAction();
 
   const summary = useMemo(
     () => (item.vertical_summary || {}) as Record<string, unknown>,
@@ -216,65 +185,6 @@ export function ListingCard({
     return getListingPriceLabel(item);
   }, [vertical, summary, re, item]);
 
-  const contextDistanceLabel = useCardDistanceLabel();
-  const distancePill = useMemo(
-    () => computeDistancePill(locationAnchor, item.coordinates),
-    [locationAnchor, item.coordinates]
-  );
-
-  const { ownerName: liveOwnerName, ownerAvatarUrl: liveOwnerAvatarUrl } =
-    useLiveOwnerProfile(item.ownerId, item.ownerName, item.ownerAvatarUrl);
-  const {
-    isSaved: isUnifiedSaved,
-    toggleSave: toggleUnifiedSave,
-  } = useSavedInterests();
-  const effectiveSaved = isSaved || isUnifiedSaved('listing', item.id);
-
-  const cleanTitleObj = splitSamplePrefix(item.title);
-  const cleanTitle = cleanTitleObj.title;
-
-  const ownerInitials = useMemo(() => {
-    return (liveOwnerName || 'OW')
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((part) => part[0])
-      .join('')
-      .slice(0, 2)
-      .toUpperCase();
-  }, [liveOwnerName]);
-
-  const trimmedOwnerAvatar = liveOwnerAvatarUrl?.trim() || '';
-  const hasValidOwnerAvatar = Boolean(
-    trimmedOwnerAvatar && failedAvatarUrl !== trimmedOwnerAvatar
-  );
-
-  const PrimaryCtaIcon = LISTING_ACTION_ICONS[primaryAction.iconKey];
-
-  const handlePrimaryAction = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (primaryAction.kind === 'civic') {
-      onExpandDetails();
-      return;
-    }
-    if (primaryAction.kind === 'booking' && onBook) {
-      onBook();
-      return;
-    }
-    const target = toUniversalActionTarget(item, primaryAction);
-    if (target) startAction(target);
-  };
-
-  const handleStartPnd = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (onStartPickNDrop) {
-      onStartPickNDrop();
-      return;
-    }
-    const target = toUniversalActionTarget(item, 'pnd');
-    if (target) startAction(target);
-  };
-
-  // Real Estate Sangam / Polygon / Patta metadata
   const realEstateChips = useMemo(() => {
     if (vertical !== 'real_estate') return null;
     const areaSqft =
@@ -297,42 +207,13 @@ export function ListingCard({
       summary.patta_status === 'verified_patta' ||
       summary.patta_status === 'patta_available' ||
       summary.patta_status === 'dag_chitha_verified';
-    return {
-      sangamText,
-      hasPolygon,
-      pattaVerified,
-      transactionType:
-        String(summary.deal_type || summary.transaction_type || 'sale').toUpperCase(),
-    };
+    return { sangamText, hasPolygon, pattaVerified };
   }, [vertical, summary, re, showPlot, areaUnit]);
 
-  const handleOpenRichShare = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const categoryText = eyebrowLabel;
-    const payload = buildListingSharePayload(
-      {
-        id: item.id,
-        title: cleanTitle,
-        category: categoryText,
-        listingVertical: vertical,
-        locality: item.locality,
-        images: [item.coverImage, ...(item.galleryImages || [])].filter(Boolean),
-        rating: item.rating,
-        isVerified: Boolean(item.is_verified || item.verificationStatus === 'verified_demo'),
-        startingPriceLabel: priceLabel || null,
-      },
-      {
-        subtitle: [categoryText, item.locality].filter(Boolean).join(' · '),
-        category: categoryText,
-        categoryLabel: categoryText,
-        priceText: priceLabel || null,
-        priceLabel: priceLabel || null,
-        verified: Boolean(item.is_verified || item.verificationStatus === 'verified_demo'),
-        url: `/listing/${encodeURIComponent(item.id)}`,
-      }
-    );
-    openShareSheet(payload);
-  };
+  const { title: cleanTitle, isSample } = splitSamplePrefix(item.title);
+  const isVerified = Boolean(
+    item.is_verified || item.verificationStatus === 'verified_demo'
+  );
 
   return (
     <div
@@ -342,13 +223,12 @@ export function ListingCard({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={() => {
-        // F6: card tap selects AND opens its summary sheet
         onSelect();
         onExpandDetails();
       }}
-      className={`group relative w-full max-w-[440px] mx-auto rounded-2xl border bg-[var(--ps-surface)] transition-all duration-150 ease-out cursor-pointer ${
+      className={`group relative w-full max-w-[440px] mx-auto rounded-2xl border bg-[var(--ps-surface)] transition-all duration-150 ease-out cursor-pointer flex flex-col justify-between ${
         isMobileLandscape ? 'p-2.5 gap-2' : 'p-3 sm:p-3.5 gap-2.5'
-      } flex flex-col justify-between ${
+      } ${
         isSelected
           ? 'border-[var(--ps-accent)] ring-1 ring-[var(--ps-accent)]/35 shadow-sm bg-[var(--ps-surface-alt)]/30'
           : isHovered
@@ -356,387 +236,185 @@ export function ListingCard({
             : 'border-[var(--ps-border)] hover:border-[var(--ps-accent)]/50 shadow-2xs'
       }`}
     >
-      {/* Top Body: Thumbnail + Primary Hierarchy */}
+      {/* Top Body: Thumbnail + Verified Dot + Clean 3-Part Hierarchy */}
       <div className="flex items-start gap-3">
         <div className="relative shrink-0">
           <ListingThumbnail
             src={item.coverImage}
             alt={cleanTitle}
             category={item.category}
+            iconKey={verticalConfig.iconKey}
             show360Badge={hasValid360Panorama}
             priority={false}
             imgClassName="group-hover:scale-105 transition-transform duration-300"
-            className={
-              isMobileLandscape
-                ? 'w-20 h-20'
-                : isCompactGrid
-                  ? 'w-22 h-22 sm:w-24 sm:h-24'
-                  : 'w-24 h-24 sm:w-[100px] sm:h-[100px]'
-            }
+            className="h-16 w-16"
           />
-          {(item.is_verified || item.verificationStatus === 'verified_demo') && (
+          {isVerified && (
             <span
               title="Verified on DD oodle"
-              className="pointer-events-none absolute top-1.5 left-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
+              className="pointer-events-none absolute top-1 left-1 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
             >
-              <BadgeCheck className="w-3 h-3" aria-hidden="true" />
+              <BadgeCheck className="h-3 w-3" aria-hidden="true" />
             </span>
           )}
         </div>
 
-        {/* Editorial Content Hierarchy */}
-        <div className="flex-1 min-w-0 flex flex-col justify-between">
-          <div>
-            {/* Row 1: L2/L3 Category Pill + Rating */}
-            <div className="flex items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1 min-w-0 overflow-hidden">
-                <span className="px-1.5 py-0.5 rounded-md bg-[var(--ps-surface-alt)] text-[9.5px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] truncate max-w-[140px]">
-                  {eyebrowLabel}
-                </span>
-                {showOutsideViewportBadge && (
-                  <span
-                    data-testid={`outside-viewport-badge-${item.id}`}
-                    className="text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 whitespace-nowrap shrink-0"
-                  >
-                    Outside Map
-                  </span>
-                )}
-              </div>
-
-              {item.rating > 0 && (
-                <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-bold text-amber-600 dark:text-amber-400 tabular-nums shrink-0">
-                  <Star className="w-3 h-3 fill-current" aria-hidden="true" />
-                  <span>{Number(item.rating).toFixed(1)}</span>
-                </span>
-              )}
-            </div>
-
-            {/* Row 2: Tight 2-line Listing Title */}
-            <div className="mt-1 flex items-start gap-1.5 min-w-0">
-              <h3
-                data-testid={
-                  isInlineHighlighted ? 'selected-listing-title' : undefined
-                }
-                className="text-sm font-bold tracking-tight text-[var(--ps-text)] group-hover:text-[var(--ps-accent)] transition-colors leading-snug line-clamp-2 min-w-0"
-              >
-                {cleanTitle}
-              </h3>
-              {cleanTitleObj.isSample && (
-                <span className="shrink-0 mt-0.5 rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
-                  Sample
-                </span>
-              )}
-            </div>
-
-            {/* Row 3: Locality + Inline Distance Pill */}
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)] min-w-0">
-              <MapPin
-                className="w-3 h-3 shrink-0 text-[var(--ps-accent)]"
-                aria-hidden="true"
-              />
-              <CardLocalityWithDistance locality={item.locality} />
-              {!contextDistanceLabel && distancePill && (
-                <span className="shrink-0 rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--ps-text)] tabular-nums">
-                  {distancePill}
-                </span>
-              )}
-            </div>
-
-            {/* Row 4: Vertical-Aware Highlight Strip + Owner Avatar Pill */}
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-              <div className="flex flex-wrap items-center gap-1 min-w-0">
-                {priceLabel && (
-                  <span className="inline-flex items-center rounded-md bg-[var(--ps-accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--ps-accent)] tabular-nums whitespace-nowrap">
-                    {priceLabel}
-                  </span>
-                )}
-
-                {/* Shop Metadata */}
-                {vertical === 'shop_catalogue' && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
-                    <Package className="w-3 h-3 shrink-0" />
-                    <span>
-                      {Number(
-                        summary.item_count ??
-                          (Array.isArray(item.businessDetails?.catalogue)
-                            ? item.businessDetails?.catalogue.length
-                            : 0)
-                      ) || 'In-store'}{' '}
-                      items
-                    </span>
-                  </span>
-                )}
-
-                {/* Restaurant Metadata */}
-                {vertical === 'restaurant_food' && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
-                      summary.is_pure_veg
-                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
-                        : 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/20'
-                    }`}
-                  >
-                    <span>
-                      {summary.is_pure_veg
-                        ? 'Pure Veg'
-                        : summary.is_kitchen_open !== false
-                          ? 'Open Now'
-                          : 'Fresh Menu'}
-                    </span>
-                  </span>
-                )}
-
-                {/* Print & Digital Metadata */}
-                {(vertical === 'print_digital' || isAcceptingPrintOnline) && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-teal-500/25 bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-bold text-teal-700 dark:text-teal-300 whitespace-nowrap">
-                    <Zap className="w-3 h-3 shrink-0" />
-                    <span>Express 30m</span>
-                  </span>
-                )}
-
-                {/* Real Estate Sangam / Patta / Polygon Metadata */}
-                {realEstateChips && (
-                  <>
-                    {realEstateChips.sangamText && (
-                      <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text)] whitespace-nowrap">
-                        {realEstateChips.sangamText}
-                      </span>
-                    )}
-                    {realEstateChips.pattaVerified && (
-                      <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
-                        <FileCheck2 className="w-2.5 h-2.5" />
-                        <span>Patta</span>
-                      </span>
-                    )}
-                    {realEstateChips.hasPolygon && (
-                      <span
-                        title="Mapped Plot Polygon"
-                        className="inline-flex items-center gap-0.5 rounded-md border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300 whitespace-nowrap"
-                      >
-                        <Pentagon className="w-2.5 h-2.5" />
-                        <span>Plot Map</span>
-                      </span>
-                    )}
-                  </>
-                )}
-
-                {/* Public Civic 24x7 Tag */}
-                {vertical === 'public_civic' && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/25 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 whitespace-nowrap">
-                    <span>
-                      {summary.is_24x7 ? '24×7 Helpline' : 'Public Helpline'}
-                    </span>
-                  </span>
-                )}
-              </div>
-
-              {/* Resilient Owner Profile Chip with Initials Fallback */}
-              <Link
-                href={`/user/${encodeURIComponent(item.ownerId || 'owner-1')}`}
-                onClick={(e) => e.stopPropagation()}
-                title={`View public profile of ${liveOwnerName}`}
-                aria-label={`View public profile of ${liveOwnerName}`}
-                data-testid={`listing-card-owner-avatar-${item.id}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] transition-colors max-w-[128px] shrink-0"
-              >
-                {hasValidOwnerAvatar ? (
-                  <Image
-                    loader={supabaseMediaImageLoader}
-                    unoptimized={false}
-                    src={trimmedOwnerAvatar}
-                    alt={liveOwnerName}
-                    width={16}
-                    height={16}
-                    priority={false}
-                    referrerPolicy="no-referrer"
-                    onError={() => setFailedAvatarUrl(trimmedOwnerAvatar)}
-                    className="h-4 w-4 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[var(--ps-accent)] text-[8px] font-bold text-[var(--ps-accent-fg)] shrink-0">
-                    {ownerInitials}
-                  </span>
-                )}
-                <span className="truncate">{liveOwnerName}</span>
-              </Link>
-            </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          {/* Title */}
+          <div className="flex items-start gap-1.5 min-w-0">
+            <h3
+              data-testid={
+                isInlineHighlighted ? 'selected-listing-title' : undefined
+              }
+              className="text-sm font-bold tracking-tight text-[var(--ps-text)] group-hover:text-[var(--ps-accent)] transition-colors leading-snug line-clamp-2 min-w-0"
+            >
+              {cleanTitle}
+            </h3>
+            {isSample && (
+              <span className="shrink-0 mt-0.5 rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
+                Sample
+              </span>
+            )}
           </div>
-        </div>
-      </div>
 
-      {/* Consistent Bottom Action Row (44px+ Touch Targets, Zero-Overlap on Mobile): Share, Save, Map Center, Pick N Drop, and 1-Tap Primary CTA */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="mt-1 flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--ps-border)]/80 pt-2.5"
-      >
-        <div className="flex items-center gap-1">
-          {/* Rich Share Button */}
-          <button
-            type="button"
-            onClick={handleOpenRichShare}
-            title={`Share ${cleanTitle}`}
-            aria-label={`Share ${cleanTitle}`}
-            data-testid={`share-listing-${item.id}`}
-            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer shrink-0"
-          >
-            <Share2 className="w-4 h-4" aria-hidden="true" />
-          </button>
-
-          {/* Save / Bookmark Button */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSave();
-              void toggleUnifiedSave('listing', item.id);
-            }}
-            aria-label={effectiveSaved ? 'Remove from saved' : 'Save listing'}
-            title={effectiveSaved ? 'Remove from saved' : 'Save listing'}
-            data-testid={`save-listing-${item.id}`}
-            className={`inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
-              effectiveSaved
-                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
-                : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)]'
-            }`}
-          >
-            <Bookmark
-              className={`w-4 h-4 ${effectiveSaved ? 'fill-current' : ''}`}
+          {/* Single Locality + Single Distance Readout */}
+          <div className="flex items-center gap-1 text-[11px] text-[var(--ps-text-muted)] min-w-0">
+            <MapPin
+              className="h-3 w-3 shrink-0 text-[var(--ps-accent)]"
               aria-hidden="true"
             />
-          </button>
-
-          {/* Show / Center on Map */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect();
-              onCenterOnMap();
-            }}
-            aria-label={
-              context === 'list-grid'
-                ? `Show ${cleanTitle} on map`
-                : `Center map on ${cleanTitle}`
-            }
-            title={context === 'list-grid' ? 'Show on Map' : 'Center on Map'}
-            data-testid={`center-on-map-${item.id}`}
-            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer shrink-0"
-          >
-            <Crosshair className="w-4 h-4" aria-hidden="true" />
-          </button>
-
-          {/* Pick N Drop Quick Dispatch */}
-          {vertical !== 'public_civic' &&
-            (
-              <button
-                type="button"
-                onClick={handleStartPnd}
-                aria-label={`Book Pick N Drop from ${cleanTitle}`}
-                title="Book Pick N Drop from here"
-                data-testid={`pick-n-drop-listing-${item.id}`}
-                className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer shrink-0"
-              >
-                <Truck className="w-4 h-4" aria-hidden="true" />
-              </button>
+            <CardLocalityWithDistance locality={item.locality} />
+            {fallbackDistance && (
+              <span className="shrink-0 font-semibold text-[var(--ps-text)] tabular-nums">
+                · {fallbackDistance}
+              </span>
             )}
-        </div>
+          </div>
 
-        {/* 1-Tap Primary Vertical CTA — shared resolver (Pass 1) */}
-        {primaryAction.telHref ? (
-          <a
-            href={primaryAction.telHref}
-            onClick={(e) => e.stopPropagation()}
-            data-testid={primaryAction.testId}
-            data-action-kind={primaryAction.kind}
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap"
-          >
-            <PrimaryCtaIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{primaryAction.label}</span>
-          </a>
-        ) : (
-          <button
-            type="button"
-            onClick={handlePrimaryAction}
-            data-testid={primaryAction.testId}
-            data-action-kind={primaryAction.kind}
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
-          >
-            <PrimaryCtaIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{primaryAction.label}</span>
-          </button>
-        )}
+          {/* 1 Compact Row of Key Status / Price / Rating Pills */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+            <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 font-bold uppercase tracking-wider text-[var(--ps-text-muted)] truncate max-w-[120px]">
+              {eyebrowLabel}
+            </span>
+
+            {priceLabel && (
+              <span className="inline-flex items-center rounded-md bg-[var(--ps-accent-soft)] px-2 py-0.5 font-bold text-[var(--ps-accent)] tabular-nums whitespace-nowrap">
+                {priceLabel}
+              </span>
+            )}
+
+            {item.rating > 0 && (
+              <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 px-1.5 py-0.5 font-bold text-amber-600 dark:text-amber-400 tabular-nums shrink-0">
+                <Star className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                <span>{Number(item.rating).toFixed(1)}</span>
+              </span>
+            )}
+
+            {vertical === 'shop_catalogue' && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
+                <Package className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {Number(
+                    summary.item_count ??
+                      (Array.isArray(item.businessDetails?.catalogue)
+                        ? item.businessDetails?.catalogue.length
+                        : 0)
+                  ) || 'In-store'}{' '}
+                  items
+                </span>
+              </span>
+            )}
+
+            {vertical === 'restaurant_food' && (
+              <span
+                className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-bold whitespace-nowrap ${
+                  summary.is_pure_veg
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
+                    : 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/20'
+                }`}
+              >
+                {summary.is_pure_veg
+                  ? 'Pure Veg'
+                  : summary.is_kitchen_open !== false
+                    ? 'Open Now'
+                    : 'Fresh Menu'}
+              </span>
+            )}
+
+            {(vertical === 'print_digital' || isAcceptingPrintOnline) && (
+              <span className="inline-flex items-center gap-0.5 rounded-md border border-teal-500/25 bg-teal-500/10 px-1.5 py-0.5 font-bold text-teal-700 dark:text-teal-300 whitespace-nowrap">
+                <Zap className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                <span>Express 30m</span>
+              </span>
+            )}
+
+            {realEstateChips && (
+              <>
+                {realEstateChips.sangamText && (
+                  <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 font-semibold text-[var(--ps-text)] whitespace-nowrap">
+                    {realEstateChips.sangamText}
+                  </span>
+                )}
+                {realEstateChips.pattaVerified && (
+                  <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                    <FileCheck2 className="h-2.5 w-2.5" aria-hidden="true" />
+                    <span>Patta</span>
+                  </span>
+                )}
+                {realEstateChips.hasPolygon && (
+                  <span className="inline-flex items-center gap-0.5 rounded-md border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 font-bold text-violet-700 dark:text-violet-300 whitespace-nowrap">
+                    <Pentagon className="h-2.5 w-2.5" aria-hidden="true" />
+                    <span>Plot Map</span>
+                  </span>
+                )}
+              </>
+            )}
+
+            {vertical === 'public_civic' && (
+              <span className="rounded-md border border-rose-500/25 bg-rose-500/10 px-1.5 py-0.5 font-bold text-rose-700 dark:text-rose-300 whitespace-nowrap">
+                {summary.is_24x7 ? '24×7 Helpline' : 'Public Helpline'}
+              </span>
+            )}
+
+            {showOutsideViewportBadge && (
+              <span
+                data-testid={`outside-viewport-badge-${item.id}`}
+                className="rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap"
+              >
+                Outside Map
+              </span>
+            )}
+          </div>
+        </div>
       </div>
 
-      {/* Inline Selected Listing Controls when highlighted in Split Sidebar or Expanded Mobile Sheet */}
-      {isInlineHighlighted && (
+      {isInlineHighlighted && activeRouteEstimate && (
         <div
-          data-testid="selected-listing-card"
-          data-listing-id={item.id}
-          onClick={(e) => e.stopPropagation()}
-          className="pt-2 mt-0.5 border-t border-[var(--ps-border)]/60 flex flex-wrap items-center justify-between gap-1.5"
+          data-testid="inline-card-route-estimate"
+          className="rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-[11px] font-semibold text-sky-800 dark:text-sky-200 flex items-center justify-between"
         >
-          <button
-            type="button"
-            onClick={onExpandDetails}
-            data-testid="expand-details-btn"
-            className="w-full xl:w-auto xl:flex-1 min-h-[44px] h-11 px-3 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] text-xs font-bold hover:border-[var(--ps-accent)] inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Expand className="w-3.5 h-3.5 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
-            <span className="truncate">Quick Summary</span>
-          </button>
-
-          <div className="flex items-center justify-between xl:justify-end w-full xl:w-auto gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={onZoomToItem}
-              data-testid="zoom-to-item-btn"
-              aria-label="Zoom in on listing location"
-              title="Zoom to listing location"
-              className="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-            >
-              <ZoomIn className="w-4 h-4 text-[var(--ps-accent)]" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onGetDirections}
-              aria-label="Get Directions"
-              title="Get Directions"
-              data-testid="selected-card-directions-btn"
-              className="min-h-[44px] h-11 px-3 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <Navigation className="w-3.5 h-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
-              <span>Directions</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onClearSelection}
-              aria-label="Close selected listing"
-              title="Close selected listing"
-              data-testid="close-selected-listing-btn"
-              className="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-          {activeRouteEstimate && (
-            <div
-              data-testid="inline-card-route-estimate"
-              className="w-full rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-[11px] font-semibold text-sky-800 dark:text-sky-200 flex items-center justify-between"
-            >
-              <span>Shortest Route:</span>
-              <span>
-                {activeRouteEstimate.distanceText} •{' '}
-                {activeRouteEstimate.durationText}
-              </span>
-            </div>
-          )}
+          <span>Shortest Route</span>
+          <span className="tabular-nums">
+            {activeRouteEstimate.distanceText} · {activeRouteEstimate.durationText}
+          </span>
         </div>
       )}
+
+      {/* Single Clean Primary Action Button */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="border-t border-[var(--ps-border)]/70 pt-2"
+      >
+        <ListingPrimaryActionButton
+          listing={item}
+          printProfile={printProfile}
+          onBook={onBook}
+          onCivicFallback={onExpandDetails}
+          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-3.5 text-xs font-bold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
+        />
+      </div>
     </div>
   );
 }
 
 export default ListingCard;
-

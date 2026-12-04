@@ -93,6 +93,20 @@ export function BookingFullscreenHud({
     };
   }, [onExpandedChange]);
 
+  // Reset scroll to top (Step 1) when opening/switching listing in fullscreen HUD
+  useEffect(() => {
+    if (!isSheetOpen) return;
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0;
+    }
+    const rafId = requestAnimationFrame(() => {
+      if (bodyScrollRef.current) {
+        bodyScrollRef.current.scrollTop = 0;
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isSheetOpen, listingId]);
+
   // Body-portaled modals (UniversalPaymentModal, BusSeatBookingModal, CustomDateTimeInput)
   // cannot paint over a native-fullscreen element; drop native fullscreen layer while
   // keeping CSS viewport-fill fullscreen active whenever the HUD opens expanded.
@@ -238,21 +252,25 @@ export function BookingFullscreenHud({
       data-state={isSheetOpen ? 'expanded' : 'collapsed'}
       className={`pointer-events-auto absolute bottom-4 inset-x-3 z-40 mx-auto max-w-xl flex flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl transition-all duration-200 ${
         isSuppressed ? 'hidden' : ''
-      } ${isSheetOpen ? 'max-h-[min(84dvh,calc(100%-2rem))]' : ''}`}
+      } ${
+        isSheetOpen
+          ? 'max-h-[min(84dvh,calc(100%-2rem))] [@media(max-height:500px)_and_(min-width:600px)]:inset-x-auto [@media(max-height:500px)_and_(min-width:600px)]:left-auto [@media(max-height:500px)_and_(min-width:600px)]:right-3 [@media(max-height:500px)_and_(min-width:600px)]:top-3 [@media(max-height:500px)_and_(min-width:600px)]:bottom-3 [@media(max-height:500px)_and_(min-width:600px)]:w-[360px] [@media(max-height:500px)_and_(min-width:600px)]:max-w-[48vw] [@media(max-height:500px)_and_(min-width:600px)]:max-h-none [@media(max-height:500px)_and_(min-width:600px)]:mx-0'
+          : ''
+      }`}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       role="region"
       aria-label={`Booking for ${displayTitle}`}
     >
       {/* Sticky Header / Collapsed Bar */}
-      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 px-2.5 py-1">
         <button
           type="button"
           onClick={isSheetOpen ? collapse : handleExpand}
           aria-expanded={isSheetOpen}
           aria-controls="booking-fullscreen-hud-body"
           data-testid="booking-fullscreen-hud-toggle"
-          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl px-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
         >
           <span
             className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-2xs ${iconAccentBg}`}
@@ -265,11 +283,11 @@ export function BookingFullscreenHud({
               <CalendarDays className="h-4 w-4" aria-hidden="true" />
             )}
           </span>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 space-y-0.5">
             <p className="truncate text-[13px] font-bold text-[var(--ps-text)] leading-tight">
               {displayTitle}
             </p>
-            <p className="mt-0.5 truncate text-[11px] font-medium text-[var(--ps-text-muted)]">
+            <p className="truncate text-[11px] font-medium leading-tight text-[var(--ps-text-muted)]">
               {liveSummary?.isLoading ? (
                 <span
                   className="dd-shimmer inline-block h-3 w-28 rounded align-middle"

@@ -6,19 +6,11 @@ import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryA
 import { useHydrated } from '@/hooks/useHydrated';
 import {
   BadgeCheck,
-  Bookmark,
-  Car,
-  Crosshair,
-  Droplets,
   Home,
   MapPin,
   Pentagon,
-  Share2,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
-import { useShare } from '@/components/ui/ShareSheetModal';
 import {
   formatSangamArea,
   getFreshnessState,
@@ -35,8 +27,6 @@ import type {
   RealEstateDealType,
   RealEstatePricePeriod,
   RealEstatePropertyType,
-  RoadAccessType,
-  WaterSupplyType,
 } from '@/lib/real-estate/types';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
@@ -68,19 +58,19 @@ const DEAL_RIBBON_META: Record<
   { label: string; cls: string }
 > = {
   rent: {
-    label: 'FOR RENT',
+    label: 'RENT',
     cls: 'bg-violet-600 text-white',
   },
   sale: {
-    label: 'FOR SALE',
+    label: 'SALE',
     cls: 'bg-emerald-600 text-white',
   },
   lease: {
-    label: 'FOR LEASE',
+    label: 'LEASE',
     cls: 'bg-sky-600 text-white',
   },
   pg_hostel: {
-    label: 'PG / HOSTEL',
+    label: 'PG',
     cls: 'bg-amber-600 text-white',
   },
 };
@@ -95,7 +85,6 @@ const PROPERTY_TYPE_SHORT: Record<RealEstatePropertyType, string> = {
 
 export function RealEstateMapCard({
   item,
-  isSaved,
   isHovered,
   isSelected,
   isMobileLandscape,
@@ -103,14 +92,10 @@ export function RealEstateMapCard({
   onMouseEnter,
   onMouseLeave,
   onOpenSummary,
-  onCenterOnMap,
-  onToggleSave,
 }: RealEstateMapCardProps) {
-  const { openShareSheet } = useShare();
   const summary = (item.vertical_summary || {}) as Record<string, unknown>;
   const re = item.realEstateDetails;
 
-  // Shared deal resolver (vertical_summary.deal_type → deal_type → legacy is_rental).
   const dealLabel = getRealEstateDealLabel(item);
   const dealType: RealEstateDealType | null = dealLabel
     ? DEAL_LABEL_TO_TYPE[dealLabel]
@@ -152,15 +137,15 @@ export function RealEstateMapCard({
     summary.patta_status === 'patta_available' ||
     summary.patta_status === 'dag_chitha_verified';
   const siteVerified = Boolean(summary.site_verified);
+  const isVerified = Boolean(
+    pattaVerified ||
+      siteVerified ||
+      item.is_verified ||
+      item.verificationStatus === 'verified_demo'
+  );
   const hasPolygon =
     Boolean(summary.has_polygon) ||
     Boolean(Array.isArray(re?.boundaryPolygon) && re.boundaryPolygon.length >= 3);
-  const waterSupply = (
-    typeof summary.water_supply === 'string' ? summary.water_supply : ''
-  ) as WaterSupplyType | '';
-  const roadAccess = (
-    typeof summary.road_access === 'string' ? summary.road_access : ''
-  ) as RoadAccessType | '';
   const availabilityStatus = (
     typeof summary.availability_status === 'string'
       ? summary.availability_status
@@ -190,18 +175,12 @@ export function RealEstateMapCard({
       ? formatSangamArea(areaSqft)
       : landAreaText || null;
 
-  const specParts: string[] = [];
-  if (bedrooms && bedrooms > 0) {
-    specParts.push(`${bedrooms} BHK`);
-  } else {
-    specParts.push(PROPERTY_TYPE_SHORT[propertyType]);
-  }
-  if (sangamFormatted) {
-    specParts.push(sangamFormatted);
-  }
+  const primarySpec =
+    bedrooms && bedrooms > 0
+      ? `${bedrooms} BHK`
+      : sangamFormatted || PROPERTY_TYPE_SHORT[propertyType];
 
   const dealRibbon = dealType ? DEAL_RIBBON_META[dealType] : null;
-  // Never '₹0': price <= 0 / price_on_request → 'Price on Req'.
   const priceLabel = formatPriceOrRequest(
     getListingNumericPriceInr(item, 'real_estate'),
     {
@@ -213,33 +192,6 @@ export function RealEstateMapCard({
   const coverUrl = item.coverImage?.trim() || '';
   const cleanTitle = item.title.replace(/^\[SAMPLE\]\s*/i, '');
 
-  const { isSaved: isUnifiedSaved, toggleSave: toggleUnifiedSave } =
-    useSavedInterests();
-  const effectiveSaved = isSaved || isUnifiedSaved('listing', item.id);
-
-  const handleShare = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    openShareSheet({
-      title: cleanTitle,
-      text: dealRibbon
-        ? `${cleanTitle} (${dealRibbon.label}) in ${item.locality} on DD oodle`
-        : `${cleanTitle} in ${item.locality} on DD oodle`,
-      url: `/listing/${encodeURIComponent(item.id)}`,
-      imageUrl: coverUrl || null,
-      verticalBadge: dealRibbon
-        ? `Real Estate · ${dealRibbon.label}`
-        : 'Real Estate',
-      categoryLabel: PROPERTY_TYPE_SHORT[propertyType],
-      locality: item.locality,
-      priceLabel,
-      isVerified:
-        pattaVerified ||
-        siteVerified ||
-        Boolean(item.is_verified || item.verificationStatus === 'verified_demo'),
-      subtitle: sangamFormatted,
-    });
-  };
-
   return (
     <div
       data-testid={`real-estate-map-card-${item.id}`}
@@ -250,7 +202,7 @@ export function RealEstateMapCard({
       onMouseLeave={onMouseLeave}
       onClick={onOpenSummary}
       className={`group relative w-full max-w-[440px] mx-auto rounded-2xl border transition-all duration-150 ease-out cursor-pointer ${
-        isMobileLandscape ? 'p-2.5 gap-2' : 'p-3 sm:p-3.5 gap-2.5'
+        isMobileLandscape ? 'p-2.5 gap-2' : 'p-3 gap-2.5'
       } flex flex-col justify-between bg-[var(--ps-surface)] ${
         isSelected
           ? 'border-violet-600 dark:border-violet-400 ring-1 ring-violet-500/30 shadow-sm'
@@ -261,22 +213,22 @@ export function RealEstateMapCard({
               : 'border-[var(--ps-border)] hover:border-violet-500/50 shadow-2xs'
       }`}
     >
-      {/* Top Row: Thumbnail + Deal Ribbon + Price */}
-      <div className="flex items-start gap-3">
-        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-violet-500/25 bg-violet-500/10">
+      {/* Top Row: Thumbnail + Verified Dot, Title, Locality & Distance, Compact Price/Status/Trust Pills */}
+      <div className="flex items-start gap-2.5">
+        <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-violet-500/25 bg-violet-500/10">
           {coverUrl ? (
             <Image
               loader={supabaseMediaImageLoader}
               src={coverUrl}
               alt={cleanTitle}
               fill
-              sizes="80px"
+              sizes="64px"
               referrerPolicy="no-referrer"
               className="object-cover"
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-violet-600 dark:text-violet-400">
-              <Home className="h-6 w-6" />
+              <Home className="h-6 w-6" aria-hidden="true" />
             </div>
           )}
           {dealRibbon && (
@@ -286,17 +238,51 @@ export function RealEstateMapCard({
               {dealRibbon.label}
             </span>
           )}
+          {isVerified && (
+            <span
+              title={pattaVerified ? 'Patta Verified' : 'Verified Property'}
+              className="pointer-events-none absolute bottom-1 right-1 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
+            >
+              <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+            </span>
+          )}
         </div>
 
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-sm font-extrabold text-violet-700 dark:text-violet-300 tabular-nums">
+          <h3 className="truncate text-xs sm:text-sm font-bold leading-snug text-[var(--ps-text)] group-hover:text-violet-700 dark:group-hover:text-violet-300">
+            {cleanTitle}
+          </h3>
+
+          <div className="flex items-center gap-1 text-[11px] text-[var(--ps-text-muted)] min-w-0">
+            <MapPin className="h-3 w-3 shrink-0 text-violet-500" aria-hidden="true" />
+            <CardLocalityWithDistance locality={item.locality} />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+            <span className="inline-flex items-center rounded-md bg-violet-600/12 px-1.5 py-0.5 font-mono font-extrabold text-violet-700 dark:text-violet-300 tabular-nums">
               {priceLabel}
             </span>
+            {primarySpec && (
+              <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-semibold text-[var(--ps-text)]">
+                {primarySpec}
+              </span>
+            )}
+            {pattaVerified && (
+              <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                Patta
+              </span>
+            )}
+            {hasPolygon && (
+              <span className="inline-flex items-center gap-0.5 rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 font-bold text-violet-700 dark:text-violet-300">
+                <Pentagon className="h-2.5 w-2.5" aria-hidden="true" />
+                Plot
+              </span>
+            )}
             {isBoosted && (
               <span className="inline-flex items-center gap-0.5 rounded-md bg-gradient-to-r from-amber-500 to-violet-600 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white">
-                <Sparkles className="h-2.5 w-2.5" />
-                FEATURED
+                <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                Featured
               </span>
             )}
             {availabilityStatus === 'sold_rented' && (
@@ -304,64 +290,13 @@ export function RealEstateMapCard({
                 Sold / Rented
               </span>
             )}
-            {availabilityStatus !== 'sold_rented' &&
-              freshnessState === 'stale' && (
-                <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800 dark:text-amber-300">
-                  Confirm Availability
-                </span>
-              )}
-          </div>
-
-          <h3 className="truncate text-sm font-bold leading-snug text-[var(--ps-text)] group-hover:text-violet-700 dark:group-hover:text-violet-300">
-            {cleanTitle}
-          </h3>
-
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)]">
-            <span className="inline-flex items-center gap-1 truncate">
-              <MapPin className="h-3 w-3 shrink-0 text-violet-500" />
-              <CardLocalityWithDistance locality={item.locality} />
-            </span>
-            {specParts.length > 0 && (
-              <span className="font-semibold text-[var(--ps-text)]">
-                · {specParts.join(' · ')}
-              </span>
-            )}
-          </div>
-
-          {/* Regional Trust Badges Row (Patta + Polygon + Water + Road) */}
-          <div className="pt-1 flex flex-wrap items-center gap-1.5">
-            {pattaVerified && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                <BadgeCheck className="h-3 w-3" />
-                Patta Verified
-              </span>
-            )}
-            {hasPolygon && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
-                <Pentagon className="h-3 w-3" />
-                Plot Polygon
-              </span>
-            )}
-            {siteVerified && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
-                <ShieldCheck className="h-3 w-3" />
-                Site Verified
-              </span>
-            )}
-            {waterSupply === '24x7' && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                <Droplets className="h-3 w-3" />
-                24×7 Water
-              </span>
-            )}
-            {roadAccess === 'car_accessible' && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                <Car className="h-3 w-3" />
-                Car Road
+            {availabilityStatus !== 'sold_rented' && freshnessState === 'stale' && (
+              <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800 dark:text-amber-300">
+                Check Avail.
               </span>
             )}
             {showOutsideViewportBadge && (
-              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
                 Outside View
               </span>
             )}
@@ -369,65 +304,18 @@ export function RealEstateMapCard({
         </div>
       </div>
 
-      {/* Consistent 44px+ Bottom Action Row */}
+      {/* Single 44px+ Primary Action CTA (Secondary actions live in RealEstateSummaryModal) */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex items-center justify-between gap-1.5 border-t border-[var(--ps-border)]/80 pt-2.5"
+        className="pt-2 border-t border-[var(--ps-border)]/70"
       >
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleShare}
-            aria-label={`Share ${cleanTitle}`}
-            title="Share property"
-            data-testid={`share-real-estate-${item.id}`}
-            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-[var(--ps-text-muted)] hover:border-violet-500 hover:text-violet-600 transition-colors cursor-pointer"
-          >
-            <Share2 className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            aria-label={effectiveSaved ? 'Unsave property' : 'Save property'}
-            title={effectiveSaved ? 'Saved' : 'Save'}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSave();
-              void toggleUnifiedSave('listing', item.id);
-            }}
-            className={`inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
-              effectiveSaved
-                ? 'border-violet-500 bg-violet-500/10 text-violet-600 dark:text-violet-300'
-                : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-[var(--ps-text-muted)] hover:border-violet-500 hover:text-[var(--ps-text)]'
-            }`}
-          >
-            <Bookmark
-              className={`h-4 w-4 ${effectiveSaved ? 'fill-current' : ''}`}
-            />
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onCenterOnMap();
-            }}
-            aria-label={`Locate ${cleanTitle} on map`}
-            title="Locate on Map"
-            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-[var(--ps-text-muted)] hover:border-violet-500 hover:text-[var(--ps-text)] transition-colors cursor-pointer"
-          >
-            <Crosshair className="h-4 w-4" />
-          </button>
-        </div>
-
         <ListingPrimaryActionButton
           listing={item}
           testId={`real-estate-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-bold text-white hover:bg-violet-700 shadow-2xs transition whitespace-nowrap"
+          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-bold text-white hover:bg-violet-700 shadow-2xs transition whitespace-nowrap"
         />
       </div>
     </div>
   );
 }
 export default RealEstateMapCard;
-

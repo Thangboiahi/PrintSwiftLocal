@@ -1620,7 +1620,7 @@ function SettingsContent() {
                   next ? 'Simple Mode enabled' : 'Simple Mode disabled'
                 );
               }}
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+              className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1 shrink-0 items-center justify-end rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
             >
               <span
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
@@ -1663,17 +1663,21 @@ function SettingsContent() {
                     : 'Interactive page tutorials disabled'
                 );
               }}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                showInteractiveTutorials
-                  ? 'bg-[var(--ps-accent)]'
-                  : 'bg-slate-300 dark:bg-slate-700'
-              }`}
+              className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1 shrink-0 items-center justify-end rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
             >
               <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                  showInteractiveTutorials ? 'translate-x-6' : 'translate-x-1'
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                  showInteractiveTutorials
+                    ? 'bg-[var(--ps-accent)]'
+                    : 'bg-slate-300 dark:bg-slate-700'
                 }`}
-              />
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    showInteractiveTutorials ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </span>
             </button>
           </div>
 
@@ -1704,17 +1708,21 @@ function SettingsContent() {
                     : 'Pick N Drop map picker guide hidden'
                 );
               }}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                showPndPickerGuide
-                  ? 'bg-[var(--ps-accent)]'
-                  : 'bg-slate-300 dark:bg-slate-700'
-              }`}
+              className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1 shrink-0 items-center justify-end rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
             >
               <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                  showPndPickerGuide ? 'translate-x-6' : 'translate-x-1'
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                  showPndPickerGuide
+                    ? 'bg-[var(--ps-accent)]'
+                    : 'bg-slate-300 dark:bg-slate-700'
                 }`}
-              />
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    showPndPickerGuide ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </span>
             </button>
           </div>
         </section>

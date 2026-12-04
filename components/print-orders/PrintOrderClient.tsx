@@ -84,6 +84,8 @@ export interface PrintOrderClientProps {
   hasActiveEntitlement: boolean;
   isPrintModuleEnabled: boolean;
   hubPauseMessage: string | null;
+  /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
+  embedded?: boolean;
 }
 
 interface LocalFileConfig {
@@ -267,6 +269,7 @@ export function PrintOrderClient({
   hasActiveEntitlement,
   isPrintModuleEnabled,
   hubPauseMessage,
+  embedded = false,
 }: PrintOrderClientProps) {
   const { user: authUser, session: activeSession } = useAuth();
   const { paymentConfig } = useAppConfig();
@@ -1335,57 +1338,101 @@ export function PrintOrderClient({
   return (
     <div
       data-testid="print-order-page"
-      className="mx-auto w-full max-w-5xl pb-24 lg:pb-12"
+      className={
+        embedded
+          ? 'w-full min-w-0 overflow-x-hidden pb-2'
+          : 'mx-auto w-full max-w-5xl pb-24 lg:pb-12'
+      }
     >
-      {/* Compact Sticky Back-Navigation Pill */}
-      <div className="px-4 sm:px-6">
-        <PageSubNavPill
-          backHref={`/listing/${listing.id}`}
-          backLabel="Back to Listing"
-          backTestId="print-back-to-listing"
-          trailing={
-            isOrderable && profile ? (
-              <>
-                <span
-                  className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold ${turnaroundMeta.cls}`}
-                >
+      {/* Compact Sticky Back-Navigation Pill (full-page mode only) */}
+      {!embedded ? (
+        <div className="px-4 sm:px-6">
+          <PageSubNavPill
+            backHref={`/listing/${listing.id}`}
+            backLabel="Back to Listing"
+            backTestId="print-back-to-listing"
+            trailing={
+              isOrderable && profile ? (
+                <>
+                  <span
+                    className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold ${turnaroundMeta.cls}`}
+                  >
+                    <Clock className="h-3 w-3" />
+                    <span>{turnaroundLabel}</span>
+                  </span>
+                  <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>Accepting Orders</span>
+                  </span>
+                </>
+              ) : isPreLaunchPreview ? (
+                <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/12 px-2 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                  <Sparkles className="h-3 w-3" />
+                  <span>Pre-Launch Preview</span>
+                </span>
+              ) : (
+                <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2 text-[11px] font-bold text-amber-700 dark:text-amber-300">
                   <Clock className="h-3 w-3" />
-                  <span>{turnaroundLabel}</span>
+                  <span>Unavailable</span>
                 </span>
-                <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="h-3 w-3" />
-                  <span>Accepting Orders</span>
-                </span>
-              </>
-            ) : isPreLaunchPreview ? (
-              <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/12 px-2 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
-                <Sparkles className="h-3 w-3" />
-                <span>Pre-Launch Preview</span>
-              </span>
-            ) : (
-              <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2 text-[11px] font-bold text-amber-700 dark:text-amber-300">
-                <Clock className="h-3 w-3" />
-                <span>Unavailable</span>
-              </span>
-            )
-          }
-        >
-          <div className="min-w-0 pr-1">
-            <div className="flex items-center gap-1.5">
-              <h1 className="truncate max-w-[180px] sm:max-w-[280px] text-xs sm:text-sm font-bold text-[var(--ps-text)]">
-                {listing.title}
-              </h1>
-              {profile?.is_first_party_printswift && (
-                <span className="shrink-0 rounded-md border border-theme-primary/35 bg-theme-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-theme-primary">
-                  Official
-                </span>
-              )}
+              )
+            }
+          >
+            <div className="min-w-0 pr-1">
+              <div className="flex items-center gap-1.5">
+                <h1 className="truncate max-w-[180px] sm:max-w-[280px] text-xs sm:text-sm font-bold text-[var(--ps-text)]">
+                  {listing.title}
+                </h1>
+                {profile?.is_first_party_printswift && (
+                  <span className="shrink-0 rounded-md border border-theme-primary/35 bg-theme-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-theme-primary">
+                    Official
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
-        </PageSubNavPill>
-      </div>
+          </PageSubNavPill>
+        </div>
+      ) : (
+        <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+          {profile?.is_first_party_printswift && (
+            <span className="shrink-0 rounded-md border border-theme-primary/35 bg-theme-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-theme-primary">
+              Official
+            </span>
+          )}
+          {isOrderable && profile ? (
+            <>
+              <span
+                className={`inline-flex h-6 items-center gap-1 rounded-lg border px-2 text-[10px] font-bold ${turnaroundMeta.cls}`}
+              >
+                <Clock className="h-3 w-3" />
+                <span>{turnaroundLabel}</span>
+              </span>
+              <span className="inline-flex h-6 items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3 w-3" />
+                <span>Accepting Orders</span>
+              </span>
+            </>
+          ) : isPreLaunchPreview ? (
+            <span className="inline-flex h-6 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/12 px-2 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+              <Sparkles className="h-3 w-3" />
+              <span>Pre-Launch Preview</span>
+            </span>
+          ) : (
+            <span className="inline-flex h-6 items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+              <Clock className="h-3 w-3" />
+              <span>Unavailable</span>
+            </span>
+          )}
+        </div>
+      )}
 
-      <div className="space-y-4 px-4 sm:px-6 pt-4">
+      <div
+        className={
+          embedded
+            ? 'space-y-3 min-w-0'
+            : 'space-y-4 px-4 sm:px-6 pt-4'
+        }
+      >
         {/* Cross-Hub Awareness Banner */}
         <CrossHubBanner
           itemHubId={listing.hub_id}

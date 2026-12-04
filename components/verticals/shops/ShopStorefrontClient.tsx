@@ -110,6 +110,8 @@ export interface ShopStorefrontClientProps {
   canPayManual?: boolean;
   canDispatchPnd?: boolean;
   escrowRequired?: boolean;
+  /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
+  embedded?: boolean;
 }
 
 export function ShopStorefrontClient({
@@ -127,6 +129,7 @@ export function ShopStorefrontClient({
   canPayManual = true,
   canDispatchPnd = true,
   escrowRequired = false,
+  embedded = false,
 }: ShopStorefrontClientProps) {
   const { user } = useAuth();
   const { setStatus } = useAppStatus();
@@ -277,13 +280,13 @@ export function ShopStorefrontClient({
   // launcher (z-[55], docks on either edge near the bottom) hides instead of covering it.
   const isFloatingCartVisible = canOrderOnline && totalItems > 0;
   useEffect(() => {
-    if (!isFloatingCartVisible || typeof document === 'undefined') return;
+    if (embedded || !isFloatingCartVisible || typeof document === 'undefined') return;
     const root = document.documentElement;
     root.setAttribute('data-floating-cart-open', 'true');
     return () => {
       root.removeAttribute('data-floating-cart-open');
     };
-  }, [isFloatingCartVisible]);
+  }, [embedded, isFloatingCartVisible]);
 
   const subtotalInr = cartEntries.reduce(
     (s, e) => s + e.product.price * e.qty,
@@ -447,7 +450,11 @@ export function ShopStorefrontClient({
   return (
     <section
       data-testid="shop-storefront-client"
-      className="rounded-2xl border border-sky-500/30 bg-[var(--ps-surface)] p-3 sm:p-5 shadow-xs space-y-4"
+      className={
+        embedded
+          ? 'min-w-0 overflow-x-hidden rounded-2xl border border-sky-500/30 bg-[var(--ps-surface)] p-3 sm:p-4 shadow-xs space-y-3'
+          : 'rounded-2xl border border-sky-500/30 bg-[var(--ps-surface)] p-3 sm:p-5 shadow-xs space-y-4'
+      }
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
@@ -776,7 +783,11 @@ export function ShopStorefrontClient({
       {isFloatingCartVisible && (
         <div
           data-testid="shop-floating-cart-bar"
-          className="pointer-events-none fixed inset-x-0 z-[45] flex justify-center px-3 bottom-[calc(4rem+env(safe-area-inset-bottom))] landscape:bottom-[calc(1rem+env(safe-area-inset-bottom))] [@media(orientation:landscape)_and_(max-width:1023px)]:pl-[90px]"
+          className={
+            embedded
+              ? 'sticky bottom-2 z-20 flex w-full justify-center'
+              : 'pointer-events-none fixed inset-x-0 z-[45] flex justify-center px-3 bottom-[calc(4rem+env(safe-area-inset-bottom))] landscape:bottom-[calc(1rem+env(safe-area-inset-bottom))] [@media(orientation:landscape)_and_(max-width:1023px)]:pl-[90px]'
+          }
         >
           <button
             type="button"

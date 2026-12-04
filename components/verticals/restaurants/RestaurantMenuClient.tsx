@@ -75,6 +75,8 @@ export interface RestaurantMenuClientProps {
   escrowRequired?: boolean;
   /** UniversalActionHost entry view: 'reserve' auto-opens the table reservation modal. */
   initialView?: 'menu' | 'reserve' | null;
+  /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
+  embedded?: boolean;
 }
 
 interface CartDishLine {
@@ -105,6 +107,7 @@ export function RestaurantMenuClient({
   canBookTable = true,
   escrowRequired = false,
   initialView = null,
+  embedded = false,
 }: RestaurantMenuClientProps) {
   const { user, fullName } = useAuth();
   const { setStatus } = useAppStatus();
@@ -548,7 +551,11 @@ export function RestaurantMenuClient({
     <section
       id="reserve-table"
       data-testid="restaurant-menu-client"
-      className="rounded-2xl border border-orange-500/30 bg-[var(--ps-surface)] p-5 shadow-xs space-y-4"
+      className={
+        embedded
+          ? 'min-w-0 overflow-x-hidden rounded-2xl border border-orange-500/30 bg-[var(--ps-surface)] p-3 sm:p-4 shadow-xs space-y-3'
+          : 'rounded-2xl border border-orange-500/30 bg-[var(--ps-surface)] p-5 shadow-xs space-y-4'
+      }
     >
       {/* Header Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
@@ -864,7 +871,13 @@ export function RestaurantMenuClient({
 
       {/* Sticky Bottom Food Cart Bar */}
       {canOrderOnline && totalItems > 0 && (
-        <div className="sticky bottom-16 lg:bottom-4 z-30 flex items-center justify-between gap-3 rounded-2xl border border-orange-500/40 bg-slate-950 px-4 py-3 text-white shadow-xl">
+        <div
+          className={
+            embedded
+              ? 'sticky bottom-2 z-20 flex items-center justify-between gap-2.5 rounded-2xl border border-orange-500/40 bg-slate-950 px-3.5 py-2.5 text-white shadow-xl'
+              : 'sticky bottom-16 lg:bottom-4 z-30 flex items-center justify-between gap-3 rounded-2xl border border-orange-500/40 bg-slate-950 px-4 py-3 text-white shadow-xl'
+          }
+        >
           <div>
             <p className="text-xs font-extrabold">
               {totalItems} {totalItems === 1 ? 'dish' : 'dishes'} ·{' '}

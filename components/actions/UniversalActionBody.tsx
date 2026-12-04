@@ -14,7 +14,7 @@
  * Heavy bodies are `next/dynamic` chunks so `/explore` stays light until used.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
@@ -195,13 +195,39 @@ export function UniversalActionBody({
   onBooked,
   onBookingLiveSummaryChange,
 }: UniversalActionBodyProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const contextKind = CONTEXT_KINDS.has(target.kind)
     ? (target.kind as ListingActionContextKind)
     : null;
   const { state, reload } = useListingActionContext(target.listingId, contextKind);
 
+  // Ensure the hosting scroll container (inline drawer, sidebar, HUD, or modal)
+  // starts cleanly at top (Step 1) when a new action opens or finishes loading.
+  useEffect(() => {
+    const resetParentScroll = () => {
+      let node: HTMLElement | null = rootRef.current?.parentElement ?? null;
+      while (node && node !== document.body) {
+        const style = window.getComputedStyle(node);
+        const overflowY = style.overflowY;
+        if (
+          (overflowY === 'auto' || overflowY === 'scroll') &&
+          node.scrollTop > 0
+        ) {
+          node.scrollTop = 0;
+          break;
+        }
+        node = node.parentElement;
+      }
+    };
+    resetParentScroll();
+    const rafId = requestAnimationFrame(resetParentScroll);
+    return () => cancelAnimationFrame(rafId);
+  }, [target.kind, target.listingId, state.status]);
+
+  let content: React.ReactNode = null;
+
   if (target.kind === 'booking') {
-    return (
+    content = (
       <UnifiedBookingFlow
         key={target.listingId}
         listingId={target.listingId}
@@ -219,106 +245,124 @@ export function UniversalActionBody({
         onLiveSummaryChange={onBookingLiveSummaryChange}
       />
     );
-  }
-
-  if (target.kind === 'enquiry') {
-    return (
-      <div data-testid="universal-action-enquiry">
-        <EnquiryForm listingId={target.listingId} listingTitle={target.listingTitle} />
+  } else if (target.kind === 'enquiry') {
+    content = (
+      <div data-testid="universal-action-enquiry" className="min-w-0">
+        <EnquiryForm
+          listingId={target.listingId}
+          listingTitle={target.listingTitle}
+          embedded
+        />
       </div>
     );
+  } else if (contextKind) {
+    if (state.status === 'loading') {
+      content = <ActionBodySkeleton />;
+    } else if (state.status === 'error') {
+      content = (
+        <ActionErrorState
+          message={state.message}
+          listingId={target.listingId}
+          onRetry={reload}
+        />
+      );
+    } else {
+      const ctx = state.data;
+      switch (ctx.kind) {
+        case 'print':
+          content = ctx.listing ? (
+            <div data-testid="universal-action-print" className="min-w-0">
+              <PrintOrderClient
+                listing={ctx.listing}
+                profile={ctx.profile}
+                hasActiveEntitlement={ctx.hasActiveEntitlement}
+                isPrintModuleEnabled={ctx.isPrintModuleEnabled}
+                hubPauseMessage={ctx.hubPauseMessage}
+                embedded
+              />
+            </div>
+          ) : null;
+          break;
+        case 'restaurant':
+          content = (
+            <div data-testid="universal-action-restaurant" className="min-w-0">
+              <RestaurantMenuClient
+                listingId={ctx.listing.id}
+                listingTitle={ctx.listing.title}
+                listingLocality={ctx.listing.locality}
+                listingLat={ctx.listing.lat}
+                listingLng={ctx.listing.lng}
+                contactPhone={ctx.listing.contactPhone}
+                profile={ctx.profile}
+                menuItems={ctx.menuItems}
+                hasActiveEntitlement={ctx.hasActiveEntitlement}
+                isModuleEnabled={ctx.isModuleEnabled}
+                canPayUpi={ctx.canPayUpi}
+                canPayManual={ctx.canPayManual}
+                canDispatchPnd={ctx.canDispatchPnd}
+                canBookTable={ctx.canBookTable}
+                escrowRequired={ctx.escrowRequired}
+                initialView={target.initialView ?? 'menu'}
+                embedded
+              />
+            </div>
+          );
+          break;
+        case 'shop':
+          content = (
+            <div data-testid="universal-action-shop" className="min-w-0">
+              <ShopStorefrontClient
+                listingId={ctx.listing.id}
+                listingTitle={ctx.listing.title}
+                listingLocality={ctx.listing.locality}
+                listingLat={ctx.listing.lat}
+                listingLng={ctx.listing.lng}
+                contactPhone={ctx.listing.contactPhone}
+                profile={ctx.profile}
+                products={ctx.products}
+                hasActiveEntitlement={ctx.hasActiveEntitlement}
+                isModuleEnabled={ctx.isModuleEnabled}
+                canPayUpi={ctx.canPayUpi}
+                canPayManual={ctx.canPayManual}
+                canDispatchPnd={ctx.canDispatchPnd}
+                escrowRequired={ctx.escrowRequired}
+                embedded
+              />
+            </div>
+          );
+          break;
+        case 'visit':
+          content = (
+            <div data-testid="universal-action-visit" className="min-w-0">
+              <RealEstateDetailClient
+                listingId={ctx.listing.id}
+                listingTitle={ctx.listing.title}
+                listingLocality={ctx.listing.locality}
+                contactPhone={ctx.listing.contactPhone}
+                profile={ctx.profile}
+                existingVisitRequest={ctx.existingVisitRequest}
+                isModuleEnabled={ctx.isModuleEnabled}
+                variant="visit"
+              />
+            </div>
+          );
+          break;
+        default:
+          content = null;
+      }
+    }
   }
 
-  if (!contextKind) return null;
-
-  if (state.status === 'loading') return <ActionBodySkeleton />;
-  if (state.status === 'error') {
-    return (
-      <ActionErrorState
-        message={state.message}
-        listingId={target.listingId}
-        onRetry={reload}
-      />
-    );
-  }
-
-  const ctx = state.data;
-  switch (ctx.kind) {
-    case 'print':
-      if (!ctx.listing) return null;
-      return (
-        <div data-testid="universal-action-print">
-          <PrintOrderClient
-            listing={ctx.listing}
-            profile={ctx.profile}
-            hasActiveEntitlement={ctx.hasActiveEntitlement}
-            isPrintModuleEnabled={ctx.isPrintModuleEnabled}
-            hubPauseMessage={ctx.hubPauseMessage}
-          />
-        </div>
-      );
-    case 'restaurant':
-      return (
-        <div data-testid="universal-action-restaurant">
-          <RestaurantMenuClient
-            listingId={ctx.listing.id}
-            listingTitle={ctx.listing.title}
-            listingLocality={ctx.listing.locality}
-            listingLat={ctx.listing.lat}
-            listingLng={ctx.listing.lng}
-            contactPhone={ctx.listing.contactPhone}
-            profile={ctx.profile}
-            menuItems={ctx.menuItems}
-            hasActiveEntitlement={ctx.hasActiveEntitlement}
-            isModuleEnabled={ctx.isModuleEnabled}
-            canPayUpi={ctx.canPayUpi}
-            canPayManual={ctx.canPayManual}
-            canDispatchPnd={ctx.canDispatchPnd}
-            canBookTable={ctx.canBookTable}
-            escrowRequired={ctx.escrowRequired}
-            initialView={target.initialView ?? 'menu'}
-          />
-        </div>
-      );
-    case 'shop':
-      return (
-        <div data-testid="universal-action-shop">
-          <ShopStorefrontClient
-            listingId={ctx.listing.id}
-            listingTitle={ctx.listing.title}
-            listingLocality={ctx.listing.locality}
-            listingLat={ctx.listing.lat}
-            listingLng={ctx.listing.lng}
-            contactPhone={ctx.listing.contactPhone}
-            profile={ctx.profile}
-            products={ctx.products}
-            hasActiveEntitlement={ctx.hasActiveEntitlement}
-            isModuleEnabled={ctx.isModuleEnabled}
-            canPayUpi={ctx.canPayUpi}
-            canPayManual={ctx.canPayManual}
-            canDispatchPnd={ctx.canDispatchPnd}
-            escrowRequired={ctx.escrowRequired}
-          />
-        </div>
-      );
-    case 'visit':
-      return (
-        <div data-testid="universal-action-visit">
-          <RealEstateDetailClient
-            listingId={ctx.listing.id}
-            listingTitle={ctx.listing.title}
-            listingLocality={ctx.listing.locality}
-            contactPhone={ctx.listing.contactPhone}
-            profile={ctx.profile}
-            existingVisitRequest={ctx.existingVisitRequest}
-            isModuleEnabled={ctx.isModuleEnabled}
-            variant="visit"
-          />
-        </div>
-      );
-    default:
-      return null;
-  }
+  if (!content) return null;
+  return (
+    <div
+      ref={rootRef}
+      data-testid="universal-action-body-root"
+      className="w-full min-w-0 overflow-x-hidden"
+    >
+      {content}
+    </div>
+  );
 }
 
 export default UniversalActionBody;

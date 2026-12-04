@@ -423,7 +423,8 @@ function detectExternalOverlayOpen(isSelfMobileModalLocked: boolean): boolean {
 function detectPndDrawerOpen(): boolean {
   if (typeof document === 'undefined') return false;
   return (
-    document.documentElement.getAttribute('data-pnd-drawer-open') === 'true'
+    document.documentElement.getAttribute('data-pnd-drawer-open') === 'true' ||
+    document.documentElement.getAttribute('data-explore-fab-hidden') === 'true'
   );
 }
 
@@ -443,8 +444,10 @@ function detectFloatingCartOpen(): boolean {
 }
 
 /**
- * Dynamically measures top safe clearance and bottom safe clearance so the
- * floating launcher never overlaps headers, announcements, or nav bars.
+ * Dynamically measures top safe clearance, bottom safe clearance, and Explore
+ * split-screen map bounds so the floating launcher never overlaps headers,
+ * bottom navs (including tablet 768x1024), mobile bottom-sheet size controls,
+ * or the right-hand listings sidebar on /explore.
  */
 function computeLauncherBounds(dockEdge?: DockSide) {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -457,11 +460,13 @@ function computeLauncherBounds(dockEdge?: DockSide) {
       bottomY: 720 - 24 - LAUNCHER_SIZE,
       bottomClearance: 24,
       topClearance: 84,
+      isExploreSplit: false,
     };
   }
 
   const viewportW = window.innerWidth;
   const viewportH = window.innerHeight;
+  const isShortLandscape = viewportW >= 600 && viewportH <= 500;
 
   const rawHeaderVar = getComputedStyle(document.documentElement)
     .getPropertyValue('--app-header-height')
@@ -485,16 +490,23 @@ function computeLauncherBounds(dockEdge?: DockSide) {
     }
   }
 
-  let bottomNavHeight = viewportW < 768 ? 68 : 12;
-  const bottomNavEl = document.querySelector(
-    '.nav-bottom-responsive, [data-testid="bottom-nav"]'
+  // Portrait mobile AND tablet (< 1024px when height > 500px) render the bottom nav bar.
+  const hasPortraitBottomNav = viewportW < 1024 && !isShortLandscape;
+  let bottomNavHeight = hasPortraitBottomNav ? 74 : 12;
+  const bottomNavNodes = document.querySelectorAll(
+    '.nav-bottom-responsive, [data-testid="bottom-nav"], nav[aria-label*="Mobile"]'
   );
-  if (bottomNavEl) {
-    const rect = bottomNavEl.getBoundingClientRect();
-    if (rect.height > 0 && rect.top >= viewportH - 140) {
+  bottomNavNodes.forEach((node) => {
+    const rect = node.getBoundingClientRect();
+    if (
+      rect.height > 0 &&
+      rect.width > 0 &&
+      rect.top >= viewportH - 160 &&
+      rect.bottom <= viewportH + 4
+    ) {
       bottomNavHeight = Math.max(bottomNavHeight, viewportH - rect.top);
     }
-  }
+  });
 
   let leftClearance = EDGE_MARGIN;
   const verticalNavEl = document.querySelector(
@@ -504,6 +516,37 @@ function computeLauncherBounds(dockEdge?: DockSide) {
     const rect = verticalNavEl.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0 && rect.left <= 24) {
       leftClearance = Math.max(EDGE_MARGIN, Math.round(rect.right + 10));
+    }
+  }
+
+  const topClearance = Math.round(maxTopChromeBottom + (isShortLandscape ? 8 : 12));
+  const topY = Math.max(isShortLandscape ? 48 : 68, topClearance);
+
+  // Check if /explore is currently in side-by-side split layout (Desktop >= 1024px or Mobile Landscape)
+  const mapViewportEl = document.querySelector('[data-testid="explore-map-viewport"]');
+  const desktopSidebarEl = document.querySelector('[data-testid="desktop-discovery-sidebar"]');
+  const mapRect = mapViewportEl?.getBoundingClientRect() ?? null;
+  const sidebarRect = desktopSidebarEl?.getBoundingClientRect() ?? null;
+  const isExploreSplit = Boolean(
+    mapRect &&
+      mapRect.width > 120 &&
+      mapRect.height > 120 &&
+      (viewportW >= 1024 || isShortLandscape)
+  );
+
+  // On non-split portrait mobile / tablet /explore, clear the bottom sheet header (and its 44px controls)
+  if (!isExploreSplit) {
+    const sheetHandleEl = document.querySelector('[data-testid="mobile-sheet-handle"]');
+    if (sheetHandleEl) {
+      const rect = sheetHandleEl.getBoundingClientRect();
+      if (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.top > topY + LAUNCHER_SIZE + 14 &&
+        rect.top < viewportH
+      ) {
+        bottomNavHeight = Math.max(bottomNavHeight, viewportH - rect.top);
+      }
     }
   }
 
@@ -529,41 +572,69 @@ function computeLauncherBounds(dockEdge?: DockSide) {
     }
   }
 
-  const topClearance = Math.round(maxTopChromeBottom + 12);
-  const bottomClearance = Math.round(bottomNavHeight + 12);
+  const bottomClearance = Math.round(bottomNavHeight + (isShortLandscape ? 10 : 12));
+  const rawBottomY = viewportH - bottomClearance - LAUNCHER_SIZE;
+  const mapBottomLimit =
+    isExploreSplit && mapRect
+      ? Math.round(mapRect.bottom - EDGE_MARGIN - LAUNCHER_SIZE)
+      : rawBottomY;
+  const bottomY = Math.max(topY, Math.min(rawBottomY, mapBottomLimit));
 
-  const topY = Math.max(68, topClearance);
-  const bottomY = Math.max(topY, viewportH - bottomClearance - LAUNCHER_SIZE);
+  const leftX =
+    isExploreSplit && mapRect
+      ? Math.max(leftClearance, Math.round(mapRect.left + EDGE_MARGIN))
+      : leftClearance;
+
+  let rightX = Math.max(leftX, viewportW - LAUNCHER_SIZE - EDGE_MARGIN);
+  if (isExploreSplit && sidebarRect && sidebarRect.width > 80) {
+    // Never let the FAB overlap the right-hand listings sidebar on /explore
+    rightX = Math.max(
+      leftX,
+      Math.min(rightX, Math.round(sidebarRect.left - LAUNCHER_SIZE - EDGE_MARGIN))
+    );
+  }
 
   return {
     viewportW,
     viewportH,
-    leftX: leftClearance,
-    rightX: Math.max(leftClearance, viewportW - LAUNCHER_SIZE - EDGE_MARGIN),
+    leftX,
+    rightX,
     topY,
     bottomY,
     bottomClearance,
     topClearance,
+    isExploreSplit,
   };
 }
 
-function dockStateToCoords(state: PersistedDockState): { x: number; y: number } {
-  const b = computeLauncherBounds(state.edge);
-  const clampedRatio = Math.min(
-    1,
-    Math.max(0, Number.isFinite(state.yRatio) ? state.yRatio : 1)
-  );
+function dockStateToCoords(
+  state: PersistedDockState,
+  preferExploreMapLeft = false
+): { x: number; y: number; effectiveEdge: DockSide } {
+  const probe = computeLauncherBounds(state.edge);
+  const effectiveEdge: DockSide =
+    preferExploreMapLeft && probe.isExploreSplit ? 'left' : state.edge;
+  const b =
+    effectiveEdge === state.edge ? probe : computeLauncherBounds(effectiveEdge);
+  const clampedRatio =
+    preferExploreMapLeft && b.isExploreSplit
+      ? 1
+      : Math.min(1, Math.max(0, Number.isFinite(state.yRatio) ? state.yRatio : 1));
   const span = Math.max(0, b.bottomY - b.topY);
   return {
-    x: state.edge === 'left' ? b.leftX : b.rightX,
+    x: effectiveEdge === 'left' ? b.leftX : b.rightX,
     y: Math.round(b.topY + clampedRatio * span),
+    effectiveEdge,
   };
 }
 
 function resolveNearestHorizontalEdgeDock(x: number, y: number): PersistedDockState {
   const probe = computeLauncherBounds();
   const cx = x + LAUNCHER_SIZE / 2;
-  const edge: DockSide = cx < probe.viewportW / 2 ? 'left' : 'right';
+  const midpoint = probe.isExploreSplit
+    ? (probe.leftX + probe.rightX + LAUNCHER_SIZE) / 2
+    : probe.viewportW / 2;
+  const edge: DockSide = cx < midpoint ? 'left' : 'right';
   const b = computeLauncherBounds(edge);
   const clampedY = Math.min(b.bottomY, Math.max(b.topY, y));
   const span = b.bottomY - b.topY;
@@ -749,6 +820,7 @@ export function AssistantWidget() {
   const [isLauncherReady, setIsLauncherReady] = useState(false);
   const [isDraggingLauncher, setIsDraggingLauncher] = useState(false);
   const dragMovedRef = useRef(false);
+  const userDraggedOnExploreRef = useRef(false);
   const dockSide: DockSide = dockState.edge;
 
   const [panelPos, setPanelPos] = useState<{ x: number; y: number }>({
@@ -850,8 +922,9 @@ export function AssistantWidget() {
 
   const snapLauncherTo = useCallback(
     (target: PersistedDockState, withSpring: boolean) => {
-      const pos = dockStateToCoords(target);
-      launcherPosRef.current = pos;
+      const preferExploreMapLeft = !userDraggedOnExploreRef.current;
+      const pos = dockStateToCoords(target, preferExploreMapLeft);
+      launcherPosRef.current = { x: pos.x, y: pos.y };
       if (withSpring) {
         void animate(launcherX, pos.x, EDGE_SPRING);
         void animate(launcherY, pos.y, EDGE_SPRING);
@@ -866,6 +939,7 @@ export function AssistantWidget() {
   useEffect(() => {
     if (!mounted || typeof window === 'undefined') return;
 
+    userDraggedOnExploreRef.current = false;
     const initial = readPersistedDockState();
     dockStateRef.current = initial;
     setDockState(initial);
@@ -896,6 +970,14 @@ export function AssistantWidget() {
       }, 180);
     };
 
+    // Re-sync shortly after route mount so /explore map canvas & sheet handle rects are measured
+    const mountSyncRaf = window.requestAnimationFrame(() => {
+      snapLauncherTo(dockStateRef.current, false);
+    });
+    const mountSyncTimer = window.setTimeout(() => {
+      snapLauncherTo(dockStateRef.current, false);
+    }, 240);
+
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('orientationchange', handleViewportChange);
     window.addEventListener(
@@ -907,6 +989,8 @@ export function AssistantWidget() {
       handleDynamicObstructionSync
     );
     return () => {
+      window.cancelAnimationFrame(mountSyncRaf);
+      window.clearTimeout(mountSyncTimer);
       if (syncRaf) window.cancelAnimationFrame(syncRaf);
       if (syncTimer) window.clearTimeout(syncTimer);
       window.removeEventListener('resize', handleViewportChange);
@@ -960,6 +1044,7 @@ export function AssistantWidget() {
       attributeFilter: [
         'data-modal-open',
         'data-pnd-drawer-open',
+        'data-explore-fab-hidden',
         'data-floating-cart-open',
         'style',
       ],
@@ -1025,6 +1110,7 @@ export function AssistantWidget() {
       launcherX.get(),
       launcherY.get()
     );
+    userDraggedOnExploreRef.current = true;
     dockStateRef.current = next;
     setDockState(next);
     savePersistedDockState(next);

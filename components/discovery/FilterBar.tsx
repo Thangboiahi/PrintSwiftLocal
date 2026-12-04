@@ -775,15 +775,19 @@ export function FilterBar({
     <div>
       {/* ===============================================================
           PASS V7: STREAMLINED EXPANDED PANEL (Mobile Tray + Desktop Strip)
-          When `isDiscoveryCollapsed === true`, renders ZERO extra rows below
-          the unified 1-row search bar!
+          When `isDiscoveryCollapsed === true`, renders only compact active
+          filter chips (if any) below the 1-row search bar!
          =============================================================== */}
+      {isDiscoveryCollapsed && hasActiveFilterChips && (
+        <div className="mt-1">{renderActiveFilterChipsRow()}</div>
+      )}
+
       {!isDiscoveryCollapsed && (
         <>
-          {/* 1. MOBILE EXPANDED COLLAPSIBLE TRAY (<lg) — max-h-[52vh] with internal scroll */}
+          {/* 1. MOBILE EXPANDED COLLAPSIBLE TRAY (<lg) — capped on portrait and short landscape */}
           <div
             data-testid="mobile-expanded-filter-tray"
-            className="lg:hidden mt-1.5 max-h-[52vh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/98 p-2.5 shadow-lg space-y-2 backdrop-blur-md"
+            className="lg:hidden mt-1.5 max-h-[52vh] [@media(max-height:500px)]:max-h-[46dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/98 p-2.5 shadow-lg space-y-2 backdrop-blur-md"
           >
             {/* Row A: Compact Utility Strip (Scope + Sort + Map/List + Advanced Filters) */}
             <div className="flex flex-wrap items-center justify-between gap-1.5">

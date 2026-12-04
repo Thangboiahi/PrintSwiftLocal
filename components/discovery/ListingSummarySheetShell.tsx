@@ -389,7 +389,7 @@ export function ListingSummarySheetShell({
       aria-modal="true"
       aria-label={ariaLabel || `Quick summary for ${cleanTitle}`}
       data-testid={testId}
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:px-4 sm:pt-[calc(var(--app-header-height,56px)+12px)] sm:pb-4 [@media(max-height:500px)]:items-center [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-2 backdrop-blur-xs"
     >
       <motion.div
         initial={{ opacity: 0, y: 28, scale: 0.985 }}
@@ -397,10 +397,10 @@ export function ListingSummarySheetShell({
         exit={{ opacity: 0, y: 24, scale: 0.985 }}
         transition={{ duration: 0.18, ease: 'easeOut' }}
         onClick={(e) => e.stopPropagation()}
-        className={`flex w-full ${maxWidthClassName} max-h-[92dvh] sm:max-h-[88dvh] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl`}
+        className={`flex w-full ${maxWidthClassName} max-h-[92dvh] sm:max-h-[calc(100dvh-var(--app-header-height,56px)-28px)] [@media(max-height:500px)]:max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl [@media(max-height:500px)]:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl`}
       >
         {/* Mobile Sheet Grab Indicator */}
-        <div className="flex sm:hidden items-center justify-center pt-2 pb-1 bg-[var(--ps-surface)] shrink-0">
+        <div className="flex sm:hidden [@media(max-height:500px)]:hidden items-center justify-center pt-2 pb-1 bg-[var(--ps-surface)] shrink-0">
           <span className="h-1 w-10 rounded-full bg-[var(--ps-border)]" />
         </div>
 
@@ -497,7 +497,7 @@ export function ListingSummarySheetShell({
         {/* Scrollable Content Region */}
         <div className="flex-1 overflow-y-auto overscroll-contain">
           {/* Top Full-Bleed Rounded Auto-Scrolling Photo Gallery + Lightbox + 360° */}
-          <div className="px-2.5 pt-1 sm:px-0 sm:pt-0">
+          <div className="px-2.5 pt-1 sm:px-0 sm:pt-0 [@media(max-height:500px)]:px-0 [@media(max-height:500px)]:pt-0">
             <ListingMediaGallery
               images={images}
               panoramas={panoramas}
@@ -506,15 +506,15 @@ export function ListingSummarySheetShell({
               category={listing.category}
               listingVertical={listing.listing_vertical}
               coordinates={listing.coordinates}
-              aspectClassName="aspect-[16/9]"
-              roundedClassName="rounded-2xl sm:rounded-none"
+              aspectClassName="aspect-[16/9] [@media(max-height:500px)]:aspect-auto [@media(max-height:500px)]:h-[110px] [@media(max-height:500px)]:max-h-[110px]"
+              roundedClassName="rounded-2xl sm:rounded-none [@media(max-height:500px)]:rounded-none"
               autoPlayMs={4000}
               topLeftSlot={verticalBadgeSlot}
             />
           </div>
 
           {/* Tight Identity & Vertical Specs Strip */}
-          <div className="px-4 pt-3.5 pb-4 sm:px-5 space-y-3.5">
+          <div className="px-4 pt-3.5 pb-4 sm:px-5 [@media(max-height:500px)]:px-3.5 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-2.5 space-y-3.5 [@media(max-height:500px)]:space-y-2">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">

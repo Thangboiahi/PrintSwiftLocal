@@ -51,7 +51,7 @@ export function UniversalActionModal({ target, onClose }: UniversalActionModalPr
     <div
       data-testid="universal-action-modal"
       data-action-kind={target.kind}
-      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
+      className="fixed inset-0 z-[100] flex items-end sm:items-center [@media(max-height:500px)]:items-center justify-center p-0 sm:p-4 [@media(max-height:500px)]:p-2 overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-label={`${getUniversalActionSubtitle(target)} — ${target.listingTitle}`}
@@ -63,8 +63,8 @@ export function UniversalActionModal({ target, onClose }: UniversalActionModalPr
         onClick={onClose}
         className="absolute inset-0 bg-slate-950/70 backdrop-blur-xs cursor-default"
       />
-      <div className="relative flex w-full max-w-2xl max-h-[92dvh] flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl">
-        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--ps-border)] px-3 py-2">
+      <div className="relative flex w-full max-w-2xl max-h-[92dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl [@media(max-height:500px)]:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl">
+        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--ps-border)] px-3 py-2 [@media(max-height:500px)]:py-1.5">
           <button
             type="button"
             onClick={onClose}
@@ -97,7 +97,7 @@ export function UniversalActionModal({ target, onClose }: UniversalActionModalPr
         </div>
         <div
           data-testid="universal-action-modal-body"
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4 pb-6"
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 sm:p-4 [@media(max-height:500px)]:p-2.5 pb-6"
         >
           <UniversalActionBody key={`${target.kind}:${target.listingId}`} target={target} onClose={onClose} />
         </div>

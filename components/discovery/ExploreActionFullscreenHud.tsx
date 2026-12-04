@@ -11,8 +11,8 @@
  *   and fullscreen on/off toggles.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown, ChevronUp, X } from 'lucide-react';
 import type { UnifiedBookingLiveSummary } from '@/components/bookings/UnifiedBookingFlow';
 import { BookingFullscreenHud } from '@/components/discovery/BookingFullscreenHud';
 import { UniversalActionBody } from '@/components/actions/UniversalActionBody';
@@ -43,6 +43,7 @@ function GenericActionHud({
   onExpandedChange,
 }: ExploreActionFullscreenHudProps) {
   const [isExpanded, setIsExpanded] = useState<boolean>(defaultExpanded);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
   const isSheetOpen = isExpanded && !isSuppressed;
   const collapse = useCallback(() => setIsExpanded(false), []);
 
@@ -51,6 +52,20 @@ function GenericActionHud({
   }, [isSheetOpen, onExpandedChange]);
 
   useEffect(() => () => onExpandedChange?.(false), [onExpandedChange]);
+
+  // Reset scroll to top (Step 1) whenever a new action opens or expands
+  useEffect(() => {
+    if (!isSheetOpen) return;
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0;
+    }
+    const rafId = requestAnimationFrame(() => {
+      if (bodyScrollRef.current) {
+        bodyScrollRef.current.scrollTop = 0;
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isSheetOpen, target.kind, target.listingId]);
 
   // Body-portaled sub-modals (payment, dish customiser, visit form) cannot paint over a
   // native-fullscreen element: drop native fullscreen, keep CSS viewport-fill fullscreen.
@@ -84,6 +99,44 @@ function GenericActionHud({
 
   const subtitle = getUniversalActionSubtitle(target);
 
+  const showStickyActionFooter =
+    isSheetOpen &&
+    (target.kind === 'print' || target.kind === 'visit' || target.kind === 'enquiry');
+
+  const stickyFooterLabel =
+    target.kind === 'print'
+      ? 'Review & Continue'
+      : target.kind === 'visit'
+        ? 'Confirm Visit'
+        : 'Send Enquiry';
+
+  const handlePinnedActionClick = useCallback(() => {
+    const container = bodyScrollRef.current;
+    if (!container) return;
+
+    const primaryBtn = container.querySelector<HTMLButtonElement>(
+      'button[type="submit"]:not(:disabled), [data-testid="enquiry-submit-btn"]:not(:disabled)'
+    );
+    if (primaryBtn) {
+      const containerRect = container.getBoundingClientRect();
+      const btnRect = primaryBtn.getBoundingClientRect();
+      const isVisible =
+        btnRect.top >= containerRect.top &&
+        btnRect.bottom <= containerRect.bottom + 24;
+      if (isVisible) {
+        primaryBtn.click();
+      } else {
+        primaryBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
+
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: 'smooth',
+    });
+  }, []);
+
   return (
     <div
       data-testid="explore-action-fullscreen-hud"
@@ -91,30 +144,37 @@ function GenericActionHud({
       data-state={isSheetOpen ? 'expanded' : 'collapsed'}
       className={`pointer-events-auto absolute bottom-4 inset-x-3 z-40 mx-auto max-w-xl flex flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl transition-all duration-200 ${
         isSuppressed ? 'hidden' : ''
-      } ${isSheetOpen ? 'max-h-[min(84dvh,calc(100%-2rem))]' : ''}`}
+      } ${
+        isSheetOpen
+          ? 'max-h-[min(84dvh,calc(100%-2rem))] [@media(max-height:500px)_and_(min-width:600px)]:inset-x-auto [@media(max-height:500px)_and_(min-width:600px)]:left-auto [@media(max-height:500px)_and_(min-width:600px)]:right-3 [@media(max-height:500px)_and_(min-width:600px)]:top-3 [@media(max-height:500px)_and_(min-width:600px)]:bottom-3 [@media(max-height:500px)_and_(min-width:600px)]:w-[360px] [@media(max-height:500px)_and_(min-width:600px)]:max-w-[48vw] [@media(max-height:500px)_and_(min-width:600px)]:max-h-none [@media(max-height:500px)_and_(min-width:600px)]:mx-0'
+          : ''
+      }`}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       role="region"
       aria-label={`${subtitle} — ${target.listingTitle}`}
     >
-      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 px-2.5 py-1">
         <button
           type="button"
           onClick={isSheetOpen ? collapse : handleExpand}
           aria-expanded={isSheetOpen}
           aria-controls="explore-action-fullscreen-hud-body"
           data-testid="explore-action-fullscreen-hud-toggle"
-          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl px-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
         >
           <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs">
             <UniversalActionGlyph target={target} className="h-4 w-4" />
           </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-bold text-[var(--ps-text)] leading-tight">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="truncate text-[13px] font-bold leading-tight text-[var(--ps-text)]">
               {target.listingTitle}
             </p>
-            <p className="mt-0.5 truncate text-[11px] font-medium text-[var(--ps-text-muted)]">
-              {isSheetOpen ? subtitle : `${subtitle} · tap to continue`}
+            <p
+              data-testid="explore-action-fullscreen-hud-subtitle"
+              className="truncate text-[11px] font-medium leading-tight text-[var(--ps-text-muted)]"
+            >
+              {isSheetOpen ? subtitle : `${subtitle} · tap to expand`}
             </p>
           </div>
         </button>
@@ -143,16 +203,42 @@ function GenericActionHud({
       </div>
       {/* Always mounted: keeps cart / form input alive while collapsed */}
       <div
+        ref={bodyScrollRef}
         id="explore-action-fullscreen-hud-body"
         data-testid="explore-action-fullscreen-hud-body"
         className={
           isSheetOpen
-            ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-[var(--ps-border)] p-3 pb-4'
+            ? 'min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain border-t border-[var(--ps-border)] p-2.5 sm:p-3 pb-4'
             : 'hidden'
         }
       >
         <UniversalActionBody target={target} onClose={onClose} />
       </div>
+
+      {showStickyActionFooter && (
+        <div
+          data-testid="explore-action-fullscreen-hud-footer"
+          className="shrink-0 border-t border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 flex items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-bold text-[var(--ps-text)]">
+              {subtitle}
+            </p>
+            <p className="truncate text-[10px] text-[var(--ps-text-muted)]">
+              {target.listingTitle}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handlePinnedActionClick}
+            data-testid="explore-action-fullscreen-hud-cta"
+            className="inline-flex min-h-[44px] h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-3.5 text-xs font-bold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
+          >
+            <span>{stickyFooterLabel}</span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

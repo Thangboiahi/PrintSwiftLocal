@@ -21,6 +21,8 @@ import { trackAppEvent } from '@/lib/analytics/track';
 export interface EnquiryFormProps {
   listingId: string;
   listingTitle?: string;
+  /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
+  embedded?: boolean;
 }
 
 export function triggerOpenOwnerMessagingCenter() {
@@ -29,7 +31,11 @@ export function triggerOpenOwnerMessagingCenter() {
   }
 }
 
-export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
+export function EnquiryForm({
+  listingId,
+  listingTitle,
+  embedded = false,
+}: EnquiryFormProps) {
   const [senderName, setSenderName] = useState('');
   const [senderContact, setSenderContact] = useState('');
   const [message, setMessage] = useState('');
@@ -128,17 +134,21 @@ export function EnquiryForm({ listingId, listingTitle }: EnquiryFormProps) {
   return (
     <section
       data-testid="listing-enquiry-form-section"
-      className="relative rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
+      className={
+        embedded
+          ? 'relative min-w-0 overflow-x-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 shadow-xs space-y-3'
+          : 'relative rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4'
+      }
     >
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
-        <div className="flex items-center gap-2">
-          <MessageSquare className="h-5 w-5 text-[var(--ps-accent)]" />
-          <h2 className="text-base font-bold text-[var(--ps-text)]">
+        <div className="flex items-center gap-2 min-w-0">
+          <MessageSquare className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[var(--ps-accent)]" />
+          <h2 className="text-sm sm:text-base font-bold text-[var(--ps-text)]">
             Send an Enquiry to the Listing Owner
           </h2>
         </div>
-        {listingTitle && (
+        {!embedded && listingTitle && (
           <span className="text-xs font-medium text-[var(--ps-text-muted)] truncate max-w-xs">
             Re: {listingTitle}
           </span>

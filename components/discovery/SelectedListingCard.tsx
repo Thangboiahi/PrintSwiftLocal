@@ -2,12 +2,10 @@
 
 import React, { useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import {
   ArrowLeft,
   BadgeCheck,
   BedDouble,
-  Bookmark,
   Briefcase,
   Building2,
   Calendar,
@@ -16,26 +14,19 @@ import {
   Landmark,
   Loader2,
   MapPin,
-  MessageSquare,
   Navigation,
   PanelRightOpen,
   Printer,
-  ShoppingBag,
   Star,
   Store,
   Trophy,
-  Truck,
   UtensilsCrossed,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
-import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
-import {
-  resolveListingPrimaryAction,
-  toUniversalActionTarget,
-} from '@/lib/discovery/listing-actions';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { resolveListingPrimaryAction } from '@/lib/discovery/listing-actions';
 import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
 import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import { useAppStore } from '@/lib/store';
@@ -46,8 +37,6 @@ import {
   getListingNumericPriceInr,
   getListingVerticalConfig,
   isListingPriceOnRequest,
-  LISTING_ENQUIRY_ANCHOR_ID,
-  type ListingPrimaryCtaKind,
   type ListingVerticalIconKey,
 } from '@/lib/verticals/listing-vertical-config';
 import { Listing, ListingCategory } from '@/lib/types';
@@ -170,7 +159,6 @@ export function ListingThumbnail({
           className={`w-full h-full object-cover object-center ${imgClassName}`}
         />
       ) : (
-        // Icon-only fallback: never render (truncated) category text like "REAL..." inside small thumbs.
         <div
           role="img"
           aria-label={alt}
@@ -212,9 +200,8 @@ interface SelectedListingCardProps {
   isLoadingDetails?: boolean;
 }
 
-const ICON_BTN =
-  'min-h-[44px] min-w-[44px] w-11 h-11 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]';
-const ICON_BTN_NEUTRAL = `${ICON_BTN} border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]`;
+const ICON_BTN_NEUTRAL =
+  'min-h-[44px] min-w-[44px] w-11 h-11 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]';
 
 export function SelectedListingCard({
   listing,
@@ -229,17 +216,11 @@ export function SelectedListingCard({
   variant = 'desktop-sidebar',
   isLoadingDetails = false,
 }: SelectedListingCardProps) {
-  const { savedListingIds, toggleSavedListing, customDefaultCenter } =
-    useAppStore();
+  const { customDefaultCenter } = useAppStore();
   const { hubLocalities } = useAppConfig();
-  const isSaved = savedListingIds.includes(listing.id);
-  const isCivic = Boolean(
-    listing.is_civic_record || listing.listing_vertical === 'public_civic'
-  );
+
   const config = getListingVerticalConfig(listing, { printProfile });
-  // Pass 1: shared resolver → ONE label/flow on every surface
   const primaryAction = resolveListingPrimaryAction(listing, { printProfile });
-  const { startAction } = useUniversalAction();
 
   const isRealEstate = config.vertical === 'real_estate';
   const showPrice =
@@ -284,8 +265,6 @@ export function SelectedListingCard({
     formatLocalityBreadcrumb(listing.locality_id || listing.locality, hubLocalities) ||
     listing.locality;
 
-  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-
   const handleBodyKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
@@ -296,140 +275,112 @@ export function SelectedListingCard({
 
   const primaryClassName =
     'flex-1 min-w-0 min-h-[44px] h-11 px-3 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] text-[var(--btn-primary-fg,var(--ps-accent-fg))] font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]';
+
   return (
     <div
       data-testid="selected-listing-preview-card"
       data-variant={variant}
       data-listing-vertical={config.vertical}
-      className="w-full rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/98 backdrop-blur-md shadow-xl p-3 sm:p-3.5 space-y-2.5 text-xs"
+      className="w-full rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/98 backdrop-blur-md shadow-xl p-2.5 sm:p-3 space-y-2 text-xs"
     >
-      {/* Header: tappable body (opens Summary sheet) + dismiss controls */}
-      <div className="flex items-start gap-1.5">
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={onExpandDetails}
-          onKeyDown={handleBodyKeyDown}
-          aria-label={`Open quick summary for ${cleanTitle}`}
-          aria-busy={isLoadingDetails || undefined}
-          data-testid="selected-listing-open-summary"
-          className="min-w-0 flex-1 flex items-start gap-2.5 sm:gap-3 rounded-xl -m-1 p-1 cursor-pointer hover:bg-[var(--ps-surface-alt)]/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
-        >
-          <div className="relative shrink-0">
-            <ListingThumbnail
-              src={listing.coverImage}
-              alt={cleanTitle}
-              category={listing.category}
-              iconKey={config.iconKey}
-              show360Badge={has360}
-              className="w-16 h-16 sm:w-[74px] sm:h-[74px] shrink-0"
-            />
-            {isVerified && (
-              <span
-                title="Verified on DD oodle"
-                className="pointer-events-none absolute top-1 left-1 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
-              >
-                <BadgeCheck className="h-3 w-3" aria-hidden="true" />
-              </span>
-            )}
-          </div>
-
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center gap-1">
-              <span
-                title={config.iconLabel}
-                data-testid="selected-listing-eyebrow"
-                className="inline-block rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] truncate max-w-[160px]"
-              >
-                {config.eyebrowLabel}
-              </span>
-              {distanceText && (
-                <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
-                  {distanceText}
-                  {routeEstimate?.durationText
-                    ? ` · ${routeEstimate.durationText}`
-                    : ''}
-                </span>
-              )}
-              {isLoadingDetails && (
-                <Loader2
-                  className="w-3 h-3 animate-spin text-[var(--ps-text-muted)] shrink-0"
-                  aria-label="Loading details"
-                />
-              )}
-            </div>
-            <div className="flex items-start gap-1">
-              <h3 className="text-sm font-bold text-[var(--ps-text)] leading-snug line-clamp-2 min-w-0">
-                {cleanTitle}
-              </h3>
-              {isSample && (
-                <span className="shrink-0 mt-0.5 rounded px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]">
-                  Sample
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)]">
-              {localityText && (
-                <span className="inline-flex items-center gap-0.5 min-w-0 max-w-[185px]">
-                  <MapPin className="w-3 h-3 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-                  <span className="truncate">{localityText}</span>
-                </span>
-              )}
-              {priceLabel && (
-                <span
-                  data-testid="selected-listing-price"
-                  className="px-2 py-0.5 rounded-md bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] font-bold tabular-nums"
-                >
-                  {priceLabel}
-                </span>
-              )}
-              {listing.rating > 0 && (
-                <span className="inline-flex items-center gap-0.5 font-bold text-amber-600 dark:text-amber-400 tabular-nums">
-                  <Star className="w-3 h-3 fill-current" aria-hidden="true" />
-                  <span>{listing.rating.toFixed(1)}</span>
-                </span>
-              )}
-            </div>
-          </div>
+      {/* Compact Tappable Body (Max 3 Lines): opens Summary Sheet in normal & fullscreen modes */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onExpandDetails}
+        onKeyDown={handleBodyKeyDown}
+        aria-label={`Open quick summary for ${cleanTitle}`}
+        aria-busy={isLoadingDetails || undefined}
+        data-testid="selected-listing-open-summary"
+        className="flex items-center gap-2.5 rounded-xl -m-1 p-1 cursor-pointer hover:bg-[var(--ps-surface-alt)]/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+      >
+        <div className="relative shrink-0">
+          <ListingThumbnail
+            src={listing.coverImage}
+            alt={cleanTitle}
+            category={listing.category}
+            iconKey={config.iconKey}
+            show360Badge={has360}
+            className="w-14 h-14 sm:w-16 sm:h-16 shrink-0"
+          />
+          {isVerified && (
+            <span
+              title="Verified on DD oodle"
+              className="pointer-events-none absolute top-1 left-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
+            >
+              <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {showReopenSidebarAction && onReopenDesktopSidebar && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onReopenDesktopSidebar();
-              }}
-              title="Show listings sidebar"
-              aria-label="Show listings sidebar"
-              className={ICON_BTN_NEUTRAL}
-            >
-              <PanelRightOpen className="w-4 h-4" aria-hidden="true" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClearSelection();
-            }}
-            title="Close preview"
-            aria-label="Close selected listing preview"
-            data-testid="selected-listing-close-btn"
-            className={ICON_BTN_NEUTRAL}
-          >
-            {variant === 'desktop-sidebar' ? (
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            ) : (
-              <X className="w-4 h-4" aria-hidden="true" />
+        <div className="min-w-0 flex-1 space-y-0.5">
+          {/* Line 1: Title */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h3 className="truncate text-sm font-bold text-[var(--ps-text)] leading-tight">
+              {cleanTitle}
+            </h3>
+            {isSample && (
+              <span className="shrink-0 rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
+                Sample
+              </span>
             )}
-          </button>
+            {isLoadingDetails && (
+              <Loader2
+                className="h-3 w-3 animate-spin text-[var(--ps-text-muted)] shrink-0"
+                aria-label="Loading details"
+              />
+            )}
+          </div>
+
+          {/* Line 2: Single Locality + Single Distance */}
+          <div className="flex items-center gap-1 text-[11px] text-[var(--ps-text-muted)] min-w-0">
+            <MapPin
+              className="h-3 w-3 shrink-0 text-[var(--ps-accent)]"
+              aria-hidden="true"
+            />
+            <span className="truncate">{localityText || 'Local hub'}</span>
+            {distanceText && (
+              <span className="shrink-0 font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                · {distanceText}
+                {routeEstimate?.durationText
+                  ? ` (${routeEstimate.durationText})`
+                  : ''}
+              </span>
+            )}
+          </div>
+
+          {/* Line 3: Compact Price / Status / Rating */}
+          <div className="flex items-center gap-1.5 min-w-0 overflow-hidden text-[10px]">
+            {priceLabel && (
+              <span
+                data-testid="selected-listing-price"
+                className="shrink-0 rounded-md bg-[var(--ps-accent)]/12 px-1.5 py-0.5 font-bold text-[var(--ps-accent)] tabular-nums"
+              >
+                {priceLabel}
+              </span>
+            )}
+            <span
+              title={config.iconLabel}
+              data-testid="selected-listing-eyebrow"
+              className="truncate rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 font-bold uppercase tracking-wider text-[var(--ps-text-muted)]"
+            >
+              {config.eyebrowLabel}
+            </span>
+            {listing.rating > 0 && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                <span>{listing.rating.toFixed(1)}</span>
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Controls: exactly one vertical-aware primary CTA + ≤3 compact icon buttons */}
-      <div className="flex items-center gap-1.5" data-testid="selected-listing-controls">
+      {/* Controls: ONE primary CTA + compact Directions icon + dismiss × */}
+      <div
+        className="flex items-center gap-1.5"
+        data-testid="selected-listing-controls"
+      >
         <ListingPrimaryActionButton
           listing={listing}
           action={primaryAction}
@@ -446,8 +397,8 @@ export function SelectedListingCard({
               e.stopPropagation();
               onGetDirections(listing);
             }}
-            title="Route"
-            aria-label={`Route to ${cleanTitle}`}
+            title="Directions"
+            aria-label={`Directions to ${cleanTitle}`}
             data-testid="selected-listing-route-btn"
             className={ICON_BTN_NEUTRAL}
           >
@@ -455,20 +406,18 @@ export function SelectedListingCard({
           </button>
         )}
 
-        {config.supportsPickNDrop && (
+        {showReopenSidebarAction && onReopenDesktopSidebar && (
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              const target = toUniversalActionTarget(listing, 'pnd');
-              if (target) startAction(target);
+              onReopenDesktopSidebar();
             }}
-            title="Pick N Drop from here"
-            aria-label={`Book Pick N Drop from ${cleanTitle}`}
-            data-testid="selected-listing-pnd-btn"
+            title="Show listings sidebar"
+            aria-label="Show listings sidebar"
             className={ICON_BTN_NEUTRAL}
           >
-            <Truck className="w-4 h-4" aria-hidden="true" />
+            <PanelRightOpen className="w-4 h-4" aria-hidden="true" />
           </button>
         )}
 
@@ -476,19 +425,18 @@ export function SelectedListingCard({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            toggleSavedListing(listing.id);
+            onClearSelection();
           }}
-          title={isSaved ? 'Remove bookmark' : 'Save listing'}
-          aria-label={isSaved ? `Remove bookmark for ${cleanTitle}` : `Save ${cleanTitle}`}
-          aria-pressed={isSaved}
-          data-testid="selected-listing-save-btn"
-          className={`${ICON_BTN} ${
-            isSaved
-              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
-              : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-          }`}
+          title="Close preview"
+          aria-label="Close selected listing preview"
+          data-testid="selected-listing-close-btn"
+          className={ICON_BTN_NEUTRAL}
         >
-          <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+          {variant === 'desktop-sidebar' ? (
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          ) : (
+            <X className="w-4 h-4" aria-hidden="true" />
+          )}
         </button>
       </div>
     </div>
