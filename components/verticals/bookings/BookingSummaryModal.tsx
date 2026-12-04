@@ -1,25 +1,25 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
   CalendarDays,
   Clock,
   Info,
   Layers,
-  Phone,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
+import {
+  ListingSummarySheetActionsContext,
+  ListingSummarySheetShell,
+} from '@/components/discovery/ListingSummarySheetShell';
 import {
   formatBookingInr,
   getBookingUnitShortLabel,
   getTodayIstYmd,
   type ApiAvailabilityResponse,
 } from '@/lib/bookings/client-helpers';
-import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import type { Listing } from '@/lib/types';
 
 export interface BookingSummaryModalProps {
@@ -37,6 +37,8 @@ export function BookingSummaryModal({
     useState<ApiAvailabilityResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const { onStartInlineBooking } = useContext(ListingSummarySheetActionsContext);
 
   const todayYmd = useMemo(() => getTodayIstYmd(), []);
 
@@ -108,7 +110,6 @@ export function BookingSummaryModal({
   const resourceCount =
     availability?.resources?.length || Number(summary.resource_count || 0);
 
-  const liveCaps = resolveListingLiveCapabilities(listing);
   const rateText =
     minRateInr !== null
       ? `From ${formatBookingInr(minRateInr)}/${unitLabel}`
@@ -153,9 +154,23 @@ export function BookingSummaryModal({
       shortcuts={[
         {
           key: 'book_now',
-          label: 'Book Now',
+          label:
+            listing.booking_mode === 'per_seat_matrix' ||
+            listing.booking_mode === 'per_person'
+              ? 'Book Seat'
+              : 'Book Slot',
           icon: CalendarDays,
-          href: `/listing/${encodeURIComponent(listing.id)}/book`,
+          onClick: () => {
+            if (onStartInlineBooking) {
+              onClose();
+              onStartInlineBooking({
+                listing,
+                initialResourceId: primaryResource?.resourceId || null,
+              });
+              return;
+            }
+            setBookingModalOpen(true);
+          },
           tone: 'primary',
           testId: 'booking-summary-primary-cta',
         },
@@ -200,19 +215,25 @@ export function BookingSummaryModal({
           ) : hasSlotGrid ? (
             <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin">
               {slots.map((slot) => (
-                <Link
+                <button
                   key={slot.startAt}
-                  href={`/listing/${encodeURIComponent(listing.id)}/book`}
-                  onClick={(e) => {
-                    if (!slot.isAvailable) {
-                      e.preventDefault();
+                  type="button"
+                  disabled={!slot.isAvailable}
+                  onClick={() => {
+                    if (!slot.isAvailable) return;
+                    if (onStartInlineBooking) {
+                      onClose();
+                      onStartInlineBooking({
+                        listing,
+                        initialResourceId: primaryResource?.resourceId || null,
+                      });
                       return;
                     }
-                    onClose();
+                    setBookingModalOpen(true);
                   }}
                   className={`flex flex-col justify-between shrink-0 min-w-[112px] min-h-[44px] rounded-xl border px-2.5 py-2 text-left transition ${
                     slot.isAvailable
-                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-900 hover:bg-emerald-500/15 dark:text-emerald-200'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-900 hover:bg-emerald-500/15 dark:text-emerald-200 cursor-pointer'
                       : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] opacity-60 cursor-not-allowed'
                   }`}
                 >
@@ -240,7 +261,7 @@ export function BookingSummaryModal({
                       </span>
                     )}
                   </div>
-                </Link>
+                </button>
               ))}
             </div>
           ) : availability && availability.resources.length > 0 ? (
@@ -290,6 +311,17 @@ export function BookingSummaryModal({
         </div>
 
       </div>
+      {bookingModalOpen && (
+        <UnifiedBookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => setBookingModalOpen(false)}
+          listingId={listing.id}
+          listingTitle={listing.title}
+          listingVertical={listing.listing_vertical || 'booking_venue'}
+          initialMode={listing.booking_mode || 'slot_hourly'}
+          initialResourceId={primaryResource?.resourceId || null}
+        />
+      )}
     </ListingSummarySheetShell>
   );
 }

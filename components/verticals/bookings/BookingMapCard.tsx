@@ -1,8 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import {
   Bookmark,
   CalendarDays,
@@ -11,12 +10,12 @@ import {
   MapPin,
   Star,
 } from 'lucide-react';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import {
   formatBookingInr,
   getBookingUnitShortLabel,
 } from '@/lib/bookings/client-helpers';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
-import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import { ShareButton } from '@/components/ui/ShareButton';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
@@ -33,6 +32,7 @@ export interface BookingMapCardProps {
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onOpenSummary: () => void;
+  onBook?: () => void;
   onCenterOnMap: () => void;
   onToggleSave: () => void;
 }
@@ -47,9 +47,11 @@ export function BookingMapCard({
   onMouseEnter,
   onMouseLeave,
   onOpenSummary,
+  onBook,
   onCenterOnMap,
   onToggleSave,
 }: BookingMapCardProps) {
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const summary = item.vertical_summary || {};
   const minRateInr =
     summary.min_rate_inr !== null &&
@@ -277,20 +279,39 @@ export function BookingMapCard({
           </button>
         </div>
 
-        <Link
-          href={
-            resolveListingLiveCapabilities(item).canBookVenueOrStay
-              ? `/listing/${encodeURIComponent(item.id)}/book`
-              : `/listing/${encodeURIComponent(item.id)}`
-          }
-          onClick={(e) => e.stopPropagation()}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onBook) {
+              onBook();
+              return;
+            }
+            setBookingModalOpen(true);
+          }}
           data-testid={`booking-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 whitespace-nowrap"
+          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 whitespace-nowrap cursor-pointer"
         >
           <CalendarDays className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Book Slot</span>
-        </Link>
+          <span>
+            {item.booking_mode === 'per_seat_matrix' ||
+            item.booking_mode === 'per_person'
+              ? 'Book Seat'
+              : 'Book Slot'}
+          </span>
+        </button>
       </div>
+
+      {bookingModalOpen && (
+        <UnifiedBookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => setBookingModalOpen(false)}
+          listingId={item.id}
+          listingTitle={item.title}
+          listingVertical={item.listing_vertical || 'booking_venue'}
+          initialMode={item.booking_mode || 'slot_hourly'}
+        />
+      )}
     </div>
   );
 }

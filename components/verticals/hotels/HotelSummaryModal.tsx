@@ -1,16 +1,17 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
   BedDouble,
   CheckCircle2,
   Clock,
   Info,
-  Phone,
 } from 'lucide-react';
-import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
+import {
+  ListingSummarySheetActionsContext,
+  ListingSummarySheetShell,
+} from '@/components/discovery/ListingSummarySheetShell';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   addDaysToYmd,
@@ -21,7 +22,6 @@ import {
   getTodayIstYmd,
   type ApiAvailabilityResponse,
 } from '@/lib/bookings/client-helpers';
-import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import type { Listing } from '@/lib/types';
 
 export interface HotelSummaryModalProps {
@@ -35,7 +35,6 @@ export function HotelSummaryModal({
   onClose,
   onOpenFullDetailPage,
 }: HotelSummaryModalProps) {
-  const liveCaps = resolveListingLiveCapabilities(listing);
   const todayYmd = useMemo(() => getTodayIstYmd(), []);
   const [checkIn, setCheckIn] = useState<string>(todayYmd);
   const [checkOut, setCheckOut] = useState<string>(() =>
@@ -45,6 +44,8 @@ export function HotelSummaryModal({
     useState<ApiAvailabilityResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const { onStartInlineBooking } = useContext(ListingSummarySheetActionsContext);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,11 +113,6 @@ export function HotelSummaryModal({
 
   const nights = diffYmdDays(checkIn, checkOut);
   const isTonight = checkIn === todayYmd && nights === 1;
-  const bookUrl = `/listing/${encodeURIComponent(
-    listing.id
-  )}/book?checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(
-    checkOut
-  )}`;
 
   const handleCheckInChange = (nextCheckIn: string) => {
     setCheckIn(nextCheckIn);
@@ -164,9 +160,20 @@ export function HotelSummaryModal({
       shortcuts={[
         {
           key: 'book_now',
-          label: 'Book Now',
+          label: 'Book Room',
           icon: BedDouble,
-          href: bookUrl,
+          onClick: () => {
+            if (onStartInlineBooking) {
+              onClose();
+              onStartInlineBooking({
+                listing,
+                initialCheckIn: checkIn,
+                initialCheckOut: checkOut,
+              });
+              return;
+            }
+            setBookingModalOpen(true);
+          },
           tone: 'primary',
           testId: 'hotel-summary-primary-cta',
         },
@@ -259,6 +266,18 @@ export function HotelSummaryModal({
         )}
 
       </div>
+      {bookingModalOpen && (
+        <UnifiedBookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => setBookingModalOpen(false)}
+          listingId={listing.id}
+          listingTitle={listing.title}
+          listingVertical="hotel_stay"
+          initialMode="nightly_stay"
+          initialCheckIn={checkIn}
+          initialCheckOut={checkOut}
+        />
+      )}
     </ListingSummarySheetShell>
   );
 }

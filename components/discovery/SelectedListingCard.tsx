@@ -195,6 +195,8 @@ interface SelectedListingCardProps {
   /** Opens the Summary quick-preview sheet (tapping the card header/body). */
   onExpandDetails: () => void;
   onOpenFullPage?: (listingId: string) => void;
+  /** Opens Explore inline booking drawer / fullscreen booking HUD instead of navigating away. */
+  onOpenBooking?: (listing: Listing) => void;
   onZoomToItem?: () => void;
   onGetDirections?: (listing: Listing) => void;
   routeEstimate?: { distanceText: string; durationText: string } | null;
@@ -222,6 +224,7 @@ export function SelectedListingCard({
   printProfile,
   onClearSelection,
   onExpandDetails,
+  onOpenBooking,
   onGetDirections,
   routeEstimate,
   onReopenDesktopSidebar,
@@ -240,15 +243,29 @@ export function SelectedListingCard({
   const primaryCta = config.primaryCta;
   const PrimaryIcon = PRIMARY_CTA_ICONS[primaryCta.kind];
   const encodedId = encodeURIComponent(listing.id);
+  const isBookingPrimaryCta =
+    primaryCta.kind === 'book_slot' ||
+    config.vertical === 'booking_venue' ||
+    config.vertical === 'hotel_stay';
+  const primaryDisplayLabel = isBookingPrimaryCta
+    ? listing.booking_mode === 'per_seat_matrix' ||
+      listing.booking_mode === 'per_person'
+      ? 'Book Seat'
+      : config.vertical === 'hotel_stay'
+        ? 'Book Room'
+        : 'Book Slot'
+    : primaryCta.label;
   // `href: null` CTAs open an in-page card on /listing/[id]; civic enquiries
   // stay in the Summary sheet (helplines / call shortcuts live there).
   const primaryHref: string | null =
-    primaryCta.href ??
-    (primaryCta.kind === 'site_visit'
-      ? `/listing/${encodedId}#request-visit`
-      : isCivic
-        ? null
-        : `/listing/${encodedId}#${LISTING_ENQUIRY_ANCHOR_ID}`);
+    isBookingPrimaryCta && onOpenBooking
+      ? null
+      : (primaryCta.href ??
+        (primaryCta.kind === 'site_visit'
+          ? `/listing/${encodedId}#request-visit`
+          : isCivic
+            ? null
+            : `/listing/${encodedId}#${LISTING_ENQUIRY_ANCHOR_ID}`));
 
   const isRealEstate = config.vertical === 'real_estate';
   const showPrice =
@@ -308,7 +325,7 @@ export function SelectedListingCard({
   const primaryContent = (
     <>
       <PrimaryIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
-      <span className="truncate">{primaryCta.label}</span>
+      <span className="truncate">{primaryDisplayLabel}</span>
     </>
   );
 
@@ -461,7 +478,11 @@ export function SelectedListingCard({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onExpandDetails();
+              if (isBookingPrimaryCta && onOpenBooking) {
+                onOpenBooking(listing);
+              } else {
+                onExpandDetails();
+              }
             }}
             data-testid="selected-listing-primary-cta"
             data-cta-kind={primaryCta.kind}

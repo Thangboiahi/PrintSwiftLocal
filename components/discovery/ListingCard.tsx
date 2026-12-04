@@ -30,6 +30,7 @@ import {
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { useShare } from '@/components/ui/ShareSheetModal';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import { buildListingSharePayload } from '@/lib/utils/share';
 import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import {
@@ -71,6 +72,7 @@ export interface ListingCardProps {
   onZoomToItem: () => void;
   onGetDirections: () => void;
   onStartPickNDrop?: () => void;
+  onBook?: () => void;
   onClearSelection: () => void;
   printProfile?: PrintProfileBadgeSummary | null;
 }
@@ -117,6 +119,7 @@ export function ListingCard({
   onZoomToItem,
   onGetDirections,
   onStartPickNDrop,
+  onBook,
   onClearSelection,
   printProfile = null,
 }: ListingCardProps) {
@@ -179,6 +182,7 @@ export function ListingCard({
     () => (item.vertical_summary || {}) as Record<string, unknown>,
     [item.vertical_summary]
   );
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
 
   const priceLabel = useMemo(() => {
     if (vertical === 'real_estate') {
@@ -282,14 +286,20 @@ export function ListingCard({
         };
       case 'booking_venue':
         return {
-          label: 'Book Slot',
-          href: `/listing/${encodedId}/book`,
+          label:
+            item.booking_mode === 'per_seat_matrix' ||
+            item.booking_mode === 'per_person'
+              ? 'Book Seat'
+              : 'Book Slot',
+          href: null,
+          opensBookingModal: true,
           icon: Calendar,
         };
       case 'hotel_stay':
         return {
-          label: 'Check Rooms',
-          href: `/listing/${encodedId}`,
+          label: 'Book Room',
+          href: null,
+          opensBookingModal: true,
           icon: BedDouble,
         };
       case 'real_estate':
@@ -312,7 +322,7 @@ export function ListingCard({
           icon: MessageCircle,
         };
     }
-  }, [vertical, item.id, item.contactPhone, summary, isAcceptingPrintOnline]);
+  }, [vertical, item.id, item.contactPhone, item.booking_mode, summary, isAcceptingPrintOnline]);
 
   const PrimaryCtaIcon = primaryCta.icon;
 
@@ -722,7 +732,18 @@ export function ListingCard({
         ) : (
           <button
             type="button"
-            onClick={onExpandDetails}
+            onClick={(e) => {
+              e.stopPropagation();
+              if ('opensBookingModal' in primaryCta && primaryCta.opensBookingModal) {
+                if (onBook) {
+                  onBook();
+                  return;
+                }
+                setBookingModalOpen(true);
+              } else {
+                onExpandDetails();
+              }
+            }}
             data-testid={`primary-cta-listing-${item.id}`}
             className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
           >
@@ -798,6 +819,19 @@ export function ListingCard({
             </div>
           )}
         </div>
+      )}
+      {bookingModalOpen && (
+        <UnifiedBookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => setBookingModalOpen(false)}
+          listingId={item.id}
+          listingTitle={cleanTitle}
+          listingVertical={vertical}
+          initialMode={
+            item.booking_mode ||
+            (vertical === 'hotel_stay' ? 'nightly_stay' : 'slot_hourly')
+          }
+        />
       )}
     </div>
   );

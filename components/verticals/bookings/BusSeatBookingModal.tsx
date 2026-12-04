@@ -468,7 +468,7 @@ export function BusSeatBookingModal({
     <>
       <AnimatePresence>
         <div
-          className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
+          className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="bus-seat-modal-title"

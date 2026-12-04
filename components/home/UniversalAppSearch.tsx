@@ -1165,7 +1165,7 @@ export function UniversalAppSearch({
         subtitle: item.locality,
         href:
           item.vertical === 'booking_venue'
-            ? `/listing/${encodeURIComponent(item.id)}/book`
+            ? `/listing/${encodeURIComponent(item.id)}?book=1`
             : `/listing/${encodeURIComponent(item.id)}`,
         badge: item.vertical === 'booking_venue' ? 'Book Slot' : 'Stay',
         keywords: `${clean} ${item.locality} ${item.vertical}`,

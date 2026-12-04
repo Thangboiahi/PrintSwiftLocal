@@ -173,6 +173,7 @@ export function MapCardRegistry({
           onMouseEnter={cardProps.onMouseEnter}
           onMouseLeave={cardProps.onMouseLeave}
           onOpenSummary={() => onOpenSummary(item)}
+          onBook={cardProps.onBook}
           onCenterOnMap={cardProps.onCenterOnMap}
           onToggleSave={cardProps.onToggleSave}
         />
@@ -192,6 +193,7 @@ export function MapCardRegistry({
           onMouseEnter={cardProps.onMouseEnter}
           onMouseLeave={cardProps.onMouseLeave}
           onOpenSummary={() => onOpenSummary(item)}
+          onBook={cardProps.onBook}
           onCenterOnMap={cardProps.onCenterOnMap}
           onToggleSave={cardProps.onToggleSave}
         />

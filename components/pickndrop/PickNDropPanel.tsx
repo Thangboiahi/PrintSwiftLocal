@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
+  ArrowUpDown,
   Bike,
   Car,
   CarTaxiFront,
@@ -81,6 +82,10 @@ export interface PickNDropPanelProps {
   dropoff: PickNDropPoint | null;
   onChangePickup: (point: PickNDropPoint | null) => void;
   onChangeDropoff: (point: PickNDropPoint | null) => void;
+  /** Swaps Point A and Point B coordinates & addresses in one atomic update. */
+  onSwapPoints?: () => void;
+  /** Reports active step ('configure' | 'upi_checkout') to host HUDs. */
+  onStepChange?: (step: 'configure' | 'upi_checkout') => void;
   activePinTarget: 'pickup' | 'dropoff' | null;
   onSelectPinTarget: (target: 'pickup' | 'dropoff' | null) => void;
   onTripTypeChange?: (tripType: DeliveryTripType) => void;
@@ -151,6 +156,8 @@ export function PickNDropPanel({
   dropoff,
   onChangePickup,
   onChangeDropoff,
+  onSwapPoints,
+  onStepChange,
   activePinTarget,
   onSelectPinTarget,
   onTripTypeChange,
@@ -180,6 +187,9 @@ export function PickNDropPanel({
 
   // Step state: 'configure' -> 'upi_checkout'
   const [step, setStep] = useState<'configure' | 'upi_checkout'>('configure');
+  useEffect(() => {
+    onStepChange?.(step);
+  }, [step, onStepChange]);
 
   // Phase 60-C: 3 Service Modes ('parcel' | 'passenger' | 'gas')
   const [serviceMode, setServiceMode] = useState<DeliveryServiceMode>(() => {
@@ -292,6 +302,34 @@ export function PickNDropPanel({
   useEffect(() => {
     onTripTypeChange?.(tripType);
   }, [tripType, onTripTypeChange]);
+
+  const handleSwapPoints = useCallback(() => {
+    if (!pickup && !dropoff && !pickupQuery.trim() && !dropoffQuery.trim()) {
+      return;
+    }
+    const prevPickup = pickup;
+    const prevDropoff = dropoff;
+    const prevPickupQuery = pickupQuery;
+    const prevDropoffQuery = dropoffQuery;
+
+    if (onSwapPoints) {
+      onSwapPoints();
+    } else {
+      onChangePickup(prevDropoff);
+      onChangeDropoff(prevPickup);
+    }
+    setPickupQuery(prevDropoffQuery);
+    setDropoffQuery(prevPickupQuery);
+    setFocusedField(null);
+  }, [
+    pickup,
+    dropoff,
+    pickupQuery,
+    dropoffQuery,
+    onSwapPoints,
+    onChangePickup,
+    onChangeDropoff,
+  ]);
 
   // Pass V3-B: Hydrate vehicle slug from draft or URL prop when vehicleTypes load
   useEffect(() => {
@@ -1340,6 +1378,31 @@ export function PickNDropPanel({
                 />
               </div>
 
+              {/* Swap Points A <-> B Divider */}
+              <div className="relative flex items-center justify-center py-0.5">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 border-t border-dashed border-[var(--ps-border)]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSwapPoints}
+                  disabled={
+                    !pickup &&
+                    !dropoff &&
+                    !pickupQuery.trim() &&
+                    !dropoffQuery.trim()
+                  }
+                  data-testid="pnd-swap-points-btn"
+                  aria-label="Swap Pickup (A) and Dropoff (B) locations"
+                  title="Swap Pickup (A) ↔ Dropoff (B)"
+                  className="relative z-10 inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-[11px] font-bold text-[var(--ps-text)] shadow-2xs transition-all hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] active:scale-95 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Swap A ↔ B</span>
+                </button>
+              </div>
+
               {/* Point B */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-1">
@@ -1618,6 +1681,7 @@ export function PickNDropPanel({
             </div>
 
             {/* MODE-SPECIFIC CONDITIONAL FIELDS */}
+            <div data-testid="pnd-booking-details-anchor" className="scroll-mt-2" />
             {serviceMode === 'parcel' && (
               <div className="space-y-2">
                 <CustomSelectModal

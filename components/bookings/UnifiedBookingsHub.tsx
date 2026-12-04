@@ -34,7 +34,7 @@ import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { ScrollableTabRail } from '@/components/ui/ScrollableTabRail';
 import { InterCityBusTab } from '@/components/verticals/bookings/InterCityBusTab';
 import { MyTicketsPassesTab } from '@/components/verticals/bookings/MyTicketsPassesTab';
-import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import {
   formatLocalityBreadcrumb,
   matchesLocalityFilter,
@@ -743,12 +743,12 @@ export function UnifiedBookingsHub({
                 ? 'Book Slot →'
                 : 'Book / Enquire →',
               primaryHref: liveSlotReady
-                ? `/listing/${encodeURIComponent(listing.id)}/book`
+                ? `/listing/${encodeURIComponent(listing.id)}?book=1`
                 : `/listing/${encodeURIComponent(listing.id)}#enquire`,
               mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
               shareUrl: liveSlotReady
-                ? `/listing/${encodeURIComponent(listing.id)}/book`
+                ? `/listing/${encodeURIComponent(listing.id)}?book=1`
                 : `/listing/${encodeURIComponent(listing.id)}`,
               sortRank: 11,
             });
@@ -798,12 +798,12 @@ export function UnifiedBookingsHub({
                 ? 'Book Slot →'
                 : 'Book / Enquire →',
               primaryHref: liveSlotReady
-                ? `/listing/${encodeURIComponent(listing.id)}/book`
+                ? `/listing/${encodeURIComponent(listing.id)}?book=1`
                 : `/listing/${encodeURIComponent(listing.id)}#enquire`,
               mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
               shareUrl: liveSlotReady
-                ? `/listing/${encodeURIComponent(listing.id)}/book`
+                ? `/listing/${encodeURIComponent(listing.id)}?book=1`
                 : `/listing/${encodeURIComponent(listing.id)}`,
               sortRank: 12,
             });
@@ -845,10 +845,10 @@ export function UnifiedBookingsHub({
               verified: true,
               thumbnailUrl: img,
               primaryCtaLabel: 'Book Room →',
-              primaryHref: `/listing/${encodeURIComponent(listing.id)}/book`,
+              primaryHref: `/listing/${encodeURIComponent(listing.id)}?book=1`,
               mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
-              shareUrl: `/listing/${encodeURIComponent(listing.id)}/book`,
+              shareUrl: `/listing/${encodeURIComponent(listing.id)}?book=1`,
               sortRank: 14,
             });
           } else if (
@@ -1636,7 +1636,7 @@ export function UnifiedBookingsHub({
       </div>
 
       {quickBookingTarget && (
-        <UniversalBookingModal
+        <UnifiedBookingModal
           isOpen={Boolean(quickBookingTarget)}
           onClose={() => setQuickBookingTarget(null)}
           listingId={quickBookingTarget.entityId}

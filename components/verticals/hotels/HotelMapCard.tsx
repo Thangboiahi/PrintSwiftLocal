@@ -1,8 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import {
   BedDouble,
   Bookmark,
@@ -10,13 +9,13 @@ import {
   MapPin,
   Star,
 } from 'lucide-react';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import {
   formatBookingInr,
   getAmenityLabel,
   getHotelStayTypeLabel,
 } from '@/lib/bookings/client-helpers';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
-import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import { ShareButton } from '@/components/ui/ShareButton';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
@@ -33,6 +32,7 @@ export interface HotelMapCardProps {
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onOpenSummary: () => void;
+  onBook?: () => void;
   onCenterOnMap: () => void;
   onToggleSave: () => void;
 }
@@ -47,9 +47,11 @@ export function HotelMapCard({
   onMouseEnter,
   onMouseLeave,
   onOpenSummary,
+  onBook,
   onCenterOnMap,
   onToggleSave,
 }: HotelMapCardProps) {
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const summary = item.vertical_summary || {};
   const minRateInr =
     summary.min_rate_inr !== null &&
@@ -281,20 +283,34 @@ export function HotelMapCard({
           </button>
         </div>
 
-        <Link
-          href={
-            resolveListingLiveCapabilities(item).canBookVenueOrStay
-              ? `/listing/${encodeURIComponent(item.id)}/book`
-              : `/listing/${encodeURIComponent(item.id)}`
-          }
-          onClick={(e) => e.stopPropagation()}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onBook) {
+              onBook();
+              return;
+            }
+            setBookingModalOpen(true);
+          }}
           data-testid={`hotel-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
+          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap cursor-pointer"
         >
           <BedDouble className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Check Rooms</span>
-        </Link>
+          <span>Book Room</span>
+        </button>
       </div>
+
+      {bookingModalOpen && (
+        <UnifiedBookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => setBookingModalOpen(false)}
+          listingId={item.id}
+          listingTitle={item.title}
+          listingVertical="hotel_stay"
+          initialMode="nightly_stay"
+        />
+      )}
     </div>
   );
 }

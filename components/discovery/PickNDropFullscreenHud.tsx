@@ -40,7 +40,10 @@ import {
 
 export interface PickNDropFullscreenHudProps {
   /** Props forwarded verbatim to the embedded PickNDropPanel. */
-  panelProps: Omit<PickNDropPanelProps, 'onDraftMetaChange' | 'showPanelHeader'>;
+  panelProps: Omit<
+    PickNDropPanelProps,
+    'onDraftMetaChange' | 'showPanelHeader' | 'onStepChange'
+  >;
   /** Live fare (₹) of the selected vehicle, as reported by the panel. */
   activeFareInr: number | null;
   /**
@@ -52,6 +55,8 @@ export interface PickNDropFullscreenHudProps {
   expandSignal?: number;
   /** Explicit clear & close action invoked only from the HUD × button. */
   onClear?: () => void;
+  /** Reports whether the expanded fullscreen HUD sheet is currently open so duplicate floating chips can hide. */
+  onExpandedChange?: (expanded: boolean) => void;
   /** Keeps the parent's service/vehicle in sync so the docked panel resumes them. */
   onServiceModeChange?: (mode: DeliveryServiceMode) => void;
   onVehicleSlugChange?: (slug: string | null) => void;
@@ -91,12 +96,15 @@ export function PickNDropFullscreenHud({
   isSuppressed = false,
   expandSignal = 0,
   onClear,
+  onExpandedChange,
   onServiceModeChange,
   onVehicleSlugChange,
 }: PickNDropFullscreenHudProps) {
   const { hubVehicleRates, pndModes } = useAppConfig();
   const [isExpanded, setIsExpanded] = useState(false);
   const [meta, setMeta] = useState<HudDraftMeta | null>(null);
+  const [panelStep, setPanelStep] = useState<'configure' | 'upi_checkout'>('configure');
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Seeds for the embedded panel: captured once on mount and only replaced on an
   // explicit HUD service switch (which remounts the panel via panelKey).
@@ -125,6 +133,16 @@ export function PickNDropFullscreenHud({
 
   const isSheetOpen = isExpanded && !isSuppressed;
   const collapse = useCallback(() => setIsExpanded(false), []);
+
+  useEffect(() => {
+    onExpandedChange?.(isSheetOpen);
+  }, [isSheetOpen, onExpandedChange]);
+
+  useEffect(() => {
+    return () => {
+      onExpandedChange?.(false);
+    };
+  }, [onExpandedChange]);
 
   // Scroll lock + Android hardware/gesture back collapses the sheet.
   useModalLock(isSheetOpen, collapse);
@@ -248,6 +266,43 @@ export function PickNDropFullscreenHud({
   const serviceLabel = meta ? SERVICE_MODE_META[meta.serviceType].shortLabel : null;
   const fareText =
     pickup && dropoff && activeFareInr !== null ? `₹${activeFareInr}` : null;
+
+  const handlePinnedContinueClick = useCallback(() => {
+    const container = bodyScrollRef.current;
+    if (!container) return;
+
+    if (!pickup || !dropoff) {
+      container.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const submitBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="pnd-create-order-btn"]'
+    );
+    const detailsAnchor = container.querySelector<HTMLElement>(
+      '[data-testid="pnd-booking-details-anchor"]'
+    );
+
+    if (submitBtn) {
+      const containerRect = container.getBoundingClientRect();
+      const btnRect = submitBtn.getBoundingClientRect();
+      const isSubmitAlreadyVisible =
+        btnRect.top >= containerRect.top &&
+        btnRect.bottom <= containerRect.bottom + 24;
+      if (isSubmitAlreadyVisible) {
+        submitBtn.click();
+        return;
+      }
+    }
+
+    if (detailsAnchor) {
+      detailsAnchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (submitBtn) {
+      submitBtn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [pickup, dropoff]);
 
   const summaryLine = (
     <div className="min-w-0 flex-1 text-left">
@@ -379,11 +434,12 @@ export function PickNDropFullscreenHud({
 
       {/* Always mounted: keeps form state, live quotes and the reported fare alive while collapsed. */}
       <div
+        ref={bodyScrollRef}
         id="pnd-fullscreen-hud-body"
         data-testid="pnd-fullscreen-hud-body"
         className={
           isSheetOpen
-            ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-[var(--ps-border)] p-3 pb-6'
+            ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-[var(--ps-border)] p-3 pb-4'
             : 'hidden'
         }
       >
@@ -395,8 +451,49 @@ export function PickNDropFullscreenHud({
           initialVehicleSlug={seed.vehicleTypeSlug}
           showPanelHeader={false}
           onDraftMetaChange={handleDraftMetaChange}
+          onStepChange={setPanelStep}
         />
       </div>
+
+      {/* Pinned sticky booking footer bar so users never have to scroll past all 5 vehicle cards to proceed */}
+      {isSheetOpen && panelStep === 'configure' && (
+        <div
+          data-testid="pnd-fullscreen-hud-sticky-footer"
+          className="shrink-0 border-t border-[var(--ps-border)] bg-[var(--ps-surface)]/98 backdrop-blur-md px-3 py-2.5 flex items-center justify-between gap-2.5 shadow-[0_-6px_18px_rgba(15,23,42,0.08)]"
+        >
+          <div className="min-w-0 shrink-0">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+              Live Fare
+            </span>
+            {fareText ? (
+              <span
+                data-testid="pnd-fullscreen-hud-footer-fare"
+                className="font-mono text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums leading-tight"
+              >
+                {fareText}
+              </span>
+            ) : pickup && dropoff ? (
+              <span
+                aria-label="Calculating fare"
+                className="dd-shimmer mt-0.5 inline-block h-5 w-14 rounded-md"
+              />
+            ) : (
+              <span className="text-xs font-bold text-[var(--ps-text-muted)]">
+                Set A &amp; B
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handlePinnedContinueClick}
+            data-testid="pnd-fullscreen-hud-continue-btn"
+            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-extrabold text-white shadow-sm transition-colors cursor-pointer"
+          >
+            <span className="truncate">Continue to Pick N Drop Booking</span>
+            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

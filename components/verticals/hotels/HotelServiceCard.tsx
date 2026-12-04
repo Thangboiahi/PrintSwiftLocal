@@ -1,5 +1,6 @@
-import React from 'react';
-import Link from 'next/link';
+'use client';
+
+import React, { useState } from 'react';
 import {
   ArrowRight,
   BedDouble,
@@ -9,6 +10,7 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import {
   formatBookingInr,
   getAmenityLabel,
@@ -21,6 +23,7 @@ import type {
 
 export interface HotelServiceCardProps {
   listingId: string;
+  listingTitle?: string | null;
   hotelProfile: ListingHotelProfile | null;
   rooms: ListingBookingResource[];
   hasActiveEntitlement: boolean;
@@ -28,10 +31,14 @@ export interface HotelServiceCardProps {
 
 export function HotelServiceCard({
   listingId,
+  listingTitle,
   hotelProfile,
   rooms,
   hasActiveEntitlement,
 }: HotelServiceCardProps) {
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+
   if (!hotelProfile && rooms.length === 0) return null;
 
   const minRate =
@@ -46,6 +53,11 @@ export function HotelServiceCard({
           verified: Boolean(hotelProfile.verified_amenities?.[key]),
         }))
     : [];
+
+  const openModal = (roomId?: string) => {
+    setSelectedRoomId(roomId || null);
+    setBookingModalOpen(true);
+  };
 
   return (
     <section
@@ -83,15 +95,17 @@ export function HotelServiceCard({
           </div>
         </div>
 
-        <Link
-          href={`/listing/${encodeURIComponent(listingId)}/book`}
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700"
+        <button
+          type="button"
+          onClick={() => openModal()}
+          data-testid="hotel-service-card-cta"
+          className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700 cursor-pointer"
         >
           <span>
             {hasActiveEntitlement ? 'Check Rooms & Book' : 'View Rooms'}
           </span>
           <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+        </button>
       </div>
 
       {/* Check-in / Check-out & ID Rules */}
@@ -144,9 +158,11 @@ export function HotelServiceCard({
       {rooms.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {rooms.slice(0, 6).map((room) => (
-            <div
+            <button
               key={room.id}
-              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-1.5"
+              type="button"
+              onClick={() => openModal(room.id)}
+              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 text-left space-y-1.5 hover:border-indigo-500/50 transition-colors cursor-pointer"
             >
               <div className="flex items-start justify-between gap-2">
                 <p className="text-xs font-extrabold text-[var(--ps-text)] line-clamp-1">
@@ -171,9 +187,21 @@ export function HotelServiceCard({
                   {room.total_units} {room.total_units === 1 ? 'unit' : 'units'}
                 </span>
               </div>
-            </div>
+            </button>
           ))}
         </div>
+      )}
+
+      {bookingModalOpen && (
+        <UnifiedBookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => setBookingModalOpen(false)}
+          listingId={listingId}
+          listingTitle={listingTitle}
+          listingVertical="hotel_stay"
+          initialMode="nightly_stay"
+          initialResourceId={selectedRoomId}
+        />
       )}
     </section>
   );

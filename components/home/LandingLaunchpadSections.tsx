@@ -42,6 +42,7 @@ import {
   type RealEstateDealLabel,
 } from '@/lib/verticals/listing-vertical-config';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import { ShareButton } from '@/components/ui/ShareButton';
 import {
   ROUTES,
@@ -434,7 +435,7 @@ export function HeroAutosuggestSearch({
           subtitle: item.locality,
           href:
             item.vertical === 'booking_venue'
-              ? `${buildListingRoute(item.id)}/book`
+              ? `${buildListingRoute(item.id)}?book=1`
               : buildListingRoute(item.id),
           badge: item.vertical === 'booking_venue' ? 'Book Slot' : 'Stay',
         });
@@ -1415,6 +1416,12 @@ export function HubVerticalSpotlights({
   const [mobileTab, setMobileTab] = useState<'food_shops' | 'venues_stays' | 'real_estate'>(
     () => availableTabs[0]?.id ?? 'food_shops'
   );
+  const [bookingModalTarget, setBookingModalTarget] = useState<{
+    id: string;
+    title: string;
+    vertical: string;
+    isBusTravel?: boolean;
+  } | null>(null);
   const effectiveMobileTab = availableTabs.some((t) => t.id === mobileTab)
     ? mobileTab
     : (availableTabs[0]?.id ?? 'food_shops');
@@ -1620,10 +1627,12 @@ export function HubVerticalSpotlights({
 
           <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-3.5 md:overflow-visible md:pb-0">
             {venuesAndStays.slice(0, 4).map((item) => {
-              const targetHref =
-                item.vertical === 'booking_venue' && !item.isBusTravel
-                  ? `/listing/${encodeURIComponent(item.id)}/book`
-                  : `/listing/${encodeURIComponent(item.id)}`;
+              const targetHref = `/listing/${encodeURIComponent(item.id)}`;
+              const bookButtonLabel = item.isBusTravel
+                ? 'Book Seat'
+                : item.vertical === 'hotel_stay'
+                  ? 'Book Room'
+                  : 'Book Slot';
               const resolvedUnit = item.isBusTravel ? '/seat' : item.rateUnit;
               const resolvedBadge =
                 item.badgeLabel ||
@@ -1700,6 +1709,24 @@ export function HubVerticalSpotlights({
                       </p>
                     </div>
                   </Link>
+                  <div className="px-3.5 pb-3.5 pt-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBookingModalTarget({
+                          id: item.id,
+                          title: item.title,
+                          vertical: item.vertical,
+                          isBusTravel: item.isBusTravel,
+                        })
+                      }
+                      data-testid={`landing-book-cta-${item.id}`}
+                      className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition-opacity hover:opacity-95 cursor-pointer"
+                    >
+                      <span>{bookButtonLabel}</span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -1841,6 +1868,23 @@ export function HubVerticalSpotlights({
             })}
           </div>
         </motion.section>
+      )}
+
+      {bookingModalTarget && (
+        <UnifiedBookingModal
+          isOpen={Boolean(bookingModalTarget)}
+          onClose={() => setBookingModalTarget(null)}
+          listingId={bookingModalTarget.id}
+          listingTitle={bookingModalTarget.title}
+          listingVertical={bookingModalTarget.vertical}
+          initialMode={
+            bookingModalTarget.isBusTravel
+              ? 'per_seat_matrix'
+              : bookingModalTarget.vertical === 'hotel_stay'
+                ? 'nightly_stay'
+                : 'slot_hourly'
+          }
+        />
       )}
     </div>
   );

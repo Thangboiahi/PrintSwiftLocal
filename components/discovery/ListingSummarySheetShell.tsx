@@ -51,6 +51,12 @@ import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-confi
  */
 export interface ListingSummarySheetActions {
   onRecenterListing?: (listing: Listing) => void;
+  onStartInlineBooking?: (params: {
+    listing: Listing;
+    initialResourceId?: string | null;
+    initialCheckIn?: string | null;
+    initialCheckOut?: string | null;
+  }) => void;
 }
 
 export const ListingSummarySheetActionsContext =

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   BadgeCheck,
@@ -30,7 +30,7 @@ import { ListingMediaGallery } from '@/components/discovery/ListingMediaGallery'
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import type { PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { useShare } from '@/components/ui/ShareSheetModal';
-import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
+import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import { requestListingDetailTab } from '@/components/listing/ListingDetailTabs';
 import type { ListingPrimaryCtaKind } from '@/lib/verticals/listing-vertical-config';
 import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
@@ -97,6 +97,12 @@ export interface ListingDetailHeroClientProps {
   }>;
   /** v38d: vertical primary CTA (Order Print / Book Slot / Request Site Visit / …). */
   primaryCta?: ListingHeroPrimaryCta | null;
+  /** Opens UnifiedBookingModal immediately on mount (e.g. from `/listing/[id]?book=1`). */
+  autoOpenBookingModal?: boolean;
+  initialBookingCheckIn?: string | null;
+  initialBookingCheckOut?: string | null;
+  initialBookingResourceId?: string | null;
+  initialBookingScheduleId?: string | null;
 }
 
 const PRIMARY_CTA_ICONS: Record<ListingPrimaryCtaKind, React.ElementType> = {
@@ -175,14 +181,27 @@ export function ListingDetailHeroClient({
   openStatus = null,
   quickFacts = [],
   primaryCta = null,
+  autoOpenBookingModal = false,
+  initialBookingCheckIn = null,
+  initialBookingCheckOut = null,
+  initialBookingResourceId = null,
+  initialBookingScheduleId = null,
 }: ListingDetailHeroClientProps) {
   const { openShareSheet, openShareToBulletin } = useShare();
   const { isSaved, toggleSave } = useSavedInterests();
   const { hubLocalities } = useAppConfig();
   const saved = isSaved('listing', listingId);
 
-  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [bookingModalOpen, setBookingModalOpen] = useState<boolean>(
+    Boolean(autoOpenBookingModal)
+  );
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (autoOpenBookingModal) {
+      setBookingModalOpen(true);
+    }
+  }, [autoOpenBookingModal]);
 
   const isBookable =
     bookingEnabled ??
@@ -299,12 +318,23 @@ export function ListingDetailHeroClient({
   const FallbackIcon =
     FALLBACK_VERTICAL_ICONS[verticalRootKey] || FALLBACK_VERTICAL_ICONS.general;
 
-  // v38d: the header's vertical primary CTA. "Book Slot" goes to /listing/<id>/book, so the
-  // legacy modal "Book" button only remains for bookable listings without that CTA.
+  // v38d+: Book Slot / Book Room / Book Seat primary CTA opens UnifiedBookingModal in-place.
   const PrimaryCtaIcon = primaryCta ? PRIMARY_CTA_ICONS[primaryCta.kind] : null;
-  const showLegacyBookButton = isBookable && primaryCta?.kind !== 'book_slot';
-  const handlePrimaryCtaClick = (e: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => {
+  const isPrimaryCtaModalBooking = Boolean(
+    primaryCta &&
+      (primaryCta.kind === 'book_slot' ||
+        (primaryCta.href && /\/book(?:[?#].*)?$/.test(primaryCta.href)))
+  );
+  const showLegacyBookButton = isBookable && !isPrimaryCtaModalBooking;
+  const handlePrimaryCtaClick = (
+    e: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>
+  ) => {
     if (!primaryCta) return;
+    if (isPrimaryCtaModalBooking) {
+      e.preventDefault();
+      setBookingModalOpen(true);
+      return;
+    }
     if (primaryCta.tabKey || primaryCta.targetId) {
       e.preventDefault();
       requestListingDetailTab(primaryCta.tabKey ?? null, primaryCta.targetId ?? null);
@@ -491,7 +521,18 @@ export function ListingDetailHeroClient({
         className="flex flex-wrap items-center gap-2 px-4 pt-3.5 sm:px-5"
       >
         {primaryCta && PrimaryCtaIcon && (
-          primaryCta.href && !primaryCta.tabKey && !primaryCta.targetId ? (
+          isPrimaryCtaModalBooking ? (
+            <button
+              type="button"
+              onClick={handlePrimaryCtaClick}
+              data-testid="listing-detail-primary-cta"
+              data-cta-kind={primaryCta.kind}
+              className="inline-flex min-h-[44px] h-11 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-5 text-xs font-black text-[var(--btn-primary-fg)] shadow-xs transition-opacity hover:opacity-95 cursor-pointer"
+            >
+              <PrimaryCtaIcon className="h-4 w-4" aria-hidden="true" />
+              <span>{primaryCta.label}</span>
+            </button>
+          ) : primaryCta.href && !primaryCta.tabKey && !primaryCta.targetId ? (
             <Link
               href={primaryCta.href}
               data-testid="listing-detail-primary-cta"
@@ -677,13 +718,17 @@ export function ListingDetailHeroClient({
       )}
 
       {bookingModalOpen && (
-        <UniversalBookingModal
+        <UnifiedBookingModal
           isOpen={bookingModalOpen}
           onClose={() => setBookingModalOpen(false)}
           listingId={listingId}
           listingTitle={title}
           listingVertical={verticalRootKey}
           initialMode={bookingMode}
+          initialCheckIn={initialBookingCheckIn}
+          initialCheckOut={initialBookingCheckOut}
+          initialResourceId={initialBookingResourceId}
+          initialScheduleId={initialBookingScheduleId}
         />
       )}
     </section>

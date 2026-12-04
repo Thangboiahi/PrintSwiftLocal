@@ -275,13 +275,21 @@ export default async function ListingDetailPage({
 }: ListingDetailPageProps) {
   const { id } = await params;
   const resolvedSearchParams = searchParams ? await searchParams : {};
-  const rawTabParam = resolvedSearchParams?.tab;
-  const requestedTab =
-    typeof rawTabParam === 'string'
-      ? rawTabParam.trim().toLowerCase()
-      : Array.isArray(rawTabParam) && typeof rawTabParam[0] === 'string'
-        ? rawTabParam[0].trim().toLowerCase()
-        : null;
+  const readSearchParam = (key: string): string | null => {
+    const raw = resolvedSearchParams?.[key];
+    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+    if (Array.isArray(raw) && typeof raw[0] === 'string' && raw[0].trim()) {
+      return raw[0].trim();
+    }
+    return null;
+  };
+  const requestedTab = readSearchParam('tab')?.toLowerCase() ?? null;
+  const rawBookParam = readSearchParam('book')?.toLowerCase() ?? null;
+  const autoOpenBookingModal = rawBookParam === '1' || rawBookParam === 'true';
+  const initialBookingCheckIn = readSearchParam('checkIn');
+  const initialBookingCheckOut = readSearchParam('checkOut');
+  const initialBookingResourceId = readSearchParam('resourceId');
+  const initialBookingScheduleId = readSearchParam('scheduleId');
   const listing = await fetchListingById(id);
 
   if (!listing) {
@@ -1320,6 +1328,8 @@ export default async function ListingDetailPage({
     {isBookingVenueVertical && (
       <BookingServiceCard
         listingId={listing.id}
+        listingTitle={listing.title}
+        bookingMode={listing.booking_mode || 'slot_hourly'}
         resources={bookingResources}
         hasActiveEntitlement={
           hasPublicCapabilitiesRpc
@@ -1331,6 +1341,7 @@ export default async function ListingDetailPage({
     {isHotelStayVertical && (
       <HotelServiceCard
         listingId={listing.id}
+        listingTitle={listing.title}
         hotelProfile={hotelProfile}
         rooms={bookingResources}
         hasActiveEntitlement={
@@ -2144,6 +2155,11 @@ export default async function ListingDetailPage({
             openStatus={evaluatedOpenStatus}
             quickFacts={heroQuickFacts}
             primaryCta={heroPrimaryCta}
+            autoOpenBookingModal={autoOpenBookingModal}
+            initialBookingCheckIn={initialBookingCheckIn}
+            initialBookingCheckOut={initialBookingCheckOut}
+            initialBookingResourceId={initialBookingResourceId}
+            initialBookingScheduleId={initialBookingScheduleId}
           />
         </div>
 
