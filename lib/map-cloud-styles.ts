@@ -7,6 +7,8 @@ export interface CloudMapFeatureGeometry {
 }
 
 export interface CloudMapFeatureLabel {
+  /** `false` hides the feature's pins/labels (cascades to child feature ids). */
+  visible?: boolean;
   pinFillColor?: string;
   pinGlyphColor?: string;
   pinOutlineColor?: string;
@@ -144,6 +146,9 @@ export const PRINTSWIFT_NEUTRAL_DISCOVERY_STYLE: PrintSwiftCloudMapStyleSpec = {
     {
       id: 'pointOfInterest',
       label: {
+        // Pass 3: base-map POI pins are always hidden (DD oodle listings are the only pins).
+        // Colours are kept as palette references for derived UI tokens.
+        visible: false,
         pinFillColor: '#9AA59E',
         pinGlyphColor: '#FFFFFF',
         pinOutlineColor: '#F7F8F6',
@@ -312,6 +317,8 @@ export const PRINTSWIFT_MIDNIGHT_DISCOVERY_STYLE: PrintSwiftCloudMapStyleSpec = 
     {
       id: 'pointOfInterest',
       label: {
+        // Pass 3: base-map POI pins are always hidden (cascades to child POI ids).
+        visible: false,
         pinFillColor: '#77887F',
         pinGlyphColor: '#17201B',
         pinOutlineColor: '#28332D',

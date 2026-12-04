@@ -11,6 +11,41 @@ Severity: **P0** breaks a core flow or blocks the screen · **P1** wrong result,
 
 ---
 
+## 0. Pass 3 Verification Status (2026-12-04)
+
+> Final gate after Pass 1 (`7690b88`) and the scroll/modal follow-up (`27686c9`). Production build on `127.0.0.1:3000` (`next start`), headless Chromium, guest, Churachandpur/Lamka hub, the same 4 viewports. One hardened 4-viewport sweep (all navigations `domcontentloaded`, 8 s per-action timeout, 4-min cap; finished in 104 s, 0 page errors), one targeted re-check of the unverified items, and a mP/Tab fix-verification probe.
+
+**Fixed in Pass 3**
+- **P0 (new, same class as L1):** the first-visit *"Set your default map area"* toast (`explore-set-location-toast`, `fixed bottom-20 left-4 z-40`) sat on the collapsed/partial sheet's size controls and the first card CTAs on mP/Tab. It intercepted taps until dismissed. On the bottom-sheet layout it now anchors below the app top chrome and map top edge, and hides while the sheet is expanded (`DiscoveryWorkspace.tsx`). Verified: all 3 sheet controls are 44×44 and tappable with the toast showing, and print/food/visit CTAs open the inline host.
+- **P1 (F2 regression):** with `?openNow=true` as the only filter, the badge counted it but no chip rendered, because `hasActiveFilterChips` omitted `openNowOnly` (`FilterBar.tsx`). Fixed. The chip now renders and is removable on 4/4 viewports, and Clear All clears the chip and the URL on 4/4.
+
+| Item | mP | mL | Tab | Desk | Notes |
+|---|---|---|---|---|---|
+| **L1/L5** sheet size controls ≥44 px, unobstructed, no Assistant hijack | ✅ | n/a (split) | ✅ | n/a (split) | after the toast fix |
+| **FAB clearance**: PnD *Confirm Pickup* / list CTAs / *Bulletin* / sidebar CTAs | ✅ | ✅ | ✅ | ✅ | the FAB is hidden while the action host, summary and PnD panel are open. Otherwise it docks clear: mP 334,418 and Tab 712,506 overlap none of the 7 visible list CTAs (sheet partial); Tab *Bulletin* tab 614,973 148×51 is clear (L10 resolved) |
+| **F1** print card: a single *Order Print* CTA, no legacy strip | ✅ | ✅ | ✅ | ✅ | |
+| **F2** `?openNow` chip + badge + remove + Clear All | ✅ | ✅ | ✅ | ✅ | fixed this pass |
+| **F3** `?attr=for_rent` → infers `real_estate`, no ghost count | ✅ | ✅ | ✅ | ✅ | 0 non-real-estate cards when the badge > 0 |
+| **F4** civic empty state ("Public services for Lamka are being added."), no map loop link | ✅ | ✅ | ✅ | ✅ | |
+| **F5** Settings Simple Mode toggle 44×44, centred; hides draw/measure on `/explore` | ✅ | ✅ | ✅ | ✅ | |
+| **F6** card body tap → summary modal | ✅ | ✅ | ✅ | ✅ | |
+| **F7** summary primary → inline `UniversalAction` drawer (sticky `← Back` 67×44, title, `×` 44×44, scrollTop 0), no modal on `/explore`; close restores the sheet state | ✅ | ✅ | ✅ | ✅ | |
+| **F7** fullscreen → `ExploreActionFullscreenHud` | ✅ | ✅ side-docked 360×366 | ✅ | ✅ | |
+| **F7** outside `/explore` → `UniversalActionModal` (`/listing/:id?action=print`) | ✅ | ✅ | ✅ | ✅ | close 44×44 |
+| **F13** filter tray collapsed on load and after deep-link navigation | ✅ | ✅ | ✅ | ✅ | |
+| **L7** landscape summary: compact hero (~147 px band), title + primary CTA above the fold | n/a | ✅ | n/a | n/a | the hero is compact, not a two-column layout |
+| **L22** desktop summary clear of `app-top-chrome` | n/a | n/a | n/a | ✅ | topbar y 163 > chrome bottom 150 |
+| Landscape side-by-side split (map 452 + sidebar 306) | n/a | ✅ | n/a | n/a | |
+| Zero horizontal overflow: `/explore`, Print, Shop, Food, Booking, Site Visit embedded flows | ✅ | ✅ | ✅ | ✅ | doc + host body `scrollWidth` |
+
+**Base-map POI pins: "hide them always" (user decision).** The dead *Base Map POI Icons* switch (`map-layer-base-poi-toggle`) is removed from `FloatingMapToolbar` and `DiscoveryWorkspace`. `clickableIcons={false}` is kept, and `pointOfInterest` is set to `label.visible: false` in both the NEUTRAL and MIDNIGHT variants in `lib/map-cloud-styles.ts`. **Code done (dead switch removed); pending user action:** a valid Cloud Map ID with a POI-off style is still needed. The app currently falls back to `DEMO_MAP_ID` because the `.env` Map IDs aren't recognised for this API key's project (`store.tsx:516-548`). mapId resolution is unchanged.
+
+**Selected-card and sidebar-action probe (mL 844×390, Desk 1440×900).** With `?focusListing=<id>` and the sidebar expanded, **no floating selected card renders, by design**. `resolveSelectedListingOverlayLayout` returns `shouldRenderFloatingOverlay=false` when the desktop panel is open (`lib/rules.test.ts` `desktopExpanded` / `mobileLandscapeExpanded`), so L23 "card over sidebar list" cannot occur. The selected listing is centred, and its sidebar card carries the primary CTA. The sidebar action host is covered by the F7 rows above: `desktop-sidebar-action-title`, `← Back` 67×44, `×` 44×44, scrollTop 0 and zero overflow for Print, Shop, Food, Booking and Site Visit. Collapse (`desktop-sidebar-collapse-btn`) and re-expand (`desktop-sidebar-expand-edge-btn`) both work on mL and Desk. The collapsed state has no overlapping *map-overlay* control pairs. The only overlaps are in the top chrome: the logo link with `hub-switcher-logo-pill` (63×10), and on Desk the `desktop-toggle-category-wrap-btn` sitting on the last category chip (32×32). The topmost element is the intended control in both cases, so both are logged as P2 (L24).
+
+Still open (P2, unchanged by Pass 3): F9 label harmonisation outside the shared resolver, F10, F12 (needs a physical device), F14–F16, L12, L14–L16, L18 (the welcome modal lingers ~1 frame after *select*), L19, L24 (top-chrome overlaps above). The toast's own dismiss `×` is still below 44 px (P2).
+
+---
+
 ## 1. Confirmed Functional & Layout Bugs
 
 ### 1A. Cross-viewport functional bugs
@@ -153,8 +188,8 @@ Make `getListingVerticalConfig(listing,{printProfile}).primaryCta` (`lib/vertica
 ## 4. Card & Orientation Improvement Checklist
 
 **Cards**
-- [ ] One CTA resolver (`getListingVerticalConfig`) for list card, map-pin selected card and summary (§2.4), with identical label + action everywhere.
-- [ ] Same tap semantics for every card: body → Summary sheet; primary → `UniversalActionHost`. Retire the inline-highlight path for generic `ListingCard`s, or give it to all cards.
+- [x] One CTA resolver (`getListingVerticalConfig`) for list card, map-pin selected card and summary (§2.4), with identical label + action everywhere.
+- [x] Same tap semantics for every card: body → Summary sheet; primary → `UniversalActionHost`. Retire the inline-highlight path for generic `ListingCard`s, or give it to all cards.
 - [ ] Footer row order fixed: `Share · Save · Locate · [PnD] · Primary` at 44 px. Remove the duplicate top-right 28 px icons (L17).
 - [ ] Keep vertical badges and strips *inside* the card box (print strip, L12) so grid rows align. Give cards a fixed min-height per breakpoint.
 - [ ] Primary CTA colour from `--btn-primary-bg` / `--ps-accent` with a vertical tint only on the badge (F15).
@@ -162,12 +197,12 @@ Make `getListingVerticalConfig(listing,{printProfile}).primaryCta` (`lib/vertica
 - [ ] Summary hero: cap at `min(40vh, 220px)`, and `120px` in landscape; fix the placeholder title contrast (F16).
 
 **Assistant FAB (the single biggest overlap source)**
-- [ ] Hide the FAB when any of these is open: bottom sheet `collapsed` (it sits on the size control), PnD panel, booking/action host, Summary sheet, fullscreen HUD.
+- [x] Hide the FAB when any of these is open: bottom sheet `collapsed` (it sits on the size control), PnD panel, booking/action host, Summary sheet, fullscreen HUD.
 - [ ] Otherwise dock it with `bottom: calc(var(--bottom-nav-h) + var(--sheet-peek-h) + 12px)` on mP/Tab, and `right: sidebarWidth + 12px` on mL/Desk, so it clears the sidebar list (L3, L8, L10, L13).
 
 **Mobile Portrait (390×844)**
-- [ ] Sheet size controls → 44 px targets; move them left of centre, away from the FAB lane (L1, L5).
-- [ ] Auto-collapse the filter tray on deep link, on Clear, and after a chip tap; don't persist the "expanded" state across sessions (F13).
+- [x] Sheet size controls → 44 px targets; move them left of centre, away from the FAB lane (L1, L5).
+- [x] Auto-collapse the filter tray on deep link, on Clear, and after a chip tap; don't persist the "expanded" state across sessions (F13).
 - [ ] The PnD hint tooltip must not cover the `Pin Pickup ✕` pill; anchor it under the pill (L4).
 - [ ] Show the PnD service mode (Parcel/Ride/Gas) as a chip in the pin stage (F10).
 
@@ -179,7 +214,7 @@ Make `getListingVerticalConfig(listing,{printProfile}).primaryCta` (`lib/vertica
 - [ ] Summary sheet two-column (media left 40 %, details right) (L7).
 
 **Tablet (768×1024)**
-- [ ] The FAB must not overlap the bottom nav (L10).
+- [x] The FAB must not overlap the bottom nav (L10).
 - [ ] The expanded sheet keeps its header and size controls sticky under the tray (L11).
 - [ ] Consider the split layout (sidebar) from 768 px wide in portrait instead of the phone bottom-sheet; the 2-col grid works better in a sidebar.
 
@@ -189,8 +224,8 @@ Make `getListingVerticalConfig(listing,{printProfile}).primaryCta` (`lib/vertica
 - [ ] Sidebar header: a single "N in view" label (L16).
 
 **Filters & deep links**
-- [ ] `openNow`: add a visible "Open now" chip; include it in the badge and Clear All (F2).
-- [ ] `attr` without `vertical`: infer the vertical from an attr → vertical map (`for_rent`, `patta_verified` → `real_estate`; `pure_veg` → `restaurant_food`; `hourly_turf` → `booking_venue`) or drop and un-count it (F3).
-- [ ] Empty-state copy per vertical; for civic with 0 records show "Public services for this hub are being added" + *Suggest*, not "zoom out" (F4).
-- [ ] Settings: add a Simple Mode toggle wired to `updateSimpleMode` (F5).
+- [x] `openNow`: add a visible "Open now" chip; include it in the badge and Clear All (F2).
+- [x] `attr` without `vertical`: infer the vertical from an attr → vertical map (`for_rent`, `patta_verified` → `real_estate`; `pure_veg` → `restaurant_food`; `hourly_turf` → `booking_venue`) or drop and un-count it (F3).
+- [x] Empty-state copy per vertical; for civic with 0 records show "Public services for this hub are being added" + *Suggest*, not "zoom out" (F4).
+- [x] Settings: add a Simple Mode toggle wired to `updateSimpleMode` (F5).
 - [ ] Re-test "Visible Map Area" pan → *Search this area* on a physical device (F12).

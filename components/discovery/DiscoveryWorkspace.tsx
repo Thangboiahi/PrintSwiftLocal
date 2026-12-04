@@ -2283,7 +2283,6 @@ export function DiscoveryWorkspace({
     useState<boolean>(false);
   const [openNowOnly, setOpenNowOnly] = useState<boolean>(false);
   // Pass V3-A: Icon & Layer Visibility Controls
-  const [showBasePoiIcons, setShowBasePoiIcons] = useState<boolean>(true);
   const [hideOtherVerticalPins, setHideOtherVerticalPins] =
     useState<boolean>(false);
   const [hideAllListingPins, setHideAllListingPins] = useState<boolean>(false);
@@ -2734,6 +2733,12 @@ export function DiscoveryWorkspace({
     }, 650);
     return () => window.clearTimeout(timer);
   }, [isActiveView, customDefaultCenter]);
+
+  // Pass 3 (P0): on the mobile bottom-sheet layout the bottom-anchored toast covered the sheet
+  // size controls and the first card CTAs. Anchor it to the top edge of the map viewport instead.
+  const [locationToastTopPx, setLocationToastTopPx] = useState<number | null>(
+    null
+  );
 
   useEffect(() => {
     return () => {
@@ -8104,6 +8109,38 @@ export function DiscoveryWorkspace({
 
   // Notify floating AssistantWidget whenever sheet height, split panel, or selection shifts
   useEffect(() => {
+    if (
+      !showFirstVisitLocationToast ||
+      isSplitScreen ||
+      typeof window === 'undefined'
+    ) {
+      queueMicrotask(() => setLocationToastTopPx(null));
+      return;
+    }
+    const measure = () => {
+      // The map viewport can extend underneath the fixed app top chrome, so anchor
+      // below whichever edge is lower.
+      const mapTop = mapViewportRef.current?.getBoundingClientRect().top;
+      const chromeBottom = document
+        .querySelector('[data-testid="app-top-chrome"]')
+        ?.getBoundingClientRect().bottom;
+      const top = Math.max(
+        typeof mapTop === 'number' && Number.isFinite(mapTop) ? mapTop : 0,
+        typeof chromeBottom === 'number' && Number.isFinite(chromeBottom)
+          ? chromeBottom
+          : 0
+      );
+      setLocationToastTopPx(Math.max(0, Math.round(top)) + 12);
+    };
+    const raf = window.requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measure);
+    };
+  }, [showFirstVisitLocationToast, isSplitScreen, isDiscoveryCollapsed]);
+
+  useEffect(() => {
     if (!isActiveView || typeof window === 'undefined') return;
     window.dispatchEvent(new CustomEvent('dd:explore-selection-change'));
   }, [
@@ -9036,8 +9073,6 @@ export function DiscoveryWorkspace({
                 setVerifiedBoostedOnly((prev) => !prev)
               }
               selectedVertical={selectedVertical}
-              showBasePoiIcons={showBasePoiIcons}
-              onToggleBasePoiIcons={() => setShowBasePoiIcons((prev) => !prev)}
               hideOtherVerticalPins={hideOtherVerticalPins}
               onToggleHideOtherVerticalPins={() =>
                 setHideOtherVerticalPins((prev) => !prev)
@@ -11322,7 +11357,8 @@ export function DiscoveryWorkspace({
       <AnimatePresence>
         {showFirstVisitLocationToast &&
           isActiveView &&
-          !isLocationPickerModalOpen && (
+          !isLocationPickerModalOpen &&
+          (isSplitScreen || mobileSheetState !== 'expanded') && (
             <motion.div
               key="explore-set-location-toast"
               initial={{ opacity: 0, y: 16 }}
@@ -11330,7 +11366,16 @@ export function DiscoveryWorkspace({
               exit={{ opacity: 0, y: 12 }}
               transition={{ duration: 0.2 }}
               data-testid="explore-set-location-toast"
-              className="fixed bottom-20 lg:bottom-6 left-4 z-40 max-w-xs sm:max-w-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-xl p-3.5 text-xs flex items-start gap-2.5"
+              style={
+                locationToastTopPx !== null
+                  ? { top: locationToastTopPx, bottom: 'auto' }
+                  : undefined
+              }
+              className={`fixed ${
+                locationToastTopPx !== null
+                  ? 'max-w-[min(24rem,calc(100vw-88px))]'
+                  : 'bottom-20 lg:bottom-6 max-w-xs sm:max-w-sm'
+              } left-4 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-xl p-3.5 text-xs flex items-start gap-2.5`}
             >
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:text-blue-400">
                 <Compass className="h-4 w-4" />

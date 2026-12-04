@@ -158,8 +158,6 @@ interface FloatingMapToolbarProps {
   verifiedBoostedOnly?: boolean;
   onToggleVerifiedBoostedOnly?: () => void;
   selectedVertical?: string;
-  showBasePoiIcons?: boolean;
-  onToggleBasePoiIcons?: () => void;
   hideOtherVerticalPins?: boolean;
   onToggleHideOtherVerticalPins?: () => void;
   hideAllListingPins?: boolean;
@@ -213,8 +211,6 @@ export function FloatingMapToolbar({
   verifiedBoostedOnly = false,
   onToggleVerifiedBoostedOnly,
   selectedVertical = 'all',
-  showBasePoiIcons = true,
-  onToggleBasePoiIcons,
   hideOtherVerticalPins = false,
   onToggleHideOtherVerticalPins,
   hideAllListingPins = false,
@@ -1434,24 +1430,7 @@ export function FloatingMapToolbar({
                 </button>
               )}
 
-              {/* Pass V3-A: Icon & Layer Visibility Controls */}
-              {onToggleBasePoiIcons && (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={showBasePoiIcons}
-                  data-testid="map-layer-base-poi-toggle"
-                  onClick={onToggleBasePoiIcons}
-                  className={`w-full h-8 px-2.5 rounded-xl text-left font-semibold flex items-center justify-between transition-colors cursor-pointer ${
-                    showBasePoiIcons
-                      ? 'bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] border border-[var(--ps-accent)]/35'
-                      : 'text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)]'
-                  }`}
-                >
-                  <span className="truncate">Base Map POI Icons</span>
-                  {showBasePoiIcons && <Check className="w-3.5 h-3.5 shrink-0" />}
-                </button>
-              )}
+              {/* Pass V3-A: Icon & Layer Visibility Controls (base-map POI pins are always hidden via the Cloud Map style — Pass 3) */}
               {onToggleHideOtherVerticalPins && (
                 <button
                   type="button"

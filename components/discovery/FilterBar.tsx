@@ -311,6 +311,7 @@ export function FilterBar({
     minRating > 0 ||
     priceRangeFilter !== 'all' ||
     verifiedOnly ||
+    openNowOnly ||
     has360Only ||
     hasCatalogueOnly ||
     Boolean(activeFilterShape);
