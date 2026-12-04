@@ -280,13 +280,19 @@ export function UnifiedHubModal({
                         }`}
                       >
                         <div className="min-w-0 flex-1 pr-3">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-sm text-slate-900 dark:text-white">
                               {hub.name}
                             </span>
                             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                               ({hub.state})
                             </span>
+                            {isCurrent && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-theme-primary/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-theme-primary">
+                                <Check className="w-3 h-3" />
+                                <span>Current Hub</span>
+                              </span>
+                            )}
                           </div>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                             Radius: {hub.service_radius_km} km · Languages:{' '}
@@ -295,18 +301,22 @@ export function UnifiedHubModal({
                         </div>
 
                         {isCurrent ? (
-                          <span className="shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-bold bg-theme-primary text-theme-primary-foreground shadow-sm">
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Selected</span>
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleSelectHub(hub.slug)}
+                            disabled={isSwitchingHub}
+                            className="shrink-0 inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-full text-xs font-bold bg-theme-primary text-theme-primary-foreground shadow-sm hover:opacity-95 transition-opacity cursor-pointer"
+                          >
+                            <span>Continue</span>
+                          </button>
                         ) : (
                           <button
                             type="button"
                             onClick={() => void handleSelectHub(hub.slug)}
                             disabled={isSwitchingHub}
-                            className="shrink-0 h-8 px-3.5 rounded-full text-xs font-bold border border-slate-300 dark:border-slate-700 hover:bg-theme-primary hover:text-theme-primary-foreground hover:border-transparent transition-all cursor-pointer"
+                            className="shrink-0 min-h-[44px] px-3.5 rounded-full text-xs font-bold border border-slate-300 dark:border-slate-700 hover:bg-theme-primary hover:text-theme-primary-foreground hover:border-transparent transition-all cursor-pointer"
                           >
-                            Select
+                            Use This Hub
                           </button>
                         )}
                       </div>

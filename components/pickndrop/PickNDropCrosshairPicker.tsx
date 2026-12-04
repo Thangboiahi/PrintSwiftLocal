@@ -93,12 +93,14 @@ export function PickNDropCrosshairPicker({
   onContinueToBooking,
   onExitPickerMode,
 }: PickNDropCrosshairPickerProps) {
-  const [tipsVisible, setTipsVisible] = useState<boolean>(
-    () => !readPickerTipsPermanentlyHidden()
-  );
+  // Zero-Flash Default-Closed Pattern: initialize to false until client hydration + localStorage check completes
+  const [tipsVisible, setTipsVisible] = useState<boolean>(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || typeof window === 'undefined') {
+      setTipsVisible(false);
+      return;
+    }
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {

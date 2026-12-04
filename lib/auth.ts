@@ -201,15 +201,17 @@ const DEFAULT_AUTH_STATE: AuthState = {
   hubManagerPermissions: {},
   canConfirmManualPaymentsByHub: {},
   canEditRatesByHub: {},
-  isLoading: false,
+  isLoading: true,
 };
 
 let currentAuthState: AuthState = DEFAULT_AUTH_STATE;
 let lastRawAuthSession: string | null = null;
 let hasInitializedFromStorage = false;
+let hasResolvedInitialSession = false;
 let supabaseListenerInitialized = false;
 let inflightRoleSyncUserId: string | null = null;
 let lastDispatchedAuthUserId: string | null = null;
+let isHandlingStaleTokenSignOut = false;
 const authListeners = new Set<() => void>();
 
 function normalizeSynchronizedRole(raw?: unknown): SynchronizedRole {
@@ -262,7 +264,10 @@ function syncAuthSnapshotFromStorage(): void {
     }
     lastRawAuthSession = raw;
     if (!raw) {
-      currentAuthState = DEFAULT_AUTH_STATE;
+      currentAuthState = {
+        ...DEFAULT_AUTH_STATE,
+        isLoading: !hasResolvedInitialSession && isSupabaseConfigured(),
+      };
       return;
     }
     const parsed = JSON.parse(raw) as Partial<AuthState>;
@@ -273,7 +278,9 @@ function syncAuthSnapshotFromStorage(): void {
     ) {
       const nextUser = parsed.user ?? null;
       const nextSession = parsed.session ?? null;
-      const nextLoading = Boolean(parsed.isLoading ?? false);
+      const nextLoading = Boolean(
+        parsed.isLoading ?? (!nextUser && !nextSession && !hasResolvedInitialSession && isSupabaseConfigured())
+      );
       const userEmail = nextUser?.email ?? nextSession?.user?.email ?? null;
       const rawCandidateRole: SynchronizedRole = parsed.actual_role
         ? normalizeSynchronizedRole(parsed.actual_role)
@@ -338,7 +345,10 @@ function syncAuthSnapshotFromStorage(): void {
       }
 
       if (!nextUser && !nextSession && !nextLoading) {
-        currentAuthState = DEFAULT_AUTH_STATE;
+        currentAuthState = {
+          ...DEFAULT_AUTH_STATE,
+          isLoading: false,
+        };
       } else {
         currentAuthState = {
           user: nextUser,
@@ -371,10 +381,16 @@ function syncAuthSnapshotFromStorage(): void {
         }
       }
     } else {
-      currentAuthState = DEFAULT_AUTH_STATE;
+      currentAuthState = {
+        ...DEFAULT_AUTH_STATE,
+        isLoading: !hasResolvedInitialSession && isSupabaseConfigured(),
+      };
     }
   } catch {
-    currentAuthState = DEFAULT_AUTH_STATE;
+    currentAuthState = {
+      ...DEFAULT_AUTH_STATE,
+      isLoading: !hasResolvedInitialSession && isSupabaseConfigured(),
+    };
   }
 }
 
@@ -511,7 +527,7 @@ export function setAuthStoreState(
 
   currentAuthState =
     !resolved.user && !resolved.session && !resolved.isLoading
-      ? DEFAULT_AUTH_STATE
+      ? { ...DEFAULT_AUTH_STATE, isLoading: false }
       : resolved;
 
   if (typeof window !== 'undefined') {
@@ -566,7 +582,7 @@ export async function syncAuthenticatedProfileRole(
   forceRefresh = false
 ): Promise<void> {
   if (!user?.id) {
-    setAuthStoreState(DEFAULT_AUTH_STATE);
+    setAuthStoreState({ ...DEFAULT_AUTH_STATE, isLoading: false });
     return;
   }
 
@@ -928,7 +944,20 @@ export function useAuth(): UseAuthResult {
 
     window.addEventListener('printswift:profile-updated', handleProfileUpdated);
 
-    if (!isSupabaseConfigured() || supabaseListenerInitialized) {
+    if (!isSupabaseConfigured()) {
+      hasResolvedInitialSession = true;
+      setAuthStoreState((prev) =>
+        prev.isLoading ? { ...prev, isLoading: false } : prev
+      );
+      return () => {
+        window.removeEventListener(
+          'printswift:profile-updated',
+          handleProfileUpdated
+        );
+      };
+    }
+
+    if (supabaseListenerInitialized) {
       return () => {
         window.removeEventListener(
           'printswift:profile-updated',
@@ -939,9 +968,44 @@ export function useAuth(): UseAuthResult {
 
     supabaseListenerInitialized = true;
 
+    const cleanOutStaleSessionOnce = async () => {
+      if (isHandlingStaleTokenSignOut) return;
+      isHandlingStaleTokenSignOut = true;
+      hasResolvedInitialSession = true;
+      lastDispatchedAuthUserId = null;
+      try {
+        await purgeCustomerOfflineOtps();
+      } catch {
+        // non-fatal
+      }
+      clearUnauthorizedViewRoleState();
+      clearLegacySupabaseLocalStorage();
+      wipeClientAuthStorage();
+      try {
+        await supabase.auth.signOut({ scope: 'local' });
+      } catch {
+        // ignore local signout error
+      }
+      try {
+        await requestServerSignOut();
+      } catch {
+        // ignore network error
+      }
+      setAuthStoreState({ ...DEFAULT_AUTH_STATE, isLoading: false });
+      isHandlingStaleTokenSignOut = false;
+    };
+
     supabase.auth
       .getSession()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        hasResolvedInitialSession = true;
+        if (error) {
+          const msg = `${error.name || ''} ${error.message || ''}`;
+          if (/refresh_token|invalid.*token|jwt|session_not_found/i.test(msg)) {
+            void cleanOutStaleSessionOnce();
+            return;
+          }
+        }
         if (data?.session?.user) {
           const nextUser = data.session.user;
           lastDispatchedAuthUserId = nextUser.id;
@@ -969,7 +1033,7 @@ export function useAuth(): UseAuthResult {
               )
             );
             return {
-              ...(isSameUser ? prev : DEFAULT_AUTH_STATE),
+              ...(isSameUser ? prev : { ...DEFAULT_AUTH_STATE, isLoading: false }),
               user: nextUser,
               session: data.session,
               fullName:
@@ -987,17 +1051,25 @@ export function useAuth(): UseAuthResult {
           });
           void syncAuthenticatedProfileRole(nextUser, data.session, true);
         } else {
-          // No active @supabase/ssr cookie session — clear any stale localStorage snapshot
+          // No active @supabase/ssr cookie session — clear any stale localStorage snapshot cleanly
           lastDispatchedAuthUserId = null;
-          setAuthStoreState(DEFAULT_AUTH_STATE);
+          if (getAuthSnapshot().user) {
+            void cleanOutStaleSessionOnce();
+          } else {
+            setAuthStoreState({ ...DEFAULT_AUTH_STATE, isLoading: false });
+          }
         }
       })
       .catch(() => {
-        // Keep current local auth state on offline/invalid placeholder URL
+        hasResolvedInitialSession = true;
+        setAuthStoreState((prev) =>
+          prev.isLoading ? { ...prev, isLoading: false } : prev
+        );
       });
 
     const { data: subscription } = supabase.auth.onAuthStateChange(
       (event, session) => {
+        hasResolvedInitialSession = true;
         if (session?.user) {
           const nextUser = session.user;
           const prevUserId = getAuthSnapshot().user?.id || null;
@@ -1035,7 +1107,7 @@ export function useAuth(): UseAuthResult {
               )
             );
             return {
-              ...(isSameUser ? prev : DEFAULT_AUTH_STATE),
+              ...(isSameUser ? prev : { ...DEFAULT_AUTH_STATE, isLoading: false }),
               user: nextUser,
               session,
               fullName:
@@ -1070,13 +1142,18 @@ export function useAuth(): UseAuthResult {
             }
           });
         } else {
+          const hadUser = Boolean(getAuthSnapshot().user);
           lastDispatchedAuthUserId = null;
-          void purgeCustomerOfflineOtps();
-          clearLegacySupabaseLocalStorage();
-          setAuthStoreState(DEFAULT_AUTH_STATE);
-          if (event === 'SIGNED_OUT' && typeof window !== 'undefined') {
-            window.location.replace('/');
+          if (hadUser || event === 'SIGNED_OUT') {
+            void cleanOutStaleSessionOnce();
+          } else {
+            clearLegacySupabaseLocalStorage();
+            setAuthStoreState({ ...DEFAULT_AUTH_STATE, isLoading: false });
           }
+          // Do NOT call window.location.replace('/') or router.push('/') here:
+          // explicit user Sign Out actions handle navigation directly, while background
+          // token expiry or INITIAL_SESSION checks on public routes (/explore, /bookings, /guides, etc.)
+          // must never bounce the user back to / or trigger reload loops.
         }
       }
     );
@@ -1123,7 +1200,7 @@ export function useAuth(): UseAuthResult {
     // v26a: server-side revoke + explicit `sb-*` / override cookie expiry
     await requestServerSignOut();
     wipeClientAuthStorage();
-    setAuthStoreState(DEFAULT_AUTH_STATE);
+    setAuthStoreState({ ...DEFAULT_AUTH_STATE, isLoading: false });
     hardReloadToHome();
   }, []);
 

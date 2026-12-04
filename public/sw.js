@@ -1,21 +1,21 @@
-const CACHE_NAME = 'ddoodle-pwa-v5';
-const STATIC_CACHE = 'ddoodle-static-v5';
-const SUPABASE_MEDIA_CACHE = 'supabase-media-cache-v3';
+const CACHE_NAME = 'ddoodle-pwa-v6';
+const STATIC_CACHE = 'ddoodle-static-v6';
+const SUPABASE_MEDIA_CACHE = 'supabase-media-cache-v4';
 const SUPABASE_MEDIA_MAX_ENTRIES = 100;
 const SUPABASE_MEDIA_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
+// Only precache truly static assets — NEVER precache HTML navigation documents (/, /civic, /profile, etc.)
+// so auth state, RSC flight payloads, and deployment chunk hashes are never served stale.
 const PRECACHE_URLS = [
-  '/',
-  '/civic',
-  '/profile',
-  '/about',
-  '/contact',
   '/manifest.json',
   '/icon.svg',
 ];
 
 const SUPABASE_STORAGE_REGEX =
   /^https:\/\/[a-z0-9-]+\.supabase\.(co|in)\/storage\/v1\/object\/public\/.*/i;
+
+const SUPABASE_AUTH_OR_API_REGEX =
+  /^https:\/\/[a-z0-9-]+\.supabase\.(co|in)\/(?:auth|rest|functions|realtime)\/v1\/.*/i;
 
 const STATIC_ASSET_REGEX =
   /\.(?:js|css|svg|png|jpg|jpeg|webp|gif|ico|woff|woff2|ttf|otf)$/i;
@@ -56,11 +56,34 @@ function isStaticAssetRequest(url) {
   );
 }
 
-function isBypassCachePath(url) {
-  return (
-    url.pathname.startsWith('/auth/callback') ||
-    url.pathname.startsWith('/api/auth')
-  );
+function isRscOrNavigationOrAuthRequest(request, url) {
+  if (
+    request.mode === 'navigate' ||
+    request.destination === 'document' ||
+    (request.headers.get('accept') || '').includes('text/html') ||
+    request.headers.get('RSC') === '1' ||
+    request.headers.get('rsc') === '1' ||
+    Boolean(request.headers.get('Next-Router-State-Tree')) ||
+    Boolean(request.headers.get('Next-Router-Prefetch')) ||
+    url.searchParams.has('_rsc')
+  ) {
+    return true;
+  }
+
+  if (SUPABASE_AUTH_OR_API_REGEX.test(url.href)) {
+    return true;
+  }
+
+  if (
+    url.origin === self.location.origin &&
+    (url.pathname.startsWith('/api/') ||
+      url.pathname.startsWith('/auth/') ||
+      url.pathname.startsWith('/_next/data/'))
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 async function trimCache(cacheName, maxEntries) {
@@ -146,8 +169,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never intercept or cache OAuth callbacks / auth mutations
-  if (url.origin === self.location.origin && isBypassCachePath(url)) {
+  // Never cache HTML navigation documents, Next.js RSC flight requests (RSC: 1 or ?_rsc=),
+  // /api/*, or Supabase auth/session requests — always pass straight to network (NetworkOnly).
+  if (isRscOrNavigationOrAuthRequest(request, url)) {
     return;
   }
 
@@ -214,45 +238,4 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-
-  // NetworkFirst with cached fallback for navigations & same-origin pages (/civic, /profile, etc.)
-  event.respondWith(
-    fetch(request)
-      .then((networkResponse) => {
-        if (
-          networkResponse &&
-          networkResponse.status === 200 &&
-          networkResponse.type === 'basic' &&
-          !url.pathname.startsWith('/api/')
-        ) {
-          const responseClone = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            void cache.put(request, responseClone);
-          });
-        }
-        return networkResponse;
-      })
-      .catch(async () => {
-        const cachedResponse = await caches.match(request);
-        if (cachedResponse) {
-          return cachedResponse;
-        }
-        if (request.mode === 'navigate') {
-          if (url.pathname.startsWith('/civic')) {
-            const civicFallback = await caches.match('/civic');
-            if (civicFallback) return civicFallback;
-          }
-          if (url.pathname.startsWith('/profile')) {
-            const profileFallback = await caches.match('/profile');
-            if (profileFallback) return profileFallback;
-          }
-          const fallbackRoot = await caches.match('/');
-          if (fallbackRoot) return fallbackRoot;
-        }
-        return new Response('Offline — Cached data unavailable.', {
-          status: 503,
-          headers: { 'Content-Type': 'text/plain' },
-        });
-      })
-  );
 });

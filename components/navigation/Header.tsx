@@ -286,6 +286,7 @@ export function Header({
     realRole: syncedRealRole,
     fullName: syncedFullName,
     avatarUrl: syncedAvatarUrl,
+    isLoading: isAuthLoading,
   } = useAuth();
   const isMounted = useHydrated();
   const [isUnifiedMenuOpen, setIsUnifiedMenuOpen] = useState(false);
@@ -1203,54 +1204,60 @@ export function Header({
 
           {/* Right: Notifications, Sign-In / Avatar, and Hat-Aware Hamburger Drawer (My Activity lives in drawer) */}
           <div className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {hydratedAuthenticated && (
-              <NotificationBell
-                containerRef={notificationDropdownRef}
-                notifications={dropdownNotifications}
-                unreadCount={resolvedUnreadNotificationsCount}
-                isLoading={isLoadingNotifications}
-                hasPartnerOrAdminHat={hasAnyWorkspaceHat}
-                isOpen={isNotificationsOpen}
-                onOpenChange={(nextOpen) => {
-                  if (nextOpen) {
-                    setIsUnifiedMenuOpen(false);
-                  }
-                  setIsNotificationsOpen(nextOpen);
-                }}
-                onMarkRead={handleMarkDropdownNotificationRead}
-                onMarkAllRead={handleMarkAllNotificationsRead}
-                onViewAllActivity={() =>
-                  onActivateNavDestination('activity')
-                }
-                onClose={() => setIsNotificationsOpen(false)}
+            {!isMounted || (isAuthLoading && !isAuthenticated) ? (
+              <div
+                aria-hidden="true"
+                data-testid="header-auth-skeleton"
+                className="dd-shimmer h-8 sm:h-9 w-20 sm:w-24 rounded-xl border border-[var(--ps-border)]/70 shrink-0"
               />
-            )}
+            ) : hydratedAuthenticated ? (
+              <>
+                <NotificationBell
+                  containerRef={notificationDropdownRef}
+                  notifications={dropdownNotifications}
+                  unreadCount={resolvedUnreadNotificationsCount}
+                  isLoading={isLoadingNotifications}
+                  hasPartnerOrAdminHat={hasAnyWorkspaceHat}
+                  isOpen={isNotificationsOpen}
+                  onOpenChange={(nextOpen) => {
+                    if (nextOpen) {
+                      setIsUnifiedMenuOpen(false);
+                    }
+                    setIsNotificationsOpen(nextOpen);
+                  }}
+                  onMarkRead={handleMarkDropdownNotificationRead}
+                  onMarkAllRead={handleMarkAllNotificationsRead}
+                  onViewAllActivity={() =>
+                    onActivateNavDestination('activity')
+                  }
+                  onClose={() => setIsNotificationsOpen(false)}
+                />
 
-            {hydratedAuthenticated ? (
-              <Link
-                href="/profile"
-                title={`Profile (${resolvedUserLabel})`}
-                aria-label={`Open profile (${resolvedUserLabel})`}
-                data-testid="header-profile-btn"
-                className="h-8 sm:h-9 px-1 sm:px-2 flex items-center justify-center gap-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0"
-              >
-                {resolvedAvatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={resolvedAvatarUrl}
-                    alt={resolvedUserLabel}
-                    referrerPolicy="no-referrer"
-                    className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <div className="flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-blue-100 text-blue-600 text-xs font-bold uppercase shrink-0">
-                    {resolvedUserLabel?.charAt(0) || 'U'}
-                  </div>
-                )}
-                <span className="hidden xl:inline text-xs font-semibold text-[var(--ps-text)] max-w-[96px] truncate pr-1">
-                  {resolvedUserLabel}
-                </span>
-              </Link>
+                <Link
+                  href="/profile"
+                  title={`Profile (${resolvedUserLabel})`}
+                  aria-label={`Open profile (${resolvedUserLabel})`}
+                  data-testid="header-profile-btn"
+                  className="h-8 sm:h-9 px-1 sm:px-2 flex items-center justify-center gap-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0"
+                >
+                  {resolvedAvatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={resolvedAvatarUrl}
+                      alt={resolvedUserLabel}
+                      referrerPolicy="no-referrer"
+                      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-blue-100 text-blue-600 text-xs font-bold uppercase shrink-0">
+                      {resolvedUserLabel?.charAt(0) || 'U'}
+                    </div>
+                  )}
+                  <span className="hidden xl:inline text-xs font-semibold text-[var(--ps-text)] max-w-[96px] truncate pr-1">
+                    {resolvedUserLabel}
+                  </span>
+                </Link>
+              </>
             ) : (
               <button
                 type="button"

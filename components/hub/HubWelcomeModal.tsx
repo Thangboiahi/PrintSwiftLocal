@@ -15,7 +15,10 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useHub } from '@/components/providers/AppConfigProvider';
+import {
+  hasSynchronousExplicitHubChoice,
+  useHub,
+} from '@/components/providers/AppConfigProvider';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { useAuth } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
@@ -32,11 +35,10 @@ export function HubWelcomeModal() {
     detectHubByGPS,
     dismissHubWelcome,
   } = useHub();
-  const { session } = useAuth();
+  const { session, defaultHubId, isLoading: isAuthLoading } = useAuth();
   const { setStatus } = useAppStatus();
 
-  const [isClientReady, setIsClientReady] = useState(false);
-  const [hasUrlHubParam, setHasUrlHubParam] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
   const [outOfAreaInfo, setOutOfAreaInfo] = useState<{
@@ -57,16 +59,6 @@ export function HubWelcomeModal() {
   );
   const [requestErrorMsg, setRequestErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    queueMicrotask(() => {
-      const params = new URLSearchParams(window.location.search);
-      const urlHub = (params.get('hub') || '').trim();
-      setHasUrlHubParam(Boolean(urlHub));
-      setIsClientReady(true);
-    });
-  }, []);
-
   const pathname = usePathname() || '';
   const isSuppressedRoute =
     pathname.startsWith('/login') ||
@@ -74,11 +66,33 @@ export function HubWelcomeModal() {
     pathname.startsWith('/auth') ||
     pathname.startsWith('/onboarding');
 
-  const isOpen =
-    isClientReady &&
-    !isSuppressedRoute &&
-    !hasUrlHubParam &&
-    (!hasExplicitHubChoice || Boolean(welcomeBanner));
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (isSuppressedRoute) {
+      setIsOpen(false);
+      return;
+    }
+    if (welcomeBanner) {
+      setIsOpen(true);
+      return;
+    }
+    // Check synchronous localStorage, URL params, cookies, and signed-in user preferences first
+    if (
+      hasExplicitHubChoice ||
+      hasSynchronousExplicitHubChoice(defaultHubId) ||
+      isAuthLoading
+    ) {
+      setIsOpen(false);
+      return;
+    }
+    setIsOpen(true);
+  }, [
+    isSuppressedRoute,
+    welcomeBanner,
+    hasExplicitHubChoice,
+    defaultHubId,
+    isAuthLoading,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -86,6 +100,7 @@ export function HubWelcomeModal() {
       if (ev.key === 'Escape') {
         ev.stopPropagation();
         setWelcomeBanner(null);
+        setIsOpen(false);
         dismissHubWelcome();
       }
     };
@@ -95,6 +110,7 @@ export function HubWelcomeModal() {
 
   const handleClose = useCallback(() => {
     setWelcomeBanner(null);
+    setIsOpen(false);
     dismissHubWelcome();
   }, [dismissHubWelcome]);
 
@@ -209,7 +225,7 @@ export function HubWelcomeModal() {
     }
   };
 
-  if (!isClientReady || typeof document === 'undefined') return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const activeHubs = hubs.filter((h) => h.status === 'active');
   const comingSoonHubs = hubs.filter((h) => h.status === 'coming_soon');
@@ -347,13 +363,21 @@ export function HubWelcomeModal() {
                             <MapPin className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                                 {hub.name}
                               </span>
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                                 Live
                               </span>
+                              {isCurrent && (
+                                <span
+                                  data-testid={`hub-welcome-current-badge-${hub.slug}`}
+                                  className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-theme-primary/15 text-theme-primary"
+                                >
+                                  Current Hub
+                                </span>
+                              )}
                             </div>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                               {hub.state} · {hub.service_radius_km} km radius
@@ -366,13 +390,13 @@ export function HubWelcomeModal() {
                           disabled={isSwitchingHub}
                           data-testid={`hub-welcome-select-${hub.slug}`}
                           onClick={() => void handleSelectActiveHub(hub)}
-                          className={`h-8 px-3 rounded-lg text-xs font-bold shrink-0 transition-colors cursor-pointer ${
+                          className={`min-h-[44px] px-3.5 rounded-lg text-xs font-bold shrink-0 transition-colors cursor-pointer ${
                             isCurrent
                               ? 'bg-theme-primary text-theme-primary-foreground'
                               : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:border-theme-primary'
                           }`}
                         >
-                          {isCurrent ? 'Selected' : 'Select'}
+                          {isCurrent ? 'Continue' : 'Use This Hub'}
                         </button>
                       </div>
                     );

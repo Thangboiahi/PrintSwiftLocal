@@ -1,41 +1,58 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import DDoodleLogo from '@/components/ui/DDoodleLogo';
 
+const SPLASH_SEEN_KEY = 'ddoodle_splash_seen';
+const LEGACY_SPLASH_SEEN_KEY = 'ps_splash_seen';
+
+let splashEvaluatedInTabMemory = false;
+
 export function SplashScreen() {
+  const pathname = usePathname() || '/';
   const [visible, setVisible] = useState(false);
   const [fadeOut, setFadeOut] = useState(false);
+  const checkedRef = useRef(false);
 
   useEffect(() => {
+    if (checkedRef.current || splashEvaluatedInTabMemory) return;
+    checkedRef.current = true;
+    splashEvaluatedInTabMemory = true;
+
     try {
       const hasSeen =
-        sessionStorage.getItem('ddoodle_splash_seen') ||
-        sessionStorage.getItem('ps_splash_seen');
-      if (hasSeen) {
+        sessionStorage.getItem(SPLASH_SEEN_KEY) === '1' ||
+        sessionStorage.getItem(LEGACY_SPLASH_SEEN_KEY) === '1';
+      sessionStorage.setItem(SPLASH_SEEN_KEY, '1');
+      sessionStorage.setItem(LEGACY_SPLASH_SEEN_KEY, '1');
+
+      // Never overlay deep routes like /explore, /bookings, or /guides, and render at most once per tab session on '/'
+      if (hasSeen || pathname !== '/') {
         return;
       }
-      sessionStorage.setItem('ddoodle_splash_seen', '1');
-      sessionStorage.setItem('ps_splash_seen', '1');
     } catch {
       return;
     }
 
-    const fadeTimer = setTimeout(() => {
+    setVisible(true);
+
+    const fadeTimer = window.setTimeout(() => {
       setFadeOut(true);
     }, 350);
 
-    const hideTimer = setTimeout(() => {
+    const hideTimer = window.setTimeout(() => {
       setVisible(false);
     }, 650);
 
     return () => {
-      clearTimeout(fadeTimer);
-      clearTimeout(hideTimer);
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(hideTimer);
     };
-  }, []);
+  }, [pathname]);
 
-  if (!visible) return null;
+  // Immediately hide if client-side route navigation leaves '/'
+  if (!visible || pathname !== '/') return null;
 
   return (
     <div

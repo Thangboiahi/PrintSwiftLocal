@@ -47,7 +47,7 @@ import {
   inferFeatureAreaFromPath,
   trackAppEvent,
 } from '@/lib/analytics/track';
-
+import { setAuthStoreState, type SynchronizedRole } from '@/lib/auth';
 import { clearLegacySupabaseLocalStorage } from '@/lib/supabase/client';
 
 const DiscoveryWorkspace = dynamic(
@@ -823,7 +823,62 @@ export default function AppShell({
   useEffect(() => {
     if (isAlreadyMounted) return;
     setServerViewAsRoleOverride(resolvedEffectiveOverride);
-  }, [isAlreadyMounted, resolvedEffectiveOverride]);
+    if (serverProfile?.id) {
+      setAuthStoreState((prev) => {
+        if (prev.user?.id === serverProfile.id && !prev.isLoading) {
+          return prev;
+        }
+        const effectiveRole = (serverProfile.effective_role ||
+          serverProfile.role ||
+          'visitor') as SynchronizedRole;
+        const actualRole = (serverProfile.actual_role ||
+          serverProfile.role ||
+          'visitor') as SynchronizedRole;
+        return {
+          ...prev,
+          user:
+            prev.user?.id === serverProfile.id
+              ? prev.user
+              : ({
+                  id: serverProfile.id,
+                  email:
+                    (serverProfile as { email?: string | null }).email ||
+                    undefined,
+                  app_metadata: {},
+                  user_metadata: {
+                    full_name:
+                      (serverProfile as { full_name?: string | null })
+                        .full_name || undefined,
+                    avatar_url:
+                      (serverProfile as { avatar_url?: string | null })
+                        .avatar_url || undefined,
+                  },
+                  aud: 'authenticated',
+                  created_at: '',
+                } as NonNullable<typeof prev.user>),
+          role: effectiveRole,
+          realRole: actualRole,
+          actual_role: actualRole,
+          effective_role: effectiveRole,
+          fullName:
+            prev.fullName ||
+            (serverProfile as { full_name?: string | null }).full_name ||
+            (serverProfile as { name?: string | null }).name ||
+            null,
+          avatarUrl:
+            prev.avatarUrl ||
+            (serverProfile as { avatar_url?: string | null }).avatar_url ||
+            null,
+          defaultHubId:
+            prev.defaultHubId ||
+            (serverProfile as { default_hub_id?: string | null })
+              .default_hub_id ||
+            null,
+          isLoading: false,
+        };
+      });
+    }
+  }, [isAlreadyMounted, resolvedEffectiveOverride, serverProfile]);
 
   if (isAlreadyMounted) {
     return null;

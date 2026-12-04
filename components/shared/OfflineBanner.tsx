@@ -65,6 +65,8 @@ export function OfflineBanner() {
     window.addEventListener('online', syncOnlineStatus);
     window.addEventListener('offline', syncOnlineStatus);
 
+    let cleanupServiceWorkerListener: (() => void) | undefined;
+
     if ('serviceWorker' in window.navigator) {
       const hostname = (window.location.hostname || '').toLowerCase();
       const isPreview =
@@ -74,6 +76,8 @@ export function OfflineBanner() {
         hostname.endsWith('.usercontent.goog') ||
         hostname.endsWith('.ai.studio') ||
         hostname.includes('preview');
+
+      let onControllerChange: (() => void) | null = null;
 
       if (isPreview) {
         window.navigator.serviceWorker
@@ -96,10 +100,42 @@ export function OfflineBanner() {
             .catch(() => {});
         }
       } else {
+        const hadExistingController = Boolean(
+          window.navigator.serviceWorker.controller
+        );
+        onControllerChange = () => {
+          if (!hadExistingController) return;
+          try {
+            const now = Date.now();
+            const lastReload = Number(
+              window.sessionStorage.getItem('dd_sw_reloaded_at') || '0'
+            );
+            if (Number.isFinite(lastReload) && now - lastReload < 30_000) {
+              return;
+            }
+            window.sessionStorage.setItem('dd_sw_reloaded_at', String(now));
+            window.location.reload();
+          } catch {
+            // Do not auto-reload if sessionStorage is unavailable to guarantee zero loops
+          }
+        };
+        window.navigator.serviceWorker.addEventListener(
+          'controllerchange',
+          onControllerChange
+        );
         window.navigator.serviceWorker.register('/sw.js').catch(() => {
           // Ignore service worker registration errors in restricted preview frames
         });
       }
+
+      cleanupServiceWorkerListener = () => {
+        if (onControllerChange && 'serviceWorker' in window.navigator) {
+          window.navigator.serviceWorker.removeEventListener(
+            'controllerchange',
+            onControllerChange
+          );
+        }
+      };
     }
 
     const handleBeforeInstallPrompt = (e: Event) => {
@@ -121,6 +157,7 @@ export function OfflineBanner() {
 
     return () => {
       cancelled = true;
+      cleanupServiceWorkerListener?.();
       window.removeEventListener('online', syncOnlineStatus);
       window.removeEventListener('offline', syncOnlineStatus);
       window.removeEventListener(

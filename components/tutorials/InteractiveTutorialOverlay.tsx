@@ -203,17 +203,19 @@ export function InteractiveTutorialOverlay() {
     };
   }, []);
 
+  const isTourEligible = Boolean(
+    mounted && activeTour && shouldAutoStartTour(activeTour.id)
+  );
+
   // Auto-trigger tour once on route entry ONLY if never completed/dismissed & zero modals/PnD active
   useEffect(() => {
     if (!mounted) return;
     if (!resolvedTour || !shouldAutoStartTour(resolvedTour.id)) {
-      queueMicrotask(() => {
-        setActiveTour((prev) =>
-          prev && resolvedTour && prev.id === resolvedTour.id && shouldAutoStartTour(prev.id)
-            ? prev
-            : null
-        );
-      });
+      setActiveTour((prev) =>
+        prev && resolvedTour && prev.id === resolvedTour.id && shouldAutoStartTour(prev.id)
+          ? prev
+          : null
+      );
       return;
     }
 
@@ -436,7 +438,7 @@ export function InteractiveTutorialOverlay() {
   }, [targetRect, viewportSize, cardSize]);
 
   const portalContent =
-    mounted && typeof document !== 'undefined'
+    mounted && isTourEligible && activeTour && currentStep && typeof document !== 'undefined'
       ? createPortal(
           <AnimatePresence>
       {activeTour && currentStep && (

@@ -135,6 +135,28 @@ function readUrlHubParam(): string {
   }
 }
 
+export function hasSynchronousExplicitHubChoice(defaultHubId?: string | null): boolean {
+  if (typeof window === 'undefined') return true;
+  if (defaultHubId) return true;
+  try {
+    if (window.localStorage.getItem(PSL_HUB_SELECTED_KEY) === '1') return true;
+    if (readStoredHubSlug()) return true;
+    if (readUrlHubParam()) return true;
+    if (typeof document !== 'undefined') {
+      const cookies = document.cookie || '';
+      if (
+        cookies.includes('psl_active_hub_slug=') ||
+        cookies.includes('psl_preview_hub_slug=')
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 function sanitizeConfigPayload(raw: unknown): AppConfig {
   if (!raw || typeof raw !== 'object') return FALLBACK_CONFIG;
   const obj = raw as Record<string, unknown>;
@@ -331,13 +353,14 @@ export function AppConfigProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const { defaultHubId } = useAuth();
+  const { defaultHubId, isLoading: isAuthLoading } = useAuth();
   const { setStatus } = useAppStatus();
 
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSwitchingHub, setIsSwitchingHub] = useState<boolean>(false);
-  // Default to true during SSR to prevent hydration flicker; resolved on client mount
+  // Default to true (modal closed) during SSR and initial hydration to prevent any flash;
+  // only set to false after hydration + auth + synchronous localStorage checks confirm a brand-new user.
   const [hasExplicitHubChoice, setHasExplicitHubChoice] =
     useState<boolean>(true);
   const appliedProfileDefaultHubRef = useRef<string | null>(null);
@@ -422,13 +445,14 @@ export function AppConfigProvider({
 
       const urlHubSlug = readUrlHubParam();
       const storedHubSlug = readStoredHubSlug();
-      const hasExplicitFlag =
-        window.localStorage.getItem(PSL_HUB_SELECTED_KEY) === '1' ||
-        Boolean(urlHubSlug) ||
-        Boolean(defaultHubId) ||
-        Boolean(storedHubSlug);
+      const hasSyncChoice = hasSynchronousExplicitHubChoice(defaultHubId);
 
-      setHasExplicitHubChoice(hasExplicitFlag);
+      // Keep closed while auth is still resolving unless already confirmed true
+      if (hasSyncChoice) {
+        setHasExplicitHubChoice(true);
+      } else if (!isAuthLoading) {
+        setHasExplicitHubChoice(false);
+      }
 
       // Hydrate from hub-scoped SWR cache (`psl_config_cache_${slug}`) for instant rural-network load
       const candidateCacheSlug =
@@ -482,7 +506,7 @@ export function AppConfigProvider({
       active = false;
       window.removeEventListener(APP_CONFIG_UPDATED_EVENT, handleUpdated);
     };
-  }, [fetchConfig, defaultHubId]);
+  }, [fetchConfig, defaultHubId, isAuthLoading]);
 
   // When a user signs in and has profile.default_hub_id, sync active hub if no ?hub= URL param overrides it
   useEffect(() => {

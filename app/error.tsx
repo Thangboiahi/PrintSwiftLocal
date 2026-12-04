@@ -4,6 +4,8 @@ import React, { useEffect } from 'react';
 import { AlertTriangle, Compass, Home, RotateCcw } from 'lucide-react';
 
 const ROUTE_CHUNK_RELOAD_KEY = 'dd_route_chunk_reload_at';
+const SW_RELOAD_KEY = 'dd_sw_reloaded_at';
+const RELOAD_COOLDOWN_MS = 30_000;
 
 function isChunkLoadError(error: Error | null | undefined): boolean {
   if (!error) return false;
@@ -25,14 +27,14 @@ export default function AppRouteError({
   useEffect(() => {
     if (isChunkErr && typeof window !== 'undefined') {
       try {
-        const lastAttempt = Number(
-          window.sessionStorage.getItem(ROUTE_CHUNK_RELOAD_KEY) || '0'
+        const now = Date.now();
+        const lastAttempt = Math.max(
+          Number(window.sessionStorage.getItem(ROUTE_CHUNK_RELOAD_KEY) || '0') || 0,
+          Number(window.sessionStorage.getItem(SW_RELOAD_KEY) || '0') || 0
         );
-        if (!Number.isFinite(lastAttempt) || Date.now() - lastAttempt > 15_000) {
-          window.sessionStorage.setItem(
-            ROUTE_CHUNK_RELOAD_KEY,
-            String(Date.now())
-          );
+        if (now - lastAttempt > RELOAD_COOLDOWN_MS) {
+          window.sessionStorage.setItem(ROUTE_CHUNK_RELOAD_KEY, String(now));
+          window.sessionStorage.setItem(SW_RELOAD_KEY, String(now));
           window.location.reload();
           return;
         }
