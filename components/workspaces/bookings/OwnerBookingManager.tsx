@@ -15,6 +15,7 @@ import {
   Clock,
   CreditCard,
   Edit3,
+  Eye,
   KeyRound,
   Layers,
   Loader2,
@@ -47,6 +48,10 @@ import {
   type ScrollableTabItem,
 } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBusRoutesManager';
+import {
+  ConsoleLivePreviewModal,
+  type ConsolePreviewBookingResource,
+} from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import {
   QuickImageUploadField,
   discardUploadedTempPaths,
@@ -239,6 +244,8 @@ export function OwnerBookingManager({
     () => listings.find((l) => l.id === selectedListingId) || listings[0] || null,
     [listings, selectedListingId]
   );
+  const [previewResource, setPreviewResource] =
+    useState<ConsolePreviewBookingResource | null>(null);
 
   const { entitlements } = useEffectiveEntitlements(
     user?.id,
@@ -2193,6 +2200,55 @@ export function OwnerBookingManager({
                           <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               type="button"
+                              onClick={() => {
+                                const rAny = r as ListingBookingResource & {
+                                  resource_type?: string | null;
+                                  surface_type?: string | null;
+                                  team_size_label?: string | null;
+                                  slot_duration_mins?: number | null;
+                                  open_hour?: number | null;
+                                  close_hour?: number | null;
+                                  floodlight_included?: boolean | null;
+                                  cover_photo_url?: string | null;
+                                };
+                                setPreviewResource({
+                                  id: r.id,
+                                  name: r.name,
+                                  description: r.description || null,
+                                  bookingUnit: r.booking_unit,
+                                  resourceType: rAny.resource_type || null,
+                                  surfaceType: rAny.surface_type || null,
+                                  teamSizeLabel: rAny.team_size_label || null,
+                                  slotDurationMins:
+                                    rAny.slot_duration_mins ?? 60,
+                                  openHour: rAny.open_hour ?? 6,
+                                  closeHour: rAny.close_hour ?? 22,
+                                  totalUnits: r.total_units,
+                                  maxGuests: r.max_guests,
+                                  baseRateInr: Number(r.base_rate_inr || 0),
+                                  peakRateInr: r.peak_rate_inr,
+                                  peakStartHour: r.peak_start_hour,
+                                  peakEndHour: r.peak_end_hour,
+                                  advancePercent: r.advance_percent,
+                                  floodlightIncluded: Boolean(
+                                    rAny.floodlight_included
+                                  ),
+                                  coverPhotoUrl: rAny.cover_photo_url || null,
+                                  isActive: r.is_active,
+                                  addons: r.addons || [],
+                                  venueTitle: selectedListing?.title || null,
+                                  locality: selectedListing?.locality || null,
+                                  isHotel,
+                                });
+                              }}
+                              data-testid={`booking-resource-preview-${r.id}`}
+                              className="inline-flex h-11 min-h-[44px] items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>Preview</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openResourceModal(r)}
                               className="inline-flex h-11 min-h-[44px] items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
                             >
@@ -3257,26 +3313,69 @@ export function OwnerBookingManager({
                 <span>Active &amp; Bookable Online</span>
               </label>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--ps-border)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]">
                 <button
                   type="button"
-                  onClick={handleCancelResourceModal}
-                  className="h-8 rounded-lg border border-[var(--ps-border)] px-3 font-semibold"
+                  onClick={() =>
+                    setPreviewResource({
+                      id: editingResourceId || 'draft-resource',
+                      name: resForm.name.trim() || 'Untitled Space / Room Type',
+                      description: resForm.description.trim() || null,
+                      bookingUnit: resForm.booking_unit,
+                      resourceType: resForm.resource_type || null,
+                      surfaceType: resForm.surface_type || null,
+                      teamSizeLabel: resForm.team_size_label || null,
+                      slotDurationMins: Number(
+                        resForm.slot_duration_mins || 60
+                      ),
+                      openHour: Number(resForm.open_hour || 6),
+                      closeHour: Number(resForm.close_hour || 22),
+                      totalUnits: Number(resForm.total_units || 1),
+                      maxGuests: Number(resForm.max_guests || 2),
+                      baseRateInr: Number(resForm.base_rate_inr || 0),
+                      peakRateInr:
+                        resForm.peak_rate_inr !== ''
+                          ? Number(resForm.peak_rate_inr)
+                          : null,
+                      peakStartHour: Number(resForm.peak_start_hour || 17),
+                      peakEndHour: Number(resForm.peak_end_hour || 22),
+                      advancePercent: Number(resForm.advance_percent || 30),
+                      floodlightIncluded: resForm.floodlight_included,
+                      coverPhotoUrl: resForm.cover_photo_url || null,
+                      isActive: resForm.is_active,
+                      addons: resForm.addons || [],
+                      venueTitle: selectedListing?.title || null,
+                      locality: selectedListing?.locality || null,
+                      isHotel,
+                    })
+                  }
+                  data-testid="resource-modal-live-preview-btn"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
                 >
-                  Cancel
+                  <Eye className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Live Preview</span>
                 </button>
-                <button
-                  type="submit"
-                  disabled={isSavingResource}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-theme-primary px-3.5 font-bold text-[hsl(var(--color-primary-foreground))] disabled:opacity-50"
-                >
-                  {isSavingResource ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
-                  <span>Save Resource</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelResourceModal}
+                    className="min-h-[44px] rounded-lg border border-[var(--ps-border)] px-3.5 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingResource}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-theme-primary px-3.5 font-bold text-[hsl(var(--color-primary-foreground))] disabled:opacity-50"
+                  >
+                    {isSavingResource ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    <span>Save Resource</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>,
@@ -3370,6 +3469,23 @@ export function OwnerBookingManager({
           void loadWorkspaceData();
         }}
         onClose={() => setUpgradeIntent(null)}
+      />
+
+      {/* In-Console Live Preview Modal for Bookable Spaces & Room Types */}
+      <ConsoleLivePreviewModal
+        target={
+          previewResource
+            ? {
+                kind: 'booking_resource',
+                resource: previewResource,
+                isDraft: true,
+                subtitle: previewResource.venueTitle
+                  ? `${previewResource.name} · ${previewResource.venueTitle}`
+                  : previewResource.name,
+              }
+            : null
+        }
+        onClose={() => setPreviewResource(null)}
       />
     </div>
   );

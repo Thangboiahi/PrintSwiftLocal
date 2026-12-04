@@ -1,6 +1,11 @@
 'use client';
 
 export type FloatingDockSide = 'left' | 'right';
+export type FloatingCornerId =
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right';
 
 export type FloatingControlId =
   | 'pnd-handle'
@@ -9,13 +14,17 @@ export type FloatingControlId =
 
 export interface FloatingDockPersistedState {
   side: FloatingDockSide;
-  /** Normalized 0..1 position within the fixed middle docking band [DOCK_MIN_Y, DOCK_MAX_Y] */
+  /** Normalized 0..1 vertical corner anchor (0 = top corner, 1 = bottom corner) */
   yRatio: number;
 }
 
 export interface FloatingDockSlot {
   id: FloatingControlId;
   side: FloatingDockSide;
+  /** Normalized 0..1 vertical corner anchor (0 = top corner, 1 = bottom corner) */
+  yRatio: number;
+  /** Container-local Y coordinate */
+  localY: number;
   /** Viewport-relative Y coordinate (top of control in window coordinates) */
   viewportY: number;
   height: number;
@@ -28,7 +37,7 @@ export interface ComputeDockOptions {
   side: FloatingDockSide;
   /** Explicit pixel Y inside container (used on drag release); if omitted, projected from bandRatio */
   desiredLocalY?: number;
-  /** Stable 0..1 ratio inside the middle docking band [DOCK_MIN_Y, DOCK_MAX_Y] */
+  /** Stable 0..1 corner ratio (0 = top corner, 1 = bottom corner) */
   bandRatio?: number;
   controlWidth: number;
   controlHeight: number;
@@ -38,13 +47,13 @@ export interface ComputeDockOptions {
   viewportHeight?: number;
   /** Top offset of the positioning container relative to the viewport (0 for stationary viewport containers) */
   containerViewportTop?: number;
-  /** Kept for backwards compatibility; middle band already clears top chrome & utility stack */
+  /** Kept for backwards compatibility */
   topLeftExclusionHeight?: number;
   topRightExclusionHeight?: number;
   bottomExclusionHeight?: number;
   edgeMargin?: number;
   peerGap?: number;
-  /** v35a: Optional explicit top floor (px inside container) allowing top-left map controls to sit at top-3 left-3 */
+  /** Optional explicit top floor (px inside container) */
   minTopOffset?: number;
 }
 
@@ -53,55 +62,131 @@ const activeDockSlots = new Map<FloatingControlId, FloatingDockSlot>();
 export const FLOATING_DOCK_SYNC_EVENT = 'ddoodle:floating-dock-sync';
 export const DEFAULT_EDGE_MARGIN = 12;
 export const DEFAULT_PEER_GAP = 10;
+export const DEFAULT_PND_HANDLE_HEIGHT = 44;
 export const FLOATING_DOCK_SPRING_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 export const FLOATING_DOCK_SPRING_DURATION_MS = 320;
 export const FLOATING_DOCK_SPRING_TRANSITION = `left ${FLOATING_DOCK_SPRING_DURATION_MS}ms ${FLOATING_DOCK_SPRING_EASING}, top ${FLOATING_DOCK_SPRING_DURATION_MS}ms ${FLOATING_DOCK_SPRING_EASING}`;
+
+export const PND_HANDLE_DOCK_STORAGE_KEY = 'ddoodle_pnd_handle_dock_v10';
+export const MAP_TOOLBAR_DOCK_STORAGE_KEY = 'ddoodle_map_toolbar_dock_v10';
 
 /** Legacy exports preserved for type compatibility */
 export const TOP_RIGHT_UTILITY_STACK_EXCLUSION_PX = 156;
 export const TOP_LEFT_LOGO_EXCLUSION_PX = 64;
 
+export function cornerFromSideAndRatio(
+  side: FloatingDockSide,
+  yRatio: number
+): FloatingCornerId {
+  const isBottom = yRatio > 0.5;
+  if (side === 'left') {
+    return isBottom ? 'bottom-left' : 'top-left';
+  }
+  return isBottom ? 'bottom-right' : 'top-right';
+}
+
+export function readPersistedDockState(
+  storageKey: string,
+  fallback: FloatingDockPersistedState = { side: 'right', yRatio: 0 }
+): FloatingDockPersistedState {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<FloatingDockPersistedState>;
+    const side: FloatingDockSide =
+      parsed.side === 'left' || parsed.side === 'right'
+        ? parsed.side
+        : fallback.side;
+    const rawRatio = Number(parsed.yRatio);
+    const yRatio = Number.isFinite(rawRatio)
+      ? rawRatio > 0.5
+        ? 1
+        : 0
+      : fallback.yRatio;
+    return { side, yRatio };
+  } catch {
+    return fallback;
+  }
+}
+
 /**
- * Pass V8: Stable Middle Vertical Docking Band anchored strictly to viewport percentages
- * rather than live `--app-header-height` so moveable controls never shift when the header
- * scrolls/collapses or announcements rotate.
- *
- * - DOCK_MIN_Y = Math.max(156, Math.round(viewportHeight * 0.24))
- * - DOCK_MAX_Y = Math.min(viewportHeight - 164, Math.round(viewportHeight * 0.72))
+ * Computes safe vertical bounds [minY, maxY] inside the map overlay container.
  */
 export function computeMiddleDockBand(
   viewportHeight: number,
-  controlHeight = 0
+  controlHeight = 0,
+  containerViewportTop = 0,
+  side: FloatingDockSide = 'right'
 ): {
   dockMinY: number;
   dockMaxY: number;
   minY: number;
   maxY: number;
 } {
-  const vh = Math.max(360, Math.round(viewportHeight || 720));
-  const dockMinY = Math.max(156, Math.round(vh * 0.24));
-  let rawMaxY = Math.min(vh - 164, Math.round(vh * 0.72));
+  const containerH = Math.max(240, Math.round(viewportHeight || 720));
+  let minY = DEFAULT_EDGE_MARGIN;
+  let bottomClearance = 28;
 
-  // Pass V9-B: Dynamically constrain DOCK_MAX_Y above the live mobile bottom sheet top edge
-  // so AssistantWidget NEVER overlaps "← Listings" or the Pick N Drop sheet header
   if (typeof document !== 'undefined') {
-    const sheetEl = document.querySelector<HTMLElement>(
-      '[data-testid="mobile-results-sheet"], [data-explore-mobile-sheet="true"]'
-    );
-    if (sheetEl) {
-      const rect = sheetEl.getBoundingClientRect();
-      if (rect.height > 80 && rect.top > dockMinY + 36 && rect.top < vh) {
-        rawMaxY = Math.min(rawMaxY, Math.round(rect.top - 12));
+    const winW =
+      typeof window !== 'undefined' && window.innerWidth > 0
+        ? window.innerWidth
+        : 1024;
+    const midX = winW / 2;
+
+    // Check top fixed map chrome (utility stack or minimized logo) on the same side
+    const topFixedSelectors = [
+      '[data-testid="map-top-right-utility-stack"]',
+      '[data-testid="floating-minimized-logo"]',
+    ];
+    for (const sel of topFixedSelectors) {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const elCenterX = rect.left + rect.width / 2;
+      const onSameSide = side === 'left' ? elCenterX < midX : elCenterX >= midX;
+      if (onSameSide) {
+        const localBottom = Math.round(
+          rect.bottom - containerViewportTop + DEFAULT_PEER_GAP
+        );
+        if (localBottom > minY && localBottom < containerH * 0.65) {
+          minY = Math.max(minY, localBottom);
+        }
+      }
+    }
+
+    // Check bottom sheets, HUDs, or mobile bottom nav so bottom-corner widgets stay above them
+    const bottomOverlaySelectors = [
+      '[data-testid="mobile-results-sheet"]',
+      '[data-explore-mobile-sheet="true"]',
+      '[data-testid="pnd-fullscreen-hud"]',
+      '[data-testid="floating-selected-listing-overlay"]',
+      '.nav-bottom-responsive',
+    ];
+    for (const sel of bottomOverlaySelectors) {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.height <= 24 || rect.width <= 40) continue;
+      const localTop = Math.round(rect.top - containerViewportTop);
+      if (localTop > minY + 48 && localTop < containerH) {
+        const neededClearance =
+          containerH - localTop + DEFAULT_EDGE_MARGIN;
+        bottomClearance = Math.max(bottomClearance, neededClearance);
       }
     }
   }
 
-  const dockMaxY = Math.max(dockMinY + Math.max(36, controlHeight), rawMaxY);
-  const minY = dockMinY;
-  const maxY = Math.max(minY, dockMaxY - Math.max(0, controlHeight));
+  const maxY = Math.max(
+    minY,
+    containerH - Math.max(0, controlHeight) - bottomClearance
+  );
+
   return {
-    dockMinY,
-    dockMaxY,
+    dockMinY: minY,
+    dockMaxY: maxY + Math.max(0, controlHeight),
     minY,
     maxY,
   };
@@ -130,14 +215,47 @@ export function getActiveFloatingDockSlots(): FloatingDockSlot[] {
  * Preserved helper for callers inspecting bottom sheet height.
  */
 export function measureExploreBottomExclusion(
-  _containerEl?: HTMLElement | null
+  containerEl?: HTMLElement | null
 ): number {
-  return 164;
+  if (typeof document === 'undefined') return 28;
+  const containerTop = containerEl
+    ? containerEl.getBoundingClientRect().top
+    : 0;
+  const containerH = containerEl
+    ? containerEl.clientHeight
+    : typeof window !== 'undefined'
+      ? window.innerHeight
+      : 720;
+
+  let exclusion = 28;
+  const sheetEl = document.querySelector<HTMLElement>(
+    '[data-testid="mobile-results-sheet"], [data-explore-mobile-sheet="true"], [data-testid="pnd-fullscreen-hud"]'
+  );
+  if (sheetEl) {
+    const rect = sheetEl.getBoundingClientRect();
+    const localTop = Math.round(rect.top - containerTop);
+    if (rect.height > 24 && localTop > 60 && localTop < containerH) {
+      exclusion = Math.max(
+        exclusion,
+        containerH - localTop + DEFAULT_EDGE_MARGIN
+      );
+    }
+  }
+  return exclusion;
 }
 
 /**
- * Resolves a collision-free horizontal edge docked position `(x, y, side, yRatio)`
- * anchored strictly within the fixed middle vertical docking band `[DOCK_MIN_Y, DOCK_MAX_Y]`.
+ * Resolves a collision-free corner-snapped position `(x, y, side, yRatio)`
+ * inside the header-synced map overlay container.
+ *
+ * - Snaps to one of the 4 corners:
+ *   - `top-left` (`side: 'left', yRatio: 0`)
+ *   - `top-right` (`side: 'right', yRatio: 0`)
+ *   - `bottom-left` (`side: 'left', yRatio: 1`)
+ *   - `bottom-right` (`side: 'right', yRatio: 1`)
+ * - When `pnd-handle` and `map-toolbox` are snapped to the same corner:
+ *   - In top corners (`yRatio === 0`), `pnd-handle` sits at `minY` and `map-toolbox` sits directly below it (`minY + pndHeight + peerGap`).
+ *   - In bottom corners (`yRatio === 1`), `pnd-handle` sits at `maxY` and `map-toolbox` sits directly above it (`pndY - peerGap - toolboxHeight`).
  */
 export function resolveCollisionFreeDockPosition(
   opts: ComputeDockOptions,
@@ -153,11 +271,6 @@ export function resolveCollisionFreeDockPosition(
   const edgeMargin = opts.edgeMargin ?? DEFAULT_EDGE_MARGIN;
   const peerGap = opts.peerGap ?? DEFAULT_PEER_GAP;
   const containerTop = opts.containerViewportTop ?? 0;
-  const vh =
-    opts.viewportHeight ??
-    (typeof window !== 'undefined' && window.innerHeight > 0
-      ? window.innerHeight
-      : opts.containerHeight);
 
   const leftX = edgeMargin;
   const rightX = Math.max(
@@ -166,95 +279,111 @@ export function resolveCollisionFreeDockPosition(
   );
   const x = opts.side === 'left' ? leftX : rightX;
 
-  const band = computeMiddleDockBand(vh, opts.controlHeight);
-  // Pass V10: On /explore, enforce RIGHT_EDGE_MIN_Y strictly below the top-right utility stack (Fullscreen + GPS + Recenter)
-  const isExploreRoute =
-    typeof window !== 'undefined' &&
-    window.location.pathname.startsWith('/explore');
-  const rightEdgeFloorY =
-    isExploreRoute && opts.side === 'right'
-      ? Math.max(220, Math.round(vh * 0.3))
-      : band.minY;
-  const effectiveBandMinY =
+  const band = computeMiddleDockBand(
+    opts.containerHeight,
+    opts.controlHeight,
+    containerTop,
+    opts.side
+  );
+
+  const minY =
     typeof opts.minTopOffset === 'number' && Number.isFinite(opts.minTopOffset)
-      ? Math.max(edgeMargin, Math.round(opts.minTopOffset))
-      : Math.max(band.minY, rightEdgeFloorY);
-  // Convert viewport-relative middle band into container-local Y coordinates
-  const minY = Math.max(edgeMargin, Math.round(effectiveBandMinY - containerTop));
+      ? Math.max(band.minY, Math.round(opts.minTopOffset))
+      : Math.max(edgeMargin, band.minY);
+
+  const bottomExclusion =
+    typeof opts.bottomExclusionHeight === 'number' &&
+    Number.isFinite(opts.bottomExclusionHeight)
+      ? Math.max(edgeMargin, Math.round(opts.bottomExclusionHeight))
+      : edgeMargin;
+
   const maxY = Math.max(
     minY,
     Math.min(
-      Math.max(minY, Math.round(opts.containerHeight - opts.controlHeight - edgeMargin)),
-      Math.round(band.maxY - containerTop)
+      band.maxY,
+      Math.round(opts.containerHeight - opts.controlHeight - bottomExclusion)
     )
   );
 
-  const clampedRatio =
-    typeof opts.bandRatio === 'number' && Number.isFinite(opts.bandRatio)
-      ? Math.min(1, Math.max(0, opts.bandRatio))
-      : 0.5;
+  // Determine whether we are snapping to the TOP corner (yRatio = 0) or BOTTOM corner (yRatio = 1)
+  const midY = (minY + maxY) / 2;
+  let targetYRatio: 0 | 1 = 0;
+  if (
+    typeof opts.desiredLocalY === 'number' &&
+    Number.isFinite(opts.desiredLocalY)
+  ) {
+    targetYRatio = opts.desiredLocalY > midY ? 1 : 0;
+  } else if (
+    typeof opts.bandRatio === 'number' &&
+    Number.isFinite(opts.bandRatio)
+  ) {
+    targetYRatio = opts.bandRatio > 0.5 ? 1 : 0;
+  }
 
-  const rawDesiredY =
-    typeof opts.desiredLocalY === 'number' && Number.isFinite(opts.desiredLocalY)
-      ? opts.desiredLocalY
-      : minY + (maxY - minY) * clampedRatio;
+  let candidateLocalY = targetYRatio === 0 ? minY : maxY;
 
-  let candidateLocalY = Math.min(maxY, Math.max(minY, Math.round(rawDesiredY)));
+  // Deterministic non-overlapping corner stacking between pnd-handle and map-toolbox
+  if (opts.id === 'map-toolbox') {
+    const livePndSlot = activeDockSlots.get('pnd-handle');
+    const persistedPnd = livePndSlot
+      ? { side: livePndSlot.side, yRatio: livePndSlot.yRatio > 0.5 ? 1 : 0 }
+      : readPersistedDockState(PND_HANDLE_DOCK_STORAGE_KEY, {
+          side: 'right',
+          yRatio: 0,
+        });
+    const pndHeight = livePndSlot?.height || DEFAULT_PND_HANDLE_HEIGHT;
+    const sameCornerAsPnd =
+      persistedPnd.side === opts.side &&
+      (persistedPnd.yRatio > 0.5 ? 1 : 0) === targetYRatio;
 
-  // Gather peer controls docked on the same horizontal edge
-  const peers = Array.from(activeDockSlots.values())
-    .filter((slot) => slot.id !== opts.id && slot.side === opts.side)
-    .sort((a, b) => a.viewportY - b.viewportY);
-
-  const overlapsAnyPeer = (localY: number): FloatingDockSlot | null => {
-    const viewY = containerTop + localY;
-    for (const peer of peers) {
-      const peerTop = peer.viewportY - peerGap;
-      const peerBottom = peer.viewportY + peer.height + peerGap;
-      const myBottom = viewY + opts.controlHeight;
-      if (viewY < peerBottom && myBottom > peerTop) {
-        return peer;
+    if (sameCornerAsPnd) {
+      if (targetYRatio === 0) {
+        // Top corner: Map Toolbox sits directly BELOW Pick N Drop
+        const pndTopY = livePndSlot ? livePndSlot.localY : minY;
+        candidateLocalY = Math.min(
+          maxY,
+          Math.max(minY, Math.round(pndTopY + pndHeight + peerGap))
+        );
+      } else {
+        // Bottom corner: Map Toolbox sits directly ABOVE Pick N Drop
+        const pndBottomMaxY = Math.max(
+          minY,
+          Math.round(opts.containerHeight - pndHeight - bottomExclusion)
+        );
+        const pndTopY = livePndSlot ? livePndSlot.localY : pndBottomMaxY;
+        candidateLocalY = Math.max(
+          minY,
+          Math.min(maxY, Math.round(pndTopY - peerGap - opts.controlHeight))
+        );
       }
     }
-    return null;
-  };
+  } else if (opts.id === 'pnd-handle') {
+    // Pick N Drop always takes the primary corner anchor (minY at top corners, maxY at bottom corners)
+    candidateLocalY = targetYRatio === 0 ? minY : maxY;
+  } else {
+    // Generic peer collision fallback for any other control (e.g. assistant-widget)
+    const peers = Array.from(activeDockSlots.values())
+      .filter((slot) => slot.id !== opts.id && slot.side === opts.side)
+      .sort((a, b) => a.localY - b.localY);
 
-  // If candidateLocalY collides with a peer on the same edge, search for the nearest free slot in [minY, maxY]
-  if (peers.length > 0 && overlapsAnyPeer(candidateLocalY)) {
-    const candidatePositions: number[] = [];
     for (const peer of peers) {
-      const aboveLocalY = Math.round(
-        peer.viewportY - containerTop - opts.controlHeight - peerGap
-      );
-      const belowLocalY = Math.round(
-        peer.viewportY - containerTop + peer.height + peerGap
-      );
-      if (aboveLocalY >= minY && aboveLocalY <= maxY) {
-        candidatePositions.push(aboveLocalY);
+      const myBottom = candidateLocalY + opts.controlHeight;
+      const peerTop = peer.localY - peerGap;
+      const peerBottom = peer.localY + peer.height + peerGap;
+      if (candidateLocalY < peerBottom && myBottom > peerTop) {
+        if (targetYRatio === 0) {
+          candidateLocalY = Math.min(maxY, peer.localY + peer.height + peerGap);
+        } else {
+          candidateLocalY = Math.max(
+            minY,
+            peer.localY - peerGap - opts.controlHeight
+          );
+        }
       }
-      if (belowLocalY >= minY && belowLocalY <= maxY) {
-        candidatePositions.push(belowLocalY);
-      }
-    }
-    candidatePositions.push(minY, maxY);
-
-    const validCandidates = candidatePositions.filter(
-      (pos) => !overlapsAnyPeer(pos)
-    );
-
-    if (validCandidates.length > 0) {
-      validCandidates.sort(
-        (a, b) =>
-          Math.abs(a - candidateLocalY) - Math.abs(b - candidateLocalY)
-      );
-      candidateLocalY = validCandidates[0];
     }
   }
 
-  const spanY = Math.max(1, maxY - minY);
-  const yRatio = Number(
-    Math.min(1, Math.max(0, (candidateLocalY - minY) / spanY)).toFixed(4)
-  );
+  const yRatio = targetYRatio;
 
   if (commitSlot) {
     const prev = activeDockSlots.get(opts.id);
@@ -262,12 +391,15 @@ export function resolveCollisionFreeDockPosition(
     const changed =
       !prev ||
       prev.side !== opts.side ||
-      Math.abs(prev.viewportY - nextViewportY) > 1 ||
+      prev.yRatio !== yRatio ||
+      Math.abs(prev.localY - candidateLocalY) > 1 ||
       prev.height !== opts.controlHeight;
 
     activeDockSlots.set(opts.id, {
       id: opts.id,
       side: opts.side,
+      yRatio,
+      localY: candidateLocalY,
       viewportY: nextViewportY,
       height: opts.controlHeight,
       width: opts.controlWidth,
@@ -288,3 +420,4 @@ export function resolveCollisionFreeDockPosition(
     maxY,
   };
 }
+

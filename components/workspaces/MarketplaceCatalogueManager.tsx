@@ -10,6 +10,7 @@ import {
   Clock,
   Copy,
   Edit3,
+  Eye,
   ExternalLink,
   Megaphone,
   Minus,
@@ -26,6 +27,10 @@ import {
   X,
 } from 'lucide-react';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
+import {
+  ConsoleLivePreviewModal,
+  type ConsolePreviewShopProduct,
+} from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
   CustomSelectModal,
@@ -200,6 +205,8 @@ export function MarketplaceCatalogueManager({
     id: string;
     title: string;
   } | null>(null);
+  const [previewProduct, setPreviewProduct] =
+    useState<ConsolePreviewShopProduct | null>(null);
   const { confirm, dialog: confirmDialogNode } = useConfirmDialogState();
 
   const listingOptions: CustomSelectOption[] = useMemo(
@@ -1627,13 +1634,34 @@ export function MarketplaceCatalogueManager({
                       <Megaphone className="h-3 w-3" />
                       <span>Post to Bulletin</span>
                     </button>
-                    <Link
-                      href={`/marketplace?q=${encodeURIComponent(item.title)}`}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewProduct({
+                          id: item.id,
+                          title: item.title,
+                          description: item.description,
+                          category: item.category,
+                          price: Number(item.price || 0),
+                          unit: item.unit,
+                          stockCount:
+                            typeof item.stock_quantity === 'number'
+                              ? item.stock_quantity
+                              : null,
+                          skuVariantNote: item.sku || null,
+                          inStock: !isProductOutOfStock(item),
+                          isPublished: item.is_published !== false,
+                          thumbnailUrl: thumb || null,
+                          shopTitle: matchedListing?.title || null,
+                          locality: matchedListing?.locality || null,
+                        })
+                      }
+                      data-testid={`marketplace-preview-btn-${item.id}`}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                     >
-                      <ExternalLink className="h-3 w-3" />
+                      <Eye className="h-3 w-3" />
                       <span>Preview</span>
-                    </Link>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -2020,6 +2048,42 @@ export function MarketplaceCatalogueManager({
               {inStock ? 'Status: In Stock' : 'Status: Out of Stock'}
             </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const selectedShop = listings.find((l) => l.id === listingId);
+                const resolvedThumb =
+                  stagedThumb.items[0]?.previewUrl ||
+                  resolveRemoteMediaUrl(thumbnailUrl);
+                setPreviewProduct({
+                  id: editingProductId || 'draft-product',
+                  title: title.trim() || 'Untitled Draft Product',
+                  description: description.trim() || null,
+                  category: category || 'General',
+                  price: Number(price || 0),
+                  unit: unit || 'piece',
+                  stockCount:
+                    hasInventoryColumns && trackInventory
+                      ? Number(stockQuantity || 0)
+                      : null,
+                  skuVariantNote: sku.trim() || null,
+                  inStock:
+                    hasInventoryColumns && trackInventory
+                      ? Number(stockQuantity || 0) > 0
+                      : inStock,
+                  isPublished: saveAsPublished,
+                  thumbnailUrl: resolvedThumb || null,
+                  shopTitle: selectedShop?.title || null,
+                  locality: selectedShop?.locality || null,
+                });
+              }}
+              data-testid="market-product-form-live-preview-btn"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+            >
+              <Eye className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+              <span>Live Preview Draft</span>
+            </button>
           </div>
         </div>
       </FormModal>
@@ -2166,6 +2230,22 @@ export function MarketplaceCatalogueManager({
           )}
         </div>
       </FormModal>
+
+      <ConsoleLivePreviewModal
+        target={
+          previewProduct
+            ? {
+                kind: 'shop_product',
+                product: previewProduct,
+                isDraft: true,
+                subtitle: previewProduct.shopTitle
+                  ? `${previewProduct.title} · ${previewProduct.shopTitle}`
+                  : previewProduct.title,
+              }
+            : null
+        }
+        onClose={() => setPreviewProduct(null)}
+      />
 
       {confirmDialogNode}
     </div>

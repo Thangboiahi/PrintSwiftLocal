@@ -265,6 +265,7 @@ import type {
   DeliveryTripType,
   PickNDropPoint,
 } from '@/lib/pick-n-drop/types';
+import { FLOATING_DOCK_SYNC_EVENT } from '@/lib/map/floating-dock';
 
 const CATEGORY_COLORS: Record<
   ListingCategory,
@@ -2916,6 +2917,8 @@ export function DiscoveryWorkspace({
   );
   const [pndPickerSnappedListing, setPndPickerSnappedListing] =
     useState<Listing | null>(null);
+  const [pndHudExpandSeq, setPndHudExpandSeq] = useState<number>(0);
+
   // Pass V10: Unified Route, Directions & Pick N Drop Journey Studio state
   const [isJourneyStudioOpen, setIsJourneyStudioOpen] = useState<boolean>(false);
   const [journeyTab, setJourneyTab] = useState<JourneyTabMode>('directions');
@@ -3413,6 +3416,13 @@ export function DiscoveryWorkspace({
   const [hoveredListingId, setHoveredListingId] = useState<string | null>(null);
   const [summaryModalListing, setSummaryModalListing] =
     useState<Listing | null>(null);
+
+  // Suppress SelectedListingCard whenever Pick N Drop mode becomes active
+  useEffect(() => {
+    if (!isPickNDropOpen) return;
+    setSelectedListingId(null);
+    setSummaryModalListing(null);
+  }, [isPickNDropOpen]);
   const [pendingCivicDeepLinkId, setPendingCivicDeepLinkId] = useState<
     string | null
   >(null);
@@ -5753,15 +5763,21 @@ export function DiscoveryWorkspace({
         label: listing.locality ? `${cleanTitle} (${listing.locality})` : cleanTitle,
       };
       setPndPickerSnappedListing(null);
+      const targetSlot: 'pickup' | 'dropoff' =
+        pndPinTarget === 'pickup' ||
+        (pndPinTarget !== 'dropoff' && (pndPickerStep === 'pickup' || !pndPickup))
+          ? 'pickup'
+          : 'dropoff';
+
       // v27a: never auto-snap Point B onto Point A (same shop / < 15 m)
       if (
-        pndPickerStep !== 'pickup' &&
+        targetSlot === 'dropoff' &&
         pndPickup &&
         approxDistanceMeters(pndPickup, pt) < 15
       ) {
         return;
       }
-      if (pndPickerStep === 'pickup') {
+      if (targetSlot === 'pickup') {
         updatePndPickup(pt);
         patchPickNDropDraft({ pickup: { ...pt, listingId: listing.id } });
         if (!pndDropoff) {
@@ -5783,7 +5799,14 @@ export function DiscoveryWorkspace({
         }
       }
     },
-    [pndPickerStep, pndPickup, pndDropoff, updatePndPickup, updatePndDropoff]
+    [
+      pndPinTarget,
+      pndPickerStep,
+      pndPickup,
+      pndDropoff,
+      updatePndPickup,
+      updatePndDropoff,
+    ]
   );
 
   // v26a: nearest listing marker within ~30 m of the crosshair (equirectangular approx.)
@@ -5930,8 +5953,10 @@ export function DiscoveryWorkspace({
         (l) => l && l.id === listingId && hasValidListingCoordinates(l)
       );
       if (!target) return;
-      // Pass V5: Listing-pin snapping inside Pick N Drop Crosshair Picker mode
-      if (isPndPickerMode && pndPickerStep !== 'ready') {
+      // While Pick N Drop mode is active, tapping any listing marker routes directly into Point A / Point B and never opens SelectedListingCard
+      if (isPickNDropOpen || (isPndPickerMode && pndPickerStep !== 'ready')) {
+        setSelectedListingId(null);
+        setSummaryModalListing(null);
         handleCenterOnListing(target);
         applyPndListingSnap(target);
         return;
@@ -5950,6 +5975,7 @@ export function DiscoveryWorkspace({
       recordListingInteraction,
       activeDirectoryListings,
       handleCenterOnListing,
+      isPickNDropOpen,
       isPndPickerMode,
       pndPickerStep,
       setMobileSheetState,
@@ -6676,6 +6702,26 @@ export function DiscoveryWorkspace({
       ? !externalIsHeaderHidden
       : internalHeaderVisible;
   const isHidden = !isHeaderVisible;
+
+  // Sync DraggablePickNDropHandle & FloatingMapToolbar with sticky header / layout transitions
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const raf = window.requestAnimationFrame(() => {
+      window.dispatchEvent(
+        new CustomEvent(FLOATING_DOCK_SYNC_EVENT, {
+          detail: { sourceId: 'discovery-header-sync' },
+        })
+      );
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    isHeaderVisible,
+    headerHeight,
+    isFullscreenMap,
+    mobileSheetState,
+    isPickNDropOpen,
+    isPndPickerMode,
+  ]);
   const mapDragStartLatRef = useRef<number | null>(null);
   const mapOverlayFrameRef = useRef<HTMLDivElement | null>(null);
   const feedScrollStateRef = useRef<
@@ -8692,30 +8738,34 @@ export function DiscoveryWorkspace({
               onPositionChange={setMapToolbarPosition}
               isPickNDropOpen={isPickNDropOpen}
               onTogglePickNDrop={() => {
-                if (panelMode === 'pick_n_drop') {
-                  handleClosePickNDrop();
-                  return;
-                }
+                setSelectedListingId(null);
+                setSummaryModalListing(null);
                 setPanelMode('pick_n_drop');
                 setIsDrawToolboxOpen(false);
                 setActiveDrawTool('none');
                 if (isFullscreenMap) {
-                  setIsFullscreenMap(false);
+                  setIsPndPickerMode(false);
+                  setPndHudExpandSeq((s) => s + 1);
+                  return;
                 }
                 if (isSplitScreen) {
+                  setIsPndPickerMode(false);
                   updateDesktopPanelOpen(true);
                 } else {
+                  setIsPndPickerMode(false);
                   setMobileSheetState('expanded');
                 }
               }}
             />
 
-            {/* Pass V7: Unified Fixed Top-Right Map Utility Stack (Fullscreen + My Location GPS + Recenter Hub) */}
+            {/* Pass V7: Unified Fixed Top-Left Map Utility Stack (Fullscreen + My Location GPS + Recenter Hub) */}
             <div
               data-testid="map-top-right-utility-stack"
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto absolute top-3 right-3 z-[28] w-10 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 backdrop-blur-md shadow-lg flex flex-col items-center divide-y divide-[var(--ps-border)]/70 overflow-hidden"
+              className={`pointer-events-auto absolute left-3 ${
+                isHidden || isFullscreenMap ? 'top-14' : 'top-3'
+              } z-[28] w-10 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 backdrop-blur-md shadow-lg flex flex-col items-center divide-y divide-[var(--ps-border)]/70 overflow-hidden transition-[top] duration-200`}
             >
               {/* 1. Top Button: Fullscreen / Exit Fullscreen */}
               <button
@@ -8801,62 +8851,74 @@ export function DiscoveryWorkspace({
               </button>
             </div>
 
-            {/* Pass V7: Compact Horizontal Magnetic Edge-Docking Pick N Drop Handle (hidden on desktop when PnD drawer is already open) */}
-            {!(
-              isSplitScreen &&
-              isDesktopPanelOpen &&
-              panelMode === 'pick_n_drop' &&
-              !isFullscreenMap
-            ) && (
-              <DraggablePickNDropHandle
-                mapViewportRef={mapOverlayFrameRef}
-                isOpen={isPickNDropOpen}
-                hasActivePins={Boolean(pndPickup || pndDropoff)}
-                stageLabel={
-                  !pndPickup
-                    ? 'Pin Pickup (A)'
-                    : !pndDropoff
-                      ? 'Pin Dropoff (B)'
-                      : pndActiveFareInr !== null
-                        ? `Route Ready · ₹${pndActiveFareInr}`
-                        : 'Route Ready'
-                }
-                isHeaderHiddenOrFullscreen={isHidden || isFullscreenMap}
-                onToggle={() => {
-                  if (panelMode === 'pick_n_drop') {
-                    handleResetAndClosePickNDrop();
-                    return;
-                  }
-                  setPanelMode('pick_n_drop');
-                  setIsDrawToolboxOpen(false);
-                  setActiveDrawTool('none');
-                  if (isFullscreenMap) {
-                    setIsFullscreenMap(false);
-                  }
-                  if (!pndPickup || !pndDropoff) {
+            {/* Pass V7: Compact Horizontal Corner-Docking Pick N Drop Handle (Top-Right by default above Map Toolbox) */}
+            <DraggablePickNDropHandle
+              mapViewportRef={mapOverlayFrameRef}
+              isOpen={isPickNDropOpen}
+              hasActivePins={Boolean(pndPickup || pndDropoff)}
+              stageLabel={
+                !pndPickup
+                  ? 'Pin Pickup (A)'
+                  : !pndDropoff
+                    ? 'Pin Dropoff (B)'
+                    : pndActiveFareInr !== null
+                      ? `Route Ready · ₹${pndActiveFareInr}`
+                      : 'Route Ready'
+              }
+              isHeaderHiddenOrFullscreen={isHidden || isFullscreenMap}
+              onClear={handleResetAndClosePickNDrop}
+              onToggle={() => {
+                const wasAlreadyOpen = panelMode === 'pick_n_drop';
+                setSelectedListingId(null);
+                setSummaryModalListing(null);
+                setPanelMode('pick_n_drop');
+                setIsDrawToolboxOpen(false);
+                setActiveDrawTool('none');
+
+                // Clicking the PnD floating icon NEVER clears selections; it opens/expands the PnD interface
+                if (isFullscreenMap) {
+                  if (wasAlreadyOpen || (pndPickup && pndDropoff)) {
+                    setIsPndPickerMode(false);
+                    setPndHudExpandSeq((s) => s + 1);
+                  } else {
                     setIsPndPickerMode(true);
                     const nextStep = !pndPickup ? 'pickup' : 'dropoff';
                     setPndPickerStep(nextStep);
                     setPndPinTarget(nextStep);
-                    if (!isSplitScreen) {
-                      setMobileSheetState('collapsed');
-                    } else {
-                      updateDesktopPanelOpen(true);
-                    }
-                  } else if (isSplitScreen) {
+                  }
+                  return;
+                }
+
+                if (wasAlreadyOpen || (pndPickup && pndDropoff)) {
+                  setIsPndPickerMode(false);
+                  if (isSplitScreen) {
                     updateDesktopPanelOpen(true);
                   } else {
                     setMobileSheetState('expanded');
                   }
-                }}
-              />
-            )}
+                  return;
+                }
+
+                // Fresh open without both points set: activate A/B picker on mobile or open desktop drawer
+                setIsPndPickerMode(true);
+                const nextStep = !pndPickup ? 'pickup' : 'dropoff';
+                setPndPickerStep(nextStep);
+                setPndPinTarget(nextStep);
+                if (isSplitScreen) {
+                  updateDesktopPanelOpen(true);
+                } else {
+                  setMobileSheetState('collapsed');
+                }
+              }}
+            />
 
             {/* Pick N Drop fullscreen HUD: the docked sheet/side panel unmount in fullscreen, so this hosts the same PickNDropPanel (quotes + booking) in a collapsible floating sheet */}
             {isActiveView && isFullscreenMap && isPickNDropOpen && (
               <PickNDropFullscreenHud
                 activeFareInr={pndActiveFareInr}
                 isSuppressed={isPndPickerMode}
+                expandSignal={pndHudExpandSeq}
+                onClear={handleResetAndClosePickNDrop}
                 // Handed back once on HUD unmount (fullscreen exit) — never live, see HUD header.
                 onServiceModeChange={setPndServiceType}
                 onVehicleSlugChange={setPndVehicleSlug}
@@ -9496,7 +9558,8 @@ export function DiscoveryWorkspace({
                 Visible in Full-Screen Map Mode, Collapsed Split Sidebar,
                 and Mobile/Tablet Portrait above the Collapsed Bottom Sheet Bar
                =============================================================== */}
-            {selectedListing &&
+            {!isPickNDropOpen &&
+              selectedListing &&
               selectedOverlayLayout.shouldRenderFloatingOverlay && (
                 <div
                   data-testid="floating-selected-listing-overlay"
@@ -9588,6 +9651,20 @@ export function DiscoveryWorkspace({
                           <Package className="h-3.5 w-3.5 shrink-0" />
                           <span>Pick N Drop</span>
                         </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleResetAndClosePickNDrop();
+                          }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          aria-label="Clear Pick N Drop route and exit"
+                          title="Clear & Exit Pick N Drop"
+                          data-testid="mobile-sheet-pnd-clear-btn"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 shrink-0"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     ) : (
                       <div className="min-w-0 flex items-center gap-1.5">

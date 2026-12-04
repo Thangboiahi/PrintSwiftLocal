@@ -23,7 +23,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronUp, Truck } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronUp, Truck, X } from 'lucide-react';
 import {
   PickNDropPanel,
   type PickNDropPanelProps,
@@ -48,6 +48,10 @@ export interface PickNDropFullscreenHudProps {
    * the map). The panel stays mounted so nothing typed is lost.
    */
   isSuppressed?: boolean;
+  /** Monotonic signal from the parent floating PnD button to expand the HUD sheet. */
+  expandSignal?: number;
+  /** Explicit clear & close action invoked only from the HUD × button. */
+  onClear?: () => void;
   /** Keeps the parent's service/vehicle in sync so the docked panel resumes them. */
   onServiceModeChange?: (mode: DeliveryServiceMode) => void;
   onVehicleSlugChange?: (slug: string | null) => void;
@@ -85,6 +89,8 @@ export function PickNDropFullscreenHud({
   panelProps,
   activeFareInr,
   isSuppressed = false,
+  expandSignal = 0,
+  onClear,
   onServiceModeChange,
   onVehicleSlugChange,
 }: PickNDropFullscreenHudProps) {
@@ -144,6 +150,12 @@ export function PickNDropFullscreenHud({
       void document.exitFullscreen?.().catch(() => {});
     }
   }, []);
+
+  useEffect(() => {
+    if (expandSignal > 0) {
+      handleExpand();
+    }
+  }, [expandSignal, handleExpand]);
 
   const handleDraftMetaChange = useCallback(
     (next: HudDraftMeta) => {
@@ -319,6 +331,18 @@ export function PickNDropFullscreenHud({
             <ChevronUp className="h-5 w-5" aria-hidden="true" />
           )}
         </button>
+        {onClear && (
+          <button
+            type="button"
+            onClick={onClear}
+            aria-label="Clear Pick N Drop route and exit"
+            title="Clear & Exit Pick N Drop"
+            data-testid="pnd-fullscreen-hud-clear-btn"
+            className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {!isSheetOpen && (

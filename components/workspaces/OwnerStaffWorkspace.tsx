@@ -40,6 +40,7 @@ import {
 import { useAppStore, useAuth } from '@/lib/store';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import { isUuid } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import {
@@ -458,11 +459,8 @@ export default function OwnerStaffWorkspace({
     'basics' | 'category' | 'media' | 'versions'
   >('basics');
   const [editorError, setEditorError] = useState<string | null>(null);
-  // v27b: previews open the single canonical public page (/listing/[id]) in a new tab
-  const setPreviewListing = (target: Listing | null) => {
-    if (!target?.id || typeof window === 'undefined') return;
-    window.open(`/listing/${encodeURIComponent(target.id)}`, '_blank', 'noopener,noreferrer');
-  };
+  // In-Console Live Preview Modal state (preserves console state and works for draft/unsaved items)
+  const [previewListing, setPreviewListing] = useState<Listing | null>(null);
 
   // Consume initialDraftListing when launched from Explore Map "Create Listing Here"
   useEffect(() => {
@@ -3239,6 +3237,20 @@ export default function OwnerStaffWorkspace({
             text: `Listing saved (${savedStatus.replace(/_/g, ' ')}) and synced to Supabase.`,
           });
         }}
+      />
+
+      <ConsoleLivePreviewModal
+        target={
+          previewListing
+            ? {
+                kind: 'listing',
+                listing: previewListing,
+                isDraft: previewListing.status !== 'published',
+                subtitle: previewListing.title,
+              }
+            : null
+        }
+        onClose={() => setPreviewListing(null)}
       />
 
       {confirmDialogNode}

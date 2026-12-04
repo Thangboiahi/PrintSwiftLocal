@@ -37,6 +37,7 @@ import { FormModal } from '@/components/ui/FormModal';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
+import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isUuid } from '@/lib/payments/types';
@@ -1000,11 +1001,8 @@ export default function AdminWorkspace({
     });
   }, []);
 
-  // v27b: previews open the single canonical public page (/listing/[id]) in a new tab
-  const setPreviewListing = (target: Listing | null) => {
-    if (!target?.id || typeof window === 'undefined') return;
-    window.open(`/listing/${encodeURIComponent(target.id)}`, '_blank', 'noopener,noreferrer');
-  };
+  // In-Console Live Preview Modal state (preserves console state and works for pending/draft items)
+  const [previewListing, setPreviewListing] = useState<Listing | null>(null);
   const { confirm: confirmModeration, dialog: moderationConfirmDialog } =
     useConfirmDialogState();
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>(
@@ -3134,6 +3132,20 @@ export default function AdminWorkspace({
 
       </SuperadminNavShell>
 
+
+      <ConsoleLivePreviewModal
+        target={
+          previewListing
+            ? {
+                kind: 'listing',
+                listing: previewListing,
+                isDraft: previewListing.status !== 'published',
+                subtitle: previewListing.title,
+              }
+            : null
+        }
+        onClose={() => setPreviewListing(null)}
+      />
 
       {moderationConfirmDialog}
     </div>

@@ -12,6 +12,7 @@ import {
   Clock,
   Crown,
   Edit3,
+  Eye,
   Flame,
   KeyRound,
   Loader2,
@@ -40,6 +41,10 @@ import {
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
 import { CommerceQrPosterModal } from '@/components/workspaces/commerce/CommerceQrPosterModal';
+import {
+  ConsoleLivePreviewModal,
+  type ConsolePreviewTarget,
+} from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import {
   QuickImageUploadField,
   discardUploadedTempPaths,
@@ -456,6 +461,8 @@ export function OwnerCommerceManager({
     () => enrichedListings.find((l) => l.id === selectedListingId) || null,
     [enrichedListings, selectedListingId]
   );
+  const [previewTarget, setPreviewTarget] =
+    useState<ConsolePreviewTarget | null>(null);
 
   const { entitlements } = useEffectiveEntitlements(
     user?.id,
@@ -2430,6 +2437,48 @@ export function OwnerCommerceManager({
                                       prep_time_mins?: number | null;
                                       portion_note?: string | null;
                                     };
+                                    setPreviewTarget({
+                                      kind: 'menu_item',
+                                      isDraft: false,
+                                      subtitle: `${item.name} · ${selectedListing?.title || 'Restaurant'}`,
+                                      dish: {
+                                        id: item.id,
+                                        name: item.name,
+                                        categoryName: item.category_name,
+                                        description: item.description,
+                                        dietType: item.diet_type,
+                                        basePriceInr: Number(item.base_price_inr || 0),
+                                        mealSlot: item.meal_slot,
+                                        spiceLevel:
+                                          itemAny.spice_level ||
+                                          (item.is_spicy ? 'hot' : 'mild'),
+                                        prepTimeMins: itemAny.prep_time_mins ?? 15,
+                                        portionNote: itemAny.portion_note || null,
+                                        imageUrl: item.image_url || null,
+                                        isBestseller: item.is_bestseller,
+                                        isSpicy: item.is_spicy,
+                                        inStock: item.in_stock,
+                                        variants: item.variants || [],
+                                        addons: item.addons || [],
+                                        restaurantTitle: selectedListing?.title || null,
+                                        locality: selectedListing?.locality || null,
+                                      },
+                                    });
+                                  }}
+                                  data-testid={`restaurant-dish-preview-${item.id}`}
+                                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-semibold text-[var(--ps-accent)] hover:border-[var(--ps-accent)] cursor-pointer"
+                                >
+                                  <Eye className="h-3 w-3" />
+                                  <span>Preview</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const itemAny = item as RestaurantMenuItem & {
+                                      spice_level?: 'mild' | 'medium' | 'hot';
+                                      prep_time_mins?: number | null;
+                                      portion_note?: string | null;
+                                    };
                                     setDishStagedFile(null);
                                     setDishDraft({
                                       id: item.id,
@@ -3343,6 +3392,50 @@ export function OwnerCommerceManager({
                               <div className="inline-flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
+                                  onClick={() =>
+                                    setPreviewTarget({
+                                      kind: 'shop_product',
+                                      isDraft: true,
+                                      subtitle: `${prod.title} · ${selectedListing?.title || 'Shop'}`,
+                                      product: {
+                                        id: prod.id,
+                                        title: prod.title,
+                                        description: prod.description || null,
+                                        category:
+                                          draft.shop_category_tag ||
+                                          prod.category ||
+                                          'General',
+                                        shopCategoryTag:
+                                          draft.shop_category_tag ||
+                                          prod.shop_category_tag ||
+                                          null,
+                                        price: Number(prod.price || 0),
+                                        unit: prod.unit || 'Piece',
+                                        unitLabel:
+                                          draft.unit_label ||
+                                          prod.unit_label ||
+                                          prod.unit ||
+                                          '1 Piece',
+                                        stockCount: prod.stock_count ?? null,
+                                        skuVariantNote:
+                                          prod.sku_variant_note || null,
+                                        inStock: prod.in_stock !== false,
+                                        supportsPickNDrop:
+                                          prod.supports_pick_n_drop !== false,
+                                        thumbnailUrl: prod.thumbnail_url || null,
+                                        shopTitle: selectedListing?.title || null,
+                                        locality: selectedListing?.locality || null,
+                                      },
+                                    })
+                                  }
+                                  data-testid={`shop-product-preview-${prod.id}`}
+                                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-semibold text-[var(--ps-accent)] hover:border-sky-500 cursor-pointer"
+                                >
+                                  <Eye className="h-3 w-3" />
+                                  <span>Preview</span>
+                                </button>
+                                <button
+                                  type="button"
                                   disabled={busyId === prod.id}
                                   onClick={() =>
                                     void handleSaveShopProductMeta(prod.id)
@@ -4088,27 +4181,67 @@ export function OwnerCommerceManager({
                 ))}
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={handleCancelDishModal}
-                  className="h-9 rounded-xl border border-[var(--ps-border)] px-4 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+                  onClick={() =>
+                    setPreviewTarget({
+                      kind: 'menu_item',
+                      isDraft: true,
+                      subtitle: `${dishDraft.name.trim() || 'Untitled Dish'} · ${selectedListing?.title || 'Restaurant'}`,
+                      dish: {
+                        id: dishDraft.id || 'draft-dish',
+                        name: dishDraft.name.trim() || 'Untitled Draft Dish',
+                        categoryName: dishDraft.category_name || 'Main Course',
+                        description: dishDraft.description.trim() || null,
+                        dietType: dishDraft.diet_type,
+                        basePriceInr: Number(dishDraft.base_price_inr || 0),
+                        mealSlot: dishDraft.meal_slot,
+                        spiceLevel: dishDraft.spice_level,
+                        prepTimeMins: Number(dishDraft.prep_time_mins || 15),
+                        portionNote: dishDraft.portion_note.trim() || null,
+                        imageUrl: dishDraft.image_url || null,
+                        isBestseller: dishDraft.is_bestseller,
+                        isSpicy:
+                          dishDraft.is_spicy ||
+                          dishDraft.spice_level === 'medium' ||
+                          dishDraft.spice_level === 'hot',
+                        inStock: dishDraft.in_stock,
+                        variants: dishDraft.variants || [],
+                        addons: dishDraft.addons || [],
+                        restaurantTitle: selectedListing?.title || null,
+                        locality: selectedListing?.locality || null,
+                      },
+                    })
+                  }
+                  data-testid="dish-modal-live-preview-btn"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
                 >
-                  Cancel
+                  <Eye className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Live Preview</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={isSavingDish}
-                  onClick={() => void handleSaveDish()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-orange-600 px-4 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60 cursor-pointer"
-                >
-                  {isSavingDish ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  )}
-                  <span>Save Dish</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelDishModal}
+                    className="min-h-[44px] rounded-xl border border-[var(--ps-border)] px-4 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSavingDish}
+                    onClick={() => void handleSaveDish()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-orange-600 px-4 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    {isSavingDish ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    <span>Save Dish</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>,
@@ -4334,27 +4467,75 @@ export function OwnerCommerceManager({
                 </label>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={handleCancelProductModal}
-                  className="h-9 rounded-xl border border-[var(--ps-border)] px-4 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+                  onClick={() =>
+                    setPreviewTarget({
+                      kind: 'shop_product',
+                      isDraft: true,
+                      subtitle: `${productDraft.title.trim() || 'Untitled Product'} · ${selectedListing?.title || 'Shop'}`,
+                      product: {
+                        id: productDraft.id || 'draft-shop-product',
+                        title:
+                          productDraft.title.trim() || 'Untitled Draft Product',
+                        description: productDraft.description.trim() || null,
+                        category:
+                          productDraft.category ||
+                          productDraft.shop_category_tag ||
+                          'General',
+                        shopCategoryTag:
+                          productDraft.shop_category_tag ||
+                          productDraft.category ||
+                          null,
+                        price: Number(productDraft.price || 0),
+                        unit: productDraft.unit || 'Piece',
+                        unitLabel:
+                          productDraft.unit_label ||
+                          productDraft.unit ||
+                          '1 Piece',
+                        stockCount:
+                          productDraft.stock_count !== ''
+                            ? Number(productDraft.stock_count)
+                            : null,
+                        skuVariantNote:
+                          productDraft.sku_variant_note.trim() || null,
+                        inStock: productDraft.in_stock,
+                        supportsPickNDrop: productDraft.supports_pick_n_drop,
+                        thumbnailUrl: productDraft.thumbnail_url || null,
+                        shopTitle: selectedListing?.title || null,
+                        locality: selectedListing?.locality || null,
+                      },
+                    })
+                  }
+                  data-testid="shop-product-modal-live-preview-btn"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
                 >
-                  Cancel
+                  <Eye className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Live Preview</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={isSavingProduct}
-                  onClick={() => void handleSaveShopProduct()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-60 cursor-pointer"
-                >
-                  {isSavingProduct ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  )}
-                  <span>Save Product</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelProductModal}
+                    className="min-h-[44px] rounded-xl border border-[var(--ps-border)] px-4 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSavingProduct}
+                    onClick={() => void handleSaveShopProduct()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    {isSavingProduct ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    <span>Save Product</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>,
@@ -4473,6 +4654,12 @@ export function OwnerCommerceManager({
         sale={viewingPosReceipt}
         mode="reprint"
         onClose={() => setViewingPosReceipt(null)}
+      />
+
+      {/* In-Console Live Preview Modal for Menu Dishes & Store Catalogue Products */}
+      <ConsoleLivePreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
       />
     </div>
   );

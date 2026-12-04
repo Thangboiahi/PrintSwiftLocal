@@ -21,6 +21,7 @@ import {
   Clock,
   Compass,
   CreditCard,
+  Eye,
   ExternalLink,
   Layers,
   Loader2,
@@ -38,6 +39,7 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
+import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
 import {
   calculateClientPayPerQuote,
@@ -1476,8 +1478,8 @@ export function ListingEditorModal({
     return 'plot_land';
   }, [bundle.realEstate.propertyType]);
 
-  // Live completeness report synthesized from current editor form state
-  const liveCompleteness = useMemo(() => {
+  // Live completeness report + live preview model synthesized from current editor form state
+  const liveEditorSnapshot = useMemo(() => {
     const mappedAvailability: Listing['realEstateDetails'] extends infer R
       ? R extends { availability: infer A }
         ? A
@@ -1589,7 +1591,15 @@ export function ListingEditorModal({
             }
           : undefined,
     };
-    return calculateListingCompleteness(mockListing);
+    return {
+      completeness: calculateListingCompleteness(mockListing),
+      previewListing: {
+        ...mockListing,
+        title: mockListing.title || 'Untitled Draft Listing',
+        locality: mockListing.locality || 'Lamka',
+        address: mockListing.address || mockListing.locality || 'Churachandpur',
+      } as Listing,
+    };
   }, [
     existingListingId,
     hubId,
@@ -1609,10 +1619,15 @@ export function ListingEditorModal({
     contactEmail,
     mediaDraft.cover?.previewUrl,
     mediaDraft.gallery,
+    mediaDraft.panoramas360,
     openingHours,
     bundle,
     mappedUiPropertyType,
   ]);
+
+  const liveCompleteness = liveEditorSnapshot.completeness;
+  const livePreviewListing = liveEditorSnapshot.previewListing;
+  const [isLivePreviewOpen, setIsLivePreviewOpen] = useState(false);
 
   const jumpToMissingSection = (section: string) => {
     if (section === 'core' || section === 'location') setActiveStep('core');
@@ -2340,16 +2355,28 @@ export function ListingEditorModal({
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={handleAttemptClose}
-              aria-label="Close listing editor"
-              data-testid="listing-editor-close-btn"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer disabled:opacity-50"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsLivePreviewOpen(true)}
+                data-testid="listing-editor-live-preview-btn"
+                title="Preview live unsaved changes without leaving the editor"
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                <span>Live Preview</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={handleAttemptClose}
+                aria-label="Close listing editor"
+                data-testid="listing-editor-close-btn"
+                className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* 3-Step Single Horizontally Scrollable Tab Rail */}
@@ -3670,6 +3697,20 @@ export function ListingEditorModal({
         open={suggestLocalityOpen}
         onClose={() => setSuggestLocalityOpen(false)}
         defaultHubId={hubId || null}
+      />
+
+      <ConsoleLivePreviewModal
+        target={
+          isLivePreviewOpen
+            ? {
+                kind: 'listing',
+                listing: livePreviewListing,
+                isDraft: true,
+                subtitle: `${livePreviewListing.title} · ${activeVerticalMeta.label}`,
+              }
+            : null
+        }
+        onClose={() => setIsLivePreviewOpen(false)}
       />
     </div>,
     document.body

@@ -58,17 +58,24 @@ import {
   DEFAULT_EDGE_MARGIN,
   FLOATING_DOCK_SPRING_TRANSITION,
   FLOATING_DOCK_SYNC_EVENT,
+  MAP_TOOLBAR_DOCK_STORAGE_KEY,
   computeMiddleDockBand,
+  readPersistedDockState,
   resolveCollisionFreeDockPosition,
   unregisterFloatingDockSlot,
   type FloatingDockPersistedState,
   type FloatingDockSide,
 } from '@/lib/map/floating-dock';
 
-const TOOLBAR_STORAGE_KEY = 'printswift_local_map_toolbar_pos_v2';
-const TOOLBAR_DOCK_STORAGE_KEY = 'ddoodle_map_toolbar_dock_v9';
-const TOOLBAR_COLLAPSED_STORAGE_KEY = 'printswift_local_map_toolbar_collapsed_v2';
-const TOOLBAR_DRAG_THRESHOLD_PX = 8;
+const TOOLBAR_STORAGE_KEY = 'printswift_local_map_toolbar_pos_v3';
+const TOOLBAR_DOCK_STORAGE_KEY = MAP_TOOLBAR_DOCK_STORAGE_KEY;
+const TOOLBAR_COLLAPSED_STORAGE_KEY = 'printswift_local_map_toolbar_collapsed_v3';
+const TOOLBAR_DRAG_THRESHOLD_PX = 6;
+
+const DEFAULT_TOOLBAR_DOCK: FloatingDockPersistedState = {
+  side: 'right',
+  yRatio: 0,
+};
 
 function resolveStationaryMapContainer(
   refEl: HTMLElement | null
@@ -220,8 +227,14 @@ export function FloatingMapToolbar({
 }: FloatingMapToolbarProps) {
   const [simpleMode] = useSimpleMode();
   const [exploreMapPreset, setExploreMapPreset] = useExploreMapPreset();
-  const [position, setPosition] = useState<MapToolbarPosition>('top-left');
+  const [position, setPosition] = useState<MapToolbarPosition>('top-right');
   const [isCollapsed, setIsCollapsed] = useState<boolean>(true);
+  const isCollapsedRef = useRef<boolean>(true);
+  isCollapsedRef.current = isCollapsed;
+  const hasHydratedDockRef = useRef<boolean>(false);
+  const onPositionChangeRef = useRef(onPositionChange);
+  onPositionChangeRef.current = onPositionChange;
+
   const [activePopover, setActivePopover] = useState<
     'preset' | 'style' | 'basemap' | 'legend' | 'position' | null
   >(null);
@@ -231,23 +244,16 @@ export function FloatingMapToolbar({
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const dragSuppressClickRef = useRef<boolean>(false);
 
-  const topLeftGearFloorY = isHidden || isFullscreenMap ? 108 : 64;
-
-  const dockRef = useRef<FloatingDockPersistedState>({
-    side: 'left',
-    yRatio: 0,
-  });
-  const [dockState, setDockState] = useState<FloatingDockPersistedState>({
-    side: 'left',
-    yRatio: 0,
-  });
+  const dockRef = useRef<FloatingDockPersistedState>(DEFAULT_TOOLBAR_DOCK);
+  const [dockState, setDockState] =
+    useState<FloatingDockPersistedState>(DEFAULT_TOOLBAR_DOCK);
   const [coords, setCoords] = useState<{ x: number; y: number }>({
     x: DEFAULT_EDGE_MARGIN,
-    y: topLeftGearFloorY,
+    y: 66,
   });
   const coordsRef = useRef<{ x: number; y: number }>({
     x: DEFAULT_EDGE_MARGIN,
-    y: topLeftGearFloorY,
+    y: 66,
   });
   const [isDragging, setIsDragging] = useState(false);
 
@@ -264,8 +270,8 @@ export function FloatingMapToolbar({
     pointerId: null,
     startClientX: 0,
     startClientY: 0,
-    originX: 320,
-    originY: 280,
+    originX: DEFAULT_EDGE_MARGIN,
+    originY: 66,
     moved: false,
   });
 
@@ -311,8 +317,12 @@ export function FloatingMapToolbar({
         container?.clientWidth ||
         (typeof window !== 'undefined' ? window.innerWidth : 360);
       const containerH = container?.clientHeight || vh;
-      const ctrlW = el?.offsetWidth || (isCollapsed ? 40 : 48);
-      const ctrlH = el?.offsetHeight || (isCollapsed ? 40 : 210);
+      const containerTop = container
+        ? Math.round(container.getBoundingClientRect().top)
+        : 0;
+      const collapsedNow = isCollapsedRef.current;
+      const ctrlW = el?.offsetWidth || (collapsedNow ? 44 : 48);
+      const ctrlH = el?.offsetHeight || (collapsedNow ? 44 : 210);
 
       const resolved = resolveCollisionFreeDockPosition(
         {
@@ -325,18 +335,16 @@ export function FloatingMapToolbar({
           containerWidth: containerW,
           containerHeight: containerH,
           viewportHeight: vh,
-          containerViewportTop: 0,
-          minTopOffset:
-            targetDock.side === 'left' ? topLeftGearFloorY : undefined,
+          containerViewportTop: containerTop,
         },
         commitSlot
       );
 
       coordsRef.current = { x: resolved.x, y: resolved.y };
       setDockState((prev) =>
-        prev.side === targetDock.side && prev.yRatio === resolved.yRatio
+        prev.side === resolved.side && prev.yRatio === resolved.yRatio
           ? prev
-          : { side: targetDock.side, yRatio: resolved.yRatio }
+          : { side: resolved.side, yRatio: resolved.yRatio }
       );
       setCoords((prev) =>
         prev.x === resolved.x && prev.y === resolved.y
@@ -345,43 +353,52 @@ export function FloatingMapToolbar({
       );
       return resolved;
     },
-    [mapViewportRef, isCollapsed, topLeftGearFloorY]
+    [mapViewportRef]
   );
 
-  // Hydrate persisted toolbar position after mount; keep panel collapsed by default on initial load
+  // Hydrate persisted toolbar position once after mount; never reset isCollapsed when user expands/collapses
   useEffect(() => {
     const host = resolveStationaryMapContainer(mapViewportRef.current);
     setPortalHost(host);
 
-    try {
-      const savedPos = localStorage.getItem(
-        TOOLBAR_STORAGE_KEY
-      ) as MapToolbarPosition | null;
-      if (savedPos && POSITION_LABELS[savedPos]) {
-        setPosition(savedPos);
-        onPositionChange?.(savedPos);
-      }
+    if (!hasHydratedDockRef.current) {
+      hasHydratedDockRef.current = true;
+      try {
+        const savedPos = localStorage.getItem(
+          TOOLBAR_STORAGE_KEY
+        ) as MapToolbarPosition | null;
+        const savedDock = readPersistedDockState(
+          TOOLBAR_DOCK_STORAGE_KEY,
+          DEFAULT_TOOLBAR_DOCK
+        );
 
-      const savedDockRaw = localStorage.getItem(TOOLBAR_DOCK_STORAGE_KEY);
-      if (savedDockRaw) {
-        const parsed = JSON.parse(savedDockRaw) as Partial<FloatingDockPersistedState>;
-        dockRef.current = {
-          side: parsed.side === 'right' ? 'right' : 'left',
-          yRatio:
-            typeof parsed.yRatio === 'number' && Number.isFinite(parsed.yRatio)
-              ? Math.max(0, Math.min(1, parsed.yRatio))
-              : 0,
-        };
-      } else if (savedPos) {
-        dockRef.current = {
-          side: savedPos.endsWith('right') ? 'right' : 'left',
-          yRatio: savedPos.startsWith('bottom') ? 0.72 : 0,
-        };
+        if (localStorage.getItem(TOOLBAR_DOCK_STORAGE_KEY)) {
+          dockRef.current = savedDock;
+          const derivedPos: MapToolbarPosition =
+            savedDock.side === 'left'
+              ? savedDock.yRatio > 0.5
+                ? 'bottom-left'
+                : 'top-left'
+              : savedDock.yRatio > 0.5
+                ? 'bottom-right'
+                : 'top-right';
+          setPosition(derivedPos);
+          onPositionChangeRef.current?.(derivedPos);
+        } else if (savedPos && POSITION_LABELS[savedPos]) {
+          setPosition(savedPos);
+          onPositionChangeRef.current?.(savedPos);
+          dockRef.current = {
+            side: savedPos.endsWith('left') ? 'left' : 'right',
+            yRatio: savedPos.startsWith('bottom') ? 1 : 0,
+          };
+        } else {
+          dockRef.current = DEFAULT_TOOLBAR_DOCK;
+          setPosition('top-right');
+          onPositionChangeRef.current?.('top-right');
+        }
+      } catch {
+        // ignore storage access errors
       }
-      // v35a: Always start with Map Settings / Filters collapsed on initial page load
-      setIsCollapsed(true);
-    } catch {
-      // ignore storage access errors
     }
 
     const syncDock = () => {
@@ -389,6 +406,7 @@ export function FloatingMapToolbar({
       computeAndCommitDock(dockRef.current, undefined, true);
     };
 
+    syncDock();
     const rafId = window.requestAnimationFrame(syncDock);
 
     const handlePeerSync = (ev: Event) => {
@@ -409,7 +427,7 @@ export function FloatingMapToolbar({
       ro = new ResizeObserver(() => {
         const nextW = host.clientWidth;
         const nextH = host.clientHeight;
-        if (Math.abs(nextW - lastW) > 2 || Math.abs(nextH - lastH) > 2) {
+        if (Math.abs(nextW - lastW) > 1 || Math.abs(nextH - lastH) > 1) {
           lastW = nextW;
           lastH = nextH;
           syncDock();
@@ -426,15 +444,21 @@ export function FloatingMapToolbar({
       ro?.disconnect();
       unregisterFloatingDockSlot('map-toolbox');
     };
-  }, [onPositionChange, computeAndCommitDock, mapViewportRef]);
+  }, [computeAndCommitDock, mapViewportRef]);
 
   useEffect(() => {
     if (dragSessionRef.current.active) return;
     const timer = window.setTimeout(() => {
       computeAndCommitDock(dockRef.current, undefined, true);
-    }, 24);
+    }, 16);
     return () => window.clearTimeout(timer);
-  }, [isCollapsed, computeAndCommitDock]);
+  }, [
+    isCollapsed,
+    isHidden,
+    isFullscreenMap,
+    mobileSheetState,
+    computeAndCommitDock,
+  ]);
 
   const updateToolbarPosition = (nextPos: MapToolbarPosition) => {
     setPosition(nextPos);
@@ -442,13 +466,13 @@ export function FloatingMapToolbar({
     const nextSide: FloatingDockSide = nextPos.endsWith('left')
       ? 'left'
       : 'right';
-    const nextYRatio = nextPos.startsWith('bottom') ? 0.78 : 0.18;
+    const nextYRatio: 0 | 1 = nextPos.startsWith('bottom') ? 1 : 0;
     const nextDock: FloatingDockPersistedState = {
       side: nextSide,
       yRatio: nextYRatio,
     };
     dockRef.current = nextDock;
-    computeAndCommitDock(nextDock);
+    computeAndCommitDock(nextDock, undefined, true);
     try {
       localStorage.setItem(TOOLBAR_STORAGE_KEY, nextPos);
       localStorage.setItem(TOOLBAR_DOCK_STORAGE_KEY, JSON.stringify(nextDock));
@@ -458,6 +482,7 @@ export function FloatingMapToolbar({
   };
 
   const updateCollapsedState = (nextCollapsed: boolean) => {
+    isCollapsedRef.current = nextCollapsed;
     setIsCollapsed(nextCollapsed);
     if (nextCollapsed) {
       setActivePopover(null);
@@ -499,6 +524,7 @@ export function FloatingMapToolbar({
   const handleToolbarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    dragSuppressClickRef.current = false;
     // Do not start dragging when interacting with inner popover content
     const targetEl = e.target as HTMLElement | null;
     if (targetEl?.closest('[role="dialog"]')) return;
@@ -523,7 +549,7 @@ export function FloatingMapToolbar({
     const dy = e.clientY - session.startClientY;
 
     if (!session.moved) {
-      if (Math.hypot(dx, dy) < TOOLBAR_DRAG_THRESHOLD_PX) {
+      if (Math.hypot(dx, dy) <= TOOLBAR_DRAG_THRESHOLD_PX) {
         return;
       }
       session.moved = true;
@@ -539,21 +565,30 @@ export function FloatingMapToolbar({
 
     const container = resolveStationaryMapContainer(mapViewportRef.current);
     const el = toolbarRef.current;
-    const vh =
-      typeof window !== 'undefined' && window.innerHeight > 0
-        ? window.innerHeight
-        : container?.clientHeight || 720;
-    const containerW = container?.clientWidth || 360;
+    const containerW =
+      container?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : 360);
+    const containerH =
+      container?.clientHeight ||
+      (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const containerTop = container
+      ? Math.round(container.getBoundingClientRect().top)
+      : 0;
     const ctrlW = el?.offsetWidth || 44;
     const ctrlH = el?.offsetHeight || 44;
-    const band = computeMiddleDockBand(vh, ctrlH);
+    const band = computeMiddleDockBand(
+      containerH,
+      ctrlH,
+      containerTop,
+      dockRef.current.side
+    );
 
     const nextX = Math.max(
       DEFAULT_EDGE_MARGIN,
       Math.min(containerW - ctrlW - DEFAULT_EDGE_MARGIN, session.originX + dx)
     );
     const nextY = Math.max(
-      band.minY,
+      DEFAULT_EDGE_MARGIN,
       Math.min(band.maxY, session.originY + dy)
     );
 
@@ -582,24 +617,43 @@ export function FloatingMapToolbar({
     setIsDragging(false);
 
     if (!wasMoved) {
+      dragSuppressClickRef.current = false;
       return;
     }
 
     window.setTimeout(() => {
       dragSuppressClickRef.current = false;
-    }, 160);
+    }, 180);
 
     const container = resolveStationaryMapContainer(mapViewportRef.current);
     const el = toolbarRef.current;
-    const containerW = container?.clientWidth || 360;
+    const containerW =
+      container?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : 360);
+    const containerH =
+      container?.clientHeight ||
+      (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const containerTop = container
+      ? Math.round(container.getBoundingClientRect().top)
+      : 0;
     const ctrlW = el?.offsetWidth || 44;
+    const ctrlH = el?.offsetHeight || 44;
     const centerX = coordsRef.current.x + ctrlW / 2;
     const nextSide: FloatingDockSide =
       centerX < containerW / 2 ? 'left' : 'right';
 
+    const band = computeMiddleDockBand(
+      containerH,
+      ctrlH,
+      containerTop,
+      nextSide
+    );
+    const midY = (band.minY + band.maxY) / 2;
+    const nextYRatio: 0 | 1 = coordsRef.current.y > midY ? 1 : 0;
+
     const resolved = computeAndCommitDock(
-      { side: nextSide, yRatio: dockRef.current.yRatio },
-      coordsRef.current.y,
+      { side: nextSide, yRatio: nextYRatio },
+      undefined,
       true
     );
 
@@ -610,10 +664,10 @@ export function FloatingMapToolbar({
     dockRef.current = nextDock;
     const mappedPosition: MapToolbarPosition =
       resolved.side === 'left'
-        ? resolved.yRatio > 0.55
+        ? resolved.yRatio > 0.5
           ? 'bottom-left'
           : 'top-left'
-        : resolved.yRatio > 0.55
+        : resolved.yRatio > 0.5
           ? 'bottom-right'
           : 'top-right';
     setPosition(mappedPosition);
@@ -750,7 +804,7 @@ export function FloatingMapToolbar({
       aria-label="Floating map utilities toolbar"
     >
       <div className="flex flex-col min-h-0 max-h-full">
-      {isCollapsed && !simpleMode ? (
+      {isCollapsed ? (
         /* COLLAPSED STATE: Single ultra-slim map-tools icon (clickable to expand, draggable to reposition) */
         <button
           type="button"
@@ -770,7 +824,7 @@ export function FloatingMapToolbar({
           }
           aria-expanded={false}
           data-testid="map-toolbar-expand-btn"
-          className="w-10 h-10 relative flex items-center justify-center shrink-0 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all"
+          className="w-11 h-11 min-w-[44px] min-h-[44px] relative flex items-center justify-center shrink-0 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all cursor-pointer"
         >
           <Sliders className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
           {drawnShapesCount > 0 && (
@@ -795,38 +849,36 @@ export function FloatingMapToolbar({
           } p-1 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg`}
         >
           {/* ZONE 1: Pinned Drag Handle (fixed outside scrollable region) */}
-          {!simpleMode && (
-            <div
-              className={`shrink-0 flex items-center justify-center ${
-                isHorizontalLayout
-                  ? 'pr-1 border-r border-slate-200/80 dark:border-slate-700/80'
-                  : forceCompactMobileRow
-                    ? 'pr-1 border-r lg:pr-0 lg:border-r-0 lg:pb-1 lg:border-b border-slate-200/80 dark:border-slate-700/80'
-                    : 'pb-1 border-b border-slate-200/80 dark:border-slate-700/80'
-              }`}
+          <div
+            className={`shrink-0 flex items-center justify-center ${
+              isHorizontalLayout
+                ? 'pr-1 border-r border-slate-200/80 dark:border-slate-700/80'
+                : forceCompactMobileRow
+                  ? 'pr-1 border-r lg:pr-0 lg:border-r-0 lg:pb-1 lg:border-b border-slate-200/80 dark:border-slate-700/80'
+                  : 'pb-1 border-b border-slate-200/80 dark:border-slate-700/80'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                if (dragSuppressClickRef.current) return;
+                setActivePopover((prev) =>
+                  prev === 'position' ? null : 'position'
+                );
+              }}
+              title={`Move Map Toolbar (${POSITION_LABELS[position]}) — Drag handle or click for position menu`}
+              aria-label={`Reposition floating map toolbar (currently ${POSITION_LABELS[position]})`}
+              aria-expanded={activePopover === 'position'}
+              data-testid="map-toolbar-position-btn"
+              className={`${btnSizeClass} ${
+                activePopover === 'position'
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+              } touch-none select-none cursor-grab active:cursor-grabbing`}
             >
-              <button
-                type="button"
-                onClick={() => {
-                  if (dragSuppressClickRef.current) return;
-                  setActivePopover((prev) =>
-                    prev === 'position' ? null : 'position'
-                  );
-                }}
-                title={`Move Map Toolbar (${POSITION_LABELS[position]}) — Drag handle or click for position menu`}
-                aria-label={`Reposition floating map toolbar (currently ${POSITION_LABELS[position]})`}
-                aria-expanded={activePopover === 'position'}
-                data-testid="map-toolbar-position-btn"
-                className={`${btnSizeClass} ${
-                  activePopover === 'position'
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                } touch-none select-none cursor-grab active:cursor-grabbing`}
-              >
-                <GripVertical className={toolbarIconClass} />
-              </button>
-            </div>
-          )}
+              <GripVertical className={toolbarIconClass} />
+            </button>
+          </div>
 
           {/* ZONE 2: Scrollable Tool Buttons Area (ONLY map action buttons scroll here) */}
           <div
@@ -1025,34 +1077,32 @@ export function FloatingMapToolbar({
           </div>
 
           {/* ZONE 3: Pinned Collapse Chevron (STRICTLY outside scrollable region so always visible) */}
-          {!simpleMode && (
-            <div
-              className={`shrink-0 flex items-center justify-center ${
-                isHorizontalLayout
-                  ? 'border-l border-slate-200/80 dark:border-slate-700/80 pl-1'
-                  : forceCompactMobileRow
-                    ? 'border-l pl-1 lg:border-l-0 lg:pl-0 lg:border-t lg:pt-1 border-slate-200/80 dark:border-slate-700/80'
-                    : 'border-t border-slate-200/80 dark:border-slate-700/80 pt-1'
-              }`}
+          <div
+            className={`shrink-0 flex items-center justify-center ${
+              isHorizontalLayout
+                ? 'border-l border-slate-200/80 dark:border-slate-700/80 pl-1'
+                : forceCompactMobileRow
+                  ? 'border-l pl-1 lg:border-l-0 lg:pl-0 lg:border-t lg:pt-1 border-slate-200/80 dark:border-slate-700/80'
+                  : 'border-t border-slate-200/80 dark:border-slate-700/80 pt-1'
+            }`}
+          >
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => updateCollapsedState(true)}
+              title="Collapse Map Tools into compact icon"
+              aria-label="Collapse floating map tools"
+              aria-expanded={true}
+              data-testid="map-toolbar-collapse-btn"
+              className="w-9 h-9 flex items-center justify-center shrink-0 rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
             >
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => updateCollapsedState(true)}
-                title="Collapse Map Tools into compact icon"
-                aria-label="Collapse floating map tools"
-                aria-expanded={true}
-                data-testid="map-toolbar-collapse-btn"
-                className="w-8 h-8 flex items-center justify-center shrink-0 rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
-              >
-                {isHorizontalLayout ? (
-                  <ChevronUp className={toolbarIconClass} />
-                ) : (
-                  <ChevronDown className="w-4 h-4 rotate-180 shrink-0" />
-                )}
-              </button>
-            </div>
-          )}
+              {isHorizontalLayout ? (
+                <ChevronUp className={toolbarIconClass} />
+              ) : (
+                <ChevronDown className="w-4 h-4 rotate-180 shrink-0" />
+              )}
+            </button>
+          </div>
         </div>
       )}
 

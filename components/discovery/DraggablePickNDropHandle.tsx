@@ -7,9 +7,13 @@ import {
   DEFAULT_EDGE_MARGIN,
   FLOATING_DOCK_SPRING_TRANSITION,
   FLOATING_DOCK_SYNC_EVENT,
+  PND_HANDLE_DOCK_STORAGE_KEY,
   computeMiddleDockBand,
+  cornerFromSideAndRatio,
+  readPersistedDockState,
   resolveCollisionFreeDockPosition,
   unregisterFloatingDockSlot,
+  type FloatingCornerId,
   type FloatingDockPersistedState,
   type FloatingDockSide,
 } from '@/lib/map/floating-dock';
@@ -18,37 +22,25 @@ export interface DraggablePickNDropHandleProps {
   mapViewportRef: React.RefObject<HTMLDivElement | null>;
   isOpen: boolean;
   hasActivePins: boolean;
+  /** Opens or expands the Pick N Drop interface; never clears an active route. */
   onToggle: () => void;
+  /** Explicitly clears all Pick N Drop selections and exits Pick N Drop mode. */
+  onClear?: () => void;
   isHeaderHiddenOrFullscreen?: boolean;
-  /** v27a: compact stage text shown only while Pick N Drop is active (e.g. "Pin Dropoff (B)"). */
+  /** Compact stage text shown while Pick N Drop is active or has pins (e.g. "Pin Dropoff (B)"). */
   stageLabel?: string | null;
 }
 
-const STORAGE_KEY = 'ddoodle_pnd_handle_dock_v9';
-const DRAG_THRESHOLD_PX = 8;
+const STORAGE_KEY = PND_HANDLE_DOCK_STORAGE_KEY;
+const DRAG_THRESHOLD_PX = 6;
 
 const DEFAULT_DOCK: FloatingDockPersistedState = {
-  side: 'left',
+  side: 'right',
   yRatio: 0,
 };
 
 function readPersistedDock(): FloatingDockPersistedState {
-  if (typeof window === 'undefined') return DEFAULT_DOCK;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<FloatingDockPersistedState>;
-      const side: FloatingDockSide = parsed.side === 'right' ? 'right' : 'left';
-      const yRatio =
-        typeof parsed.yRatio === 'number' && Number.isFinite(parsed.yRatio)
-          ? Math.max(0, Math.min(1, parsed.yRatio))
-          : DEFAULT_DOCK.yRatio;
-      return { side, yRatio };
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return DEFAULT_DOCK;
+  return readPersistedDockState(STORAGE_KEY, DEFAULT_DOCK);
 }
 
 function savePersistedDock(dock: FloatingDockPersistedState) {
@@ -71,24 +63,27 @@ export function DraggablePickNDropHandle({
   isOpen,
   hasActivePins,
   onToggle,
+  onClear,
   isHeaderHiddenOrFullscreen = false,
   stageLabel = null,
 }: DraggablePickNDropHandleProps) {
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const dockRef = useRef<FloatingDockPersistedState>(DEFAULT_DOCK);
   const [dockSide, setDockSide] = useState<FloatingDockSide>(DEFAULT_DOCK.side);
-  const topLeftFloorY = isHeaderHiddenOrFullscreen ? 56 : 12;
+  const [dockCorner, setDockCorner] = useState<FloatingCornerId>('top-right');
   const [coords, setCoords] = useState<{ x: number; y: number }>({
     x: DEFAULT_EDGE_MARGIN,
-    y: topLeftFloorY,
+    y: DEFAULT_EDGE_MARGIN,
   });
   const coordsRef = useRef<{ x: number; y: number }>({
     x: DEFAULT_EDGE_MARGIN,
-    y: topLeftFloorY,
+    y: DEFAULT_EDGE_MARGIN,
   });
   const [isDragging, setIsDragging] = useState(false);
   const suppressNextClickRef = useRef(false);
+
+  const isActiveChip = isOpen || hasActivePins;
 
   const dragSessionRef = useRef<{
     active: boolean;
@@ -104,7 +99,7 @@ export function DraggablePickNDropHandle({
     startClientX: 0,
     startClientY: 0,
     originX: DEFAULT_EDGE_MARGIN,
-    originY: 196,
+    originY: DEFAULT_EDGE_MARGIN,
     moved: false,
   });
 
@@ -115,7 +110,7 @@ export function DraggablePickNDropHandle({
       commitSlot = true
     ) => {
       const container = resolveStationaryMapContainer(mapViewportRef.current);
-      const btn = buttonRef.current;
+      const chip = containerRef.current;
       const vh =
         typeof window !== 'undefined' && window.innerHeight > 0
           ? window.innerHeight
@@ -124,8 +119,11 @@ export function DraggablePickNDropHandle({
         container?.clientWidth ||
         (typeof window !== 'undefined' ? window.innerWidth : 360);
       const containerH = container?.clientHeight || vh;
-      const btnW = btn?.offsetWidth || 122;
-      const btnH = btn?.offsetHeight || 36;
+      const containerTop = container
+        ? Math.round(container.getBoundingClientRect().top)
+        : 0;
+      const chipW = chip?.offsetWidth || (isActiveChip ? 176 : 44);
+      const chipH = chip?.offsetHeight || 44;
 
       const resolved = resolveCollisionFreeDockPosition(
         {
@@ -133,19 +131,19 @@ export function DraggablePickNDropHandle({
           side: targetDock.side,
           desiredLocalY: explicitLocalY,
           bandRatio: targetDock.yRatio,
-          controlWidth: btnW,
-          controlHeight: btnH,
+          controlWidth: chipW,
+          controlHeight: chipH,
           containerWidth: containerW,
           containerHeight: containerH,
           viewportHeight: vh,
-          containerViewportTop: 0,
-          minTopOffset: targetDock.side === 'left' ? topLeftFloorY : undefined,
+          containerViewportTop: containerTop,
         },
         commitSlot
       );
 
       coordsRef.current = { x: resolved.x, y: resolved.y };
-      setDockSide((prev) => (prev === targetDock.side ? prev : targetDock.side));
+      setDockSide(resolved.side);
+      setDockCorner(cornerFromSideAndRatio(resolved.side, resolved.yRatio));
       setCoords((prev) =>
         prev.x === resolved.x && prev.y === resolved.y
           ? prev
@@ -153,7 +151,7 @@ export function DraggablePickNDropHandle({
       );
       return resolved;
     },
-    [mapViewportRef, topLeftFloorY]
+    [mapViewportRef, isActiveChip]
   );
 
   useEffect(() => {
@@ -168,6 +166,7 @@ export function DraggablePickNDropHandle({
       computeAndCommitDock(dockRef.current, undefined, true);
     };
 
+    syncDock();
     const rafId = window.requestAnimationFrame(syncDock);
 
     const handlePeerSync = (ev: Event) => {
@@ -188,7 +187,7 @@ export function DraggablePickNDropHandle({
       ro = new ResizeObserver(() => {
         const nextW = host.clientWidth;
         const nextH = host.clientHeight;
-        if (Math.abs(nextW - lastW) > 2 || Math.abs(nextH - lastH) > 2) {
+        if (Math.abs(nextW - lastW) > 1 || Math.abs(nextH - lastH) > 1) {
           lastW = nextW;
           lastH = nextH;
           syncDock();
@@ -207,18 +206,25 @@ export function DraggablePickNDropHandle({
     };
   }, [computeAndCommitDock, mapViewportRef]);
 
-  // Re-sync horizontal width when open/pins badge state changes (strictly preserving middle band ratio)
+  // Re-sync horizontal width when open/pins badge state or header visibility changes
   useEffect(() => {
     if (dragSessionRef.current.active) return;
     const timer = window.setTimeout(() => {
       computeAndCommitDock(dockRef.current, undefined, true);
-    }, 20);
+    }, 16);
     return () => window.clearTimeout(timer);
-  }, [isOpen, hasActivePins, stageLabel, computeAndCommitDock]);
+  }, [
+    isOpen,
+    hasActivePins,
+    stageLabel,
+    isHeaderHiddenOrFullscreen,
+    computeAndCommitDock,
+  ]);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     e.stopPropagation();
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    suppressNextClickRef.current = false;
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -237,7 +243,7 @@ export function DraggablePickNDropHandle({
     };
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
     const session = dragSessionRef.current;
     if (!session.active || session.pointerId !== e.pointerId) return;
     e.stopPropagation();
@@ -246,7 +252,7 @@ export function DraggablePickNDropHandle({
     const dy = e.clientY - session.startClientY;
 
     if (!session.moved) {
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
+      if (Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX) {
         return;
       }
       session.moved = true;
@@ -254,22 +260,31 @@ export function DraggablePickNDropHandle({
     }
 
     const container = resolveStationaryMapContainer(mapViewportRef.current);
-    const btn = buttonRef.current;
-    const vh =
-      typeof window !== 'undefined' && window.innerHeight > 0
-        ? window.innerHeight
-        : container?.clientHeight || 720;
-    const containerW = container?.clientWidth || 360;
-    const btnW = btn?.offsetWidth || 122;
-    const btnH = btn?.offsetHeight || 36;
-    const band = computeMiddleDockBand(vh, btnH);
+    const chip = containerRef.current;
+    const containerW =
+      container?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : 360);
+    const containerH =
+      container?.clientHeight ||
+      (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const containerTop = container
+      ? Math.round(container.getBoundingClientRect().top)
+      : 0;
+    const chipW = chip?.offsetWidth || (isActiveChip ? 176 : 44);
+    const chipH = chip?.offsetHeight || 44;
+    const band = computeMiddleDockBand(
+      containerH,
+      chipH,
+      containerTop,
+      dockRef.current.side
+    );
 
     const nextX = Math.max(
       DEFAULT_EDGE_MARGIN,
-      Math.min(containerW - btnW - DEFAULT_EDGE_MARGIN, session.originX + dx)
+      Math.min(containerW - chipW - DEFAULT_EDGE_MARGIN, session.originX + dx)
     );
     const nextY = Math.max(
-      topLeftFloorY,
+      DEFAULT_EDGE_MARGIN,
       Math.min(band.maxY, session.originY + dy)
     );
 
@@ -279,7 +294,7 @@ export function DraggablePickNDropHandle({
   };
 
   const finishPointer = (
-    e: React.PointerEvent<HTMLButtonElement>,
+    e: React.PointerEvent<HTMLElement>,
     cancelled: boolean
   ) => {
     const session = dragSessionRef.current;
@@ -301,12 +316,8 @@ export function DraggablePickNDropHandle({
     setIsDragging(false);
 
     if (!wasMoved) {
-      if (!cancelled) {
-        suppressNextClickRef.current = true;
-        window.setTimeout(() => {
-          suppressNextClickRef.current = false;
-        }, 160);
-        onToggle();
+      if (cancelled) {
+        suppressNextClickRef.current = false;
       }
       return;
     }
@@ -314,20 +325,38 @@ export function DraggablePickNDropHandle({
     suppressNextClickRef.current = true;
     window.setTimeout(() => {
       suppressNextClickRef.current = false;
-    }, 180);
+    }, 220);
 
-    // Snap smoothly to nearest horizontal edge within the fixed middle docking band
+    // Snap smoothly to nearest of the 4 viewport corners within safe map bounds
     const container = resolveStationaryMapContainer(mapViewportRef.current);
-    const btn = buttonRef.current;
-    const containerW = container?.clientWidth || 360;
-    const btnW = btn?.offsetWidth || 122;
-    const centerX = coordsRef.current.x + btnW / 2;
+    const chip = containerRef.current;
+    const containerW =
+      container?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : 360);
+    const containerH =
+      container?.clientHeight ||
+      (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const containerTop = container
+      ? Math.round(container.getBoundingClientRect().top)
+      : 0;
+    const chipW = chip?.offsetWidth || (isActiveChip ? 176 : 44);
+    const chipH = chip?.offsetHeight || 44;
+    const centerX = coordsRef.current.x + chipW / 2;
     const nextSide: FloatingDockSide =
       centerX < containerW / 2 ? 'left' : 'right';
 
+    const band = computeMiddleDockBand(
+      containerH,
+      chipH,
+      containerTop,
+      nextSide
+    );
+    const midY = (band.minY + band.maxY) / 2;
+    const nextYRatio: 0 | 1 = coordsRef.current.y > midY ? 1 : 0;
+
     const resolved = computeAndCommitDock(
-      { side: nextSide, yRatio: dockRef.current.yRatio },
-      coordsRef.current.y,
+      { side: nextSide, yRatio: nextYRatio },
+      undefined,
       true
     );
 
@@ -339,7 +368,7 @@ export function DraggablePickNDropHandle({
     savePersistedDock(nextDock);
   };
 
-  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+  const handleMainClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (suppressNextClickRef.current) {
       suppressNextClickRef.current = false;
@@ -348,31 +377,24 @@ export function DraggablePickNDropHandle({
     onToggle();
   };
 
-  const buttonNode = (
-    <button
-      ref={buttonRef}
-      type="button"
-      data-testid="draggable-pnd-map-handle"
-      data-tour="explore-pnd-handle"
-      data-pnd-open={isOpen ? 'true' : 'false'}
+  const handleClearClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    suppressNextClickRef.current = false;
+    if (onClear) {
+      onClear();
+    } else {
+      onToggle();
+    }
+  };
+
+  const handleNode = (
+    <div
+      ref={containerRef}
+      data-testid="draggable-pnd-map-handle-shell"
       data-dock-side={dockSide}
-      aria-pressed={isOpen}
-      aria-label={
-        isOpen
-          ? 'Close Pick N Drop map route planner'
-          : 'Pick N Drop'
-      }
-      title={
-        isOpen
-          ? 'Tap to close Pick N Drop and clear the route'
-          : 'Pick N Drop'
-      }
-      onMouseDown={(e) => e.stopPropagation()}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={(e) => finishPointer(e, false)}
-      onPointerCancel={(e) => finishPointer(e, true)}
-      onClick={handleClick}
+      data-dock-corner={dockCorner}
+      data-pnd-open={isOpen ? 'true' : 'false'}
       style={{
         left: `${coords.x}px`,
         top: `${coords.y}px`,
@@ -380,57 +402,96 @@ export function DraggablePickNDropHandle({
         transition: isDragging ? 'none' : FLOATING_DOCK_SPRING_TRANSITION,
         willChange: 'left, top',
       }}
-      className={`pointer-events-auto absolute z-[28] h-11 min-w-[44px] rounded-full flex items-center justify-center select-none backdrop-blur-md shadow-lg border ${
-        isOpen ? 'gap-1.5 pl-2 pr-1.5' : 'w-11 px-0'
+      className={`pointer-events-auto absolute z-[29] h-11 min-h-[44px] min-w-[44px] rounded-full flex items-center select-none backdrop-blur-md shadow-lg border ${
+        isActiveChip ? 'pl-1.5 pr-1 gap-1' : 'w-11 justify-center px-0'
       } ${
         isDragging
           ? 'cursor-grabbing scale-105'
-          : 'cursor-pointer hover:scale-[1.03]'
+          : 'cursor-pointer hover:scale-[1.02]'
       } ${
-        isOpen
+        isActiveChip
           ? 'bg-emerald-600/95 text-white border-emerald-300 ring-2 ring-emerald-400/50'
           : 'bg-[var(--ps-surface)]/92 text-[var(--ps-text)] border-emerald-500/60 hover:border-emerald-500'
       }`}
     >
-      <span
-        className={`relative flex h-7 w-7 items-center justify-center rounded-full shrink-0 ${
-          isOpen
-            ? 'bg-white/20 text-white'
-            : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+      <button
+        type="button"
+        data-testid="draggable-pnd-map-handle"
+        data-tour="explore-pnd-handle"
+        data-pnd-open={isOpen ? 'true' : 'false'}
+        data-dock-side={dockSide}
+        data-dock-corner={dockCorner}
+        aria-pressed={isOpen}
+        aria-label={
+          isActiveChip
+            ? 'Open Pick N Drop route planner'
+            : 'Pick N Drop'
+        }
+        title={
+          isActiveChip
+            ? 'Tap to open Pick N Drop planner (drag to snap to any corner)'
+            : 'Pick N Drop (tap to open, drag to snap to any corner)'
+        }
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(e) => finishPointer(e, false)}
+        onPointerCancel={(e) => finishPointer(e, true)}
+        onClick={handleMainClick}
+        style={{ touchAction: 'none' }}
+        className={`h-full min-h-[44px] flex items-center justify-center cursor-pointer focus:outline-none ${
+          isActiveChip ? 'gap-1.5 px-1' : 'w-11'
         }`}
       >
-        <Package className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
-        {hasActivePins && !isOpen && (
-          <span
-            aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--ps-surface)]"
-          />
-        )}
-      </span>
-
-      {/* v27a: icon-only when inactive; stage-synced text only while active */}
-      {isOpen && (
         <span
-          data-testid="pnd-map-handle-stage"
-          className="max-w-[160px] truncate text-[11px] font-bold tracking-tight whitespace-nowrap leading-none"
+          className={`relative flex h-7 w-7 items-center justify-center rounded-full shrink-0 ${
+            isActiveChip
+              ? 'bg-white/20 text-white'
+              : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+          }`}
         >
-          {stageLabel || 'Pick N Drop'}
+          <Package className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+          {hasActivePins && !isOpen && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-emerald-700"
+            />
+          )}
         </span>
-      )}
 
-      {isOpen && (
-        <span className="ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/20 text-white">
-          <X className="w-3 h-3" aria-hidden="true" />
-        </span>
+        {isActiveChip && (
+          <span
+            data-testid="pnd-map-handle-stage"
+            className="max-w-[148px] truncate text-[11px] font-bold tracking-tight whitespace-nowrap leading-none"
+          >
+            {stageLabel || 'Pick N Drop'}
+          </span>
+        )}
+      </button>
+
+      {isActiveChip && (
+        <button
+          type="button"
+          data-testid="pnd-handle-clear-btn"
+          aria-label="Clear Pick N Drop route and exit"
+          title="Clear Pick N Drop selection and exit"
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={handleClearClick}
+          className="ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/25 hover:bg-black/40 text-white transition-colors cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
       )}
-    </button>
+    </div>
   );
 
   if (portalHost) {
-    return createPortal(buttonNode, portalHost);
+    return createPortal(handleNode, portalHost);
   }
 
-  return buttonNode;
+  return handleNode;
 }
 
 export default DraggablePickNDropHandle;
+
