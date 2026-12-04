@@ -151,9 +151,31 @@ export default function createNextConfig(phase: string): NextConfig {
       },
       {
         source: '/driver',
-        destination: '/workspace?hat=driver',
+        destination: '/workspace/driver',
         permanent: false,
       },
+      // v38g: legacy `/workspace?hat=<hat>` links (notification action_urls, guides) are resolved
+      // here as a real 307 before rendering. Redirecting inside app/workspace/page.tsx happened
+      // after loading.tsx had streamed the shell, so it arrived as an in-stream client `replace`
+      // that fired mid-hydration and flipped AppShell's pathname-keyed overlay (React #418 + #419).
+      // (Not in middleware: Next rewrites absolute 127.0.0.1 redirect hosts to `localhost`, which
+      // drops host-bound session cookies.) Other query params, `hat` included, pass through.
+      ...(
+        [
+          ['owner|business', '/workspace/owner'],
+          ['staff', '/workspace/staff'],
+          ['driver', '/workspace/driver'],
+          ['mediator|dispatch_mediator', '/workspace/mediator'],
+          ['hub|hub_manager', '/workspace/hub'],
+          ['advertiser|bulletin|bulletins', '/workspace/advertiser'],
+          ['master_control|admin|super_admin', '/admin'],
+        ] as const
+      ).map(([values, destination]) => ({
+        source: '/workspace',
+        has: [{ type: 'query' as const, key: 'hat', value: `^(?:${values})$` }],
+        destination,
+        permanent: false,
+      })),
     ];
   },
   env: {

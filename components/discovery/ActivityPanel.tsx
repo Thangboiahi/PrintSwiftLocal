@@ -72,7 +72,11 @@ import {
   buildContextualWhatsAppMessage,
   buildContextualWhatsAppUrl,
 } from '@/lib/utils/whatsapp';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  isSupabaseConfigured,
+  subscribeWithRealtimeAuth,
+  supabase,
+} from '@/lib/supabase/client';
 import { useRealtimeTableRefresh } from '@/lib/hooks/useRealtimeTableRefresh';
 import {
   fetchMyActivityLogs,
@@ -1089,6 +1093,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
   useEffect(() => {
     if (!isSupabaseConfigured() || !activeUserId) return;
     let channel: ReturnType<typeof supabase.channel> | null = null;
+    let active = true;
     try {
       const channelName = `activity-panel-notifs-${activeUserId}-${Date.now()}`;
       channel = supabase
@@ -1112,12 +1117,13 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
               );
             }
           }
-        )
-        .subscribe();
+        );
+      subscribeWithRealtimeAuth(channel, () => active);
     } catch {
       channel = null;
     }
     return () => {
+      active = false;
       if (channel) {
         try {
           void supabase.removeChannel(channel);

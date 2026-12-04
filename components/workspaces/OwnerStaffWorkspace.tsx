@@ -42,7 +42,11 @@ import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
 import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import { isUuid } from '@/lib/payments/types';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  isSupabaseConfigured,
+  subscribeWithRealtimeAuth,
+  supabase,
+} from '@/lib/supabase/client';
 import {
   createListing,
   deleteListing,
@@ -629,8 +633,8 @@ export default function OwnerStaffWorkspace({
               text: `New live enquiry received from ${mappedEnquiry.senderName} on "${mappedEnquiry.listingTitle}".`,
             });
           }
-        )
-        .subscribe();
+        );
+      subscribeWithRealtimeAuth(channel, () => active);
     } catch {
       channel = null;
     }

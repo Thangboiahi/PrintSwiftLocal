@@ -40,6 +40,12 @@ export interface WorkspaceAccessContext {
   authorizedHats: CanonicalWorkspaceHat[];
   hatCounts: Partial<Record<CanonicalWorkspaceHat, number>>;
   managedHubIds: string[];
+  /**
+   * v38g: true when the auth/profile/hats lookup timed out or errored (e.g. Supabase under load),
+   * so `authorizedHats` / `isAuthenticated` may be understated. Callers must not turn a degraded
+   * lookup into a login/denied redirect — see `requireWorkspaceAccess`.
+   */
+  lookupDegraded?: boolean;
 }
 
 const ADMIN_ROLE_SET = new Set<string>([
@@ -169,7 +175,9 @@ function extractFallbackAccessToken(
 /**
  * Resolves the authenticated user's canonical workspace hats from Supabase on the server.
  */
-export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessContext> {
+export async function resolveServerWorkspaceContext(
+  options: { timeoutMs?: number } = {}
+): Promise<WorkspaceAccessContext> {
   const { url: publicUrl, anonKey: publicAnonKey } = getPublicSupabaseConfig();
   const supabaseUrl = publicUrl || process.env.SUPABASE_URL || '';
   const supabaseAnonKey = publicAnonKey || process.env.SUPABASE_ANON_KEY || '';
@@ -216,7 +224,15 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
     },
   });
 
-  const defaultTimeoutMs = process.env.NODE_ENV === 'production' ? 5000 : 15000;
+  // Server-only override (ops/testing): WORKSPACE_GUARD_TIMEOUT_MS caps the first-attempt budget.
+  const envTimeoutMs = Number(process.env.WORKSPACE_GUARD_TIMEOUT_MS || '');
+  const defaultTimeoutMs =
+    options.timeoutMs ??
+    (Number.isFinite(envTimeoutMs) && envTimeoutMs > 0
+      ? envTimeoutMs
+      : process.env.NODE_ENV === 'production'
+        ? 5000
+        : 15000);
   const withAuthTimeout = <T, F = T>(
     promise: PromiseLike<T>,
     fallback: F,
@@ -229,16 +245,36 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
 
   let user: { id: string; email?: string | null } | null = null;
   let activeClient = ssrSupabase;
+  // v38g: a timed-out or failed getUser() is "unknown", not "signed out".
+  let authLookupFailed = false;
+  const authTimeoutFallback = {
+    data: { user: null },
+    error: null,
+  } as const;
 
   try {
-    const { data } = await withAuthTimeout(ssrSupabase.auth.getUser(), {
-      data: { user: null },
-      error: null,
-    });
+    const res = await withAuthTimeout(
+      ssrSupabase.auth.getUser(),
+      authTimeoutFallback
+    );
+    const { data } = res;
     if (data?.user?.id) {
       user = data.user;
+    } else if (res === authTimeoutFallback) {
+      authLookupFailed = true;
+    } else {
+      // Auth 5xx / network (AuthRetryableFetchError) errors are transient; 4xx means a genuinely
+      // missing or invalid session.
+      const err = (res as { error?: { status?: number; name?: string } | null }).error;
+      if (
+        err &&
+        (!err.status || err.status >= 500 || /retryable/i.test(err.name || ''))
+      ) {
+        authLookupFailed = true;
+      }
     }
   } catch {
+    authLookupFailed = true;
     // fallback to explicit token cookie below
   }
 
@@ -272,6 +308,9 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
   }
 
   if (!user?.id) {
+    const hasAuthCookie = allCookies.some(
+      (c) => c.name.startsWith('sb-') && c.name.includes('-auth-token')
+    );
     return {
       isAuthenticated: false,
       userId: null,
@@ -283,6 +322,7 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
       authorizedHats: [],
       hatCounts: {},
       managedHubIds: [],
+      lookupDegraded: authLookupFailed && hasAuthCookie,
     };
   }
 
@@ -356,6 +396,12 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
           managed_hubs?: Array<{ hub_id?: string }>;
         })
       : null;
+
+  const lookupDegraded =
+    profileRes.status !== 'fulfilled' ||
+    Boolean(profileRes.value.error) ||
+    hatsRes.status !== 'fulfilled' ||
+    Boolean(hatsRes.value.error);
 
   const rawDbRole = String(
     profileRow?.admin_role ||
@@ -537,6 +583,7 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
     authorizedHats,
     hatCounts,
     managedHubIds,
+    lookupDegraded,
   };
 }
 
@@ -550,25 +597,45 @@ export async function resolveServerWorkspaceContext(): Promise<WorkspaceAccessCo
  * 3. Redirects unauthorized users server-side to `/workspace?denied=<hat>` BEFORE rendering
  *    any workspace component or shipping its client JS bundle.
  */
+/** Retry budget for a degraded lookup (server-only override: WORKSPACE_GUARD_RETRY_TIMEOUT_MS). */
+export function getGuardRetryTimeoutMs(): number {
+  const v = Number(process.env.WORKSPACE_GUARD_RETRY_TIMEOUT_MS || '');
+  return Number.isFinite(v) && v > 0 ? v : 15000;
+}
+
 export async function requireWorkspaceAccess(
   allowedHats: WorkspaceHatId[],
   nextPath: string
 ): Promise<WorkspaceAccessContext> {
-  const ctx = await resolveServerWorkspaceContext();
-
-  if (!ctx.isAuthenticated || !ctx.userId) {
-    redirect(`/login?next=${encodeURIComponent(nextPath)}`);
-  }
-
   const normalizedAllowed = new Set<CanonicalWorkspaceHat>();
   for (const h of allowedHats) {
     const norm = normalizeWorkspaceHatParam(h);
     if (norm) normalizedAllowed.add(norm);
   }
+  const allows = (c: WorkspaceAccessContext) =>
+    Boolean(c.isAuthenticated && c.userId) &&
+    Array.from(normalizedAllowed).some((hat) => c.authorizedHats.includes(hat));
 
-  const isAllowed = Array.from(normalizedAllowed).some((hat) =>
-    ctx.authorizedHats.includes(hat)
-  );
+  let ctx = await resolveServerWorkspaceContext();
+
+  // v38g: a degraded lookup (auth/profile/hats timed out or errored under load) is retried once
+  // with a longer budget instead of being treated as signed-out / denied. Redirecting here runs
+  // in-stream (after loading.tsx streamed the shell), so a false denial both bounced a real
+  // driver/owner to `/workspace?denied=…` and tore hydration (React #418).
+  if (ctx.lookupDegraded && !allows(ctx)) {
+    ctx = await resolveServerWorkspaceContext({ timeoutMs: getGuardRetryTimeoutMs() });
+    if (ctx.lookupDegraded && !allows(ctx)) {
+      throw new Error(
+        'Workspace access check is temporarily unavailable. Please retry in a moment.'
+      );
+    }
+  }
+
+  if (!ctx.isAuthenticated || !ctx.userId) {
+    redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+  }
+
+  const isAllowed = allows(ctx);
 
   if (!isAllowed) {
     const deniedKey = allowedHats[0] || 'workspace';

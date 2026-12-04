@@ -1,6 +1,10 @@
 'use client';
 
-import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  isSupabaseConfigured,
+  subscribeWithRealtimeAuth,
+  supabase,
+} from '@/lib/supabase/client';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import type { NotificationItem } from '@/lib/types';
 import { guardWrite } from '@/lib/supabase/write-guard';
@@ -545,6 +549,7 @@ export function subscribeToMyNotifications(
   }
 
   let channel: ReturnType<typeof supabase.channel> | null = null;
+  let active = true;
 
   try {
     const channelName = `realtime-notifications-${cleanUserId}-${Date.now()}-${Math.random()
@@ -604,13 +609,14 @@ export function subscribeToMyNotifications(
             );
           }
         }
-      )
-      .subscribe();
+      );
+    subscribeWithRealtimeAuth(channel, () => active);
   } catch {
     channel = null;
   }
 
   return () => {
+    active = false;
     if (channel) {
       try {
         void supabase.removeChannel(channel);

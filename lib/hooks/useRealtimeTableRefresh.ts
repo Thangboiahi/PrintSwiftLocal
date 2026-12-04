@@ -1,7 +1,11 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  isSupabaseConfigured,
+  subscribeWithRealtimeAuth,
+  supabase,
+} from '@/lib/supabase/client';
 
 /**
  * Lightweight Supabase Realtime (`postgres_changes`) auto-refresh hook.
@@ -27,6 +31,7 @@ export function useRealtimeTableRefresh(
     if (!enabled || !table || !isSupabaseConfigured()) return;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let active = true;
     const channelId = `rt-${table}-${Math.random().toString(36).slice(2, 10)}`;
 
     const channel = supabase.channel(channelId);
@@ -46,13 +51,14 @@ export function useRealtimeTableRefresh(
               refreshRef.current();
             }, debounceMs);
           }
-        )
-        .subscribe();
+        );
+      subscribeWithRealtimeAuth(channel, () => active);
     } catch {
       // Non-blocking fallback when Realtime is unavailable
     }
 
     return () => {
+      active = false;
       if (timer) clearTimeout(timer);
       try {
         void supabase.removeChannel(channel);

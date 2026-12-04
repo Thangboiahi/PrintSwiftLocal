@@ -265,6 +265,43 @@ export function getSupabaseClient(): SupabaseClient {
 }
 
 /**
+ * v38g: Realtime JWT gate. realtime-js reads `socket.accessTokenValue` synchronously when a
+ * channel joins, but the token is only fetched asynchronously after the socket connects. A
+ * channel subscribed on first render therefore joins with anon claims, and RLS
+ * (`user_id = auth.uid()`) silently drops every postgres_changes event. Awaiting the session
+ * and pushing it into the realtime client before `subscribe()` makes every join carry the
+ * signed-in JWT. Later refreshes are handled by supabase-js's own auth listener.
+ */
+export async function ensureRealtimeAuth(): Promise<void> {
+  if (typeof window === 'undefined' || !isSupabaseConfigured()) return;
+  try {
+    const client = getSupabaseClient();
+    await client.auth.getSession();
+    await client.realtime.setAuth();
+  } catch {
+    // Non-blocking: channel still joins (anon) if auth lookup fails
+  }
+}
+
+/**
+ * Subscribes `channel` only after the realtime JWT is in place. `isActive` lets callers
+ * skip the subscribe when the component unmounted (and removed the channel) meanwhile.
+ */
+export function subscribeWithRealtimeAuth(
+  channel: { subscribe: () => unknown },
+  isActive: () => boolean = () => true
+): void {
+  void ensureRealtimeAuth().then(() => {
+    if (!isActive()) return;
+    try {
+      channel.subscribe();
+    } catch {
+      // Realtime unavailable — callers keep their polling/refresh fallbacks
+    }
+  });
+}
+
+/**
  * Lazy proxy so the browser Supabase client is always initialized on first access
  * AFTER `window.__DD_SUPABASE_CONFIG__` has been injected by `app/layout.tsx`.
  * If Supabase is not configured, logs a single warning and safely returns mock no-op

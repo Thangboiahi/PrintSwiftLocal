@@ -23,6 +23,7 @@ import {
   getWorkspaceRouteForHat,
   normalizeWorkspaceHatParam,
   resolveServerWorkspaceContext,
+  getGuardRetryTimeoutMs,
   type CanonicalWorkspaceHat,
 } from '@/lib/auth/workspace-guard';
 
@@ -134,7 +135,16 @@ export default async function WorkspaceDispatcherPage({
   }
 
   const rawDenied = typeof params?.denied === 'string' ? params.denied : null;
-  const ctx = await resolveServerWorkspaceContext();
+  let ctx = await resolveServerWorkspaceContext();
+  // v38g: a timed-out lookup is "unknown", not "signed out" — retry once with a longer budget.
+  if (ctx.lookupDegraded) {
+    ctx = await resolveServerWorkspaceContext({ timeoutMs: getGuardRetryTimeoutMs() });
+    if (ctx.lookupDegraded && !ctx.isAuthenticated) {
+      throw new Error(
+        'Workspace access check is temporarily unavailable. Please retry in a moment.'
+      );
+    }
+  }
 
   if (!ctx.isAuthenticated || !ctx.userId) {
     redirect('/login?next=%2Fworkspace');
@@ -145,7 +155,12 @@ export default async function WorkspaceDispatcherPage({
   // v27a: `?invites=1` (staff-invite notifications) keeps the launcher open so the
   // Accept / Decline cards are visible even for single-hat accounts.
   const showInvites = typeof params?.invites === 'string';
-  if (!rawDenied && !showInvites && ctx.authorizedHats.length === 1) {
+  if (
+    !rawDenied &&
+    !showInvites &&
+    !ctx.lookupDegraded &&
+    ctx.authorizedHats.length === 1
+  ) {
     redirect(getWorkspaceRouteForHat(ctx.authorizedHats[0]));
   }
 

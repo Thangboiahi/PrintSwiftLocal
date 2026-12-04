@@ -180,6 +180,8 @@ async function newContext(browser, label, viewport = MOBILE, { mobile = viewport
     if (msg.type() === 'error') {
       const t = msg.text().split('\n')[0].slice(0, 300);
       if (!/Failed to load resource/.test(t)) results.consoleErrors.push(tag(`${page.url().replace(BASE_URL, '')} :: ${t}`));
+      // v38g: keep the full dev-mode hydration diff (first line alone hides the mismatching element)
+      if (/hydrat/i.test(msg.text())) (results.hydrationDetails ||= []).push(tag(`${page.url().replace(BASE_URL, '')} :: ${msg.text().slice(0, 4000)}`));
     }
   });
   page.on('response', (res) => {
@@ -957,6 +959,22 @@ async function runAdmin(browser) {
     await loginSuperadmin(page);
     await page.goto(`${BASE_URL}/admin`, { waitUntil: 'load' });
     await settle(page, 3000);
+    // v38g: the admin rail is lazy-loaded (next/dynamic); one run counted 6 items vs 34 because the
+    // snapshot raced the chunk. Wait until the nav count is >10 and unchanged across two 750ms polls.
+    await page
+      .waitForFunction(
+        () => {
+          const sel = 'aside a[href], aside button, nav a[href], [role="tablist"] [role="tab"], .nav-vertical-responsive a, .nav-vertical-responsive button';
+          const n = [...document.querySelectorAll(sel)].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length;
+          const w = window;
+          const stable = n > 10 && n === w.__simNavCount;
+          w.__simNavCount = n;
+          return stable;
+        },
+        null,
+        { timeout: 30000, polling: 750 }
+      )
+      .catch(() => {});
     ev.landed = new URL(page.url()).pathname;
     await shot(page, 'admin-home');
     const navItems = await page.evaluate(() => {

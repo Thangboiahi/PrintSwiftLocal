@@ -5,7 +5,11 @@ import {
   buildActiveBulletinOrFilter,
 } from '@/lib/bulletins/active-filter';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  isSupabaseConfigured,
+  subscribeWithRealtimeAuth,
+  supabase,
+} from '@/lib/supabase/client';
 import {
   CART_COUNT_STORAGE_KEY,
   LAST_SEEN_BULLETIN_KEY,
@@ -433,6 +437,7 @@ export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
     window.addEventListener('storage', handleStorage);
 
     let channel: ReturnType<typeof supabase.channel> | null = null;
+    let channelActive = true;
     if (userId && isSupabaseConfigured()) {
       try {
         const chName = `live-nav-badges-${userId}-${Date.now()}-${Math.random()
@@ -551,7 +556,8 @@ export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
           );
         }
 
-        channel = ch.subscribe();
+        channel = ch;
+        subscribeWithRealtimeAuth(ch, () => channelActive);
       } catch {
         channel = null;
       }
@@ -559,6 +565,7 @@ export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
 
     return () => {
       mountedRef.current = false;
+      channelActive = false;
       unsubBus();
       window.removeEventListener(
         'printswift:notifications-updated',

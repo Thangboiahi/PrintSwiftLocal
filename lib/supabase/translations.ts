@@ -4,6 +4,19 @@ import lusMessages from '@/messages/lus.json';
 import paiteMessages from '@/messages/paite.json';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
+/**
+ * v38g: `public.translations` is not provisioned in the live schema (no migration creates it),
+ * so every remote read 404'd (e.g. on /settings). The remote dictionary layer is opt-in via
+ * `NEXT_PUBLIC_ENABLE_REMOTE_TRANSLATIONS=true` once that table ships; until then the static
+ * JSON dictionaries + browser overrides are the source of truth and no request is made.
+ */
+export function isRemoteTranslationsEnabled(): boolean {
+  return (
+    process.env.NEXT_PUBLIC_ENABLE_REMOTE_TRANSLATIONS === 'true' &&
+    isSupabaseConfigured()
+  );
+}
+
 export const SUPPORTED_LOCALES = ['en', 'paite', 'lus'] as const;
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 
@@ -202,7 +215,7 @@ export async function fetchTranslationsForLocale(
   const staticFallback = cloneDictionary(STATIC_MESSAGES_BY_LOCALE[locale]);
   const browserOverrides = readBrowserTranslationOverrides()[locale];
 
-  if (!isSupabaseConfigured()) {
+  if (!isRemoteTranslationsEnabled()) {
     return mergeDictionaries(staticFallback, browserOverrides);
   }
 
@@ -304,7 +317,7 @@ export async function fetchAllTranslationEntries(): Promise<{
       return a.key.localeCompare(b.key);
     });
 
-  if (!isSupabaseConfigured()) {
+  if (!isRemoteTranslationsEnabled()) {
     return {
       entries: sortEntries(Array.from(matrix.values())),
       source: 'fallback',
@@ -381,7 +394,7 @@ export async function upsertTranslationEntry(input: {
 
   writeBrowserTranslationOverride(input.locale, namespace, key, input.value);
 
-  if (!isSupabaseConfigured()) {
+  if (!isRemoteTranslationsEnabled()) {
     return { ok: true };
   }
 
@@ -441,7 +454,7 @@ export async function upsertTranslationKeyGroup(input: {
     };
   });
 
-  if (!isSupabaseConfigured()) {
+  if (!isRemoteTranslationsEnabled()) {
     return { ok: true };
   }
 
@@ -482,7 +495,7 @@ export async function deleteTranslationKeyGroup(
 
   removeBrowserTranslationOverride(namespace, key);
 
-  if (!isSupabaseConfigured()) {
+  if (!isRemoteTranslationsEnabled()) {
     return { ok: true };
   }
 
