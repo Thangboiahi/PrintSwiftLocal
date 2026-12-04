@@ -65,7 +65,6 @@ export default function ContactPage() {
         type: 'chatbot_support',
         hub: activeHub?.name || 'Local Hub',
         path: '/contact',
-        userName: name.trim() || 'Guest',
         userText:
           message.trim() ||
           `Hello ${appName} Support Desk, I have a question regarding ${topic}.`,

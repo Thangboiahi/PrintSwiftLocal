@@ -533,10 +533,6 @@ function SettingsContent() {
     ? buildContextualWhatsAppUrl(supportPhone, {
         type: 'chatbot_support',
         hub: activeHub?.name,
-        userName:
-          (typeof storeUser?.user_metadata?.full_name === 'string'
-            ? storeUser.user_metadata.full_name
-            : storeUser?.email) || undefined,
         path: '/settings',
         userText: 'I need help with my account, settings, or bookings.',
       })

@@ -11,6 +11,7 @@ export type WhatsAppMessageContext =
       type: 'chatbot_support';
       hub?: string | null;
       path?: string | null;
+      /** @deprecated v38e — ignored; PII must never be placed in deep links. */
       userName?: string | null;
       userText: string;
     }
@@ -131,9 +132,10 @@ export function buildContextualWhatsAppMessage(
     case 'chatbot_support': {
       const hub = cleanSingleLine(context.hub, 'Default Hub');
       const path = cleanSingleLine(context.path, '/');
-      const user = cleanSingleLine(context.userName, 'Guest');
+      // v38e (DISC-02): no user identity (name/phone/email) in the prefill —
+      // the sender's WhatsApp number already identifies them to support.
       const userText = String(context.userText || '').trim() || 'Need help with DD oodle.';
-      return `[DD oodle Support] Hub: ${hub} | Page: ${path} | User: ${user}\nMessage: ${userText}`;
+      return `[DD oodle Support] Hub: ${hub} | Page: ${path}\nMessage: ${userText}`;
     }
 
     case 'delivery_otp': {

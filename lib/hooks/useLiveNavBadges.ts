@@ -1,5 +1,9 @@
 'use client';
 
+import {
+  ACTIVE_BULLETIN_STATUSES,
+  buildActiveBulletinOrFilter,
+} from '@/lib/bulletins/active-filter';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import {
@@ -119,25 +123,12 @@ async function fetchUnreadBulletinsCount(
       getLastSeenBulletinAt() ||
       new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
     const nowIso = new Date().toISOString();
-    const cleanHubId =
-      activeHubId && UUID_RE.test(activeHubId.trim()) ? activeHubId.trim() : '';
-
-    const clauses: string[] = [
-      `or(paid_until.is.null,paid_until.gt.${nowIso})`,
-      `or(expires_at.is.null,expires_at.gt.${nowIso})`,
-    ];
-    if (cleanHubId) {
-      clauses.push(
-        `or(is_global.eq.true,hub_id.eq.${cleanHubId},target_hub_ids.cs.{${cleanHubId}})`
-      );
-    }
-
     const { count, error } = await supabase
       .from('bulletins')
       .select('id', { count: 'exact', head: true })
-      .in('status', ['published', 'active'])
+      .in('status', [...ACTIVE_BULLETIN_STATUSES])
       .gt('created_at', lastSeenIso)
-      .or(`and(${clauses.join(',')})`);
+      .or(buildActiveBulletinOrFilter(nowIso, activeHubId));
     if (error) return 0;
     return toNonNegInt(count);
   } catch {

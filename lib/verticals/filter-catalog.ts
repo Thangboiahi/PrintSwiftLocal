@@ -321,8 +321,19 @@ export function matchesVerticalAttributeFilter(
     }
 
     case 'real_estate': {
-      const txn = String(s.transaction_type || '').toLowerCase();
-      if (attrKey === 'for_rent') return txn === 'rent';
+      // v38e: the live trigger writes `deal_type` (sale|rent|lease|pg_hostel);
+      // `transaction_type` is a legacy key kept only as a fallback.
+      const rawTxn = String(s.deal_type || s.transaction_type || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^for_/, '');
+      const txn =
+        rawTxn === 'sell'
+          ? 'sale'
+          : rawTxn === 'rental'
+            ? 'rent'
+            : rawTxn;
+      if (attrKey === 'for_rent') return txn === 'rent' || txn === 'pg_hostel';
       if (attrKey === 'for_sale') return txn === 'sale';
       if (attrKey === 'for_lease') return txn === 'lease';
       if (attrKey === 'patta_verified') {

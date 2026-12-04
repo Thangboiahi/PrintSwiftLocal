@@ -1112,16 +1112,12 @@ export function AssistantWidget() {
         });
       }
 
-      const userLabel =
-        fullName?.trim() ||
-        user?.phone?.trim() ||
-        user?.email?.trim() ||
-        'Guest';
+      // v38e (DISC-02): never put the user's name, phone or email in the
+      // WhatsApp deep link — the URL is logged by browsers, proxies and wa.me.
       const waUrl = buildContextualWhatsAppUrl(companyWhatsApp, {
         type: 'chatbot_support',
         hub: activeHub?.name || 'Lamka Hub',
         path: pathname || '/',
-        userName: userLabel,
         userText: trimmed,
       });
 

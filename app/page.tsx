@@ -1,4 +1,8 @@
 import type { Metadata } from 'next';
+import {
+  ACTIVE_BULLETIN_STATUSES,
+  buildActiveBulletinOrFilter,
+} from '@/lib/bulletins/active-filter';
 import { createClient } from '@supabase/supabase-js';
 import LandingClient, {
   type LandingBulletinPreview,
@@ -106,13 +110,18 @@ function isBusOrTravelListingRow(row: {
   title?: unknown;
   subcategory?: unknown;
   vertical_summary?: unknown;
+  booking_mode?: unknown;
 }): boolean {
+  // v38e: the live column is `listings.booking_mode` ('per_seat_matrix' for bus
+  // operators); vertical_summary rarely carries it.
+  const columnMode = String(row.booking_mode || '').toLowerCase();
+  if (columnMode.startsWith('per_seat')) return true;
   const s =
     row.vertical_summary && typeof row.vertical_summary === 'object'
       ? (row.vertical_summary as Record<string, unknown>)
       : {};
   if (
-    s.booking_mode === 'per_seat' ||
+    String(s.booking_mode || '').startsWith('per_seat') ||
     Boolean(s.has_bus_routes) ||
     Boolean(s.is_bus_operator) ||
     Number(s.bus_routes_count ?? 0) > 0
@@ -121,22 +130,6 @@ function isBusOrTravelListingRow(row: {
   }
   const text = `${String(row.subcategory || '')} ${String(row.title || '')}`;
   return BUS_TRAVEL_RE.test(text);
-}
-
-function buildActiveBulletinOrFilter(
-  nowIso: string,
-  hubId?: string | null
-): string {
-  const parts = [
-    `or(paid_until.is.null,paid_until.gt.${nowIso})`,
-    `or(expires_at.is.null,expires_at.gt.${nowIso})`,
-  ];
-  if (hubId) {
-    parts.push(
-      `or(is_global.eq.true,hub_id.eq.${hubId},target_hub_ids.cs.{${hubId}})`
-    );
-  }
-  return `and(${parts.join(',')})`;
 }
 
 interface RawMarketProductRow {
@@ -369,7 +362,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
     let bulletinsCountQuery = serverSupabase
       .from('bulletins')
       .select('id', { count: 'exact', head: true })
-      .in('status', ['published', 'active'])
+      .in('status', [...ACTIVE_BULLETIN_STATUSES])
       .or(bulletinOrFilter);
     let featuredListingsQuery = serverSupabase
       .from('listings')
@@ -397,7 +390,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
         // v21a (P0-16): profiles is no longer public — bylines come from public_profiles
         'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, linked_listing_id, linked_product_id, linked_url, created_at'
       )
-      .in('status', ['published', 'active'])
+      .in('status', [...ACTIVE_BULLETIN_STATUSES])
       .or(bulletinOrFilter)
       .order('is_pinned', { ascending: false })
       .order('created_at', { ascending: false })
@@ -756,7 +749,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
         .select(
           'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, linked_listing_id, created_at'
         )
-        .in('status', ['published', 'active'])
+        .in('status', [...ACTIVE_BULLETIN_STATUSES])
         .or(bulletinOrFilter)
         .order('is_pinned', { ascending: false })
         .order('created_at', { ascending: false })
@@ -1048,7 +1041,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       let verticalListingsQuery = serverSupabase
         .from('listings')
         .select(
-          'id, hub_id, title, subcategory, price, locality, listing_vertical, vertical_summary, cover_image, logo_url, lifecycle_status'
+          'id, hub_id, title, subcategory, price, locality, listing_vertical, vertical_summary, cover_image, logo_url, lifecycle_status, booking_mode'
         )
         .eq('status', 'published')
         .eq('lifecycle_status', 'active')
