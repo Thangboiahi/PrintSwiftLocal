@@ -56,6 +56,11 @@ export interface RealEstateDetailClientProps {
   profile: ListingRealEstateProfile;
   existingVisitRequest: PropertyVisitRequest | null;
   isModuleEnabled: boolean;
+  /**
+   * 'full' (default) renders the spec sheet on `/listing/[id]`; 'visit' renders only the
+   * Controlled Contact & Site Visit request card for the UniversalActionHost.
+   */
+  variant?: 'full' | 'visit';
 }
 
 const PATTA_LABELS: Record<string, string> = {
@@ -106,7 +111,9 @@ export function RealEstateDetailClient({
   profile,
   existingVisitRequest,
   isModuleEnabled,
+  variant = 'full',
 }: RealEstateDetailClientProps) {
+  const isVisitOnly = variant === 'visit';
   const { user, fullName } = useAuth();
   const { setStatus } = useAppStatus();
 
@@ -282,6 +289,8 @@ export function RealEstateDetailClient({
       data-testid="real-estate-pro-detail"
       className="space-y-4 rounded-2xl border border-violet-500/25 bg-[var(--ps-surface)] p-5 shadow-xs"
     >
+      {!isVisitOnly && (
+      <>
       {/* Header Strip */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ps-border)] pb-4">
         <div className="space-y-1.5">
@@ -499,6 +508,9 @@ export function RealEstateDetailClient({
         </div>
       )}
 
+      </>
+      )}
+
       {/* Controlled Contact & Site Visit Request Card */}
       <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3">
         {!isModuleEnabled ? (
@@ -582,9 +594,9 @@ export function RealEstateDetailClient({
       </div>
 
       {/* Cross-Vertical Shifting Flywheel Strip */}
-      {(profile.deal_type === 'rent' || profile.deal_type === 'sale') && (
+      {!isVisitOnly && (profile.deal_type === 'rent' || profile.deal_type === 'sale') && (
         <Link
-          href="/vehicles"
+          href="/bookings?tab=vehicles"
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/25 bg-sky-500/6 px-4 py-3 text-xs hover:bg-sky-500/10 transition-colors"
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -600,12 +612,12 @@ export function RealEstateDetailClient({
         </Link>
       )}
 
-      {/* Site Visit Request Modal (z-[88]) */}
+      {/* Site Visit Request Modal (z-[105]) */}
       {isHydrated &&
         isVisitModalOpen &&
         createPortal(
           <div
-            className="fixed inset-0 z-[88] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
             role="dialog"
             aria-modal="true"
             aria-label="Request Property Site Visit"

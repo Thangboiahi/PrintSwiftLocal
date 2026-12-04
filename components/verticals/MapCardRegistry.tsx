@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import Link from 'next/link';
 import { Home, MapPin, Navigation, Printer, Sparkles, Timer } from 'lucide-react';
 import {
   ListingCard,
@@ -122,15 +121,6 @@ export function MapCardRegistry({
                   </span>
                 )}
               </div>
-              {isAccepting && (
-                <Link
-                  href={`/listing/${encodeURIComponent(item.id)}/print`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="font-bold text-teal-700 hover:underline dark:text-teal-300 shrink-0"
-                >
-                  Order Print →
-                </Link>
-              )}
             </div>
           )}
           <ListingCard
@@ -215,6 +205,7 @@ export function MapCardRegistry({
           onOpenSummary={() => onOpenSummary(item)}
           onCenterOnMap={cardProps.onCenterOnMap}
           onToggleSave={cardProps.onToggleSave}
+          onStartPickNDrop={cardProps.onStartPickNDrop}
         />
       );
     }

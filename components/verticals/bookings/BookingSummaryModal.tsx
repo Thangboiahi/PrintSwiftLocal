@@ -9,7 +9,8 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
 import {
   ListingSummarySheetActionsContext,
   ListingSummarySheetShell,
@@ -37,7 +38,7 @@ export function BookingSummaryModal({
     useState<ApiAvailabilityResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const { startAction } = useUniversalAction();
   const { onStartInlineBooking } = useContext(ListingSummarySheetActionsContext);
 
   const todayYmd = useMemo(() => getTodayIstYmd(), []);
@@ -169,7 +170,10 @@ export function BookingSummaryModal({
               });
               return;
             }
-            setBookingModalOpen(true);
+            // Pass 1: no inline host → shared UniversalActionHost
+            onClose();
+            const fallbackTarget = toUniversalActionTarget(listing, 'booking', { initialResourceId: primaryResource?.resourceId || null });
+            if (fallbackTarget) startAction(fallbackTarget);
           },
           tone: 'primary',
           testId: 'booking-summary-primary-cta',
@@ -229,7 +233,10 @@ export function BookingSummaryModal({
                       });
                       return;
                     }
-                    setBookingModalOpen(true);
+                    // Pass 1: no inline host → shared UniversalActionHost
+                    onClose();
+                    const fallbackTarget = toUniversalActionTarget(listing, 'booking', { initialResourceId: primaryResource?.resourceId || null });
+                    if (fallbackTarget) startAction(fallbackTarget);
                   }}
                   className={`flex flex-col justify-between shrink-0 min-w-[112px] min-h-[44px] rounded-xl border px-2.5 py-2 text-left transition ${
                     slot.isAvailable
@@ -311,17 +318,6 @@ export function BookingSummaryModal({
         </div>
 
       </div>
-      {bookingModalOpen && (
-        <UnifiedBookingModal
-          isOpen={bookingModalOpen}
-          onClose={() => setBookingModalOpen(false)}
-          listingId={listing.id}
-          listingTitle={listing.title}
-          listingVertical={listing.listing_vertical || 'booking_venue'}
-          initialMode={listing.booking_mode || 'slot_hourly'}
-          initialResourceId={primaryResource?.resourceId || null}
-        />
-      )}
     </ListingSummarySheetShell>
   );
 }

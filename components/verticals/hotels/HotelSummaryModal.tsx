@@ -7,7 +7,8 @@ import {
   Clock,
   Info,
 } from 'lucide-react';
-import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
 import {
   ListingSummarySheetActionsContext,
   ListingSummarySheetShell,
@@ -44,7 +45,7 @@ export function HotelSummaryModal({
     useState<ApiAvailabilityResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const { startAction } = useUniversalAction();
   const { onStartInlineBooking } = useContext(ListingSummarySheetActionsContext);
 
   useEffect(() => {
@@ -172,7 +173,10 @@ export function HotelSummaryModal({
               });
               return;
             }
-            setBookingModalOpen(true);
+            // Pass 1: no inline host → shared UniversalActionHost
+            onClose();
+            const fallbackTarget = toUniversalActionTarget(listing, 'booking', { initialMode: 'nightly_stay', initialCheckIn: checkIn, initialCheckOut: checkOut });
+            if (fallbackTarget) startAction(fallbackTarget);
           },
           tone: 'primary',
           testId: 'hotel-summary-primary-cta',
@@ -266,18 +270,6 @@ export function HotelSummaryModal({
         )}
 
       </div>
-      {bookingModalOpen && (
-        <UnifiedBookingModal
-          isOpen={bookingModalOpen}
-          onClose={() => setBookingModalOpen(false)}
-          listingId={listing.id}
-          listingTitle={listing.title}
-          listingVertical="hotel_stay"
-          initialMode="nightly_stay"
-          initialCheckIn={checkIn}
-          initialCheckOut={checkOut}
-        />
-      )}
     </ListingSummarySheetShell>
   );
 }

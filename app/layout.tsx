@@ -3,6 +3,7 @@ import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import AppShell from '@/components/AppShell';
 import { ThemeScaleProvider } from '@/components/providers/ThemeScaleProvider';
 import { AppConfigProvider } from '@/components/providers/AppConfigProvider';
+import { UniversalActionProvider } from '@/components/actions/UniversalActionProvider';
 import { SplashScreen } from '@/components/ui/SplashScreen';
 import { getServerSessionContext } from '@/lib/auth-server';
 import { getPublicSupabaseConfig } from '@/lib/env';
@@ -108,6 +109,7 @@ export default async function RootLayout({
         <ThemeScaleProvider>
           <AppConfigProvider>
             <SplashScreen />
+            <UniversalActionProvider>
             <AppShell
               apiKey={apiKey}
               serverViewAsRole={serverContext.viewAsRole}
@@ -116,6 +118,7 @@ export default async function RootLayout({
             >
               {children}
             </AppShell>
+            </UniversalActionProvider>
           </AppConfigProvider>
         </ThemeScaleProvider>
       </body>

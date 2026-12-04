@@ -818,14 +818,14 @@ export function ShopStorefrontClient({
         </div>
       )}
 
-      {/* Checkout Sheet Modal (z-[88]) */}
+      {/* Checkout Sheet Modal (z-[105]) */}
       {isHydrated &&
         isCheckoutOpen &&
         createPortal(
           <div
             onClick={() => !isSubmitting && setIsCheckoutOpen(false)}
             data-scroll-lock="true"
-            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
+            className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <form
               role="dialog"

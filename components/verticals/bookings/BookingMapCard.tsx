@@ -10,7 +10,7 @@ import {
   MapPin,
   Star,
 } from 'lucide-react';
-import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
+import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
 import {
   formatBookingInr,
   getBookingUnitShortLabel,
@@ -51,7 +51,6 @@ export function BookingMapCard({
   onCenterOnMap,
   onToggleSave,
 }: BookingMapCardProps) {
-  const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const summary = item.vertical_summary || {};
   const minRateInr =
     summary.min_rate_inr !== null &&
@@ -279,39 +278,14 @@ export function BookingMapCard({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (onBook) {
-              onBook();
-              return;
-            }
-            setBookingModalOpen(true);
-          }}
-          data-testid={`booking-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 whitespace-nowrap cursor-pointer"
-        >
-          <CalendarDays className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>
-            {item.booking_mode === 'per_seat_matrix' ||
-            item.booking_mode === 'per_person'
-              ? 'Book Seat'
-              : 'Book Slot'}
-          </span>
-        </button>
+        <ListingPrimaryActionButton
+          listing={item}
+          onBook={onBook}
+          testId={`booking-quick-cta-${item.id}`}
+          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 whitespace-nowrap"
+        />
       </div>
 
-      {bookingModalOpen && (
-        <UnifiedBookingModal
-          isOpen={bookingModalOpen}
-          onClose={() => setBookingModalOpen(false)}
-          listingId={item.id}
-          listingTitle={item.title}
-          listingVertical={item.listing_vertical || 'booking_venue'}
-          initialMode={item.booking_mode || 'slot_hourly'}
-        />
-      )}
     </div>
   );
 }

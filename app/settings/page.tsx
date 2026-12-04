@@ -157,6 +157,8 @@ function SettingsContent() {
     mapStyle,
     areaUnit,
     exploreMapPreset,
+    simpleMode,
+    updateSimpleMode,
     effectiveDefaultCenter,
     customDefaultZoom,
     updateUiScale,
@@ -1591,6 +1593,46 @@ function SettingsContent() {
             >
               <RotateCcw className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
               <span>Restart All Tutorials</span>
+            </button>
+          </div>
+
+          {/* F5: Simple Mode (hides Explore draw / measure tools & advanced map controls) */}
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[var(--ps-text)]">
+                Simple Mode
+              </div>
+              <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5">
+                A calmer Explore map: hides draw, measure and other advanced map tools.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={simpleMode}
+              aria-label="Toggle Simple Mode"
+              data-testid="settings-toggle-simple-mode"
+              onClick={() => {
+                const next = !simpleMode;
+                updateSimpleMode(next);
+                setStatus(
+                  'success',
+                  next ? 'Simple Mode enabled' : 'Simple Mode disabled'
+                );
+              }}
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+            >
+              <span
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                  simpleMode ? 'bg-[var(--ps-accent)]' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    simpleMode ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </span>
             </button>
           </div>
 

@@ -2,12 +2,11 @@
 
 import React from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
+import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
 import { useHydrated } from '@/hooks/useHydrated';
 import {
   BadgeCheck,
   Bookmark,
-  Calendar,
   Car,
   Crosshair,
   Droplets,
@@ -421,14 +420,11 @@ export function RealEstateMapCard({
           </button>
         </div>
 
-        <Link
-          href={`/listing/${encodeURIComponent(item.id)}#request-visit`}
-          data-testid={`real-estate-quick-cta-${item.id}`}
+        <ListingPrimaryActionButton
+          listing={item}
+          testId={`real-estate-quick-cta-${item.id}`}
           className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-bold text-white hover:bg-violet-700 shadow-2xs transition whitespace-nowrap"
-        >
-          <Calendar className="h-4 w-4 shrink-0" />
-          <span>Request Visit</span>
-        </Link>
+        />
       </div>
     </div>
   );

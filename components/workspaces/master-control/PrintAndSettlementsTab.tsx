@@ -1139,7 +1139,7 @@ export function PrintAndSettlementsTab({
 
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Link
-                        href={`/listing/${profile.listing_id}/print`}
+                        href={`/listing/${profile.listing_id}?action=print`}
                         className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         Preview Route

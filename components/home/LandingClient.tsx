@@ -1677,7 +1677,7 @@ export default function LandingClient({
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
                         {isLive ? (
                           <Link
-                            href={`/listing/${encodeURIComponent(official.listingId)}/print`}
+                            href={`/listing/${encodeURIComponent(official.listingId)}?action=print`}
                             className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-xs transition-opacity hover:opacity-90"
                           >
                             <Printer className="h-3.5 w-3.5" />
@@ -1778,7 +1778,7 @@ export default function LandingClient({
                           Shop Details
                         </Link>
                         <Link
-                          href={`/listing/${encodeURIComponent(shop.listingId)}/print`}
+                          href={`/listing/${encodeURIComponent(shop.listingId)}?action=print`}
                           className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-theme-primary px-3 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
                         >
                           <span>Order Online</span>
@@ -2398,7 +2398,7 @@ export default function LandingClient({
               </h2>
             </div>
             <Link
-              href="/vehicles"
+              href="/bookings?tab=vehicles"
               className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
             >
               <span>Browse All Vehicles</span>
@@ -2498,7 +2498,7 @@ export default function LandingClient({
                 seats with instant calendar locks.
               </span>
               <Link
-                href="/vehicles"
+                href="/bookings?tab=vehicles"
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-semibold text-[hsl(var(--color-primary-foreground))] hover:opacity-90"
               >
                 <Car className="h-3.5 w-3.5" />
@@ -3045,7 +3045,7 @@ export default function LandingClient({
                   { label: 'Explore Map', href: '/explore' },
                   { label: 'Shop & Food', href: '/marketplace' },
                   { label: 'Bookings & Stays', href: '/bookings' },
-                  { label: 'Vehicles & Rides', href: '/vehicles' },
+                  { label: 'Vehicles & Rides', href: '/bookings?tab=vehicles' },
                   { label: 'Pick N Drop', href: '/pick-n-drop' },
                   { label: 'Community Bulletin', href: '/bulletin' },
                   { label: 'Plans & Pricing', href: '/pricing' },

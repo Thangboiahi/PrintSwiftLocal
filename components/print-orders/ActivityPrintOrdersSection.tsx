@@ -910,7 +910,7 @@ export function ActivityPrintOrdersSection({
 
               {order.purge_status === 'purged' && (
                 <Link
-                  href={`/listing/${order.listing_id}/print`}
+                  href={`/listing/${order.listing_id}?action=print`}
                   data-testid={`print-fresh-reorder-${order.order_code}`}
                   className="inline-flex items-center gap-1 font-bold text-theme-primary hover:underline"
                 >

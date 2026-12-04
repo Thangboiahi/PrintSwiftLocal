@@ -700,7 +700,7 @@ export function CivicSummaryModal({
                     </div>
                   </div>
                   <Link
-                    href="/explore?category=printing_digital_services"
+                    href="/explore?vertical=print_digital"
                     onClick={onClose}
                     className="inline-flex min-h-[44px] h-11 shrink-0 items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95 whitespace-nowrap"
                   >

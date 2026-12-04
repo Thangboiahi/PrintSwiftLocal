@@ -193,7 +193,7 @@ const POPULAR_QUICK_JUMPS: Array<{
   { label: 'Pure Veg Food', href: '/explore?vertical=restaurant_food&attr=pure_veg', icon: 'food' },
   { label: 'Daily Shops', href: '/marketplace?tab=products', icon: 'shop' },
   { label: '24×7 Hospitals', href: '/civic?category=emergency_medical&open247=1', icon: 'hospital' },
-  { label: 'Inter-Hub Rides', href: '/vehicles', icon: 'car' },
+  { label: 'Inter-Hub Rides', href: '/bookings?tab=vehicles', icon: 'car' },
   { label: 'Patta Land', href: '/explore?vertical=real_estate&attr=patta_verified', icon: 'home' },
 ];
 

@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import { motion } from 'framer-motion';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { useHydrated } from '@/hooks/useHydrated';
 import {
   ArrowRight,
@@ -67,6 +67,10 @@ export function PrintServiceCard({
   whatsappPhone = null,
   isPrintModuleEnabled = true,
 }: PrintServiceCardProps) {
+  const { startAction } = useUniversalAction();
+  // Pass 1: print ordering opens in the UniversalActionHost (modal / Explore drawer)
+  const openPrintAction = () =>
+    startAction({ kind: 'print', listingId, listingTitle });
   const isHydrated = useHydrated();
   const [nowMs, setNowMs] = useState<number>(0);
 
@@ -257,15 +261,16 @@ export function PrintServiceCard({
 
             {isLiveAccepting ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Link
-                  href={`/listing/${encodeURIComponent(listingId)}/print`}
+                <button
+                  type="button"
+                  onClick={openPrintAction}
                   data-testid="official-printswift-start-cta"
-                  className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition-opacity hover:opacity-90 active:scale-[0.98]"
+                  className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition-opacity hover:opacity-90 active:scale-[0.98] cursor-pointer"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Start a Print Order</span>
                   <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+                </button>
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
@@ -457,24 +462,26 @@ export function PrintServiceCard({
           <div className="flex flex-wrap items-center gap-2 border-t border-[var(--ps-border)] pt-3.5">
             {isAcceptingLive ? (
               <>
-                <Link
-                  href={`/listing/${encodeURIComponent(listingId)}/print`}
+                <button
+                  type="button"
+                  onClick={openPrintAction}
                   data-testid="print-pro-order-cta"
-                  className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition-opacity hover:opacity-90 active:scale-[0.98]"
+                  className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition-opacity hover:opacity-90 active:scale-[0.98] cursor-pointer"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Upload &amp; Order Print</span>
                   <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+                </button>
                 {canCustomDigital && (
-                  <Link
-                    href={`/listing/${encodeURIComponent(listingId)}/print?mode=custom_digital`}
+                  <button
+                    type="button"
+                    onClick={openPrintAction}
                     data-testid="print-pro-custom-digital-cta"
-                    className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary"
+                    className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary cursor-pointer"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     <span>Request Custom Digital Job</span>
-                  </Link>
+                  </button>
                 )}
               </>
             ) : (

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
+import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
 import {
   Bookmark,
   Crosshair,
@@ -63,7 +63,6 @@ export function RestaurantMapCard({
   const avgCost = Math.max(0, Number(summary.avg_cost_for_two_inr ?? 300));
   const isPureVeg = Boolean(summary.is_pure_veg);
   const isKitchenOpen = summary.is_kitchen_open !== false;
-  const allowTableBooking = Boolean(summary.allow_table_booking);
   const prepTimeMins = Math.max(5, Number(summary.prep_time_mins ?? 25));
   const fssaiVerified = Boolean(
     summary.fssai_verified ||
@@ -281,14 +280,11 @@ export function RestaurantMapCard({
           </button>
         </div>
 
-        <Link
-          href={`/listing/${encodeURIComponent(item.id)}`}
-          data-testid={`restaurant-quick-cta-${item.id}`}
+        <ListingPrimaryActionButton
+          listing={item}
+          testId={`restaurant-quick-cta-${item.id}`}
           className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-orange-700 whitespace-nowrap"
-        >
-          <UtensilsCrossed className="h-4 w-4 shrink-0" />
-          <span>{allowTableBooking ? 'Book Table' : 'Menu & Order'}</span>
-        </Link>
+        />
       </div>
     </div>
   );

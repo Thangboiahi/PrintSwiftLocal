@@ -2,7 +2,9 @@
 
 import React from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
+import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
 import {
   BadgeCheck,
   Bookmark,
@@ -33,6 +35,8 @@ export interface ShopMapCardProps {
   onOpenSummary: () => void;
   onCenterOnMap: () => void;
   onToggleSave: () => void;
+  /** Pass 1: the "Pick N Drop" pill opens PnD with this shop as Point A. */
+  onStartPickNDrop?: () => void;
 }
 
 export function ShopMapCard({
@@ -47,13 +51,23 @@ export function ShopMapCard({
   onOpenSummary,
   onCenterOnMap,
   onToggleSave,
+  onStartPickNDrop,
 }: ShopMapCardProps) {
+  const { startAction } = useUniversalAction();
+  const handleStartPnd = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (onStartPickNDrop) {
+      onStartPickNDrop();
+      return;
+    }
+    const target = toUniversalActionTarget(item, 'pnd');
+    if (target) startAction(target);
+  };
   const { openShareSheet } = useShare();
   const summary = (item.vertical_summary || {}) as Record<string, unknown>;
   const inStockCount = Math.max(0, Number(summary.in_stock_count ?? summary.item_count ?? 0));
   const startingPriceInr = Number(summary.starting_price_inr ?? 0);
   const isAccepting = summary.is_accepting_orders !== false;
-  const canPayUpi = Boolean(summary.can_pay_upi);
   const allowDelivery = summary.allow_pick_n_drop !== false;
   const prepTimeMins = Math.max(5, Number(summary.prep_time_mins ?? 15));
   const storeVerified = Boolean(
@@ -205,10 +219,16 @@ export function ShopMapCard({
               {inStockCount} {inStockCount === 1 ? 'Item' : 'Items'}
             </span>
             {allowDelivery && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-bold text-emerald-800 dark:text-emerald-300">
-                <Truck className="h-3 w-3" />
+              <button
+                type="button"
+                onClick={handleStartPnd}
+                aria-label={`Pick N Drop from ${cleanTitle}`}
+                data-testid={`shop-pnd-pill-${item.id}`}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+              >
+                <Truck className="h-3 w-3" aria-hidden="true" />
                 Pick N Drop
-              </span>
+              </button>
             )}
           </div>
         </div>
@@ -265,14 +285,11 @@ export function ShopMapCard({
           </button>
         </div>
 
-        <Link
-          href={`/listing/${encodeURIComponent(item.id)}`}
-          data-testid={`shop-quick-cta-${item.id}`}
+        <ListingPrimaryActionButton
+          listing={item}
+          testId={`shop-quick-cta-${item.id}`}
           className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-sky-700 whitespace-nowrap"
-        >
-          <ShoppingBag className="h-4 w-4 shrink-0" />
-          <span>{canPayUpi && isAccepting ? 'Order' : 'Browse Shop'}</span>
-        </Link>
+        />
       </div>
     </div>
   );

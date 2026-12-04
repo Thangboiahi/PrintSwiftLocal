@@ -18,6 +18,8 @@ import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import { supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
 
 export interface ShopSummaryModalProps {
   listing: Listing;
@@ -38,6 +40,15 @@ export function ShopSummaryModal({
   onClose,
   onOpenFullDetailPage,
 }: ShopSummaryModalProps) {
+  const { startAction } = useUniversalAction();
+  const startListingAction = (
+    kind: 'visit' | 'restaurant' | 'shop',
+    extra: { initialView?: 'menu' | 'reserve' } = {}
+  ) => {
+    onClose();
+    const target = toUniversalActionTarget(listing, kind, extra);
+    if (target) startAction(target);
+  };
   const [isLoading, setIsLoading] = useState(true);
   const [products, setProducts] = useState<PreviewProductRow[]>([]);
   const [profile, setProfile] = useState<{
@@ -179,9 +190,9 @@ export function ShopSummaryModal({
       shortcuts={[
         {
           key: 'browse_shop',
-          label: canOrderNow ? 'Browse Shop & Order' : 'Browse Shop',
+          label: canOrderNow ? 'Shop & Order' : 'Browse Shop',
           icon: ShoppingBag,
-          href: `/listing/${encodeURIComponent(listing.id)}`,
+          onClick: () => startListingAction('shop'),
           tone: 'primary',
           testId: 'shop-summary-primary-cta',
         },

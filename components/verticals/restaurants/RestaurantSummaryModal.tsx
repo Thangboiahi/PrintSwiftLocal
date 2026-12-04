@@ -19,6 +19,8 @@ import type { MenuDietType } from '@/lib/commerce/types';
 import { supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
 import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
 
 export interface RestaurantSummaryModalProps {
   listing: Listing;
@@ -65,6 +67,15 @@ export function RestaurantSummaryModal({
   onClose,
   onOpenFullDetailPage,
 }: RestaurantSummaryModalProps) {
+  const { startAction } = useUniversalAction();
+  const startListingAction = (
+    kind: 'visit' | 'restaurant' | 'shop',
+    extra: { initialView?: 'menu' | 'reserve' } = {}
+  ) => {
+    onClose();
+    const target = toUniversalActionTarget(listing, kind, extra);
+    if (target) startAction(target);
+  };
   const [isLoading, setIsLoading] = useState(true);
   const [dishes, setDishes] = useState<PreviewDishRow[]>([]);
   const [profile, setProfile] = useState<{
@@ -218,9 +229,9 @@ export function RestaurantSummaryModal({
       shortcuts={[
         {
           key: 'order_menu',
-          label: canOrderNow ? 'Order Menu' : 'View Menu',
+          label: canOrderNow ? 'Menu & Order' : 'View Menu',
           icon: UtensilsCrossed,
-          href: `/listing/${encodeURIComponent(listing.id)}`,
+          onClick: () => startListingAction('restaurant', { initialView: 'menu' }),
           tone: 'primary',
           testId: 'restaurant-summary-primary-cta',
         },
@@ -230,7 +241,8 @@ export function RestaurantSummaryModal({
                 key: 'book_table',
                 label: 'Book Table',
                 icon: CalendarDays,
-                href: `/listing/${encodeURIComponent(listing.id)}#reserve-table`,
+                onClick: () =>
+                  startListingAction('restaurant', { initialView: 'reserve' }),
               },
             ]
           : []),

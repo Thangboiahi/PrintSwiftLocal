@@ -951,7 +951,7 @@ export function VehicleDetailClient({
         <div className="relative sm:sticky sm:top-[var(--header-visible-height,56px)] z-[40] pointer-events-none pt-1 pb-1 flex flex-wrap items-center justify-between gap-2 transition-[top] duration-300 ease-out">
           <div className="pointer-events-auto inline-flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-[var(--ps-border)]/85 bg-[var(--ps-surface)]/92 px-2.5 py-1.5 shadow-sm backdrop-blur-md">
             <Link
-              href="/vehicles"
+              href="/bookings?tab=vehicles"
               className="inline-flex h-7 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5 text-theme-primary" />
@@ -963,7 +963,7 @@ export function VehicleDetailClient({
                   { label: 'Explore', href: '/explore' },
                   {
                     label: 'Vehicles & Rentals',
-                    href: '/vehicles',
+                    href: '/bookings?tab=vehicles',
                   },
                   { label: displayTitle },
                 ]}

@@ -29,6 +29,12 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import {
+  resolveListingPrimaryAction,
+  toUniversalActionTarget,
+} from '@/lib/discovery/listing-actions';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
 import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
@@ -206,15 +212,6 @@ interface SelectedListingCardProps {
   isLoadingDetails?: boolean;
 }
 
-const PRIMARY_CTA_ICONS: Record<ListingPrimaryCtaKind, LucideIcon> = {
-  order_print: Printer,
-  book_slot: Calendar,
-  site_visit: Calendar,
-  catalogue: ShoppingBag,
-  menu: UtensilsCrossed,
-  enquire: MessageSquare,
-};
-
 const ICON_BTN =
   'min-h-[44px] min-w-[44px] w-11 h-11 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]';
 const ICON_BTN_NEUTRAL = `${ICON_BTN} border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]`;
@@ -240,32 +237,9 @@ export function SelectedListingCard({
     listing.is_civic_record || listing.listing_vertical === 'public_civic'
   );
   const config = getListingVerticalConfig(listing, { printProfile });
-  const primaryCta = config.primaryCta;
-  const PrimaryIcon = PRIMARY_CTA_ICONS[primaryCta.kind];
-  const encodedId = encodeURIComponent(listing.id);
-  const isBookingPrimaryCta =
-    primaryCta.kind === 'book_slot' ||
-    config.vertical === 'booking_venue' ||
-    config.vertical === 'hotel_stay';
-  const primaryDisplayLabel = isBookingPrimaryCta
-    ? listing.booking_mode === 'per_seat_matrix' ||
-      listing.booking_mode === 'per_person'
-      ? 'Book Seat'
-      : config.vertical === 'hotel_stay'
-        ? 'Book Room'
-        : 'Book Slot'
-    : primaryCta.label;
-  // `href: null` CTAs open an in-page card on /listing/[id]; civic enquiries
-  // stay in the Summary sheet (helplines / call shortcuts live there).
-  const primaryHref: string | null =
-    isBookingPrimaryCta && onOpenBooking
-      ? null
-      : (primaryCta.href ??
-        (primaryCta.kind === 'site_visit'
-          ? `/listing/${encodedId}#request-visit`
-          : isCivic
-            ? null
-            : `/listing/${encodedId}#${LISTING_ENQUIRY_ANCHOR_ID}`));
+  // Pass 1: shared resolver → ONE label/flow on every surface
+  const primaryAction = resolveListingPrimaryAction(listing, { printProfile });
+  const { startAction } = useUniversalAction();
 
   const isRealEstate = config.vertical === 'real_estate';
   const showPrice =
@@ -322,13 +296,6 @@ export function SelectedListingCard({
 
   const primaryClassName =
     'flex-1 min-w-0 min-h-[44px] h-11 px-3 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] text-[var(--btn-primary-fg,var(--ps-accent-fg))] font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]';
-  const primaryContent = (
-    <>
-      <PrimaryIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
-      <span className="truncate">{primaryDisplayLabel}</span>
-    </>
-  );
-
   return (
     <div
       data-testid="selected-listing-preview-card"
@@ -463,34 +430,14 @@ export function SelectedListingCard({
 
       {/* Controls: exactly one vertical-aware primary CTA + ≤3 compact icon buttons */}
       <div className="flex items-center gap-1.5" data-testid="selected-listing-controls">
-        {primaryHref ? (
-          <Link
-            href={primaryHref}
-            onClick={stop}
-            data-testid="selected-listing-primary-cta"
-            data-cta-kind={primaryCta.kind}
-            className={primaryClassName}
-          >
-            {primaryContent}
-          </Link>
-        ) : (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (isBookingPrimaryCta && onOpenBooking) {
-                onOpenBooking(listing);
-              } else {
-                onExpandDetails();
-              }
-            }}
-            data-testid="selected-listing-primary-cta"
-            data-cta-kind={primaryCta.kind}
-            className={primaryClassName}
-          >
-            {primaryContent}
-          </button>
-        )}
+        <ListingPrimaryActionButton
+          listing={listing}
+          action={primaryAction}
+          testId="selected-listing-primary-cta"
+          className={primaryClassName}
+          onBook={onOpenBooking ? () => onOpenBooking(listing) : undefined}
+          onCivicFallback={onExpandDetails}
+        />
 
         {onGetDirections && (
           <button
@@ -509,16 +456,20 @@ export function SelectedListingCard({
         )}
 
         {config.supportsPickNDrop && (
-          <Link
-            href={`/explore?mode=pick_n_drop&pickupListingId=${encodedId}`}
-            onClick={stop}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const target = toUniversalActionTarget(listing, 'pnd');
+              if (target) startAction(target);
+            }}
             title="Pick N Drop from here"
             aria-label={`Book Pick N Drop from ${cleanTitle}`}
             data-testid="selected-listing-pnd-btn"
             className={ICON_BTN_NEUTRAL}
           >
             <Truck className="w-4 h-4" aria-hidden="true" />
-          </Link>
+          </button>
         )}
 
         <button

@@ -185,6 +185,9 @@ export interface FilterBarProps {
   onClearVerifiedOnly: () => void;
   has360Only: boolean;
   onClearHas360Only: () => void;
+  /** F2: `?openNow=true` deep links surface as a removable chip. */
+  openNowOnly?: boolean;
+  onClearOpenNowOnly?: () => void;
   hasCatalogueOnly: boolean;
   onClearHasCatalogueOnly: () => void;
   activeFilterShape: DrawnShape | null;
@@ -243,6 +246,8 @@ export function FilterBar({
   onClearVerifiedOnly,
   has360Only,
   onClearHas360Only,
+  openNowOnly = false,
+  onClearOpenNowOnly,
   hasCatalogueOnly,
   onClearHasCatalogueOnly,
   activeFilterShape,
@@ -698,6 +703,17 @@ export function FilterBar({
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--ps-surface-alt)]/80 text-[11px] font-medium text-[var(--ps-text)] border border-[var(--ps-border)]/70 hover:bg-[var(--ps-surface-alt)] whitespace-nowrap shrink-0 transition-colors"
             >
               <span>Verified</span>
+              <X className="w-3 h-3 text-[var(--ps-text-muted)]" />
+            </button>
+          )}
+          {openNowOnly && onClearOpenNowOnly && (
+            <button
+              type="button"
+              onClick={onClearOpenNowOnly}
+              data-testid="filter-chip-open-now"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--ps-surface-alt)]/80 text-[11px] font-medium text-[var(--ps-text)] border border-[var(--ps-border)]/70 hover:bg-[var(--ps-surface-alt)] whitespace-nowrap shrink-0 transition-colors"
+            >
+              <span>Open Now</span>
               <X className="w-3 h-3 text-[var(--ps-text-muted)]" />
             </button>
           )}

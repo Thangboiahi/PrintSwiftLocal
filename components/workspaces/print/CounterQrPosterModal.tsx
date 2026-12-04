@@ -45,7 +45,7 @@ export function CounterQrPosterModal({
       ? window.location.origin
       : 'https://ddoodle.in';
 
-  const printUrl = `${origin}/listing/${encodeURIComponent(listingId)}/print`;
+  const printUrl = `${origin}/listing/${encodeURIComponent(listingId)}?action=print`;
 
   useEffect(() => {
     if (!open) return;

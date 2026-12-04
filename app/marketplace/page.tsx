@@ -1400,7 +1400,7 @@ export default function MarketplacePage() {
                       Storefront
                     </Link>
                     <Link
-                      href={`/listing/${encodeURIComponent(shop.listingId)}/print`}
+                      href={`/listing/${encodeURIComponent(shop.listingId)}?action=print`}
                       className="min-h-[44px] h-11 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1 hover:opacity-95"
                     >
                       <span>Upload &amp; Print</span>
@@ -1753,7 +1753,7 @@ export default function MarketplacePage() {
 
                         {activePrintShopMap[product.listingId] && (
                           <Link
-                            href={`/listing/${encodeURIComponent(product.listingId)}/print`}
+                            href={`/listing/${encodeURIComponent(product.listingId)}?action=print`}
                             data-testid={`marketplace-print-counter-${product.id}`}
                             className="min-h-[44px] w-full px-2.5 rounded-xl border border-theme-primary/35 bg-theme-primary/10 text-xs font-semibold text-theme-primary hover:bg-theme-primary hover:text-[hsl(var(--color-primary-foreground))] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                           >

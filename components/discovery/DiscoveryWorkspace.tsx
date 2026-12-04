@@ -79,6 +79,7 @@ import {
 import {
   getVerticalRankingBoost,
   isOfficialPrintSwiftListing,
+  inferVerticalFromAttributes,
   isRealEstateBoostActive,
   matchesCrossVerticalSearch,
   matchesVerticalAttributeFilter,
@@ -219,7 +220,14 @@ import {
 } from './FilterDrawerModal';
 import { PickNDropPanel } from '@/components/pickndrop/PickNDropPanel';
 import { PickNDropFullscreenHud } from './PickNDropFullscreenHud';
-import { BookingFullscreenHud } from './BookingFullscreenHud';
+import { ExploreActionFullscreenHud } from './ExploreActionFullscreenHud';
+import { UniversalActionBody } from '@/components/actions/UniversalActionBody';
+import { UniversalActionHostOverride } from '@/components/actions/UniversalActionProvider';
+import {
+  UniversalActionGlyph,
+  getUniversalActionSubtitle,
+} from '@/components/actions/action-icons';
+import type { UniversalActionTarget } from '@/lib/discovery/listing-actions';
 import {
   UnifiedBookingFlow,
   type UnifiedBookingLiveSummary,
@@ -2875,27 +2883,25 @@ export function DiscoveryWorkspace({
 
   // Phase 60-C / Explore Inline Booking: Docked panel mode inside Listings side panel / bottom sheet
   const [panelMode, setPanelMode] = useState<
-    'listings' | 'pick_n_drop' | 'booking'
+    'listings' | 'pick_n_drop' | 'action'
   >('listings');
   const isPickNDropOpen = panelMode === 'pick_n_drop';
-  const [activeBookingTarget, setActiveBookingTarget] = useState<{
-    listingId: string;
-    listingTitle: string;
-    listingVertical?: string | null;
-    initialMode?: string | null;
-    initialResourceId?: string | null;
-    initialScheduleId?: string | null;
-    initialCheckIn?: string | null;
-    initialCheckOut?: string | null;
-  } | null>(null);
+  // UniversalActionHost (Pass 1): ONE target for booking / print / restaurant / shop /
+  // visit / enquiry. Rendered in the sheet/sidebar (`panelMode === 'action'`), the
+  // fullscreen `ExploreActionFullscreenHud`, or (off-Explore) `UniversalActionModal`.
+  const [activeActionTarget, setActiveActionTarget] =
+    useState<UniversalActionTarget | null>(null);
+  // Mobile sheet state saved when an action force-expands a collapsed/partial sheet
+  // (restored on close so the user returns to exactly the map view they left).
+  const sheetStateBeforeActionRef = useRef<MobileSheetState | null>(null);
   const [isBookingHudExpanded, setIsBookingHudExpanded] =
     useState<boolean>(false);
   const [bookingHudExpandSeq, setBookingHudExpandSeq] = useState<number>(0);
   const [bookingLiveSummary, setBookingLiveSummary] =
     useState<UnifiedBookingLiveSummary | null>(null);
   const bookingLiveSummaryRef = useRef<UnifiedBookingLiveSummary | null>(null);
-  const isBookingOpen =
-    panelMode === 'booking' && Boolean(activeBookingTarget);
+  const isActionOpen =
+    panelMode === 'action' && Boolean(activeActionTarget);
   const handleBookingLiveSummaryChange = useCallback(
     (summary: UnifiedBookingLiveSummary) => {
       bookingLiveSummaryRef.current = summary;
@@ -2905,10 +2911,15 @@ export function DiscoveryWorkspace({
   );
   const handleCloseExploreBooking = useCallback(() => {
     setPanelMode('listings');
-    setActiveBookingTarget(null);
+    setActiveActionTarget(null);
     setIsBookingHudExpanded(false);
     setBookingLiveSummary(null);
     bookingLiveSummaryRef.current = null;
+    const restoreSheetState = sheetStateBeforeActionRef.current;
+    sheetStateBeforeActionRef.current = null;
+    if (restoreSheetState) {
+      setMobileSheetState(restoreSheetState);
+    }
   }, []);
   const [pndPickup, setPndPickup] = useState<PickNDropPoint | null>(null);
   const [pndDropoff, setPndDropoff] = useState<PickNDropPoint | null>(null);
@@ -3428,9 +3439,9 @@ export function DiscoveryWorkspace({
   const toggleFullscreenMap = useCallback(() => {
     suppressNextCameraMoveRef.current = true;
     // Snapshot latest resource/date selections before transferring between inline drawer and fullscreen HUD
-    if (isBookingOpen && bookingLiveSummaryRef.current) {
+    if (isActionOpen && bookingLiveSummaryRef.current) {
       const latest = bookingLiveSummaryRef.current;
-      setActiveBookingTarget((prev) =>
+      setActiveActionTarget((prev) =>
         prev
           ? {
               ...prev,
@@ -3466,7 +3477,7 @@ export function DiscoveryWorkspace({
         // Graceful CSS viewport-fill fallback already active via isFullscreenMap
       }
     }
-  }, [isBookingOpen, isFullscreenMap, onFullscreenMapChange, setIsFullscreenMap]);
+  }, [isActionOpen, isFullscreenMap, onFullscreenMapChange, setIsFullscreenMap]);
 
   // Selected & Hovered Listing State (Parts F & G + Phase 50-B Single-Listing Full Fetch)
   const [selectedListingId, setSelectedListingId] = useState<string | null>(
@@ -3497,10 +3508,10 @@ export function DiscoveryWorkspace({
 
   // Suppress SelectedListingCard whenever Pick N Drop or Explore Booking mode becomes active
   useEffect(() => {
-    if (!isPickNDropOpen && !isBookingOpen) return;
+    if (!isPickNDropOpen && !isActionOpen) return;
     setSelectedListingId(null);
     setSummaryModalListing(null);
-  }, [isPickNDropOpen, isBookingOpen]);
+  }, [isPickNDropOpen, isActionOpen]);
   const [pendingCivicDeepLinkId, setPendingCivicDeepLinkId] = useState<
     string | null
   >(null);
@@ -3660,6 +3671,7 @@ export function DiscoveryWorkspace({
       ? LEGACY_VERTICAL_ALIASES[rawVerticalParam] || rawVerticalParam
       : rawVerticalParam;
     const attrParamRaw = params.get('attr')?.trim() || '';
+    const layerParam = params.get('layer')?.trim().toLowerCase() || '';
     const qParam = params.get('q')?.trim();
     const categoryParam = params.get('category')?.trim().toLowerCase();
     const rawLocalityParam = params.get('locality')?.trim();
@@ -3883,11 +3895,23 @@ export function DiscoveryWorkspace({
       if (hasOpenNowParam) {
         setOpenNowOnly(true);
       }
+      if (
+        layerParam === 'civic' ||
+        (verticalParam && verticalParam === 'public_civic')
+      ) {
+        setShowCivicPins(true);
+      }
       if (verticalParam && isValidListingVertical(verticalParam)) {
         setSelectedVertical(verticalParam);
         setActiveVerticalAttributes(parsedAttrs);
       } else if (parsedAttrs.length > 0) {
-        setActiveVerticalAttributes(parsedAttrs);
+        // F3: `?attr=for_rent` without `vertical` → infer the owning vertical so the
+        // filter really applies (ambiguous attrs are dropped: no ghost badge count).
+        const inferredVertical = inferVerticalFromAttributes(parsedAttrs);
+        if (inferredVertical) {
+          setSelectedVertical(inferredVertical);
+          setActiveVerticalAttributes(parsedAttrs);
+        }
       }
 
       if (qParam) {
@@ -5765,18 +5789,23 @@ export function DiscoveryWorkspace({
     [mapZoomLevel]
   );
 
-  // Open inline Explore booking drawer (normal map) or BookingFullscreenHud (fullscreen map)
-  const handleOpenExploreBooking = useCallback(
-    (target: {
-      listingId: string;
-      listingTitle: string;
-      listingVertical?: string | null;
-      initialMode?: string | null;
-      initialResourceId?: string | null;
-      initialScheduleId?: string | null;
-      initialCheckIn?: string | null;
-      initialCheckOut?: string | null;
-    }) => {
+  // Pass 1 UniversalActionHost — ONE entry for every in-map action (booking, print,
+  // restaurant, shop, visit, enquiry; `pnd` is routed into the Pick N Drop panel).
+  //  - fullscreen map  → ExploreActionFullscreenHud (expand signal)
+  //  - split / desktop → sidebar `panelMode === 'action'`
+  //  - mobile sheet    → expand (saving the previous sheet state for restore on close)
+  const startPndFromListingRef = useRef<((listing: Listing) => void) | null>(null);
+  const handleStartExploreAction = useCallback(
+    (target: UniversalActionTarget) => {
+      if (target.kind === 'pnd') {
+        const pool = latestListingsPoolRef.current;
+        const listing = pool.find((l) => l.id === target.listingId) ?? null;
+        if (listing && startPndFromListingRef.current) {
+          startPndFromListingRef.current(listing);
+        }
+        return;
+      }
+
       // Mutual exclusion: exit PnD panel/picker, dismiss SelectedListingCard, summary sheet & draw tools
       setPndPinTarget(null);
       setIsPndPickerMode(false);
@@ -5790,8 +5819,8 @@ export function DiscoveryWorkspace({
 
       setBookingLiveSummary(null);
       bookingLiveSummaryRef.current = null;
-      setActiveBookingTarget(target);
-      setPanelMode('booking');
+      setActiveActionTarget(target);
+      setPanelMode('action');
       setDiscoveryMode('map');
 
       if (isFullscreenMap) {
@@ -5799,12 +5828,21 @@ export function DiscoveryWorkspace({
       } else if (isSplitScreen) {
         updateDesktopPanelOpen(true);
       } else {
+        if (
+          sheetStateBeforeActionRef.current === null &&
+          panelMode !== 'action' &&
+          mobileSheetState !== 'expanded'
+        ) {
+          sheetStateBeforeActionRef.current = mobileSheetState;
+        }
         setMobileSheetState('expanded');
       }
     },
     [
       isFullscreenMap,
       isSplitScreen,
+      panelMode,
+      mobileSheetState,
       updateDesktopPanelOpen,
       setIsDrawToolboxOpen,
       setActiveDrawTool,
@@ -5812,12 +5850,20 @@ export function DiscoveryWorkspace({
     ]
   );
 
+  // Legacy booking entry (summary sheets / selected card) → generic action host.
+  const handleOpenExploreBooking = useCallback(
+    (target: Omit<UniversalActionTarget, 'kind'>) => {
+      handleStartExploreAction({ ...target, kind: 'booking' });
+    },
+    [handleStartExploreAction]
+  );
+
   // Smoothly transfer active booking between fullscreen HUD and inline drawer on fullscreen toggle
   const prevFullscreenForBookingRef = useRef<boolean>(isFullscreenMap);
   useEffect(() => {
     const prev = prevFullscreenForBookingRef.current;
     prevFullscreenForBookingRef.current = isFullscreenMap;
-    if (prev === isFullscreenMap || !isBookingOpen) return;
+    if (prev === isFullscreenMap || !isActionOpen) return;
 
     if (!isFullscreenMap) {
       if (isSplitScreen) {
@@ -5828,7 +5874,7 @@ export function DiscoveryWorkspace({
     }
   }, [
     isFullscreenMap,
-    isBookingOpen,
+    isActionOpen,
     isSplitScreen,
     updateDesktopPanelOpen,
     setMobileSheetState,
@@ -6571,6 +6617,12 @@ export function DiscoveryWorkspace({
     ]
   );
 
+  // F4: civic has no "zoom out" fix when the hub has zero civic records
+  const exploreEmptyStateTitle =
+    selectedVertical === 'public_civic'
+      ? 'Public services for this hub are being added.'
+      : 'No listings found in this area. Try zooming out or clearing your filters.';
+
   const resetAllFilters = () => {
     setSearchQuery('');
     setSelectedCategory('all');
@@ -6588,7 +6640,28 @@ export function DiscoveryWorkspace({
     setSelectedListingId(null);
     setSummaryModalListing(null);
     setActiveClusterSummary(null);
+    // F2/F3: deep-link filters also reset (state + URL)
+    setOpenNowOnly(false);
+    setSelectedVertical('all');
+    setActiveVerticalAttributes([]);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      ['openNow', 'open_now', 'attr', 'vertical'].forEach((k) =>
+        url.searchParams.delete(k)
+      );
+      window.history.replaceState({}, '', url.toString());
+    }
   };
+
+  const clearOpenNowOnly = useCallback(() => {
+    setOpenNowOnly(false);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('openNow');
+      url.searchParams.delete('open_now');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []);
 
   // Count of active non-default filters
   const activeFilterCount = useMemo(() => {
@@ -6605,8 +6678,10 @@ export function DiscoveryWorkspace({
     if (has360Only) count++;
     if (hasCatalogueOnly) count++;
     if (activeSpatialFilterShapeId) count++;
+    if (openNowOnly) count++;
     return count;
   }, [
+    openNowOnly,
     selectedCategory,
     selectedSubcategoryId,
     selectedPrintCapability,
@@ -6670,13 +6745,13 @@ export function DiscoveryWorkspace({
   const isPndHudVisible =
     isActiveView &&
     isFullscreenMap &&
-    ((isPickNDropOpen && !isPndPickerMode) || isBookingOpen);
+    ((isPickNDropOpen && !isPndPickerMode) || isActionOpen);
 
   // Step 4A & 4C: Coordinated Selected Listing Overlay Layout
   const selectedOverlayLayout = useMemo(
     () =>
       resolveSelectedListingOverlayLayout({
-        hasSelectedListing: Boolean(selectedListing) && !isBookingOpen,
+        hasSelectedListing: Boolean(selectedListing) && !isActionOpen,
         isFullscreenMap,
         isDesktopViewport,
         isSplitScreen,
@@ -6690,7 +6765,7 @@ export function DiscoveryWorkspace({
       }),
     [
       selectedListing,
-      isBookingOpen,
+      isActionOpen,
       isFullscreenMap,
       isDesktopViewport,
       isSplitScreen,
@@ -6752,6 +6827,54 @@ export function DiscoveryWorkspace({
   ]);
 
   // Render Reusable Listing Card for Split Sidebar, Portrait Bottom Sheet, and List Mode
+  // Pass 1: shared PnD start (per-card pill, Shop card "Pick N Drop" pill, startAction({kind:'pnd'}))
+  const handleStartPickNDropFromListing = (item: Listing) => {
+    const cleanTitle = splitSamplePrefix(item.title).title || item.title;
+    // v27a: fresh start — clear the previous B, route, fare, parcel prefill & tier
+    updatePndDropoff(null);
+    setPndRouteMetrics(null);
+    setPndRouteError(null);
+    setPndIsRouting(false);
+    setPndActiveFareInr(null);
+    setPndInitialNotes('');
+    setPndVehicleSlug(null);
+    setPndTripType('one_way');
+    updatePndPickup({
+      lat: item.coordinates.lat,
+      lng: item.coordinates.lng,
+      label: `${cleanTitle}${item.locality ? ` (${item.locality})` : ''}`,
+    });
+    patchPickNDropDraft({
+      pickup: {
+        lat: item.coordinates.lat,
+        lng: item.coordinates.lng,
+        label: `${cleanTitle}${item.locality ? ` (${item.locality})` : ''}`,
+        listingId: item.id,
+      },
+      dropoff: null,
+    });
+    setPndAttachedItem(null);
+    setActiveActionTarget(null);
+    setIsBookingHudExpanded(false);
+    setBookingLiveSummary(null);
+    bookingLiveSummaryRef.current = null;
+    setPanelMode('pick_n_drop');
+    setIsFullscreenMap(false);
+    // v26a/v27a: Point A locked to this listing → Point B stays empty and focused
+    setIsPndPickerMode(true);
+    setPndPickerStep('dropoff');
+    setPndPinTarget('dropoff');
+    if (isSplitScreen) {
+      updateDesktopPanelOpen(true);
+    } else {
+      setMobileSheetState('collapsed');
+    }
+    handleCenterOnListing(item);
+  };
+  useEffect(() => {
+    startPndFromListingRef.current = handleStartPickNDropFromListing;
+  });
+
   const renderListingResultCard = (
     item: Listing,
     isCompactGrid = false,
@@ -6827,49 +6950,7 @@ export function DiscoveryWorkspace({
           recordListingInteraction(item.id, 'directionClicksCount');
           handleGetDirectionsToListing(item);
         }}
-        onStartPickNDrop={() => {
-          const cleanTitle = splitSamplePrefix(item.title).title || item.title;
-          // v27a: fresh start — clear the previous B, route, fare, parcel prefill & tier
-          updatePndDropoff(null);
-          setPndRouteMetrics(null);
-          setPndRouteError(null);
-          setPndIsRouting(false);
-          setPndActiveFareInr(null);
-          setPndInitialNotes('');
-          setPndVehicleSlug(null);
-          setPndTripType('one_way');
-          updatePndPickup({
-            lat: item.coordinates.lat,
-            lng: item.coordinates.lng,
-            label: `${cleanTitle}${item.locality ? ` (${item.locality})` : ''}`,
-          });
-          patchPickNDropDraft({
-            pickup: {
-              lat: item.coordinates.lat,
-              lng: item.coordinates.lng,
-              label: `${cleanTitle}${item.locality ? ` (${item.locality})` : ''}`,
-              listingId: item.id,
-            },
-            dropoff: null,
-          });
-          setPndAttachedItem(null);
-          setActiveBookingTarget(null);
-          setIsBookingHudExpanded(false);
-          setBookingLiveSummary(null);
-          bookingLiveSummaryRef.current = null;
-          setPanelMode('pick_n_drop');
-          setIsFullscreenMap(false);
-          // v26a/v27a: Point A locked to this listing → Point B stays empty and focused
-          setIsPndPickerMode(true);
-          setPndPickerStep('dropoff');
-          setPndPinTarget('dropoff');
-          if (isSplitScreen) {
-            updateDesktopPanelOpen(true);
-          } else {
-            setMobileSheetState('collapsed');
-          }
-          handleCenterOnListing(item);
-        }}
+        onStartPickNDrop={() => handleStartPickNDropFromListing(item)}
         onBook={() => {
           const cleanTitle = splitSamplePrefix(item.title).title || item.title;
           if (hasValidListingCoordinates(item)) {
@@ -7547,10 +7628,12 @@ export function DiscoveryWorkspace({
               <div className="flex lg:hidden items-center justify-end shrink-0">
                 {(() => {
                   const mobileUnifiedBadgeCount =
-                    activeFilterCount +
-                    (selectedCategory !== 'all' ? 1 : 0) +
+                    activeFilterCount + // already counts category & openNow
                     (selectedVertical !== 'all' ? 1 : 0) +
-                    activeVerticalAttributes.length;
+                    // F3: attrs only filter when a vertical is set → count 1:1
+                    (selectedVertical !== 'all'
+                      ? activeVerticalAttributes.length
+                      : 0);
                   return (
                     <button
                       type="button"
@@ -7930,6 +8013,8 @@ export function DiscoveryWorkspace({
               onClearVerifiedOnly={() => setVerifiedOnly(false)}
               has360Only={has360Only}
               onClearHas360Only={() => setHas360Only(false)}
+              openNowOnly={openNowOnly}
+              onClearOpenNowOnly={clearOpenNowOnly}
               hasCatalogueOnly={hasCatalogueOnly}
               onClearHasCatalogueOnly={() => setHasCatalogueOnly(false)}
               activeFilterShape={activeFilterShape}
@@ -8155,7 +8240,12 @@ export function DiscoveryWorkspace({
       )
     ) : null;
 
+  const activeActionSubtitle = activeActionTarget
+    ? getUniversalActionSubtitle(activeActionTarget)
+    : 'Booking';
+
   return (
+    <UniversalActionHostOverride startAction={handleStartExploreAction}>
     <div
       data-layout-profile={activeLayoutProfile.profile}
       className={`${
@@ -8287,7 +8377,7 @@ export function DiscoveryWorkspace({
               />
             ) : filteredListings.length === 0 ? (
               <EmptyState
-                title="No listings found in this area. Try zooming out or clearing your filters."
+                title={exploreEmptyStateTitle}
                 description={
                   searchScope === 'map_area'
                     ? 'Search across the entire Churachandpur directory or clear active filters.'
@@ -9090,7 +9180,7 @@ export function DiscoveryWorkspace({
                 Hidden while the expanded fullscreen PnD or Booking sheet is open so floating chips never overlap. */}
             {!(
               (isFullscreenMap && isPickNDropOpen && isPndHudExpanded && !isPndPickerMode) ||
-              (isFullscreenMap && isBookingOpen && isBookingHudExpanded)
+              (isFullscreenMap && isActionOpen && isBookingHudExpanded)
             ) && (
             <DraggablePickNDropHandle
               mapViewportRef={mapOverlayFrameRef}
@@ -9111,7 +9201,7 @@ export function DiscoveryWorkspace({
                 const wasAlreadyOpen = panelMode === 'pick_n_drop';
                 setSelectedListingId(null);
                 setSummaryModalListing(null);
-                setActiveBookingTarget(null);
+                setActiveActionTarget(null);
                 setIsBookingHudExpanded(false);
                 setBookingLiveSummary(null);
                 bookingLiveSummaryRef.current = null;
@@ -9206,26 +9296,19 @@ export function DiscoveryWorkspace({
               />
             )}
 
-            {/* Explore Booking fullscreen HUD: mirrors PickNDropFullscreenHud so users can book without leaving fullscreen map mode */}
+            {/* UniversalActionHost fullscreen presentation: one collapsible HUD for booking, print, food, shop, site visit & enquiry */}
             {isActiveView &&
               isFullscreenMap &&
-              isBookingOpen &&
-              activeBookingTarget && (
-                <BookingFullscreenHud
-                  key={activeBookingTarget.listingId}
-                  listingId={activeBookingTarget.listingId}
-                  listingTitle={activeBookingTarget.listingTitle}
-                  listingVertical={activeBookingTarget.listingVertical}
-                  initialMode={activeBookingTarget.initialMode}
-                  initialResourceId={activeBookingTarget.initialResourceId}
-                  initialScheduleId={activeBookingTarget.initialScheduleId}
-                  initialCheckIn={activeBookingTarget.initialCheckIn}
-                  initialCheckOut={activeBookingTarget.initialCheckOut}
+              isActionOpen &&
+              activeActionTarget && (
+                <ExploreActionFullscreenHud
+                  key={`${activeActionTarget.kind}:${activeActionTarget.listingId}`}
+                  target={activeActionTarget}
                   defaultExpanded
                   expandSignal={bookingHudExpandSeq}
                   onClose={handleCloseExploreBooking}
                   onExpandedChange={setIsBookingHudExpanded}
-                  onLiveSummaryChange={handleBookingLiveSummaryChange}
+                  onBookingLiveSummaryChange={handleBookingLiveSummaryChange}
                 />
               )}
 
@@ -9838,7 +9921,7 @@ export function DiscoveryWorkspace({
                 and Mobile/Tablet Portrait above the Collapsed Bottom Sheet Bar
                =============================================================== */}
             {!isPickNDropOpen &&
-              !isBookingOpen &&
+              !isActionOpen &&
               selectedListing &&
               selectedOverlayLayout.shouldRenderFloatingOverlay && (
                 <div
@@ -9909,11 +9992,11 @@ export function DiscoveryWorkspace({
                 data-explore-mobile-sheet="true"
                 data-sheet-state={mobileSheetState}
                 className={`absolute left-0 right-0 bottom-0 z-[35] bg-[var(--ps-surface)]/98 backdrop-blur-md rounded-t-3xl border-t border-[var(--ps-border)] shadow-xl flex flex-col overflow-hidden transition-all duration-200 pointer-events-auto ${
-                  panelMode === 'pick_n_drop' || panelMode === 'booking'
+                  panelMode === 'pick_n_drop' || panelMode === 'action'
                     ? mobileSheetState === 'expanded'
                       ? 'h-[84%]'
                       : mobileSheetState === 'collapsed'
-                        ? panelMode === 'booking'
+                        ? panelMode === 'action'
                           ? 'h-[86px] max-h-[86px]'
                           : 'h-[76px] max-h-[76px]'
                         : 'h-[50%] max-h-[480px] min-h-[260px]'
@@ -9973,7 +10056,7 @@ export function DiscoveryWorkspace({
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                    ) : panelMode === 'booking' && activeBookingTarget ? (
+                    ) : panelMode === 'action' && activeActionTarget ? (
                       <div className="min-w-0 flex items-center gap-1.5 flex-1">
                         <button
                           type="button"
@@ -9989,17 +10072,13 @@ export function DiscoveryWorkspace({
                           <span>Listings</span>
                         </button>
                         <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)] truncate">
-                          {activeBookingTarget.listingVertical === 'hotel_stay' ? (
-                            <BedDouble className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                          ) : activeBookingTarget.initialMode === 'per_seat_matrix' ||
-                            activeBookingTarget.initialMode === 'per_person' ? (
-                            <Bus className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-                          ) : (
-                            <CalendarDays className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          {activeActionTarget && (
+                            <UniversalActionGlyph target={activeActionTarget} className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
                           )}
-                          <span className="truncate">
-                            {bookingLiveSummary?.listingTitle ||
-                              activeBookingTarget.listingTitle}
+                          <span className="truncate" data-testid="mobile-sheet-action-title">
+                            {(activeActionTarget.kind === 'booking' &&
+                              bookingLiveSummary?.listingTitle) ||
+                              activeActionTarget.listingTitle}
                           </span>
                         </span>
                         <button
@@ -10009,7 +10088,7 @@ export function DiscoveryWorkspace({
                             handleCloseExploreBooking();
                           }}
                           onPointerDown={(e) => e.stopPropagation()}
-                          aria-label="Close booking panel"
+                          aria-label={`Close ${activeActionSubtitle}`}
                           title="Close booking"
                           data-testid="mobile-sheet-booking-close-btn"
                           className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 -my-2 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 shrink-0 cursor-pointer"
@@ -10062,7 +10141,7 @@ export function DiscoveryWorkspace({
                   </div>
 
                   {/* v27a: Pick N Drop & Inline Booking sheets use ONE clean collapse/expand toggle */}
-                  {panelMode === 'pick_n_drop' || panelMode === 'booking' ? (
+                  {panelMode === 'pick_n_drop' || panelMode === 'action' ? (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -10076,15 +10155,15 @@ export function DiscoveryWorkspace({
                       aria-expanded={mobileSheetState === 'expanded'}
                       aria-label={
                         mobileSheetState === 'expanded'
-                          ? panelMode === 'booking'
-                            ? 'Collapse booking panel'
+                          ? panelMode === 'action'
+                            ? `Collapse ${activeActionSubtitle} panel`
                             : 'Collapse Pick N Drop panel'
-                          : panelMode === 'booking'
-                            ? 'Expand booking panel'
+                          : panelMode === 'action'
+                            ? `Expand ${activeActionSubtitle} panel`
                             : 'Expand Pick N Drop panel'
                       }
                       data-testid={
-                        panelMode === 'booking'
+                        panelMode === 'action'
                           ? 'booking-sheet-toggle-btn'
                           : 'pnd-sheet-toggle-btn'
                       }
@@ -10173,11 +10252,13 @@ export function DiscoveryWorkspace({
                           ? `Tap map to place Point ${pndPinTarget === 'pickup' ? 'A (Pickup)' : 'B (Dropoff)'}`
                           : 'Tap expand to finish your Pick N Drop booking'}
                       </div>
-                    ) : panelMode === 'booking' ? (
+                    ) : panelMode === 'action' ? (
                       <div className="flex items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)] truncate mt-1 pr-12">
                         <span className="truncate">
-                          {bookingLiveSummary?.selectionSummary ||
-                            'Tap expand to select slot & confirm booking'}
+                          {activeActionTarget?.kind === 'booking'
+                            ? bookingLiveSummary?.selectionSummary ||
+                              'Tap expand to select slot & confirm booking'
+                            : `Tap expand to continue · ${activeActionSubtitle}`}
                         </span>
                         {bookingLiveSummary?.totalInr !== null &&
                           bookingLiveSummary?.totalInr !== undefined && (
@@ -10208,7 +10289,7 @@ export function DiscoveryWorkspace({
                 </div>
 
                 {/* Scrollable Body inside Partial / Expanded Sheet (kept mounted while collapsed in Booking mode so form inputs persist) */}
-                {(mobileSheetState !== 'collapsed' || panelMode === 'booking') && (
+                {(mobileSheetState !== 'collapsed' || panelMode === 'action') && (
                   <div
                     id="explore-scroll-container"
                     data-explore-scroll="true"
@@ -10229,7 +10310,7 @@ export function DiscoveryWorkspace({
                     className={
                       mobileSheetState === 'collapsed'
                         ? 'hidden'
-                        : panelMode === 'pick_n_drop' || panelMode === 'booking'
+                        : panelMode === 'pick_n_drop' || panelMode === 'action'
                           ? 'flex-1 overflow-y-auto overscroll-contain p-3 pb-24'
                           : 'flex-1 overflow-y-auto p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start'
                     }
@@ -10282,22 +10363,31 @@ export function DiscoveryWorkspace({
                         initialNotes={pndInitialNotes}
                         onActiveFareChange={setPndActiveFareInr}
                       />
-                    ) : panelMode === 'booking' && activeBookingTarget ? (
-                      <UnifiedBookingFlow
-                        key={activeBookingTarget.listingId}
-                        listingId={activeBookingTarget.listingId}
-                        listingTitle={activeBookingTarget.listingTitle}
-                        listingVertical={activeBookingTarget.listingVertical}
-                        initialMode={activeBookingTarget.initialMode}
-                        initialResourceId={activeBookingTarget.initialResourceId}
-                        initialScheduleId={activeBookingTarget.initialScheduleId}
-                        initialCheckIn={activeBookingTarget.initialCheckIn}
-                        initialCheckOut={activeBookingTarget.initialCheckOut}
-                        embeddedInModal
-                        compactSingleColumn
-                        onClose={handleCloseExploreBooking}
-                        onLiveSummaryChange={handleBookingLiveSummaryChange}
-                      />
+                    ) : panelMode === 'action' && activeActionTarget ? (
+                      activeActionTarget.kind === 'booking' ? (
+                        <UnifiedBookingFlow
+                          key={activeActionTarget.listingId}
+                          listingId={activeActionTarget.listingId}
+                          listingTitle={activeActionTarget.listingTitle}
+                          listingVertical={activeActionTarget.listingVertical}
+                          initialMode={activeActionTarget.initialMode}
+                          initialResourceId={activeActionTarget.initialResourceId}
+                          initialScheduleId={activeActionTarget.initialScheduleId}
+                          initialCheckIn={activeActionTarget.initialCheckIn}
+                          initialCheckOut={activeActionTarget.initialCheckOut}
+                          embeddedInModal
+                          compactSingleColumn
+                          onClose={handleCloseExploreBooking}
+                          
+                          onLiveSummaryChange={handleBookingLiveSummaryChange}
+                        />
+                      ) : (
+                        <UniversalActionBody
+                          key={`${activeActionTarget.kind}:${activeActionTarget.listingId}`}
+                          target={activeActionTarget}
+                          onClose={handleCloseExploreBooking}
+                        />
+                      )
                     ) : (
                       <>
                         {selectedListing &&
@@ -10338,7 +10428,7 @@ export function DiscoveryWorkspace({
                         <EmptyState
                           compact
                           className="col-span-full"
-                          title="No listings found in this area. Try zooming out or clearing your filters."
+                          title={exploreEmptyStateTitle}
                           actions={
                             <>
                               {searchScope === 'map_area' && (
@@ -10405,7 +10495,7 @@ export function DiscoveryWorkspace({
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    panelMode === 'pick_n_drop' || panelMode === 'booking'
+                    panelMode === 'pick_n_drop' || panelMode === 'action'
                       ? 'bg-emerald-500'
                       : 'bg-sky-500/80'
                   }`}
@@ -10414,8 +10504,8 @@ export function DiscoveryWorkspace({
                 <span className="tabular-nums">
                   {panelMode === 'pick_n_drop'
                     ? 'Pick N Drop'
-                    : panelMode === 'booking'
-                      ? 'Booking'
+                    : panelMode === 'action'
+                      ? activeActionSubtitle
                       : `(${filteredListings.length})`}
                 </span>
               </motion.button>
@@ -10512,19 +10602,14 @@ export function DiscoveryWorkspace({
                             <Package className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                             <span>Pick N Drop</span>
                           </>
-                        ) : panelMode === 'booking' && activeBookingTarget ? (
+                        ) : panelMode === 'action' && activeActionTarget ? (
                           <>
-                            {activeBookingTarget.listingVertical === 'hotel_stay' ? (
-                              <BedDouble className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                            ) : activeBookingTarget.initialMode === 'per_seat_matrix' ||
-                              activeBookingTarget.initialMode === 'per_person' ? (
-                              <Bus className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-                            ) : (
-                              <CalendarDays className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                            )}
+                            {activeActionTarget && (
+                            <UniversalActionGlyph target={activeActionTarget} className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+                          )}
                             <span className="truncate">
                               {bookingLiveSummary?.listingTitle ||
-                                activeBookingTarget.listingTitle}
+                                activeActionTarget.listingTitle}
                             </span>
                           </>
                         ) : searchScope === 'global' ? (
@@ -10557,7 +10642,7 @@ export function DiscoveryWorkspace({
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </>
-                    ) : panelMode === 'booking' && activeBookingTarget ? (
+                    ) : panelMode === 'action' && activeActionTarget ? (
                       <>
                         <button
                           type="button"
@@ -10571,7 +10656,7 @@ export function DiscoveryWorkspace({
                         <button
                           type="button"
                           onClick={handleCloseExploreBooking}
-                          aria-label="Close booking"
+                          aria-label={`Close ${activeActionSubtitle}`}
                           title="Close booking"
                           data-testid="desktop-sidebar-booking-close-btn"
                           className="flex min-h-[44px] min-w-[44px] h-11 w-11 -my-1.5 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
@@ -10689,22 +10774,31 @@ export function DiscoveryWorkspace({
                       initialNotes={pndInitialNotes}
                       onActiveFareChange={setPndActiveFareInr}
                     />
-                  ) : panelMode === 'booking' && activeBookingTarget ? (
-                    <UnifiedBookingFlow
-                      key={activeBookingTarget.listingId}
-                      listingId={activeBookingTarget.listingId}
-                      listingTitle={activeBookingTarget.listingTitle}
-                      listingVertical={activeBookingTarget.listingVertical}
-                      initialMode={activeBookingTarget.initialMode}
-                      initialResourceId={activeBookingTarget.initialResourceId}
-                      initialScheduleId={activeBookingTarget.initialScheduleId}
-                      initialCheckIn={activeBookingTarget.initialCheckIn}
-                      initialCheckOut={activeBookingTarget.initialCheckOut}
-                      embeddedInModal
-                      compactSingleColumn
-                      onClose={handleCloseExploreBooking}
-                      onLiveSummaryChange={handleBookingLiveSummaryChange}
-                    />
+                  ) : panelMode === 'action' && activeActionTarget ? (
+                    activeActionTarget.kind === 'booking' ? (
+                      <UnifiedBookingFlow
+                        key={activeActionTarget.listingId}
+                        listingId={activeActionTarget.listingId}
+                        listingTitle={activeActionTarget.listingTitle}
+                        listingVertical={activeActionTarget.listingVertical}
+                        initialMode={activeActionTarget.initialMode}
+                        initialResourceId={activeActionTarget.initialResourceId}
+                        initialScheduleId={activeActionTarget.initialScheduleId}
+                        initialCheckIn={activeActionTarget.initialCheckIn}
+                        initialCheckOut={activeActionTarget.initialCheckOut}
+                        embeddedInModal
+                        compactSingleColumn
+                        onClose={handleCloseExploreBooking}
+                        
+                        onLiveSummaryChange={handleBookingLiveSummaryChange}
+                      />
+                    ) : (
+                      <UniversalActionBody
+                        key={`${activeActionTarget.kind}:${activeActionTarget.listingId}`}
+                        target={activeActionTarget}
+                        onClose={handleCloseExploreBooking}
+                      />
+                    )
                   ) : (
                     <>
                       {selectedListing &&
@@ -10745,7 +10839,7 @@ export function DiscoveryWorkspace({
                     ) : filteredListings.length === 0 ? (
                       <EmptyState
                         compact
-                        title="No listings found in this area. Try zooming out or clearing your filters."
+                        title={exploreEmptyStateTitle}
                         actions={
                           <>
                             {searchScope === 'map_area' && (
@@ -11206,5 +11300,6 @@ export function DiscoveryWorkspace({
         <ExploreUrlSearchSync onSearchChange={setUrlSearchStr} />
       </Suspense>
     </div>
+    </UniversalActionHostOverride>
   );
 }

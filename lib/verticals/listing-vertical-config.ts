@@ -527,7 +527,7 @@ export function getListingVerticalConfig(
         primaryCta = {
           kind: 'order_print',
           label: 'Order Print',
-          href: listingPath(listing.id, '/print'),
+          href: listingPath(listing.id, '?action=print'),
         };
       }
       break;

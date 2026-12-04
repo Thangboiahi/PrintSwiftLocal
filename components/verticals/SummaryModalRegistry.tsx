@@ -29,6 +29,12 @@ import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-confi
 import { CATEGORY_LABELS, getListingPriceLabel } from '@/lib/rules';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import type { Listing } from '@/lib/types';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { LISTING_ACTION_ICONS } from '@/components/actions/action-icons';
+import {
+  resolveListingPrimaryAction,
+  toUniversalActionTarget,
+} from '@/lib/discovery/listing-actions';
 
 export interface SummaryModalRegistryProps {
   listing: Listing | null;
@@ -58,7 +64,19 @@ export function SummaryModalRegistry({
   onCenterOnMap,
   onGetDirections,
 }: SummaryModalRegistryProps) {
+  const { startAction } = useUniversalAction();
   if (!listing) return null;
+
+  // Pass 1: summary primary shortcuts start the SAME flow as the card CTA
+  const startResolvedAction = (kind?: 'print') => {
+    if (!listing) return;
+    onClose();
+    const target = toUniversalActionTarget(
+      listing,
+      kind ?? resolveListingPrimaryAction(listing, { printProfile })
+    );
+    if (target) startAction(target);
+  };
 
   const vertical = resolveListingVertical(listing, Boolean(printProfile));
 
@@ -221,7 +239,7 @@ export function SummaryModalRegistry({
                     key: 'order_print',
                     label: 'Order Print',
                     icon: Printer,
-                    href: `/listing/${encodeURIComponent(listing.id)}/print`,
+                    onClick: () => startResolvedAction('print'),
                     tone: 'primary',
                     testId: 'print-summary-primary-cta',
                   },
@@ -269,6 +287,7 @@ export function SummaryModalRegistry({
 
   // 3. General & All Other Verticals -> Unified Quick Summary Sheet
   const priceLabel = getListingPriceLabel(listing);
+  const genericPrimaryAction = resolveListingPrimaryAction(listing, { printProfile });
 
   return (
     <AnimatePresence>
@@ -277,6 +296,20 @@ export function SummaryModalRegistry({
         listing={listing}
         onClose={onClose}
         testId="quick-summary-modal"
+        shortcuts={
+          genericPrimaryAction.hostable
+            ? [
+                {
+                  key: 'primary_action',
+                  label: genericPrimaryAction.label,
+                  icon: LISTING_ACTION_ICONS[genericPrimaryAction.iconKey],
+                  onClick: () => startResolvedAction(),
+                  tone: 'primary',
+                  testId: 'quick-summary-primary-cta',
+                },
+              ]
+            : []
+        }
         ariaLabel={`Quick summary for ${listing.title}`}
         categoryLabel={getListingVerticalConfig(listing).eyebrowLabel}
         shareVerticalBadge={CATEGORY_LABELS[listing.category]}

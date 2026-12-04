@@ -73,6 +73,8 @@ export interface RestaurantMenuClientProps {
   canDispatchPnd?: boolean;
   canBookTable?: boolean;
   escrowRequired?: boolean;
+  /** UniversalActionHost entry view: 'reserve' auto-opens the table reservation modal. */
+  initialView?: 'menu' | 'reserve' | null;
 }
 
 interface CartDishLine {
@@ -102,6 +104,7 @@ export function RestaurantMenuClient({
   canDispatchPnd = true,
   canBookTable = true,
   escrowRequired = false,
+  initialView = null,
 }: RestaurantMenuClientProps) {
   const { user, fullName } = useAuth();
   const { setStatus } = useAppStatus();
@@ -113,7 +116,7 @@ export function RestaurantMenuClient({
 
   const [cartLines, setCartLines] = useState<CartDishLine[]>([]);
 
-  // Customize Dish Modal (z-[88])
+  // Customize Dish Modal (z-[105])
   const [customizingItem, setCustomizingItem] =
     useState<RestaurantMenuItem | null>(null);
   const [selectedVariantKey, setSelectedVariantKey] = useState<string>('');
@@ -122,7 +125,7 @@ export function RestaurantMenuClient({
   const allowPickNDrop = Boolean(profile.allow_pick_n_drop && canDispatchPnd);
   const allowTableBooking = Boolean(profile.allow_table_booking && canBookTable);
 
-  // Checkout Modal (z-[88])
+  // Checkout Modal (z-[105])
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [fulfillmentMode, setFulfillmentMode] =
     useState<RestaurantFulfillmentMode>(
@@ -154,7 +157,7 @@ export function RestaurantMenuClient({
   const [copiedOtp, setCopiedOtp] = useState(false);
 
   const isHydrated = useHydrated();
-  // Table Reservation Modal (z-[88])
+  // Table Reservation Modal (z-[105])
   const [isTableModalOpen, setIsTableModalOpen] = useState(false);
 
   useModalLock(Boolean(customizingItem || isCheckoutOpen || isTableModalOpen));
@@ -210,7 +213,7 @@ export function RestaurantMenuClient({
   useEffect(() => {
     if (
       typeof window !== 'undefined' &&
-      window.location.hash === '#reserve-table' &&
+      (window.location.hash === '#reserve-table' || initialView === 'reserve') &&
       allowTableBooking
     ) {
       let active = true;
@@ -221,7 +224,7 @@ export function RestaurantMenuClient({
         active = false;
       };
     }
-  }, [allowTableBooking]);
+  }, [allowTableBooking, initialView]);
 
   useEffect(() => {
     if (fullName && !guestName) {
@@ -886,14 +889,14 @@ export function RestaurantMenuClient({
         </div>
       )}
 
-      {/* Customize Dish Modal (z-[88]) */}
+      {/* Customize Dish Modal (z-[105]) */}
       {isHydrated &&
         customizingItem &&
         createPortal(
           <div
             onClick={() => setCustomizingItem(null)}
             data-scroll-lock="true"
-            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
+            className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <div
               role="dialog"
@@ -992,14 +995,14 @@ export function RestaurantMenuClient({
           document.body
         )}
 
-      {/* Food Cart Checkout Modal (z-[88]) */}
+      {/* Food Cart Checkout Modal (z-[105]) */}
       {isHydrated &&
         isCheckoutOpen &&
         createPortal(
           <div
             onClick={() => !isSubmitting && setIsCheckoutOpen(false)}
             data-scroll-lock="true"
-            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
+            className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <form
               role="dialog"
@@ -1249,14 +1252,14 @@ export function RestaurantMenuClient({
           document.body
         )}
 
-      {/* Table Reservation Modal (z-[88]) */}
+      {/* Table Reservation Modal (z-[105]) */}
       {isHydrated &&
         isTableModalOpen &&
         createPortal(
           <div
             onClick={() => !isSubmittingTable && setIsTableModalOpen(false)}
             data-scroll-lock="true"
-            className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
+            className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <div
               role="dialog"

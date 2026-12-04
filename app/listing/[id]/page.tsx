@@ -110,6 +110,8 @@ import { fetchListingById } from '@/lib/supabase/listings';
 import { resolveListingRootKey } from '@/lib/taxonomy/categories';
 import type { PropertyType } from '@/lib/types';
 import { deriveListingPriceLabel } from '@/lib/utils/share';
+import { normalizeActionKindParam } from '@/lib/discovery/listing-actions';
+import { ListingActionAutoOpen } from '@/components/actions/ListingActionAutoOpen';
 import type { HubModuleSwitchFlags } from '@/lib/verticals/capabilities';
 import {
   formatListingPrice,
@@ -285,7 +287,13 @@ export default async function ListingDetailPage({
   };
   const requestedTab = readSearchParam('tab')?.toLowerCase() ?? null;
   const rawBookParam = readSearchParam('book')?.toLowerCase() ?? null;
-  const autoOpenBookingModal = rawBookParam === '1' || rawBookParam === 'true';
+  // Pass 1: `?action=` deep links (from the shared CTA resolver / old /print route)
+  const requestedActionKind = normalizeActionKindParam(readSearchParam('action'));
+  const requestedActionView = readSearchParam('view')?.toLowerCase() ?? null;
+  const autoOpenBookingModal =
+    rawBookParam === '1' ||
+    rawBookParam === 'true' ||
+    requestedActionKind === 'booking';
   const initialBookingCheckIn = readSearchParam('checkIn');
   const initialBookingCheckOut = readSearchParam('checkOut');
   const initialBookingResourceId = readSearchParam('resourceId');
@@ -2162,6 +2170,26 @@ export default async function ListingDetailPage({
             initialBookingScheduleId={initialBookingScheduleId}
           />
         </div>
+
+        {requestedActionKind && requestedActionKind !== 'booking' && (
+          <ListingActionAutoOpen
+            target={{
+              kind: requestedActionKind,
+              listingId: listing.id,
+              listingTitle:
+                String(listing.title || '').replace(/^\[SAMPLE\]\s*/i, '').trim() ||
+                listing.title,
+              listingVertical: effectiveRootKey ?? null,
+              listingLocality: listing.locality ?? null,
+              initialView:
+                requestedActionKind === 'restaurant'
+                  ? requestedActionView === 'reserve'
+                    ? 'reserve'
+                    : 'menu'
+                  : null,
+            }}
+          />
+        )}
 
         {/* v38d: sticky tabs directly below the header card — Primary · About & Hours · Reviews */}
         <ListingDetailTabs tabs={listingDetailTabs} initialTab={requestedTab} />

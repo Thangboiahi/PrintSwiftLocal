@@ -114,6 +114,24 @@ export const VERTICAL_ATTRIBUTE_CHIPS: Record<
   general: [],
 };
 
+/**
+ * F3: the single vertical whose attribute chips contain EVERY given attr key
+ * (e.g. `for_rent` → `real_estate`). Returns null when none or ambiguous
+ * (`order_online` is shared by print & shop).
+ */
+export function inferVerticalFromAttributes(
+  attrKeys: readonly string[]
+): ListingVertical | null {
+  if (attrKeys.length === 0) return null;
+  const matches = (Object.keys(VERTICAL_ATTRIBUTE_CHIPS) as ListingVertical[]).filter(
+    (vertical) =>
+      attrKeys.every((key) =>
+        VERTICAL_ATTRIBUTE_CHIPS[vertical].some((chip) => chip.key === key)
+      )
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function flattenSummaryValues(value: unknown, out: string[], depth = 0): void {
   if (depth > 3 || value === null || value === undefined) return;
   if (typeof value === 'string' || typeof value === 'number') {

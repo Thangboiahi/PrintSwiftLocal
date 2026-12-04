@@ -521,7 +521,7 @@ export function ListingVerticalFieldsSection({
       {
         id: 'print_online_ordering',
         label: 'Online Print Ordering',
-        description: 'Accept live PDF/image print jobs at /listing/[id]/print',
+        description: 'Accept live PDF/image print jobs at /listing/[id]?action=print',
         entitled: isEntitled('print_online_orders'),
         planHint: 'Print Pro Plan',
         checked: p.isAcceptingOrders,

@@ -1405,7 +1405,7 @@ export default function SavedHubPage() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         {activePrintPlaceMap[item.id] && (
                           <Link
-                            href={`/listing/${encodeURIComponent(item.id)}/print`}
+                            href={`/listing/${encodeURIComponent(item.id)}?action=print`}
                             data-testid={`saved-place-order-print-${item.id}`}
                             className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-theme-primary px-3 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] shadow-2xs transition-opacity hover:opacity-90"
                           >

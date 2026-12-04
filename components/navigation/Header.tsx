@@ -1787,7 +1787,7 @@ export function Header({
                       </Link>
 
                       <Link
-                        href="/vehicles"
+                        href="/bookings?tab=vehicles"
                         data-testid="drawer-vehicles-hub-link"
                         onClick={() => setIsUnifiedMenuOpen(false)}
                         className="w-full min-h-[44px] px-3 py-2 rounded-xl font-semibold flex items-center gap-2.5 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"

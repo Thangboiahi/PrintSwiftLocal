@@ -745,19 +745,21 @@ export function CivicDirectoryPageClient() {
         </div>
       )}
 
-      {/* Footer Link to Full Map */}
+      {/* Footer Link to Full Map — F4: hidden when the hub has no civic records (no dead-end loop) */}
+      {!isLoading && entries.length > 0 && (
       <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ps-text-muted)]">
         <span className="inline-flex items-center gap-1.5">
           <MapPin className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
           <span>Need directions on the live map?</span>
         </span>
         <Link
-          href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&vertical=public_civic`}
+          href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&vertical=public_civic&layer=civic`}
           className="font-semibold text-[var(--ps-accent)] hover:underline whitespace-nowrap"
         >
           Open Civic Services on Map →
         </Link>
       </div>
+      )}
 
       {/* Civic Summary Modal */}
       {selectedEntry && (

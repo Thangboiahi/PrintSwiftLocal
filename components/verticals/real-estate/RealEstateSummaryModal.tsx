@@ -24,6 +24,8 @@ import {
 import type { ListingRealEstateProfile } from '@/lib/real-estate/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
 
 export interface RealEstateSummaryModalProps {
   listing: Listing;
@@ -57,6 +59,15 @@ export function RealEstateSummaryModal({
   onClose,
   onOpenFullDetailPage,
 }: RealEstateSummaryModalProps) {
+  const { startAction } = useUniversalAction();
+  const startListingAction = (
+    kind: 'visit' | 'restaurant' | 'shop',
+    extra: { initialView?: 'menu' | 'reserve' } = {}
+  ) => {
+    onClose();
+    const target = toUniversalActionTarget(listing, kind, extra);
+    if (target) startAction(target);
+  };
   const [profile, setProfile] = useState<ListingRealEstateProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -210,12 +221,9 @@ export function RealEstateSummaryModal({
       shortcuts={[
         {
           key: 'request_visit',
-          label: 'Request Visit',
+          label: 'Request Site Visit',
           icon: CalendarCheck,
-          onClick: () => {
-            onClose();
-            onOpenFullDetailPage(listing.id);
-          },
+          onClick: () => startListingAction('visit'),
           tone: 'primary',
           testId: 'real-estate-summary-primary-cta',
         },
