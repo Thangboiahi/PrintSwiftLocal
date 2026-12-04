@@ -4,24 +4,35 @@ import React, { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   BadgeCheck,
+  Bed,
   Bookmark,
+  Briefcase,
   CalendarDays,
   Clock,
+  Home,
+  Landmark,
   Mail,
   MapPin,
   Megaphone,
   MessageCircle,
+  MessageSquare,
   Navigation,
   Phone,
+  Printer,
   Share2,
+  ShoppingBag,
   Star,
+  Store,
   Truck,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { ListingMediaGallery } from '@/components/discovery/ListingMediaGallery';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import type { PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
+import { requestListingDetailTab } from '@/components/listing/ListingDetailTabs';
+import type { ListingPrimaryCtaKind } from '@/lib/verticals/listing-vertical-config';
 import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { stripRawCoordinates } from '@/lib/utils/location-text';
@@ -33,6 +44,21 @@ export interface ListingHeroGalleryItem {
   caption?: string | null;
   isPrimary?: boolean;
   mediaType?: string;
+}
+
+/**
+ * v38d: vertical primary CTA rendered in the header action row
+ * (from `getListingVerticalConfig(listing).primaryCta`, resolved on the server).
+ */
+export interface ListingHeroPrimaryCta {
+  kind: ListingPrimaryCtaKind;
+  label: string;
+  /** Route (Order Print / Book Slot) or `?tab=` deep link (Catalogue / Menu); null = in-page. */
+  href: string | null;
+  /** In-page tab to activate before scrolling (e.g. 'catalogue', 'menu', 'plot'). */
+  tabKey?: string | null;
+  /** DOM id to scroll to after activating the tab (e.g. 'listing-enquiry'). */
+  targetId?: string | null;
 }
 
 export interface ListingDetailHeroClientProps {
@@ -69,7 +95,29 @@ export interface ListingDetailHeroClientProps {
     label: string;
     tone?: 'neutral' | 'emerald' | 'sky' | 'amber';
   }>;
+  /** v38d: vertical primary CTA (Order Print / Book Slot / Request Site Visit / …). */
+  primaryCta?: ListingHeroPrimaryCta | null;
 }
+
+const PRIMARY_CTA_ICONS: Record<ListingPrimaryCtaKind, React.ElementType> = {
+  order_print: Printer,
+  book_slot: CalendarDays,
+  site_visit: Home,
+  catalogue: ShoppingBag,
+  menu: UtensilsCrossed,
+  enquire: MessageSquare,
+};
+
+const FALLBACK_VERTICAL_ICONS: Record<string, React.ElementType> = {
+  shop_catalogue: Store,
+  restaurant_food: UtensilsCrossed,
+  booking_venue: CalendarDays,
+  hotel_stay: Bed,
+  print_digital: Printer,
+  real_estate: Home,
+  public_civic: Landmark,
+  general: Briefcase,
+};
 
 const VERTICAL_BADGE_LABELS: Record<string, string> = {
   shop_catalogue: 'Local Shop',
@@ -126,6 +174,7 @@ export function ListingDetailHeroClient({
   bookingMode,
   openStatus = null,
   quickFacts = [],
+  primaryCta = null,
 }: ListingDetailHeroClientProps) {
   const { openShareSheet, openShareToBulletin } = useShare();
   const { isSaved, toggleSave } = useSavedInterests();
@@ -172,7 +221,11 @@ export function ListingDetailHeroClient({
     cleanAddress.toLowerCase() !== cleanLocality.toLowerCase()
       ? [cleanAddress, cleanLocality].filter(Boolean).join(' • ')
       : cleanLocality;
-  const showPrice = typeof priceLabel === 'string' && /[1-9]/.test(priceLabel);
+  // v38d: never show a bare ₹0; 'Price on Req' labels (from formatListingPrice) are allowed.
+  const showPrice =
+    typeof priceLabel === 'string' &&
+    priceLabel.trim().length > 0 &&
+    !/^\s*(from\s+)?₹\s*0+(\.0+)?\s*$/i.test(priceLabel);
 
   const handleRichShare = useCallback(() => {
     openShareSheet({
@@ -242,6 +295,22 @@ export function ListingDetailHeroClient({
       )}`
     : `/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listingId)}`;
 
+  const hasNoMedia = validGallery.length === 0 && validPanoramas.length === 0;
+  const FallbackIcon =
+    FALLBACK_VERTICAL_ICONS[verticalRootKey] || FALLBACK_VERTICAL_ICONS.general;
+
+  // v38d: the header's vertical primary CTA. "Book Slot" goes to /listing/<id>/book, so the
+  // legacy modal "Book" button only remains for bookable listings without that CTA.
+  const PrimaryCtaIcon = primaryCta ? PRIMARY_CTA_ICONS[primaryCta.kind] : null;
+  const showLegacyBookButton = isBookable && primaryCta?.kind !== 'book_slot';
+  const handlePrimaryCtaClick = (e: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => {
+    if (!primaryCta) return;
+    if (primaryCta.tabKey || primaryCta.targetId) {
+      e.preventDefault();
+      requestListingDetailTab(primaryCta.tabKey ?? null, primaryCta.targetId ?? null);
+    }
+  };
+
   const normalizedOwnerAvatar = ownerAvatar?.trim() || null;
   const showOwnerAvatarImg =
     Boolean(normalizedOwnerAvatar) && failedAvatarUrl !== normalizedOwnerAvatar;
@@ -253,6 +322,40 @@ export function ListingDetailHeroClient({
       className="overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-xs"
     >
       {/* 1. Photo first: auto-scroll gallery + lightbox + 360° slot (no overlay badge stack) */}
+      {hasNoMedia ? (
+        // v38d: high-contrast dark fallback when the listing has no cover photo / 360°.
+        <div
+          data-testid="listing-detail-hero-fallback"
+          className="relative flex aspect-[16/7] max-h-[280px] w-full flex-col items-center justify-center gap-3 overflow-hidden bg-gradient-to-br from-slate-900 via-slate-800 to-slate-950 px-6 text-center"
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/5"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-12 -left-8 h-36 w-36 rounded-full bg-white/5"
+          />
+          <div
+            role="img"
+            aria-label={VERTICAL_BADGE_LABELS[verticalRootKey] || 'Local Listing'}
+            title={VERTICAL_BADGE_LABELS[verticalRootKey] || 'Local Listing'}
+            className="relative flex h-12 w-12 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-white shadow-xs"
+          >
+            <FallbackIcon className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <div className="relative max-w-[min(90%,420px)] space-y-1">
+            <p className="line-clamp-2 text-base sm:text-lg font-extrabold leading-tight text-white">
+              {title}
+            </p>
+            <p className="truncate text-xs font-medium text-slate-200">
+              {[categoryLabel || 'Local Listing', cleanLocality || cleanAddress]
+                .filter(Boolean)
+                .join(' · ') || 'Churachandpur'}
+            </p>
+          </div>
+        </div>
+      ) : (
       <ListingMediaGallery
         images={validGallery}
         panoramas={validPanoramas}
@@ -270,6 +373,7 @@ export function ListingDetailHeroClient({
         showThumbnails
         honorHashDeepLink
       />
+      )}
 
       {/* 2. Identity header (title shown ONCE) */}
       <div
@@ -381,17 +485,96 @@ export function ListingDetailHeroClient({
         )}
       </div>
 
-      {/* 3. Single action strip (44px+) */}
+      {/* 3a. v38d: vertical primary CTA + Call / WhatsApp / Directions (44px+) */}
+      <div
+        data-testid="listing-detail-primary-actions"
+        className="flex flex-wrap items-center gap-2 px-4 pt-3.5 sm:px-5"
+      >
+        {primaryCta && PrimaryCtaIcon && (
+          primaryCta.href && !primaryCta.tabKey && !primaryCta.targetId ? (
+            <Link
+              href={primaryCta.href}
+              data-testid="listing-detail-primary-cta"
+              data-cta-kind={primaryCta.kind}
+              className="inline-flex min-h-[44px] h-11 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-5 text-xs font-black text-[var(--btn-primary-fg)] shadow-xs transition-opacity hover:opacity-95"
+            >
+              <PrimaryCtaIcon className="h-4 w-4" aria-hidden="true" />
+              <span>{primaryCta.label}</span>
+            </Link>
+          ) : primaryCta.href ? (
+            <a
+              href={primaryCta.href}
+              onClick={handlePrimaryCtaClick}
+              data-testid="listing-detail-primary-cta"
+              data-cta-kind={primaryCta.kind}
+              className="inline-flex min-h-[44px] h-11 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-5 text-xs font-black text-[var(--btn-primary-fg)] shadow-xs transition-opacity hover:opacity-95"
+            >
+              <PrimaryCtaIcon className="h-4 w-4" aria-hidden="true" />
+              <span>{primaryCta.label}</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={handlePrimaryCtaClick}
+              data-testid="listing-detail-primary-cta"
+              data-cta-kind={primaryCta.kind}
+              className="inline-flex min-h-[44px] h-11 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-5 text-xs font-black text-[var(--btn-primary-fg)] shadow-xs transition-opacity hover:opacity-95 cursor-pointer"
+            >
+              <PrimaryCtaIcon className="h-4 w-4" aria-hidden="true" />
+              <span>{primaryCta.label}</span>
+            </button>
+          )
+        )}
+
+        {sanitizedTel && (
+          <a
+            href={`tel:${sanitizedTel}`}
+            data-testid="listing-detail-call-btn"
+            className={`${ACTION_BTN} flex-1 sm:flex-none`}
+          >
+            <Phone className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+            <span>Call</span>
+          </a>
+        )}
+
+        {whatsappUrl && (
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="listing-detail-whatsapp-btn"
+            className={`${ACTION_BTN} flex-1 sm:flex-none`}
+          >
+            <MessageCircle className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+            <span>WhatsApp</span>
+          </a>
+        )}
+
+        {directionsUrl && (
+          <a
+            href={directionsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="listing-detail-directions-btn"
+            className={`${ACTION_BTN} flex-1 sm:flex-none`}
+          >
+            <Navigation className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+            <span>Directions</span>
+          </a>
+        )}
+      </div>
+
+      {/* 3b. Secondary action strip (44px+): Pick N Drop · Save · Share · Post to Bulletin */}
       <div
         data-testid="listing-detail-action-strip"
-        className="flex flex-wrap items-center gap-2 px-4 py-3.5 sm:px-5"
+        className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar px-4 py-3 sm:flex-wrap sm:px-5"
       >
-        {isBookable && (
+        {showLegacyBookButton && (
           <button
             type="button"
             onClick={() => setBookingModalOpen(true)}
             data-testid="listing-detail-book-now-btn"
-            className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-black text-white shadow-xs transition cursor-pointer"
+            className="inline-flex shrink-0 min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-black text-white shadow-xs transition cursor-pointer"
           >
             <CalendarDays className="h-4 w-4" aria-hidden="true" />
             <span>
@@ -404,56 +587,22 @@ export function ListingDetailHeroClient({
           </button>
         )}
 
-        {sanitizedTel && (
-          <a
-            href={`tel:${sanitizedTel}`}
-            className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-4 text-xs font-bold text-[var(--btn-primary-fg)] hover:opacity-95 transition-opacity"
-          >
-            <Phone className="h-4 w-4" aria-hidden="true" />
-            <span>Call</span>
-          </a>
-        )}
-
-        {whatsappUrl && (
-          <a
-            href={whatsappUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={ACTION_BTN}
-          >
-            <MessageCircle className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-            <span>WhatsApp</span>
-          </a>
-        )}
-
         {canDispatchPnd && (
           <Link
             href={pndHref}
             data-testid="listing-detail-pick-n-drop-btn"
-            className={ACTION_BTN}
+            className={`${ACTION_BTN} shrink-0`}
           >
             <Truck className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
             <span>Pick N Drop</span>
           </Link>
         )}
 
-        {directionsUrl && (
-          <a
-            href={directionsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={ACTION_BTN}
-          >
-            <Navigation className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
-            <span>Directions</span>
-          </a>
-        )}
-
         <button
           type="button"
           onClick={() => void toggleSave('listing', listingId)}
           aria-pressed={saved}
-          className={`inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
+          className={`inline-flex shrink-0 min-h-[44px] h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
             saved
               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
               : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
@@ -467,7 +616,7 @@ export function ListingDetailHeroClient({
           type="button"
           onClick={handleRichShare}
           data-testid="listing-hero-share-btn"
-          className={ACTION_BTN}
+          className={`${ACTION_BTN} shrink-0`}
         >
           <Share2 className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
           <span>Share</span>
@@ -495,7 +644,7 @@ export function ListingDetailHeroClient({
               url: `/listing/${encodeURIComponent(listingId)}`,
             })
           }
-          className={ACTION_BTN}
+          className={`${ACTION_BTN} shrink-0`}
         >
           <Megaphone className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
           <span>Post to Bulletin</span>

@@ -16,10 +16,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { ListingSummarySheetShell } from '@/components/discovery/ListingSummarySheetShell';
+import { getFreshnessState } from '@/lib/real-estate/helpers';
 import {
-  formatIndianPropertyPrice,
-  getFreshnessState,
-} from '@/lib/real-estate/helpers';
+  formatListingPrice,
+  getRealEstateDealLabel,
+} from '@/lib/verticals/listing-vertical-config';
 import type { ListingRealEstateProfile } from '@/lib/real-estate/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
@@ -87,17 +88,25 @@ export function RealEstateSummaryModal({
   }, [listing.id]);
 
   const summary = (listing.vertical_summary || {}) as Record<string, unknown>;
-  const dealType = profile?.deal_type || String(summary.deal_type || 'rent');
-  const priceInr = Number(profile?.price_inr ?? summary.price_inr ?? 0);
-  const pricePeriod = (profile?.price_period ||
-    summary.price_period ||
-    (dealType === 'sale' ? 'total' : 'monthly')) as
-    | 'total'
-    | 'monthly'
-    | 'yearly';
+  // Shared deal label: live profile deal_type → vertical_summary.deal_type → legacy
+  // is_rental. Never defaults to 'rent' (Bible Hill plot must read FOR SALE).
+  const dealLabel = getRealEstateDealLabel(listing, profile?.deal_type ?? null);
 
-  const formattedPrice =
-    priceInr > 0 ? formatIndianPropertyPrice(priceInr, pricePeriod) : null;
+  // Overlay the live profile price/period onto the summary so the shared
+  // formatter decides: price <= 0 / price_on_request → 'Price on Req' (never '₹0').
+  const priceListing: Listing = profile
+    ? {
+        ...listing,
+        vertical_summary: {
+          ...summary,
+          ...(profile.price_inr !== null && profile.price_inr !== undefined
+            ? { price_inr: profile.price_inr }
+            : {}),
+          ...(profile.price_period ? { price_period: profile.price_period } : {}),
+        },
+      }
+    : listing;
+  const formattedPrice = formatListingPrice(priceListing, { compact: true });
 
   const pattaStatus =
     profile?.patta_status || String(summary.patta_status || 'not_applicable');
@@ -131,15 +140,13 @@ export function RealEstateSummaryModal({
         : null)
   );
 
-  const dealLabel = dealType.replace('_', ' ');
-
   return (
     <ListingSummarySheetShell
       listing={listing}
       onClose={onClose}
       testId="real-estate-summary-modal"
       ariaLabel={`Property summary for ${listing.title}`}
-      categoryLabel={`Property · ${dealLabel}`}
+      categoryLabel={dealLabel ? `Property · ${dealLabel}` : 'Property'}
       shareVerticalBadge="Real Estate"
       sharePriceLabel={formattedPrice}
       isVerifiedOverride={Boolean(
@@ -150,9 +157,11 @@ export function RealEstateSummaryModal({
       )}
       verticalBadgeSlot={
         <>
-          <span className="rounded-md bg-violet-600/95 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-xs backdrop-blur-sm">
-            {dealLabel}
-          </span>
+          {dealLabel && (
+            <span className="rounded-md bg-violet-600/95 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-xs backdrop-blur-sm">
+              {dealLabel}
+            </span>
+          )}
           {isBoosted && (
             <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-xs">
               <Sparkles className="h-3 w-3" />
@@ -162,18 +171,16 @@ export function RealEstateSummaryModal({
         </>
       }
       priceHighlight={
-        formattedPrice ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-lg font-extrabold text-violet-700 dark:text-violet-300 tabular-nums">
-              {formattedPrice}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono text-lg font-extrabold text-violet-700 dark:text-violet-300 tabular-nums">
+            {formattedPrice}
+          </span>
+          {profile?.is_negotiable && (
+            <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+              Negotiable
             </span>
-            {profile?.is_negotiable && (
-              <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                Negotiable
-              </span>
-            )}
-          </div>
-        ) : null
+          )}
+        </div>
       }
       identityExtraSlot={
         <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">

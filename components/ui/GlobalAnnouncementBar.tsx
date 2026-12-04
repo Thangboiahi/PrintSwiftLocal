@@ -23,6 +23,21 @@ import { matchTargetScope } from '@/lib/targeting/matchTargetScope';
 import { useActiveTargetContext } from '@/lib/targeting/useActiveTargetContext';
 
 const DISMISSED_STORAGE_KEY = 'printswift_dismissed_announcements_v1';
+const DISMISSED_EVENT = 'printswift:announcement-dismissed';
+/** Centred >=44x44 hit area for small controls (clipped vertically by the bar's overflow-hidden). */
+const HIT_AREA =
+  "relative after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-[calc(100%+8px)] after:min-w-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-['']";
+
+function readDismissedIds(): string[] {
+  try {
+    const raw = window.sessionStorage.getItem(DISMISSED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 const ROTATE_INTERVAL_MS = 6000;
 
 function isSafeUrl(url: string | null | undefined): boolean {
@@ -135,22 +150,23 @@ export function GlobalAnnouncementBar() {
   useEffect(() => {
     queueMicrotask(() => {
       setNowMs(Date.now());
-      try {
-        const raw = window.sessionStorage.getItem(DISMISSED_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            setDismissedIds(parsed.filter((v): v is string => typeof v === 'string'));
-          }
-        }
-      } catch {
-        // Ignore sessionStorage restrictions
-      }
+      setDismissedIds(readDismissedIds());
     });
     const clockTimer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 60_000);
-    return () => window.clearInterval(clockTimer);
+    // Another mounted bar instance dismissed an item → merge it in immediately
+    const onDismissed = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      const extra = typeof detail === 'string' ? [detail] : [];
+      setDismissedIds((prev) => Array.from(new Set([...prev, ...readDismissedIds(), ...extra])));
+      setActiveIndex(0);
+    };
+    window.addEventListener(DISMISSED_EVENT, onDismissed);
+    return () => {
+      window.clearInterval(clockTimer);
+      window.removeEventListener(DISMISSED_EVENT, onDismissed);
+    };
   }, []);
 
   // Build ordered list of visible announcements (strictly filtered by v30b targeting scope)
@@ -263,13 +279,20 @@ export function GlobalAnnouncementBar() {
   };
 
   const handleDismiss = () => {
-    const next = Array.from(new Set([...dismissedIds, current.id]));
-    setDismissedIds(next);
+    const id = current.id;
+    setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setActiveIndex(0);
+    // Re-read + merge before writing so concurrent instances never clobber each other
     try {
-      window.sessionStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(next));
+      const merged = Array.from(new Set([...readDismissedIds(), id]));
+      window.sessionStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(merged));
     } catch {
       // Ignore storage errors
+    }
+    try {
+      window.dispatchEvent(new CustomEvent<string>(DISMISSED_EVENT, { detail: id }));
+    } catch {
+      // Ignore — CustomEvent unsupported
     }
   };
 
@@ -277,9 +300,9 @@ export function GlobalAnnouncementBar() {
     isInternalCta ? (
       <Link
         href={ctaUrl}
-        className={`inline-flex shrink-0 items-center gap-0.5 font-bold whitespace-nowrap ${style.ctaLink}`}
+        className={`${HIT_AREA} inline-flex shrink-0 items-center gap-0.5 font-bold whitespace-nowrap ${style.ctaLink}`}
       >
-        <span>{current.cta_label?.trim()}</span>
+        <span className="max-w-[96px] truncate">{current.cta_label?.trim()}</span>
         <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
       </Link>
     ) : (
@@ -287,18 +310,17 @@ export function GlobalAnnouncementBar() {
         href={ctaUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className={`inline-flex shrink-0 items-center gap-0.5 font-bold whitespace-nowrap ${style.ctaLink}`}
+        className={`${HIT_AREA} inline-flex shrink-0 items-center gap-0.5 font-bold whitespace-nowrap ${style.ctaLink}`}
       >
-        <span>{current.cta_label?.trim()}</span>
+        <span className="max-w-[96px] truncate">{current.cta_label?.trim()}</span>
         <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
       </a>
     )
   ) : null;
 
-  // v27b: FIXED height on every slide (no layout jump):
-  //  • mobile (< sm): 2 rows — Row 1 full-width marquee; Row 2 badge · promo · CTA … ×
-  //  • desktop (sm+): 1 row — badge · marquee · promo · CTA · n/N · ×
-  //  Row-2 groups use `sm:contents` + `sm:order-*` so the same nodes join the single desktop row.
+  // v38: single compact ~30px row on every breakpoint (no layout jump):
+  //  icon/badge · one-line marquee (truncates/scrolls) · code chip · CTA · n/N · ×
+  //  Small controls keep a 44px hit area via an ::after overlay / negative margin.
   return (
     <div
       role="status"
@@ -308,7 +330,7 @@ export function GlobalAnnouncementBar() {
       onMouseLeave={() => setIsPaused(false)}
       onTouchStart={() => setIsPaused(true)}
       onTouchEnd={() => setIsPaused(false)}
-      className={`relative w-full shrink-0 h-[64px] sm:h-[42px] overflow-hidden px-2.5 sm:px-3.5 text-xs font-medium transition-colors duration-200 ${style.wrapper}`}
+      className={`relative w-full shrink-0 h-[30px] overflow-hidden px-2 sm:px-3.5 text-[11px] sm:text-xs font-medium transition-colors duration-200 ${style.wrapper}`}
     >
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
@@ -317,13 +339,13 @@ export function GlobalAnnouncementBar() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18, ease: 'easeInOut' }}
-          className="mx-auto grid h-full w-full max-w-[1600px] grid-rows-[30px_30px] items-center gap-0 overflow-hidden py-0.5 sm:flex sm:items-center sm:gap-2 sm:py-0"
+          className="mx-auto flex h-full w-full max-w-[1600px] items-center gap-2"
         >
-          {/* Row 1 (mobile) / centre (desktop): marquee */}
+          {/* Centre: one-line marquee */}
           <div
             ref={viewportRef}
             data-testid="announcement-marquee-viewport"
-            className={`relative min-w-0 w-full overflow-hidden flex items-center h-full sm:order-2 sm:flex-1 ${
+            className={`relative min-w-0 flex-1 overflow-hidden flex items-center h-full order-2 ${
               isOverflowing ? 'justify-start' : 'justify-center'
             }`}
           >
@@ -356,16 +378,16 @@ export function GlobalAnnouncementBar() {
             )}
           </div>
 
-          {/* Row 2 (mobile) — utility row; dissolves into the desktop row via sm:contents */}
+          {/* Utility controls — `contents` so they join the single row via order-* */}
           <div
             data-testid="announcement-utility-row"
-            className="flex h-full min-w-0 items-center gap-2 sm:contents"
+            className="contents"
           >
-            <span className="inline-flex shrink-0 items-center gap-1 sm:order-1">
+            <span className="inline-flex shrink-0 items-center gap-1 order-1">
               <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               {current.badge_label?.trim() && (
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase leading-none ${style.badge}`}
+                  className={`hidden sm:inline rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase leading-none ${style.badge}`}
                 >
                   {current.badge_label.trim()}
                 </span>
@@ -373,13 +395,13 @@ export function GlobalAnnouncementBar() {
             </span>
 
             {(promoCode || ctaNode) && (
-              <span className="inline-flex min-w-0 items-center gap-2 sm:order-3 sm:shrink-0">
+              <span className="inline-flex shrink-0 items-center gap-2 order-3">
                 {promoCode && (
                   <button
                     type="button"
                     onClick={() => void handleCopyPromo()}
                     aria-label={`Copy promo code ${promoCode}`}
-                    className={`inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${style.promoBtn}`}
+                    className={`${HIT_AREA} inline-flex h-[22px] shrink-0 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${style.promoBtn}`}
                   >
                     {copiedId === current.id ? (
                       <>
@@ -398,7 +420,7 @@ export function GlobalAnnouncementBar() {
               </span>
             )}
 
-            <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 sm:order-4 sm:ml-0">
+            <span className="inline-flex shrink-0 items-center gap-1 order-4">
               {visibleCount > 1 && (
                 <span className="text-[10px] font-semibold opacity-65 tabular-nums">
                   {(activeIndex % visibleCount) + 1}/{visibleCount}
@@ -409,7 +431,7 @@ export function GlobalAnnouncementBar() {
                   type="button"
                   onClick={handleDismiss}
                   aria-label="Dismiss announcement"
-                  className="inline-flex h-11 w-9 -my-2 items-center justify-center rounded-md opacity-70 transition hover:opacity-100"
+                  className="inline-flex h-11 w-11 -my-[7px] -mx-1.5 items-center justify-center rounded-md opacity-70 transition hover:opacity-100"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>

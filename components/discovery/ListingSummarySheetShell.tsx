@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
@@ -10,6 +10,7 @@ import {
   Bookmark,
   Car,
   Clock,
+  Crosshair,
   IndianRupee,
   Leaf,
   MapPin,
@@ -41,6 +42,19 @@ import type { Listing } from '@/lib/types';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { buildListingSharePayload, type SharePayload } from '@/lib/utils/share';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
+
+/**
+ * Host-level actions for every Summary sheet (all verticals render through this
+ * shell). Explore provides `onRecenterListing` so the map Recenter control lives
+ * exclusively in the sheet header instead of the floating selected card.
+ */
+export interface ListingSummarySheetActions {
+  onRecenterListing?: (listing: Listing) => void;
+}
+
+export const ListingSummarySheetActionsContext =
+  createContext<ListingSummarySheetActions>({});
 
 /** v26b: one interactive vertical shortcut in the single summary shortcut row */
 export interface SummaryShortcut {
@@ -137,6 +151,8 @@ export interface ListingSummarySheetShellProps {
   onOpenFullDetails?: () => void;
   /** v26b: in-app directions handler (falls back to Google Maps link) */
   onDirections?: () => void;
+  /** Recenter the Explore map on this listing (falls back to `ListingSummarySheetActionsContext`). */
+  onRecenter?: () => void;
   /** v26b: hide the Pick N Drop icon in the top bar (e.g. civic records) */
   hidePickNDrop?: boolean;
   /** v26b: hide auto Call / WhatsApp shortcuts (vertical supplies its own) */
@@ -196,6 +212,7 @@ export function ListingSummarySheetShell({
   featurePills = [],
   onOpenFullDetails,
   onDirections,
+  onRecenter,
   hidePickNDrop = false,
   hideContactShortcuts = false,
   maxWidthClassName = 'max-w-lg',
@@ -205,6 +222,7 @@ export function ListingSummarySheetShell({
 }: ListingSummarySheetShellProps) {
   const isHydrated = useHydrated();
   useModalLock(true, onClose);
+  const { onRecenterListing } = useContext(ListingSummarySheetActionsContext);
   const { openShareSheet } = useShare();
   const { customDefaultCenter, savedListingIds, toggleSavedListing } =
     useAppStore();
@@ -228,9 +246,11 @@ export function ListingSummarySheetShell({
     savedListingIds.includes(listing.id) ||
     isUnifiedSaved('listing', listing.id);
 
+  // Shared eyebrow resolver: skips generic placeholders like "General" and raw
+  // machine keys, so the sheet never shows a bare "GENERAL" eyebrow.
   const resolvedCategory =
-    categoryLabel ||
-    listing.subcategory ||
+    categoryLabel?.trim() ||
+    getListingVerticalConfig(listing).eyebrowLabel ||
     CATEGORY_LABELS[listing.category] ||
     'Directory';
 
@@ -316,6 +336,19 @@ export function ListingSummarySheetShell({
     void toggleUnifiedSave('listing', listing.id);
   };
 
+  const recenterHandler =
+    onRecenter ??
+    (onRecenterListing && hasCoords
+      ? () => onRecenterListing(listing)
+      : undefined);
+  const handleRecenter = recenterHandler
+    ? () => {
+        // Close first so the map behind the overlay is visible once it pans.
+        onClose();
+        recenterHandler();
+      }
+    : undefined;
+
   const handleShare = () => {
     const basePayload = buildListingSharePayload(listing, {
       title: cleanTitle,
@@ -360,7 +393,7 @@ export function ListingSummarySheetShell({
           <span className="h-1 w-10 rounded-full bg-[var(--ps-border)]" />
         </div>
 
-        {/* v26b: Sticky translucent icon-only action bar (Directions · Pick N Drop · Bookmark · Share · Close) */}
+        {/* v26b: Sticky translucent icon-only action bar (Directions · Pick N Drop · Bookmark · Share · Recenter · Close) */}
         <div
           data-testid="summary-sheet-topbar"
           className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-1 border-b border-[var(--ps-border)]/70 bg-[var(--ps-surface)]/90 px-2 py-1 backdrop-blur-md"
@@ -425,6 +458,18 @@ export function ListingSummarySheetShell({
             >
               <Share2 className="h-[18px] w-[18px]" />
             </button>
+            {handleRecenter && (
+              <button
+                type="button"
+                onClick={handleRecenter}
+                aria-label={`Recenter map on ${cleanTitle}`}
+                title="Recenter on map"
+                data-testid="summary-sheet-recenter-btn"
+                className={TOPBAR_BTN}
+              >
+                <Crosshair className="h-[18px] w-[18px]" />
+              </button>
+            )}
           </div>
           <button
             type="button"

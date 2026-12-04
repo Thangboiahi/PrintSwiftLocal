@@ -38,7 +38,15 @@ import {
 import { EnquiryForm } from '@/components/discovery/EnquiryForm';
 import { ReviewSection } from '@/components/discovery/ReviewSection';
 import { CrossHubBanner } from '@/components/hub/CrossHubBanner';
-import { ListingDetailHeroClient } from '@/components/listing/ListingDetailHeroClient';
+import {
+  ListingDetailHeroClient,
+  type ListingHeroPrimaryCta,
+} from '@/components/listing/ListingDetailHeroClient';
+import {
+  ListingAbout360Tour,
+  ListingDetailTabs,
+  type ListingDetailTabDef,
+} from '@/components/listing/ListingDetailTabs';
 import {
   PrintServiceCard,
   type ListingProvenanceTier,
@@ -81,7 +89,9 @@ import type {
 import { createServerSupabaseReadClient } from '@/lib/pick-n-drop/fare';
 import {
   isListingInPrintingDigitalDomain,
+  isPrintProfileBusyPaused,
   normalizeClientPrintProfile,
+  type PrintProfileBadgeSummary,
 } from '@/lib/print-orders/client-helpers';
 import type { ListingPrintProfile } from '@/lib/print-orders/types';
 import { evaluateOpeningStatusIST } from '@/lib/hours/daywise';
@@ -100,10 +110,37 @@ import { fetchListingById } from '@/lib/supabase/listings';
 import { resolveListingRootKey } from '@/lib/taxonomy/categories';
 import type { PropertyType } from '@/lib/types';
 import { deriveListingPriceLabel } from '@/lib/utils/share';
+import type { HubModuleSwitchFlags } from '@/lib/verticals/capabilities';
+import {
+  formatListingPrice,
+  formatPriceOrRequest,
+  getListingVerticalConfig,
+  LISTING_ENQUIRY_ANCHOR_ID,
+  LISTING_ENQUIRY_LEGACY_ANCHOR_ID,
+} from '@/lib/verticals/listing-vertical-config';
 
 interface ListingDetailPageProps {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
+
+const ABOUT_TAB_KEY = 'about';
+const REVIEWS_TAB_KEY = 'reviews';
+const ENQUIRY_ANCHOR_ID = LISTING_ENQUIRY_ANCHOR_ID;
+const SITE_VISIT_ANCHOR_ID = 'request-visit';
+/** Anchors scrolled to from header CTAs must clear the sticky header + breadcrumb + tabs. */
+const STICKY_SCROLL_MARGIN_CLASS =
+  'scroll-mt-[calc(var(--header-visible-height,56px)+8rem)]';
+
+const ABOUT_BADGE_TONE_CLASSES: Record<'neutral' | 'emerald' | 'sky' | 'amber', string> = {
+  neutral:
+    'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]',
+  emerald:
+    'border-emerald-500/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-300',
+  sky: 'border-sky-500/25 bg-sky-500/8 text-sky-800 dark:text-sky-300',
+  amber:
+    'border-amber-500/25 bg-amber-500/8 text-amber-800 dark:text-amber-300',
+};
 
 const LISTING_TYPE_DISPLAY_LABELS: Record<string, string> = {
   business: 'Businesses & Shops',
@@ -234,8 +271,17 @@ export async function generateMetadata({
 
 export default async function ListingDetailPage({
   params,
+  searchParams,
 }: ListingDetailPageProps) {
   const { id } = await params;
+  const resolvedSearchParams = searchParams ? await searchParams : {};
+  const rawTabParam = resolvedSearchParams?.tab;
+  const requestedTab =
+    typeof rawTabParam === 'string'
+      ? rawTabParam.trim().toLowerCase()
+      : Array.isArray(rawTabParam) && typeof rawTabParam[0] === 'string'
+        ? rawTabParam[0].trim().toLowerCase()
+        : null;
   const listing = await fetchListingById(id);
 
   if (!listing) {
@@ -325,6 +371,8 @@ export default async function ListingDetailPage({
   let realEstateProfile: ListingRealEstateProfile | null = null;
   let existingVisitRequest: PropertyVisitRequest | null = null;
   let isRealEstateModuleEnabled = true;
+  let hubSwitchFlags: HubModuleSwitchFlags | null = null;
+  let verticalDataLoaded = false;
   let publicCapabilities: ListingPublicCapabilities =
     DEFAULT_LISTING_PUBLIC_CAPABILITIES;
   let hasPublicCapabilitiesRpc = false;
@@ -513,6 +561,7 @@ export default async function ListingDetailPage({
         nearbyQuery,
       ]);
 
+      verticalDataLoaded = true;
       publicCapabilities = publicCapabilitiesRes.capabilities;
       hasPublicCapabilitiesRpc = publicCapabilitiesRes.fromRpc;
 
@@ -642,6 +691,19 @@ export default async function ListingDetailPage({
               row.track_inventory === true
                 ? Number(row.stock_quantity ?? 0) > 0
                 : row.in_stock !== false,
+            // v38d: compact storefront rows — first product photo + tracked stock count
+            image_url: Array.isArray(row.image_urls)
+              ? ((row.image_urls as unknown[]).find(
+                  (u): u is string => typeof u === 'string' && u.trim().length > 0
+                ) ?? null)
+              : null,
+            stock_quantity:
+              row.track_inventory === true &&
+              row.stock_quantity !== null &&
+              row.stock_quantity !== undefined &&
+              Number.isFinite(Number(row.stock_quantity))
+                ? Number(row.stock_quantity)
+                : null,
           }));
       }
       hasActiveShopEntitlement = shopEntitlementRes.data === true;
@@ -724,6 +786,7 @@ export default async function ListingDetailPage({
         module_switches?: Record<string, unknown> | null;
       } | null)?.module_switches;
       if (hubSwitches) {
+        hubSwitchFlags = hubSwitches as HubModuleSwitchFlags;
         if (hubSwitches.print_orders === false) isPrintModuleEnabled = false;
         if (hubSwitches.shop_orders === false) isShopModuleEnabled = false;
         if (hubSwitches.food_orders === false) isFoodModuleEnabled = false;
@@ -855,18 +918,12 @@ export default async function ListingDetailPage({
   const formattedPropertyType =
     PROPERTY_TYPE_LABELS[rawPropertyType as PropertyType] ||
     rawPropertyType.toString().replace(/_/g, ' ');
-  const resolvedPrice =
-    reRow?.price ??
-    reRow?.asking_price ??
-    listing.price ??
-    reDetails?.askingPrice ??
-    null;
-  const resolvedPriceLabel =
-    reRow?.price_label ||
-    reDetails?.priceLabel ||
-    (resolvedPrice !== null
-      ? `₹${Number(resolvedPrice).toLocaleString('en-IN')}`
-      : 'Price on Request');
+  // v38d: owner free-text labels only when they carry a real amount; otherwise the shared
+  // helper ('Price on Req', never '₹0').
+  const ownerPriceLabel = [reRow?.price_label, reDetails?.priceLabel].find(
+    (label): label is string => typeof label === 'string' && /[1-9]/.test(label)
+  );
+  const resolvedPriceLabel = ownerPriceLabel || formatListingPrice(listing);
   const resolvedBedrooms = reRow?.bedrooms ?? reDetails?.bedrooms ?? null;
   const resolvedBathrooms = reRow?.bathrooms ?? reDetails?.bathrooms ?? null;
   const resolvedAreaSqm =
@@ -985,7 +1042,17 @@ export default async function ListingDetailPage({
             lng: Number((listing.coordinates.lng - 0.00035).toFixed(6)),
           },
         ];
-  const heroPriceLabel = deriveListingPriceLabel(listing);
+  // v38d: real estate always shows a price slot ('Price on Req' when 0 / missing);
+  // other verticals keep the richer "From ₹x/hr" label and fall back to the shared helper.
+  const sharedListingPriceLabel = formatListingPrice(listing);
+  const compactRealEstatePriceLabel = formatListingPrice(listing, { compact: true });
+  const heroPriceLabel =
+    isRealEstateVertical || listingType === 'real_estate'
+      ? /[1-9]/.test(compactRealEstatePriceLabel)
+        ? compactRealEstatePriceLabel
+        : ownerPriceLabel || compactRealEstatePriceLabel
+      : deriveListingPriceLabel(listing) ||
+        (/[1-9]/.test(sharedListingPriceLabel) ? sharedListingPriceLabel : null);
   const heroIsVerified = Boolean(
     listing.is_verified ||
       listing.businessRow?.verified ||
@@ -1041,10 +1108,126 @@ export default async function ListingDetailPage({
           : null;
       })();
 
+  // v38d: hero keeps identity facts (deal type / area); payment & delivery badges move
+  // into the About & Hours tab.
   const heroQuickFacts: Array<{
     label: string;
     tone?: 'neutral' | 'emerald' | 'sky' | 'amber';
   }> = [];
+  const aboutBadges: Array<{
+    label: string;
+    tone: 'neutral' | 'emerald' | 'sky' | 'amber';
+  }> = [];
+
+  // ---- v38d: shared vertical config → header primary CTA + primary detail tab ----------
+  // Bound to the canonical root key the page layout uses (v16b), with live detail-page
+  // counts / entitlements so the CTA never points at an empty or locked surface.
+  const configSummary: Record<string, unknown> = {
+    ...((listing.vertical_summary as Record<string, unknown> | undefined) ?? {}),
+  };
+  if (verticalDataLoaded && isShopCatalogueVertical) {
+    configSummary.item_count = shopProducts.length;
+  }
+  if (verticalDataLoaded && isRestaurantFoodVertical) {
+    configSummary.menu_item_count = restaurantMenuItems.length;
+  }
+  if (isRealEstateVertical && realEstateProfile?.availability_status) {
+    configSummary.availability_status = realEstateProfile.availability_status;
+  }
+  const printBadgeSummary: PrintProfileBadgeSummary | null = printProfile
+    ? {
+        listingId: listing.id,
+        isFirstParty: printProfile.is_first_party_printswift,
+        isAcceptingOrders: printProfile.is_accepting_orders,
+        hasActiveEntitlement: hasPublicCapabilitiesRpc
+          ? publicCapabilities.can_order_print ||
+            Boolean(printProfile.is_first_party_printswift)
+          : hasActivePrintEntitlement,
+        isBusyPaused: isPrintProfileBusyPaused(
+          printProfile.busy_until,
+          new Date().getTime()
+        ),
+        turnaroundBadge: printProfile.turnaround_badge,
+        capabilities: printProfile.capabilities,
+        verifiedCapabilities: printProfile.verified_capabilities,
+        rateCard: printProfile.rate_card,
+        directPayMaxInr: printProfile.payment_policy.direct_pay_max_inr,
+        shopUpiVerified: printProfile.payment_policy.shop_upi_verified,
+        allowEscrow: printProfile.payment_policy.allow_escrow,
+      }
+    : null;
+  const configListing = {
+    ...listing,
+    listing_vertical: effectiveRootKey,
+    vertical_summary: configSummary as typeof listing.vertical_summary,
+  };
+  const baseVerticalConfig = getListingVerticalConfig(configListing, {
+    printProfile: printBadgeSummary,
+    hubSwitches: hubSwitchFlags,
+    realEstateDealType: realEstateProfile?.deal_type ?? null,
+  });
+  const hasBookingEntitlementLive = hasPublicCapabilitiesRpc
+    ? publicCapabilities.can_book_online
+    : hasActiveBookingEntitlement;
+  const verticalConfig = getListingVerticalConfig(configListing, {
+    printProfile: printBadgeSummary,
+    hubSwitches: hubSwitchFlags,
+    realEstateDealType: realEstateProfile?.deal_type ?? null,
+    capabilities: {
+      ...baseVerticalConfig.capabilities,
+      canOrderPrint:
+        baseVerticalConfig.capabilities.canOrderPrint && isPrintModuleEnabled,
+      canBookVenueOrStay:
+        baseVerticalConfig.capabilities.canBookVenueOrStay ||
+        ((isBookingVenueVertical || isHotelStayVertical) &&
+          hasBookingEntitlementLive &&
+          bookingResources.length > 0),
+    },
+  });
+
+  const primaryTabHasContent = (() => {
+    switch (verticalConfig.primaryTab?.key) {
+      case 'catalogue':
+        return isShopCatalogueVertical && Boolean(shopProfile);
+      case 'menu':
+        return isRestaurantFoodVertical && Boolean(restaurantProfile);
+      case 'slots':
+        return isBookingVenueVertical || isHotelStayVertical;
+      case 'plot':
+        return isRealEstateVertical || listingType === 'real_estate';
+      default:
+        return false;
+    }
+  })();
+  const primaryTab = primaryTabHasContent ? verticalConfig.primaryTab : null;
+  const hasSiteVisitCard = Boolean(isRealEstateVertical && realEstateProfile);
+
+  const heroPrimaryCta: ListingHeroPrimaryCta = (() => {
+    const cta = verticalConfig.primaryCta;
+    switch (cta.kind) {
+      case 'catalogue':
+      case 'menu':
+        return primaryTab
+          ? {
+              ...cta,
+              tabKey: primaryTab.key,
+              targetId: 'listing-detail-tabs',
+            }
+          : { kind: 'enquire', label: 'Enquire', href: null, targetId: ENQUIRY_ANCHOR_ID };
+      case 'site_visit':
+        return hasSiteVisitCard
+          ? {
+              ...cta,
+              tabKey: primaryTab?.key ?? null,
+              targetId: SITE_VISIT_ANCHOR_ID,
+            }
+          : { kind: 'enquire', label: 'Enquire', href: null, targetId: ENQUIRY_ANCHOR_ID };
+      case 'enquire':
+        return { ...cta, targetId: ENQUIRY_ANCHOR_ID };
+      default:
+        return { ...cta };
+    }
+  })();
 
   // Accepted payment modes
   const activePaymentPolicy =
@@ -1058,49 +1241,39 @@ export default async function ListingDetailPage({
       Boolean(activePaymentPolicy.shop_upi_id);
     const acceptsCounter = Boolean(activePaymentPolicy.allow_direct_pay);
     if (acceptsOnline && acceptsCounter) {
-      heroQuickFacts.push({ label: 'UPI & Cash at Counter', tone: 'emerald' });
+      aboutBadges.push({ label: 'UPI & Cash at Counter', tone: 'emerald' });
     } else if (acceptsOnline) {
-      heroQuickFacts.push({ label: 'Protected Online UPI', tone: 'emerald' });
+      aboutBadges.push({ label: 'Protected Online UPI', tone: 'emerald' });
     } else if (acceptsCounter) {
-      heroQuickFacts.push({ label: 'Pay at Counter', tone: 'neutral' });
+      aboutBadges.push({ label: 'Pay at Counter', tone: 'neutral' });
     }
   }
 
   // Delivery / pickup / table booking
   if (shopProfile) {
     if (shopProfile.allow_pick_n_drop) {
-      heroQuickFacts.push({ label: 'Pick N Drop Delivery', tone: 'sky' });
+      aboutBadges.push({ label: 'Pick N Drop Delivery', tone: 'sky' });
     }
     if (shopProfile.allow_counter_pickup) {
-      heroQuickFacts.push({ label: 'Counter Pickup', tone: 'neutral' });
+      aboutBadges.push({ label: 'Counter Pickup', tone: 'neutral' });
     }
   } else if (restaurantProfile) {
     if (restaurantProfile.allow_pick_n_drop) {
-      heroQuickFacts.push({ label: 'Food Delivery', tone: 'sky' });
+      aboutBadges.push({ label: 'Food Delivery', tone: 'sky' });
     }
     if (restaurantProfile.allow_takeaway) {
-      heroQuickFacts.push({ label: 'Takeaway Ready', tone: 'neutral' });
+      aboutBadges.push({ label: 'Takeaway Ready', tone: 'neutral' });
     }
     if (restaurantProfile.allow_table_booking) {
-      heroQuickFacts.push({ label: 'Table Booking', tone: 'amber' });
+      aboutBadges.push({ label: 'Table Booking', tone: 'amber' });
     }
   }
 
   // Real Estate deal type + Sangam / Acre / Sq.Ft area
   if (isRealEstateVertical || listingType === 'real_estate') {
-    const dealType = realEstateProfile?.deal_type;
+    // v38d: shared deal label (live profile deal_type → vertical_summary → legacy is_rental)
     const dealLabel =
-      dealType === 'rent'
-        ? 'For Rent'
-        : dealType === 'lease'
-          ? 'For Lease'
-          : dealType === 'pg_hostel'
-            ? 'PG / Hostel'
-            : dealType === 'sale'
-              ? 'For Sale'
-              : isRental
-                ? 'For Rent'
-                : 'For Sale';
+      verticalConfig.dealLabel || (isRental ? 'For Rent' : 'For Sale');
     heroQuickFacts.push({ label: dealLabel, tone: 'emerald' });
 
     const effectiveAreaSqft =
@@ -1118,6 +1291,693 @@ export default async function ListingDetailPage({
       });
     }
   }
+
+  // ---- v38d: tab panels (server-rendered, passed into the sticky client tab bar) --------
+  const verticalSectionsNode = (
+    <>
+    {/* Phase 71-D + V17b: 3-Tier Print & Digital Service Card */}
+    <PrintServiceCard
+      listingId={listing.id}
+      listingTitle={listing.title}
+      listingLocality={listing.locality}
+      profile={printProfile}
+      hasActiveEntitlement={
+        hasPublicCapabilitiesRpc
+          ? publicCapabilities.can_order_print ||
+            Boolean(printProfile?.is_first_party_printswift)
+          : hasActivePrintEntitlement
+      }
+      isPrintingCategory={isPrintingCategory}
+      provenanceTier={printProvenanceTier}
+      providerClaimedServices={providerClaimedServices}
+      indicativePriceNote={indicativePriceNote}
+      contactPhone={listing.contactPhone}
+      whatsappPhone={listing.contactPhone}
+      isPrintModuleEnabled={isPrintModuleEnabled}
+    />
+
+    {/* Phase 73-C + V17b: Dedicated Venue & Hotel Service Cards */}
+    {isBookingVenueVertical && (
+      <BookingServiceCard
+        listingId={listing.id}
+        resources={bookingResources}
+        hasActiveEntitlement={
+          hasPublicCapabilitiesRpc
+            ? publicCapabilities.can_book_online
+            : hasActiveBookingEntitlement
+        }
+      />
+    )}
+    {isHotelStayVertical && (
+      <HotelServiceCard
+        listingId={listing.id}
+        hotelProfile={hotelProfile}
+        rooms={bookingResources}
+        hasActiveEntitlement={
+          hasPublicCapabilitiesRpc
+            ? publicCapabilities.can_book_online
+            : hasActiveBookingEntitlement
+        }
+      />
+    )}
+
+    {/* Phase 74-C + V17b: Dedicated Shop Storefront & Restaurant Digital Menu */}
+    {isShopCatalogueVertical && shopProfile && (
+      <ShopStorefrontClient
+        listingId={listing.id}
+        listingTitle={listing.title}
+        listingLocality={listing.locality}
+        listingLat={listing.coordinates.lat}
+        listingLng={listing.coordinates.lng}
+        contactPhone={listing.contactPhone || null}
+        profile={shopProfile}
+        products={shopProducts}
+        hasActiveEntitlement={
+          hasPublicCapabilitiesRpc
+            ? hasActiveShopEntitlement &&
+              publicCapabilities.can_show_marketplace
+            : hasActiveShopEntitlement
+        }
+        isModuleEnabled={isShopModuleEnabled}
+        canPayUpi={
+          hasPublicCapabilitiesRpc ? publicCapabilities.can_pay_upi : true
+        }
+        canPayManual={
+          hasPublicCapabilitiesRpc ? publicCapabilities.can_pay_manual : true
+        }
+        canDispatchPnd={
+          hasPublicCapabilitiesRpc ? publicCapabilities.can_dispatch_pnd : true
+        }
+        escrowRequired={
+          hasPublicCapabilitiesRpc ? publicCapabilities.escrow_required : false
+        }
+      />
+    )}
+    {isRestaurantFoodVertical && restaurantProfile && (
+      <RestaurantMenuClient
+        listingId={listing.id}
+        listingTitle={listing.title}
+        listingLocality={listing.locality}
+        listingLat={listing.coordinates.lat}
+        listingLng={listing.coordinates.lng}
+        contactPhone={listing.contactPhone || null}
+        profile={restaurantProfile}
+        menuItems={restaurantMenuItems}
+        hasActiveEntitlement={hasActiveRestaurantEntitlement}
+        isModuleEnabled={isFoodModuleEnabled}
+        canPayUpi={
+          hasPublicCapabilitiesRpc ? publicCapabilities.can_pay_upi : true
+        }
+        canPayManual={
+          hasPublicCapabilitiesRpc ? publicCapabilities.can_pay_manual : true
+        }
+        canDispatchPnd={
+          hasPublicCapabilitiesRpc ? publicCapabilities.can_dispatch_pnd : true
+        }
+        canBookTable={
+          hasPublicCapabilitiesRpc ? publicCapabilities.can_book_online : true
+        }
+        escrowRequired={
+          hasPublicCapabilitiesRpc ? publicCapabilities.escrow_required : false
+        }
+      />
+    )}
+
+    {/* Phase 75-C1: Lightweight Real Estate Pro Detail & Controlled Site Visit */}
+    {isRealEstateVertical && realEstateProfile && (
+      <div id={SITE_VISIT_ANCHOR_ID} className={STICKY_SCROLL_MARGIN_CLASS}>
+        <RealEstateDetailClient
+          listingId={listing.id}
+          listingTitle={listing.title}
+          listingLocality={listing.locality}
+          contactPhone={listing.contactPhone || null}
+          profile={realEstateProfile}
+          existingVisitRequest={existingVisitRequest}
+          isModuleEnabled={isRealEstateModuleEnabled}
+        />
+      </div>
+    )}
+
+    {/* 3. REAL ESTATE DETAILS (Fallback specs when no realEstateProfile row exists yet) */}
+    {!(isRealEstateVertical && realEstateProfile) &&
+      (listingType === 'real_estate' || isRealEstateVertical) && (
+      <section
+        data-testid="detail-section-real-estate"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
+          <div className="flex items-center gap-2">
+            <Home className="h-5 w-5 text-emerald-600" />
+            <h2 className="text-base font-bold text-[var(--ps-text)]">
+              Property Size, Dimensions &amp; Real Estate Specifications
+            </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 capitalize">
+              {isRental ? 'For Rent / Lease' : 'For Sale'} •{' '}
+              {resolvedAvailability.toString().replace(/_/g, ' ')}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Maximize2 className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Property Size</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {Number(resolvedAreaSqft).toLocaleString('en-IN')} sq.ft.
+            </p>
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
+              {formatSangamArea(Number(resolvedAreaSqft)) ||
+                `(${Number(resolvedAreaSqm).toLocaleString('en-IN')} m²)`}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Layers className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Plot Dimensions</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {resolvedDimensionsText}
+            </p>
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
+              {resolvedRoadAccessText}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Tag className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Property Type</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)] capitalize">
+              {formattedPropertyType}
+            </p>
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
+              {reRow?.tenure || reDetails?.tenure || resolvedOwnershipLabel}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <IndianRupee className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Asking Price</span>
+            </span>
+            <p className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+              {resolvedPriceLabel}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <BedDouble className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Bedrooms</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {resolvedBedrooms !== null
+                ? `${resolvedBedrooms} BHK / Beds`
+                : 'N/A (Land / Plot)'}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Bath className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Bathrooms</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {resolvedBathrooms !== null
+                ? `${resolvedBathrooms} Bath(s)`
+                : 'N/A'}
+            </p>
+          </div>
+        </div>
+
+        {(resolvedAmenities.length > 0 || resolvedUtilities.length > 0) && (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 pt-2 border-t border-[var(--ps-border)] text-xs">
+            {resolvedAmenities.length > 0 && (
+              <div className="space-y-2">
+                <span className="font-bold text-[var(--ps-text)]">
+                  Property Amenities
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {resolvedAmenities.map((item) => (
+                    <span
+                      key={item}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--ps-text)]"
+                    >
+                      <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                      <span>{item}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {resolvedUtilities.length > 0 && (
+              <div className="space-y-2">
+                <span className="font-bold text-[var(--ps-text)]">
+                  Available Utilities &amp; Infrastructure
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {resolvedUtilities.map((util) => (
+                    <span
+                      key={util}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--ps-text)]"
+                    >
+                      <CheckCircle2 className="h-3 w-3 text-sky-600" />
+                      <span>{util}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    )}
+    </>
+  );
+
+  const aboutPanelNode = (
+    <>
+    {listing.description && (
+      <section
+        data-testid="detail-section-about"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs"
+      >
+        <h2 className="mb-2 text-sm font-bold text-[var(--ps-text)]">About</h2>
+        <RichTextDisplay
+          html={listing.description}
+          className="text-sm leading-relaxed text-[var(--ps-text)]"
+        />
+      </section>
+    )}
+
+    {aboutBadges.length > 0 && (
+      <div
+        data-testid="detail-section-payment-delivery"
+        className="flex flex-wrap items-center gap-1.5"
+        aria-label="Payment and delivery options"
+      >
+        {aboutBadges.map((badge) => (
+          <span
+            key={badge.label}
+            className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${ABOUT_BADGE_TONE_CLASSES[badge.tone]}`}
+          >
+            {badge.label}
+          </span>
+        ))}
+      </div>
+    )}
+
+    {/* Verticals without a primary tab (print, general…) keep their service cards here */}
+    {!primaryTab && verticalSectionsNode}
+
+    {/* Conditional Category-Specific Sections (Only when no specialized vertical client is active) */}
+
+    {/* 1. BUSINESS DETAILS */}
+    {!isBookingVenueVertical &&
+      !isHotelStayVertical &&
+      !(isShopCatalogueVertical && shopProfile) &&
+      !(isRestaurantFoodVertical && restaurantProfile) &&
+      !(isRealEstateVertical && realEstateProfile) &&
+      listingType === 'business' && (
+      <section
+        data-testid="detail-section-business"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
+          <div className="flex items-center gap-2">
+            <Briefcase className="h-5 w-5 text-sky-600" />
+            <h2 className="text-base font-bold text-[var(--ps-text)]">
+              Business Opening Hours, Contact Details &amp; Service Radius
+            </h2>
+          </div>
+          {businessVerified && (
+            <span className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Verified Business</span>
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Clock className="h-3.5 w-3.5 text-sky-600" />
+              <span>Opening Hours</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {businessOpeningHours}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Phone className="h-3.5 w-3.5 text-sky-600" />
+              <span>Contact Details</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {businessContactPhone}
+            </p>
+            {listing.contactEmail && (
+              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                {listing.contactEmail}
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Radar className="h-3.5 w-3.5 text-sky-600" />
+              <span>Service &amp; Delivery Radius</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {businessServiceRadiusText}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Globe className="h-3.5 w-3.5 text-sky-600" />
+              <span>Website &amp; Address</span>
+            </span>
+            {businessWebsiteUrl ? (
+              <a
+                href={businessWebsiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-sm font-extrabold text-sky-600 hover:underline break-all"
+              >
+                <span>{businessWebsiteUrl}</span>
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              </a>
+            ) : (
+              <p className="text-sm font-bold text-[var(--ps-text)]">
+                {listing.address && listing.address !== listing.locality
+                  ? `${listing.locality}, ${listing.address}`
+                  : listing.locality}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+    )}
+
+    {/* 2. SERVICE DETAILS */}
+    {!isBookingVenueVertical &&
+      !isHotelStayVertical &&
+      !(isShopCatalogueVertical && shopProfile) &&
+      !(isRestaurantFoodVertical && restaurantProfile) &&
+      !(isRealEstateVertical && realEstateProfile) &&
+      listingType === 'service' && (
+      <section
+        data-testid="detail-section-service"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
+          <div className="flex items-center gap-2">
+            <Wrench className="h-5 w-5 text-violet-600" />
+            <h2 className="text-base font-bold text-[var(--ps-text)]">
+              Service Opening Hours, Contact Details &amp; Service Radius
+            </h2>
+          </div>
+          {serviceEmergencyAvailable && (
+            <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>Emergency Callout Available</span>
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Clock className="h-3.5 w-3.5 text-violet-600" />
+              <span>Opening Hours</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {serviceOpeningHours}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Phone className="h-3.5 w-3.5 text-violet-600" />
+              <span>Contact Details</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {listing.contactPhone}
+            </p>
+            {listing.contactEmail && (
+              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                {listing.contactEmail}
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Radar className="h-3.5 w-3.5 text-violet-600" />
+              <span>Service Radius</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {serviceRadiusKm} km coverage radius
+            </p>
+            <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+              {serviceAreasServed}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <IndianRupee className="h-3.5 w-3.5 text-violet-600" />
+              <span>Rate &amp; Pricing Model</span>
+            </span>
+            <p className="text-sm font-extrabold text-violet-600 dark:text-violet-400">
+              {serviceStartingPrice !== null && Number(serviceStartingPrice) > 0
+                ? `From ${formatPriceOrRequest(serviceStartingPrice)}`
+                : servicePricingModel.toString().replace(/_/g, ' ')}
+            </p>
+          </div>
+        </div>
+      </section>
+    )}
+
+    {/* 4. PUBLIC INTEREST DETAILS */}
+    {(listingType === 'public_interest' ||
+      listingType === 'public_place') && (
+      <section
+        data-testid="detail-section-public-interest"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
+          <div className="flex items-center gap-2">
+            <Landmark className="h-5 w-5 text-rose-600" />
+            <h2 className="text-base font-bold text-[var(--ps-text)]">
+              Public Interest &amp; Community Institution Details
+            </h2>
+          </div>
+          {publicIsEmergencyFacility && (
+            <span className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>Designated Emergency Facility</span>
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 text-xs">
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <Building2 className="h-3.5 w-3.5 text-rose-600" />
+              <span>Organization Type</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)] capitalize">
+              {publicOrganizationType.toString().replace(/_/g, ' ')}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+              <span>Emergency Facility Status</span>
+            </span>
+            <p
+              className={`text-sm font-extrabold ${
+                publicIsEmergencyFacility
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-[var(--ps-text)]'
+              }`}
+            >
+              {publicIsEmergencyFacility
+                ? 'Yes — 24/7 Emergency Response'
+                : 'No — Standard Public Facility'}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
+              <PhoneCall className="h-3.5 w-3.5 text-rose-600" />
+              <span>Helpline Number</span>
+            </span>
+            <p className="text-sm font-extrabold text-[var(--ps-text)]">
+              {publicHelplineNumber}
+            </p>
+          </div>
+        </div>
+      </section>
+    )}
+
+    {/* 5. SPORTS VENUE DETAILS */}
+    {!isBookingVenueVertical && listingType === 'sports' && (
+      <section
+        data-testid="detail-section-sports"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
+      >
+        <div className="flex items-center gap-2 border-b border-[var(--ps-border)] pb-3">
+          <Trophy className="h-5 w-5 text-orange-600" />
+          <h2 className="text-base font-bold text-[var(--ps-text)]">
+            Sports &amp; Recreation Venue Details
+          </h2>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 text-xs">
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1">
+            <span className="text-[var(--ps-text-muted)] font-medium">
+              Sport Activity &amp; Venue Category
+            </span>
+            <p className="font-bold text-[var(--ps-text)]">
+              {listing.sportsDetails?.sportActivity ||
+                listing.subcategory ||
+                'Multi-Sport Facility'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1">
+            <span className="text-[var(--ps-text-muted)] font-medium">
+              Surface &amp; Capacity
+            </span>
+            <p className="font-bold text-[var(--ps-text)]">
+              {listing.sportsDetails?.surfaceType || 'Standard Court'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1">
+            <span className="text-[var(--ps-text-muted)] font-medium">
+              Operating Hours
+            </span>
+            <p className="font-bold text-[var(--ps-text)]">
+              {listing.sportsDetails?.openingHours || '6:00 AM – 9:00 PM'}
+            </p>
+          </div>
+        </div>
+      </section>
+    )}
+
+    {/* Shared Interactive Location, Logistics & Polygon Map */}
+    <section
+      data-testid="detail-section-boundary-map"
+      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs space-y-3.5"
+    >
+      <div>
+        <h2 className="text-base font-bold text-[var(--ps-text)] flex items-center gap-1.5">
+          <MapPin className="h-4 w-4 text-[var(--ps-accent)]" />
+          <span>Location &amp; Opening Hours</span>
+        </h2>
+        <p className="text-xs text-[var(--ps-text-muted)]">
+          {stripRawCoordinates(listing.locality) || 'Churachandpur'}
+          {stripRawCoordinates(listing.address)
+            ? ` · ${stripRawCoordinates(listing.address)}`
+            : ''}
+        </p>
+      </div>
+
+      <div className="text-xs">
+        <DaywiseHoursSheet
+          listingId={listing.id}
+          listingTitle={listing.title}
+          daywiseHours={listing.daywise_hours ?? null}
+          fallbackText={
+            businessOpeningHours ||
+            serviceOpeningHours ||
+            listing.sportsDetails?.openingHours ||
+            listing.opening_hours ||
+            'Daily local business hours'
+          }
+          is24x7={Boolean(listing.vertical_summary?.is_24x7)}
+        />
+      </div>
+
+      {(!hasPublicCapabilitiesRpc || publicCapabilities.can_show_360) &&
+        namedPanoramaScenes.length > 0 && (
+          <ListingAbout360Tour
+            scenes={namedPanoramaScenes}
+            listingTitle={listing.title}
+            coordinates={listing.coordinates}
+          />
+        )}
+
+      <DynamicListingLocationMap
+        listingId={listing.id}
+        title={listing.title}
+        locality={listing.locality}
+        address={listing.address}
+        coordinates={listing.coordinates}
+        listingVertical={effectiveRootKey}
+        boundaryPolygon={
+          isRealEstateVertical || listingType === 'real_estate'
+            ? listing.realEstateDetails?.boundaryPolygon ||
+              (listing.boundaryPolygonPoints.length >= 3
+                ? listing.boundaryPolygonPoints
+                : effectiveBoundaryPoints)
+            : listing.boundaryPolygonPoints
+        }
+        boundaryGeoJson={realEstateBoundaryGeoJson}
+        secondaryBoundaryGeoJson={listing.boundary_geojson}
+        areaSqft={
+          realEstateProfile?.area_sqft ??
+          (isRealEstateVertical || listingType === 'real_estate'
+            ? Number(resolvedAreaSqft)
+            : null)
+        }
+        landAreaText={realEstateProfile?.land_area_text || null}
+        pattaStatus={
+          realEstateProfile?.patta_status ||
+          (isRealEstateVertical || listingType === 'real_estate'
+            ? 'verified_patta'
+            : null)
+        }
+        pattaVerified={Boolean(realEstateProfile?.patta_verified)}
+        showExactPin={
+          realEstateProfile ? Boolean(realEstateProfile.show_exact_pin) : true
+        }
+      />
+    </section>
+    </>
+  );
+
+  const listingDetailTabs: ListingDetailTabDef[] = [
+    ...(primaryTab
+      ? [
+          {
+            key: primaryTab.key,
+            label: primaryTab.label,
+            panel: verticalSectionsNode,
+          },
+        ]
+      : []),
+    { key: ABOUT_TAB_KEY, label: 'About & Hours', panel: aboutPanelNode },
+    {
+      key: REVIEWS_TAB_KEY,
+      label: 'Reviews',
+      count: listing.reviewCount,
+      panel: (
+        // Community Reviews, Average Rating & Owner Replies
+        <ReviewSection listingId={listing.id} listingTitle={listing.title} />
+      ),
+    },
+  ];
 
   return (
     <main className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 pt-2 pb-20 sm:px-6 lg:px-8 lg:pb-10">
@@ -1283,635 +2143,12 @@ export default async function ListingDetailPage({
             }
             openStatus={evaluatedOpenStatus}
             quickFacts={heroQuickFacts}
+            primaryCta={heroPrimaryCta}
           />
         </div>
 
-        {listing.description && (
-          <section
-            data-testid="detail-section-about"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs"
-          >
-            <h2 className="mb-2 text-sm font-bold text-[var(--ps-text)]">About</h2>
-            <RichTextDisplay
-              html={listing.description}
-              className="text-sm leading-relaxed text-[var(--ps-text)]"
-            />
-          </section>
-        )}
-
-        {/* Phase 71-D + V17b: 3-Tier Print & Digital Service Card */}
-        <PrintServiceCard
-          listingId={listing.id}
-          listingTitle={listing.title}
-          listingLocality={listing.locality}
-          profile={printProfile}
-          hasActiveEntitlement={
-            hasPublicCapabilitiesRpc
-              ? publicCapabilities.can_order_print ||
-                Boolean(printProfile?.is_first_party_printswift)
-              : hasActivePrintEntitlement
-          }
-          isPrintingCategory={isPrintingCategory}
-          provenanceTier={printProvenanceTier}
-          providerClaimedServices={providerClaimedServices}
-          indicativePriceNote={indicativePriceNote}
-          contactPhone={listing.contactPhone}
-          whatsappPhone={listing.contactPhone}
-          isPrintModuleEnabled={isPrintModuleEnabled}
-        />
-
-        {/* Phase 73-C + V17b: Dedicated Venue & Hotel Service Cards */}
-        {isBookingVenueVertical && (
-          <BookingServiceCard
-            listingId={listing.id}
-            resources={bookingResources}
-            hasActiveEntitlement={
-              hasPublicCapabilitiesRpc
-                ? publicCapabilities.can_book_online
-                : hasActiveBookingEntitlement
-            }
-          />
-        )}
-        {isHotelStayVertical && (
-          <HotelServiceCard
-            listingId={listing.id}
-            hotelProfile={hotelProfile}
-            rooms={bookingResources}
-            hasActiveEntitlement={
-              hasPublicCapabilitiesRpc
-                ? publicCapabilities.can_book_online
-                : hasActiveBookingEntitlement
-            }
-          />
-        )}
-
-        {/* Phase 74-C + V17b: Dedicated Shop Storefront & Restaurant Digital Menu */}
-        {isShopCatalogueVertical && shopProfile && (
-          <ShopStorefrontClient
-            listingId={listing.id}
-            listingTitle={listing.title}
-            listingLocality={listing.locality}
-            listingLat={listing.coordinates.lat}
-            listingLng={listing.coordinates.lng}
-            contactPhone={listing.contactPhone || null}
-            profile={shopProfile}
-            products={shopProducts}
-            hasActiveEntitlement={
-              hasPublicCapabilitiesRpc
-                ? hasActiveShopEntitlement &&
-                  publicCapabilities.can_show_marketplace
-                : hasActiveShopEntitlement
-            }
-            isModuleEnabled={isShopModuleEnabled}
-            canPayUpi={
-              hasPublicCapabilitiesRpc ? publicCapabilities.can_pay_upi : true
-            }
-            canPayManual={
-              hasPublicCapabilitiesRpc ? publicCapabilities.can_pay_manual : true
-            }
-            canDispatchPnd={
-              hasPublicCapabilitiesRpc ? publicCapabilities.can_dispatch_pnd : true
-            }
-            escrowRequired={
-              hasPublicCapabilitiesRpc ? publicCapabilities.escrow_required : false
-            }
-          />
-        )}
-        {isRestaurantFoodVertical && restaurantProfile && (
-          <RestaurantMenuClient
-            listingId={listing.id}
-            listingTitle={listing.title}
-            listingLocality={listing.locality}
-            listingLat={listing.coordinates.lat}
-            listingLng={listing.coordinates.lng}
-            contactPhone={listing.contactPhone || null}
-            profile={restaurantProfile}
-            menuItems={restaurantMenuItems}
-            hasActiveEntitlement={hasActiveRestaurantEntitlement}
-            isModuleEnabled={isFoodModuleEnabled}
-            canPayUpi={
-              hasPublicCapabilitiesRpc ? publicCapabilities.can_pay_upi : true
-            }
-            canPayManual={
-              hasPublicCapabilitiesRpc ? publicCapabilities.can_pay_manual : true
-            }
-            canDispatchPnd={
-              hasPublicCapabilitiesRpc ? publicCapabilities.can_dispatch_pnd : true
-            }
-            canBookTable={
-              hasPublicCapabilitiesRpc ? publicCapabilities.can_book_online : true
-            }
-            escrowRequired={
-              hasPublicCapabilitiesRpc ? publicCapabilities.escrow_required : false
-            }
-          />
-        )}
-
-        {/* Phase 75-C1: Lightweight Real Estate Pro Detail & Controlled Site Visit */}
-        {isRealEstateVertical && realEstateProfile && (
-          <div id="request-visit">
-            <RealEstateDetailClient
-              listingId={listing.id}
-              listingTitle={listing.title}
-              listingLocality={listing.locality}
-              contactPhone={listing.contactPhone || null}
-              profile={realEstateProfile}
-              existingVisitRequest={existingVisitRequest}
-              isModuleEnabled={isRealEstateModuleEnabled}
-            />
-          </div>
-        )}
-
-        {/* Conditional Category-Specific Sections (Only when no specialized vertical client is active) */}
-
-        {/* 1. BUSINESS DETAILS */}
-        {!isBookingVenueVertical &&
-          !isHotelStayVertical &&
-          !(isShopCatalogueVertical && shopProfile) &&
-          !(isRestaurantFoodVertical && restaurantProfile) &&
-          !(isRealEstateVertical && realEstateProfile) &&
-          listingType === 'business' && (
-          <section
-            data-testid="detail-section-business"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
-              <div className="flex items-center gap-2">
-                <Briefcase className="h-5 w-5 text-sky-600" />
-                <h2 className="text-base font-bold text-[var(--ps-text)]">
-                  Business Opening Hours, Contact Details &amp; Service Radius
-                </h2>
-              </div>
-              {businessVerified && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>Verified Business</span>
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Clock className="h-3.5 w-3.5 text-sky-600" />
-                  <span>Opening Hours</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {businessOpeningHours}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Phone className="h-3.5 w-3.5 text-sky-600" />
-                  <span>Contact Details</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {businessContactPhone}
-                </p>
-                {listing.contactEmail && (
-                  <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                    {listing.contactEmail}
-                  </p>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Radar className="h-3.5 w-3.5 text-sky-600" />
-                  <span>Service &amp; Delivery Radius</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {businessServiceRadiusText}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Globe className="h-3.5 w-3.5 text-sky-600" />
-                  <span>Website &amp; Address</span>
-                </span>
-                {businessWebsiteUrl ? (
-                  <a
-                    href={businessWebsiteUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-sm font-extrabold text-sky-600 hover:underline break-all"
-                  >
-                    <span>{businessWebsiteUrl}</span>
-                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  </a>
-                ) : (
-                  <p className="text-sm font-bold text-[var(--ps-text)]">
-                    {listing.address && listing.address !== listing.locality
-                      ? `${listing.locality}, ${listing.address}`
-                      : listing.locality}
-                  </p>
-                )}
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* 2. SERVICE DETAILS */}
-        {!isBookingVenueVertical &&
-          !isHotelStayVertical &&
-          !(isShopCatalogueVertical && shopProfile) &&
-          !(isRestaurantFoodVertical && restaurantProfile) &&
-          !(isRealEstateVertical && realEstateProfile) &&
-          listingType === 'service' && (
-          <section
-            data-testid="detail-section-service"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
-              <div className="flex items-center gap-2">
-                <Wrench className="h-5 w-5 text-violet-600" />
-                <h2 className="text-base font-bold text-[var(--ps-text)]">
-                  Service Opening Hours, Contact Details &amp; Service Radius
-                </h2>
-              </div>
-              {serviceEmergencyAvailable && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  <span>Emergency Callout Available</span>
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Clock className="h-3.5 w-3.5 text-violet-600" />
-                  <span>Opening Hours</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {serviceOpeningHours}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Phone className="h-3.5 w-3.5 text-violet-600" />
-                  <span>Contact Details</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {listing.contactPhone}
-                </p>
-                {listing.contactEmail && (
-                  <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                    {listing.contactEmail}
-                  </p>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Radar className="h-3.5 w-3.5 text-violet-600" />
-                  <span>Service Radius</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {serviceRadiusKm} km coverage radius
-                </p>
-                <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                  {serviceAreasServed}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <IndianRupee className="h-3.5 w-3.5 text-violet-600" />
-                  <span>Rate &amp; Pricing Model</span>
-                </span>
-                <p className="text-sm font-extrabold text-violet-600 dark:text-violet-400">
-                  {serviceStartingPrice !== null
-                    ? `From ₹${Number(serviceStartingPrice).toLocaleString('en-IN')}`
-                    : servicePricingModel.toString().replace(/_/g, ' ')}
-                </p>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* 3. REAL ESTATE DETAILS (Fallback specs when no realEstateProfile row exists yet) */}
-        {!(isRealEstateVertical && realEstateProfile) &&
-          listingType === 'real_estate' && (
-          <section
-            data-testid="detail-section-real-estate"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
-              <div className="flex items-center gap-2">
-                <Home className="h-5 w-5 text-emerald-600" />
-                <h2 className="text-base font-bold text-[var(--ps-text)]">
-                  Property Size, Dimensions &amp; Real Estate Specifications
-                </h2>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 capitalize">
-                  {isRental ? 'For Rent / Lease' : 'For Sale'} •{' '}
-                  {resolvedAvailability.toString().replace(/_/g, ' ')}
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 text-xs">
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Maximize2 className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Property Size</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {Number(resolvedAreaSqft).toLocaleString('en-IN')} sq.ft.
-                </p>
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  {formatSangamArea(Number(resolvedAreaSqft)) ||
-                    `(${Number(resolvedAreaSqm).toLocaleString('en-IN')} m²)`}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Layers className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Plot Dimensions</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {resolvedDimensionsText}
-                </p>
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  {resolvedRoadAccessText}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Tag className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Property Type</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)] capitalize">
-                  {formattedPropertyType}
-                </p>
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  {reRow?.tenure || reDetails?.tenure || resolvedOwnershipLabel}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <IndianRupee className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Asking Price</span>
-                </span>
-                <p className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
-                  {resolvedPriceLabel}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <BedDouble className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Bedrooms</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {resolvedBedrooms !== null
-                    ? `${resolvedBedrooms} BHK / Beds`
-                    : 'N/A (Land / Plot)'}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Bath className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Bathrooms</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {resolvedBathrooms !== null
-                    ? `${resolvedBathrooms} Bath(s)`
-                    : 'N/A'}
-                </p>
-              </div>
-            </div>
-
-            {(resolvedAmenities.length > 0 || resolvedUtilities.length > 0) && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 pt-2 border-t border-[var(--ps-border)] text-xs">
-                {resolvedAmenities.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="font-bold text-[var(--ps-text)]">
-                      Property Amenities
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {resolvedAmenities.map((item) => (
-                        <span
-                          key={item}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--ps-text)]"
-                        >
-                          <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                          <span>{item}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {resolvedUtilities.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="font-bold text-[var(--ps-text)]">
-                      Available Utilities &amp; Infrastructure
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {resolvedUtilities.map((util) => (
-                        <span
-                          key={util}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--ps-text)]"
-                        >
-                          <CheckCircle2 className="h-3 w-3 text-sky-600" />
-                          <span>{util}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* 4. PUBLIC INTEREST DETAILS */}
-        {(listingType === 'public_interest' ||
-          listingType === 'public_place') && (
-          <section
-            data-testid="detail-section-public-interest"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
-              <div className="flex items-center gap-2">
-                <Landmark className="h-5 w-5 text-rose-600" />
-                <h2 className="text-base font-bold text-[var(--ps-text)]">
-                  Public Interest &amp; Community Institution Details
-                </h2>
-              </div>
-              {publicIsEmergencyFacility && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-700 dark:text-rose-300">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  <span>Designated Emergency Facility</span>
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 text-xs">
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <Building2 className="h-3.5 w-3.5 text-rose-600" />
-                  <span>Organization Type</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)] capitalize">
-                  {publicOrganizationType.toString().replace(/_/g, ' ')}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
-                  <span>Emergency Facility Status</span>
-                </span>
-                <p
-                  className={`text-sm font-extrabold ${
-                    publicIsEmergencyFacility
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-[var(--ps-text)]'
-                  }`}
-                >
-                  {publicIsEmergencyFacility
-                    ? 'Yes — 24/7 Emergency Response'
-                    : 'No — Standard Public Facility'}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1.5">
-                <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] font-medium">
-                  <PhoneCall className="h-3.5 w-3.5 text-rose-600" />
-                  <span>Helpline Number</span>
-                </span>
-                <p className="text-sm font-extrabold text-[var(--ps-text)]">
-                  {publicHelplineNumber}
-                </p>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* 5. SPORTS VENUE DETAILS */}
-        {!isBookingVenueVertical && listingType === 'sports' && (
-          <section
-            data-testid="detail-section-sports"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4"
-          >
-            <div className="flex items-center gap-2 border-b border-[var(--ps-border)] pb-3">
-              <Trophy className="h-5 w-5 text-orange-600" />
-              <h2 className="text-base font-bold text-[var(--ps-text)]">
-                Sports &amp; Recreation Venue Details
-              </h2>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 text-xs">
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1">
-                <span className="text-[var(--ps-text-muted)] font-medium">
-                  Sport Activity &amp; Venue Category
-                </span>
-                <p className="font-bold text-[var(--ps-text)]">
-                  {listing.sportsDetails?.sportActivity ||
-                    listing.subcategory ||
-                    'Multi-Sport Facility'}
-                </p>
-              </div>
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1">
-                <span className="text-[var(--ps-text-muted)] font-medium">
-                  Surface &amp; Capacity
-                </span>
-                <p className="font-bold text-[var(--ps-text)]">
-                  {listing.sportsDetails?.surfaceType || 'Standard Court'}
-                </p>
-              </div>
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-1">
-                <span className="text-[var(--ps-text-muted)] font-medium">
-                  Operating Hours
-                </span>
-                <p className="font-bold text-[var(--ps-text)]">
-                  {listing.sportsDetails?.openingHours || '6:00 AM – 9:00 PM'}
-                </p>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* Shared Interactive Location, Logistics & Polygon Map */}
-        <section
-          data-testid="detail-section-boundary-map"
-          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs space-y-3.5"
-        >
-          <div>
-            <h2 className="text-base font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-              <MapPin className="h-4 w-4 text-[var(--ps-accent)]" />
-              <span>Location &amp; Opening Hours</span>
-            </h2>
-            <p className="text-xs text-[var(--ps-text-muted)]">
-              {stripRawCoordinates(listing.locality) || 'Churachandpur'}
-              {stripRawCoordinates(listing.address)
-                ? ` · ${stripRawCoordinates(listing.address)}`
-                : ''}
-            </p>
-          </div>
-
-          <div className="text-xs">
-            <DaywiseHoursSheet
-              listingId={listing.id}
-              listingTitle={listing.title}
-              daywiseHours={listing.daywise_hours ?? null}
-              fallbackText={
-                businessOpeningHours ||
-                serviceOpeningHours ||
-                listing.sportsDetails?.openingHours ||
-                listing.opening_hours ||
-                'Daily local business hours'
-              }
-              is24x7={Boolean(listing.vertical_summary?.is_24x7)}
-            />
-          </div>
-
-          <DynamicListingLocationMap
-            listingId={listing.id}
-            title={listing.title}
-            locality={listing.locality}
-            address={listing.address}
-            coordinates={listing.coordinates}
-            listingVertical={effectiveRootKey}
-            boundaryPolygon={
-              isRealEstateVertical || listingType === 'real_estate'
-                ? listing.realEstateDetails?.boundaryPolygon ||
-                  (listing.boundaryPolygonPoints.length >= 3
-                    ? listing.boundaryPolygonPoints
-                    : effectiveBoundaryPoints)
-                : listing.boundaryPolygonPoints
-            }
-            boundaryGeoJson={realEstateBoundaryGeoJson}
-            secondaryBoundaryGeoJson={listing.boundary_geojson}
-            areaSqft={
-              realEstateProfile?.area_sqft ??
-              (isRealEstateVertical || listingType === 'real_estate'
-                ? Number(resolvedAreaSqft)
-                : null)
-            }
-            landAreaText={realEstateProfile?.land_area_text || null}
-            pattaStatus={
-              realEstateProfile?.patta_status ||
-              (isRealEstateVertical || listingType === 'real_estate'
-                ? 'verified_patta'
-                : null)
-            }
-            pattaVerified={Boolean(realEstateProfile?.patta_verified)}
-            showExactPin={
-              realEstateProfile ? Boolean(realEstateProfile.show_exact_pin) : true
-            }
-          />
-        </section>
+        {/* v38d: sticky tabs directly below the header card — Primary · About & Hours · Reviews */}
+        <ListingDetailTabs tabs={listingDetailTabs} initialTab={requestedTab} />
 
         {/* Organic Cross-Linking Hub: Related Marketplace Items, Owner Bulletins, Pick N Drop & Category Discovery */}
         <section
@@ -1969,7 +2206,7 @@ export default async function ListingDetailPage({
                           {item.title}
                         </Link>
                         <span className="shrink-0 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                          ₹{Number(item.price).toLocaleString('en-IN')}
+                          {formatPriceOrRequest(item.price)}
                         </span>
                       </li>
                     ))}
@@ -2119,7 +2356,7 @@ export default async function ListingDetailPage({
                       </span>
                       {sim.price && sim.price > 0 ? (
                         <span className="shrink-0 font-mono font-bold text-[var(--ps-text)] tabular-nums">
-                          ₹{Math.round(sim.price).toLocaleString('en-IN')}
+                          {formatPriceOrRequest(sim.price)}
                         </span>
                       ) : (
                         <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
@@ -2132,11 +2369,16 @@ export default async function ListingDetailPage({
           )}
         </section>
 
-        {/* Community Reviews, Average Rating & Owner Replies */}
-        <ReviewSection listingId={listing.id} listingTitle={listing.title} />
-
-        {/* Direct Owner Enquiry & Messaging Form */}
-        <EnquiryForm listingId={listing.id} listingTitle={listing.title} />
+        {/* Direct Owner Enquiry & Messaging Form (target of the header "Enquire" CTA) */}
+        <div id={ENQUIRY_ANCHOR_ID} className={STICKY_SCROLL_MARGIN_CLASS}>
+          {/* Zero-size legacy alias so older `#enquire` links (e.g. UnifiedBookingsHub) still land here. */}
+          <span
+            id={LISTING_ENQUIRY_LEGACY_ANCHOR_ID}
+            aria-hidden="true"
+            className={`block h-0 w-0 overflow-hidden ${STICKY_SCROLL_MARGIN_CLASS}`}
+          />
+          <EnquiryForm listingId={listing.id} listingTitle={listing.title} />
+        </div>
       </div>
     </main>
   );

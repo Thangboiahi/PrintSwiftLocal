@@ -3,9 +3,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AdvancedMarker, useMap } from '@vis.gl/react-google-maps';
 import { Home } from 'lucide-react';
-import { formatIndianPropertyPrice } from '@/lib/real-estate/helpers';
+import * as turf from '@turf/turf';
 import { isRealEstateBoostActive } from '@/lib/verticals/filter-catalog';
-import { formatArea, getListingPriceLabel } from '@/lib/rules';
+import {
+  formatListingPrice,
+  PRICE_ON_REQUEST_LABEL,
+} from '@/lib/verticals/listing-vertical-config';
+import { formatArea } from '@/lib/rules';
 import type { AreaUnit, LatLngPoint, Listing } from '@/lib/types';
 
 export const SHOW_POLYGON_ZOOM = 16;
@@ -142,6 +146,134 @@ function computePolygonAreaSqMeters(pts: LatLngPoint[]): number {
   return Math.abs(area) / 2;
 }
 
+/**
+ * Geodesic polygon area (m²) via `@turf/turf` area, with the local fallback above
+ * when turf rejects the ring. Returns 0 for invalid / degenerate rings.
+ */
+export function computePlotPolygonAreaSqMeters(pts: LatLngPoint[]): number {
+  const ring = (pts || []).filter(
+    (pt) =>
+      pt &&
+      typeof pt.lat === 'number' &&
+      typeof pt.lng === 'number' &&
+      Number.isFinite(pt.lat) &&
+      Number.isFinite(pt.lng)
+  );
+  if (ring.length < 3) return 0;
+  try {
+    const coords = ring.map((pt) => [pt.lng, pt.lat]);
+    const first = coords[0];
+    const last = coords[coords.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) {
+      coords.push([first[0], first[1]]);
+    }
+    if (coords.length < 4) return 0;
+    const a = turf.area(turf.polygon([coords]));
+    return Number.isFinite(a) && a > 0 ? a : 0;
+  } catch {
+    return computePolygonAreaSqMeters(ring);
+  }
+}
+
+/**
+ * Adaptive max zoom for a selected plot so tiny plots are not blown up to
+ * street-level 21+ and large estates still fit: <500m² → 19.5, <2500m² → 18.5,
+ * <10000m² → 17, else 15.5.
+ */
+export function getAdaptivePlotZoomCap(areaSqMeters: number): number {
+  if (!Number.isFinite(areaSqMeters) || areaSqMeters <= 0) return 17;
+  if (areaSqMeters < 500) return 19.5;
+  if (areaSqMeters < 2500) return 18.5;
+  if (areaSqMeters < 10000) return 17;
+  return 15.5;
+}
+
+/** Mobile padding keeps the plot clear of the top header and bottom floating card. */
+export const PLOT_FIT_PADDING_MOBILE = { top: 135, bottom: 250, left: 44, right: 44 };
+export const PLOT_FIT_PADDING_DESKTOP = { top: 48, bottom: 48, left: 48, right: 48 };
+
+/**
+ * Fits the map to a plot polygon (mobile-aware padding) and then caps the zoom
+ * adaptively by plot area once the camera settles. Returns a cleanup that
+ * cancels the pending cap listener, or `null` when the ring is invalid / empty.
+ */
+export function fitMapToPlotPolygon(
+  map: google.maps.Map,
+  ring: LatLngPoint[] | null | undefined,
+  opts: { isMobile?: boolean } = {}
+): (() => void) | null {
+  if (typeof google === 'undefined' || !google.maps?.LatLngBounds) return null;
+  const pts = (ring || []).filter(
+    (pt) =>
+      pt &&
+      typeof pt.lat === 'number' &&
+      typeof pt.lng === 'number' &&
+      Number.isFinite(pt.lat) &&
+      Number.isFinite(pt.lng) &&
+      Math.abs(pt.lat) <= 90 &&
+      Math.abs(pt.lng) <= 180
+  );
+  if (pts.length < 3) return null;
+  let minLat = 90;
+  let maxLat = -90;
+  let minLng = 180;
+  let maxLng = -180;
+  for (const pt of pts) {
+    minLat = Math.min(minLat, pt.lat);
+    maxLat = Math.max(maxLat, pt.lat);
+    minLng = Math.min(minLng, pt.lng);
+    maxLng = Math.max(maxLng, pt.lng);
+  }
+  // Degenerate (all points identical / collinear on one axis) → nothing to fit.
+  if (maxLat - minLat <= 0 && maxLng - minLng <= 0) return null;
+
+  const isMobile =
+    opts.isMobile ??
+    (typeof window !== 'undefined' ? window.innerWidth < 640 : false);
+  const padding = isMobile ? PLOT_FIT_PADDING_MOBILE : PLOT_FIT_PADDING_DESKTOP;
+  const cap = getAdaptivePlotZoomCap(computePlotPolygonAreaSqMeters(pts));
+  const bounds = new google.maps.LatLngBounds();
+  for (const pt of pts) bounds.extend(pt);
+  const center = bounds.getCenter();
+
+  let done = false;
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleListener: google.maps.MapsEventListener | null = null;
+
+  const cleanup = () => {
+    done = true;
+    if (fallbackTimer) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+    if (idleListener) {
+      idleListener.remove();
+      idleListener = null;
+    }
+  };
+
+  const applyCap = () => {
+    if (done) return;
+    cleanup();
+    const z = map.getZoom();
+    if (typeof z === 'number' && z > cap) {
+      map.setZoom(cap);
+      // setZoom scales around the viewport centre; re-centre on the plot and
+      // shift it by the asymmetric padding so it stays above the bottom card.
+      map.setCenter(center);
+      const dx = (padding.right - padding.left) / 2;
+      const dy = (padding.bottom - padding.top) / 2;
+      if (dx !== 0 || dy !== 0) map.panBy(dx, dy);
+    }
+  };
+
+  idleListener = google.maps.event.addListenerOnce(map, 'idle', applyCap);
+  // Safety net: if fitBounds produced no camera change, `idle` may never fire.
+  fallbackTimer = setTimeout(applyCap, 1200);
+  map.fitBounds(bounds, padding);
+  return cleanup;
+}
+
 export function RealEstateZoomPolygonsLayer({
   listings,
   selectedListingId,
@@ -188,22 +320,10 @@ export function RealEstateZoomPolygonsLayer({
       const ring = extractExactRealEstatePolygon(listing);
       if (!ring) continue;
       const summary = (listing.vertical_summary || {}) as Record<string, unknown>;
-      const rawRec = listing as unknown as Record<string, unknown>;
-      const summaryPrice = Number(
-        summary.price_inr ?? rawRec.price_inr ?? rawRec.price ?? 0
-      );
-      const summaryPeriod =
-        summary.price_period === 'monthly' || summary.price_period === 'yearly'
-          ? summary.price_period
-          : 'total';
-      const fallbackPrice =
-        listing.realEstateDetails?.priceLabel || getListingPriceLabel(listing);
+      // Shared formatter: price <= 0 / price_on_request → 'Price on Req' (never '₹0').
+      const formattedPrice = formatListingPrice(listing, { compact: true });
       const priceText =
-        Number.isFinite(summaryPrice) && summaryPrice > 0
-          ? formatIndianPropertyPrice(summaryPrice, summaryPeriod)
-          : fallbackPrice && /\d/.test(fallbackPrice)
-            ? fallbackPrice
-            : null;
+        formattedPrice === PRICE_ON_REQUEST_LABEL ? null : formattedPrice;
 
       const areaSqftVal = Number(summary.area_sqft ?? 0);
       const plotAreaSqmVal = Number(listing.realEstateDetails?.plotAreaSqm ?? 0);
@@ -232,6 +352,16 @@ export function RealEstateZoomPolygonsLayer({
     return out;
   }, [listings, areaUnit]);
 
+  // Below the zoom threshold only the CURRENTLY SELECTED plot is drawn, so its
+  // boundary appears immediately on selection; other plots keep the threshold.
+  const visibleEntries = useMemo(
+    () =>
+      polygonsVisible
+        ? polygonEntries
+        : polygonEntries.filter((entry) => entry.listing.id === selectedListingId),
+    [polygonsVisible, polygonEntries, selectedListingId]
+  );
+
   // Render & fluidly animate Google Maps Polygons with cubic ease-out
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps) return;
@@ -245,7 +375,7 @@ export function RealEstateZoomPolygonsLayer({
       polygonsRef.current.clear();
     };
 
-    if (!polygonsVisible || polygonEntries.length === 0) {
+    if (visibleEntries.length === 0) {
       clearAll();
       return;
     }
@@ -258,7 +388,7 @@ export function RealEstateZoomPolygonsLayer({
       targetStroke: number;
     }> = [];
 
-    for (const entry of polygonEntries) {
+    for (const entry of visibleEntries) {
       const isSelected = entry.listing.id === selectedListingId;
       const isHovered = entry.listing.id === hoveredListingId;
       const strokeColor =
@@ -310,19 +440,18 @@ export function RealEstateZoomPolygonsLayer({
     return clearAll;
   }, [
     map,
-    polygonsVisible,
-    polygonEntries,
+    visibleEntries,
     selectedListingId,
     hoveredListingId,
     onSelectListing,
     onHoverListing,
   ]);
 
-  if (!polygonsVisible || polygonEntries.length === 0) return null;
+  if (visibleEntries.length === 0) return null;
 
   return (
     <>
-      {polygonEntries.map((entry) => {
+      {visibleEntries.map((entry) => {
         const isSelected = entry.listing.id === selectedListingId;
         const isHovered = entry.listing.id === hoveredListingId;
         return (

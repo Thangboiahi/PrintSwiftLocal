@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Megaphone,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import type {
@@ -35,6 +36,8 @@ export interface PromoBannerSlotProps {
   targetContext?: Partial<TargetMatchContext>;
   /** When true, only renders banners explicitly targeted to categories, listings, or products */
   requireScopedTarget?: boolean;
+  /** When true the slot renders nothing (e.g. /explore while a listing is selected or the map is fullscreen) */
+  hidden?: boolean;
 }
 
 const IMPRESSION_SESSION_PREFIX = 'printswift_banner_imp_';
@@ -67,6 +70,48 @@ function isBannerLive(banner: AppBannerRecord, nowMs: number): boolean {
   return true;
 }
 
+const DISMISSED_SESSION_KEY = 'printswift_banner_dismissed_v1';
+/** Broadcast so sibling slots (e.g. the 3 explore_top mounts) hide a dismissed banner immediately. */
+const DISMISSED_EVENT = 'printswift:banner-dismissed';
+
+function dismissKey(placement: string, bannerId: string): string {
+  return `${placement}::${bannerId}`;
+}
+
+function readDismissedKeys(): string[] {
+  try {
+    const raw = window.sessionStorage.getItem(DISMISSED_SESSION_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Re-reads + merges before writing so concurrent slot instances never clobber each other. */
+function persistDismissedKey(key: string): string[] {
+  const merged = Array.from(new Set([...readDismissedKeys(), key]));
+  try {
+    window.sessionStorage.setItem(DISMISSED_SESSION_KEY, JSON.stringify(merged));
+  } catch {
+    // Ignore storage errors (private mode / quota)
+  }
+  try {
+    window.dispatchEvent(new CustomEvent<string>(DISMISSED_EVENT, { detail: key }));
+  } catch {
+    // Ignore — CustomEvent unsupported
+  }
+  return merged;
+}
+
+/**
+ * Expands a small visual control to a centred hit area of at least 44×44px
+ * without growing the ~30px banner row (AGENTS.md touch-target law).
+ */
+const HIT_AREA =
+  "relative after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-[calc(100%+8px)] after:min-w-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-['']";
+
 const BANNER_THEME_STYLES: Record<
   AppBannerThemeStyle,
   {
@@ -74,74 +119,70 @@ const BANNER_THEME_STYLES: Record<
     badge: string;
     title: string;
     subtitle: string;
-    sponsor: string;
     promoBtn: string;
     ctaBtn: string;
+    icon: string;
+    /** Non-compact (hero) layout only */
+    sponsor: string;
     navBtn: string;
     dotActive: string;
     dotInactive: string;
   }
 > = {
   clean: {
-    card: 'bg-white border-slate-200/90 shadow-sm dark:bg-slate-900 dark:border-slate-800',
-    badge:
-      'bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
-    title: 'text-slate-950 dark:text-white',
-    subtitle: 'text-slate-600 dark:text-slate-300',
-    sponsor: 'text-slate-500 dark:text-slate-400',
+    card: 'bg-[var(--ps-surface)] border-[var(--ps-border)] text-[var(--ps-text)]',
+    badge: 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)] border border-[var(--ps-border)]',
+    title: 'text-[var(--ps-text)]',
+    subtitle: 'text-[var(--ps-text-muted)]',
     promoBtn:
-      'bg-slate-100 hover:bg-slate-200/80 text-slate-900 border border-slate-300/80 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700',
-    ctaBtn:
-      'bg-theme-primary text-theme-primary-foreground hover:opacity-95 shadow-xs',
-    navBtn:
-      'bg-slate-100/90 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200',
-    dotActive: 'bg-theme-primary',
-    dotInactive: 'bg-slate-300 dark:bg-slate-700',
+      'bg-[var(--ps-surface-alt)] text-[var(--ps-text)] border border-dashed border-[var(--ps-border)] hover:border-[var(--ps-accent)]',
+    ctaBtn: 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] hover:opacity-95',
+    icon: 'text-[var(--ps-accent)]',
+    sponsor: 'text-[var(--ps-text-muted)]',
+    navBtn: 'bg-[var(--ps-surface-alt)] hover:bg-[var(--ps-border)] text-[var(--ps-text)]',
+    dotActive: 'bg-[var(--ps-accent)]',
+    dotInactive: 'bg-[var(--ps-border)]',
   },
   primary: {
-    card: 'bg-gradient-to-br from-[color-mix(in_srgb,hsl(var(--color-primary))_14%,white)] via-white to-[color-mix(in_srgb,hsl(var(--color-accent))_10%,white)] border-[color-mix(in_srgb,hsl(var(--color-primary))_32%,transparent)] shadow-sm dark:from-[color-mix(in_srgb,hsl(var(--color-primary))_26%,#0f172a)] dark:via-slate-900 dark:to-slate-900 dark:border-[color-mix(in_srgb,hsl(var(--color-primary))_42%,transparent)]',
-    badge: 'bg-theme-primary text-theme-primary-foreground border border-transparent',
-    title: 'text-slate-950 dark:text-white',
-    subtitle: 'text-slate-700 dark:text-slate-200',
-    sponsor: 'text-slate-600 dark:text-slate-400',
+    card: 'bg-[color-mix(in_srgb,var(--ps-accent)_10%,var(--ps-surface))] border-[color-mix(in_srgb,var(--ps-accent)_30%,var(--ps-border))] text-[var(--ps-text)]',
+    badge: 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border border-transparent',
+    title: 'text-[var(--ps-text)]',
+    subtitle: 'text-[var(--ps-text-muted)]',
     promoBtn:
-      'bg-white/90 hover:bg-white text-slate-900 border border-slate-300 dark:bg-slate-800/90 dark:hover:bg-slate-800 dark:text-white dark:border-slate-600',
-    ctaBtn:
-      'bg-theme-primary text-theme-primary-foreground hover:opacity-95 shadow-sm',
-    navBtn:
-      'bg-white/80 hover:bg-white text-slate-800 border border-slate-200/80 dark:bg-slate-800/80 dark:hover:bg-slate-800 dark:text-slate-100 dark:border-slate-700',
-    dotActive: 'bg-theme-primary',
-    dotInactive: 'bg-slate-400/50 dark:bg-slate-600',
+      'bg-[var(--ps-surface)] text-[var(--ps-text)] border border-dashed border-[color-mix(in_srgb,var(--ps-accent)_45%,transparent)] hover:border-[var(--ps-accent)]',
+    ctaBtn: 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] hover:opacity-95',
+    icon: 'text-[var(--ps-accent)]',
+    sponsor: 'text-[var(--ps-text-muted)]',
+    navBtn: 'bg-[var(--ps-surface)] hover:bg-[var(--ps-surface-alt)] text-[var(--ps-text)] border border-[var(--ps-border)]',
+    dotActive: 'bg-[var(--ps-accent)]',
+    dotInactive: 'bg-[color-mix(in_srgb,var(--ps-accent)_25%,var(--ps-border))]',
   },
   festive: {
-    card: 'bg-gradient-to-br from-amber-50 via-orange-50/70 to-amber-100/80 border-amber-300/80 shadow-sm dark:from-amber-950/75 dark:via-orange-950/60 dark:to-slate-900 dark:border-amber-700/60',
-    badge:
-      'bg-amber-500 text-amber-950 border border-amber-600/20 font-extrabold',
+    card: 'bg-gradient-to-r from-amber-50 via-orange-50/70 to-amber-100/80 border-amber-300/80 dark:from-amber-950/75 dark:via-orange-950/60 dark:to-slate-900 dark:border-amber-700/60',
+    badge: 'bg-amber-500 text-amber-950 border border-amber-600/20 font-extrabold',
     title: 'text-amber-950 dark:text-amber-50',
     subtitle: 'text-amber-900/85 dark:text-amber-200/90',
-    sponsor: 'text-amber-800/80 dark:text-amber-300/80',
     promoBtn:
-      'bg-white/90 hover:bg-white text-amber-950 border border-amber-400/60 dark:bg-amber-900/50 dark:hover:bg-amber-900/80 dark:text-amber-100 dark:border-amber-600/50',
+      'bg-white/90 hover:bg-white text-amber-950 border border-dashed border-amber-500/70 dark:bg-amber-900/50 dark:hover:bg-amber-900/80 dark:text-amber-100 dark:border-amber-500/60',
     ctaBtn:
-      'bg-amber-600 hover:bg-amber-700 text-white dark:bg-amber-500 dark:hover:bg-amber-400 dark:text-slate-950 shadow-xs',
+      'bg-amber-600 hover:bg-amber-700 text-white dark:bg-amber-500 dark:hover:bg-amber-400 dark:text-slate-950',
+    icon: 'text-amber-600 dark:text-amber-300',
+    sponsor: 'text-amber-800/80 dark:text-amber-300/80',
     navBtn:
       'bg-amber-200/70 hover:bg-amber-200 text-amber-950 dark:bg-amber-900/70 dark:hover:bg-amber-800 dark:text-amber-100',
     dotActive: 'bg-amber-600 dark:bg-amber-400',
     dotInactive: 'bg-amber-300 dark:bg-amber-800',
   },
   dark: {
-    card: 'bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 border-slate-700/90 shadow-md',
-    badge:
-      'bg-white/15 text-amber-200 border border-white/20',
+    card: 'bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 border-slate-700/90',
+    badge: 'bg-white/15 text-amber-200 border border-white/20',
     title: 'text-white',
-    subtitle: 'text-slate-200',
+    subtitle: 'text-slate-300',
+    promoBtn: 'bg-white/10 hover:bg-white/20 text-white border border-dashed border-white/35',
+    ctaBtn: 'bg-white hover:bg-slate-100 text-slate-950',
+    icon: 'text-amber-200',
     sponsor: 'text-slate-400',
-    promoBtn:
-      'bg-white/10 hover:bg-white/20 text-white border border-white/25',
-    ctaBtn:
-      'bg-white hover:bg-slate-100 text-slate-950 shadow-xs',
-    navBtn:
-      'bg-white/10 hover:bg-white/20 text-white',
+    navBtn: 'bg-white/10 hover:bg-white/20 text-white',
     dotActive: 'bg-white',
     dotInactive: 'bg-white/30',
   },
@@ -153,31 +194,48 @@ export function PromoBannerSlot({
   className = '',
   targetContext,
   requireScopedTarget = false,
+  hidden = false,
 }: PromoBannerSlotProps) {
   const { banners } = useAppConfig();
   const activeTargetContext = useActiveTargetContext(targetContext);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [direction, setDirection] = useState<1 | -1>(1);
   const [isPaused, setIsPaused] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState<number>(0);
+  // Session-scoped dismissals, hydrated after mount (SSR renders the banner, then
+  // the client hides it once sessionStorage is read — no hydration mismatch).
+  const [dismissedKeys, setDismissedKeys] = useState<string[]>([]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const trackedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     queueMicrotask(() => {
       setNowMs(Date.now());
+      setDismissedKeys(readDismissedKeys());
     });
     const clockTimer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 60_000);
-    return () => window.clearInterval(clockTimer);
+    // Sibling slot dismissed a banner → re-sync from storage (merged source of truth)
+    const onDismissed = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      const extra = typeof detail === 'string' ? [detail] : [];
+      setDismissedKeys((prev) => Array.from(new Set([...prev, ...readDismissedKeys(), ...extra])));
+      setActiveIndex(0);
+    };
+    window.addEventListener(DISMISSED_EVENT, onDismissed);
+    return () => {
+      window.clearInterval(clockTimer);
+      window.removeEventListener(DISMISSED_EVENT, onDismissed);
+    };
   }, []);
 
   const slotBanners = useMemo(() => {
+    const dismissedSet = new Set(dismissedKeys);
     return banners.filter((b) => {
       if (placement !== 'any' && b.placement !== placement) return false;
+      if (dismissedSet.has(dismissKey(placement, b.id))) return false;
       if (!isBannerLive(b, nowMs)) return false;
       if (requireScopedTarget) {
         const scope = normalizeTargetScope(b);
@@ -185,7 +243,7 @@ export function PromoBannerSlot({
       }
       return matchTargetScope(b, activeTargetContext);
     });
-  }, [banners, placement, nowMs, requireScopedTarget, activeTargetContext]);
+  }, [banners, placement, nowMs, requireScopedTarget, activeTargetContext, dismissedKeys]);
 
   const count = slotBanners.length;
   const activeBanner = count > 0 ? slotBanners[activeIndex % count] : null;
@@ -206,7 +264,7 @@ export function PromoBannerSlot({
 
   // Fire 1 impression per banner per session when slot enters viewport
   useEffect(() => {
-    if (!activeBannerId || !containerRef.current) return;
+    if (hidden || !activeBannerId || !containerRef.current) return;
     const node = containerRef.current;
 
     const recordImpressionOnce = () => {
@@ -242,19 +300,18 @@ export function PromoBannerSlot({
 
     observer.observe(node);
     return () => observer.disconnect();
-  }, [activeBannerId, trackMetric]);
+  }, [activeBannerId, trackMetric, hidden]);
 
   // Auto-advance carousel if multiple banners share this placement
   useEffect(() => {
-    if (count <= 1 || isPaused) return;
+    if (hidden || count <= 1 || isPaused) return;
     const timer = window.setInterval(() => {
-      setDirection(1);
       setActiveIndex((prev) => (prev + 1) % count);
     }, AUTO_ADVANCE_MS);
     return () => window.clearInterval(timer);
-  }, [count, isPaused]);
+  }, [count, isPaused, hidden]);
 
-  if (!activeBanner) {
+  if (hidden || !activeBanner) {
     return null;
   }
 
@@ -269,6 +326,10 @@ export function PromoBannerSlot({
     : '/explore';
   const isInternalLink = safeTarget.startsWith('/');
   const ctaText = activeBanner.cta_label?.trim() || 'Learn More';
+  const badgeText = activeBanner.badge_text?.trim() || '';
+  const subtitle = activeBanner.subtitle?.trim() || '';
+  const sponsor = activeBanner.sponsor_name?.trim() || '';
+  const LeadIcon = activeBanner.theme_style === 'festive' ? Sparkles : Megaphone;
 
   const handleCopyPromo = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -285,196 +346,333 @@ export function PromoBannerSlot({
     }, 2000);
   };
 
-  const handleStep = (delta: 1 | -1) => {
-    setDirection(delta);
-    setActiveIndex((prev) => (prev + delta + count) % count);
+  const handleNext = () => {
+    setActiveIndex((prev) => (prev + 1) % count);
   };
 
   const handleCtaClick = () => {
     trackMetric(activeBanner.id, 'click');
   };
 
+  const handleDismiss = () => {
+    const key = dismissKey(placement, activeBanner.id);
+    // Persists (re-read + merge) and broadcasts; this instance's own listener
+    // also receives the event and merges `key` into state.
+    persistDismissedKey(key);
+    setDismissedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+    setActiveIndex(0);
+  };
+
+  const ctaClass = `${HIT_AREA} inline-flex h-[22px] shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-bold whitespace-nowrap transition ${theme.ctaBtn}`;
+  const fullTextLabel = [badgeText, activeBanner.title, subtitle, sponsor ? `by ${sponsor}` : '']
+    .filter(Boolean)
+    .join(' · ');
+
+  // Non-compact (landing_* hero slots): original card layout with image, title,
+  // subtitle, promo chip, CTA and dot/arrow carousel controls.
+  if (!compact) {
+    return (
+      <div
+        ref={containerRef}
+        data-testid={`promo-banner-slot-${placement}`}
+        data-compact="false"
+        onMouseEnter={() => setIsPaused(true)}
+        onMouseLeave={() => setIsPaused(false)}
+        className={`relative w-full ${className}`}
+      >
+        <div className={`relative overflow-hidden rounded-2xl border shadow-sm transition-colors ${theme.card}`}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activeBanner.id}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22, ease: 'easeInOut' }}
+              className="flex min-h-[112px] sm:min-h-[96px] flex-col justify-center gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                {hasImage && (
+                  <div className="relative h-16 w-24 shrink-0 overflow-hidden rounded-xl border border-black/10 sm:h-16 sm:w-28 dark:border-white/10">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={activeBanner.image_url!}
+                      alt={activeBanner.title}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      onError={() =>
+                        setFailedImages((prev) => ({
+                          ...prev,
+                          [activeBanner.id]: true,
+                        }))
+                      }
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                    {badgeText && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase leading-none ${theme.badge}`}
+                      >
+                        <LeadIcon className="h-2.5 w-2.5" aria-hidden="true" />
+                        {badgeText}
+                      </span>
+                    )}
+                    {sponsor && (
+                      <span className={`truncate text-[10px] font-medium ${theme.sponsor}`}>
+                        by {sponsor}
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className={`line-clamp-1 text-sm font-bold leading-snug sm:text-base ${theme.title}`}>
+                    {activeBanner.title}
+                  </h3>
+
+                  {subtitle && (
+                    <p className={`mt-0.5 line-clamp-1 text-xs leading-snug sm:line-clamp-2 ${theme.subtitle}`}>
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+                {promoCode && (
+                  <button
+                    type="button"
+                    onClick={(e) => void handleCopyPromo(e)}
+                    aria-label={`Copy promo code ${promoCode}`}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 font-mono text-[11px] font-bold tracking-wider uppercase transition ${theme.promoBtn}`}
+                  >
+                    {copiedId === activeBanner.id ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{promoCode}</span>
+                        <Copy className="h-3 w-3 opacity-75" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {isInternalLink ? (
+                  <Link
+                    href={safeTarget}
+                    onClick={handleCtaClick}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition ${theme.ctaBtn}`}
+                  >
+                    <span>{ctaText}</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                ) : (
+                  <a
+                    href={safeTarget}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={handleCtaClick}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition ${theme.ctaBtn}`}
+                  >
+                    <span>{ctaText}</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+            </motion.div>
+          </AnimatePresence>
+
+          {count > 1 && (
+            <div className="flex items-center justify-between border-t border-black/5 px-3 dark:border-white/10">
+              <div className="flex items-center">
+                {slotBanners.map((b, idx) => {
+                  const isCurrent = idx === activeIndex % count;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      aria-label={`Show banner ${idx + 1} of ${count}`}
+                      aria-current={isCurrent ? 'true' : undefined}
+                      onClick={() => setActiveIndex(idx)}
+                      className="inline-flex h-11 min-w-11 items-center justify-center"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`block h-1.5 rounded-full transition-all ${
+                          isCurrent ? `w-5 ${theme.dotActive}` : `w-1.5 ${theme.dotInactive}`
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  aria-label="Previous banner"
+                  onClick={() => setActiveIndex((prev) => (prev - 1 + count) % count)}
+                  className="group inline-flex h-11 w-11 items-center justify-center"
+                >
+                  <span className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition ${theme.navBtn}`}>
+                    <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next banner"
+                  onClick={handleNext}
+                  className="group inline-flex h-11 w-11 items-center justify-center"
+                >
+                  <span className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition ${theme.navBtn}`}>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // v38 compact: single ~30px row — icon · one-line truncated text · code chip · CTA · n/N · ×
   return (
     <div
       ref={containerRef}
       data-testid={`promo-banner-slot-${placement}`}
+      data-compact={compact ? 'true' : 'false'}
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       className={`relative w-full ${className}`}
     >
-      <div
-        className={`relative overflow-hidden rounded-2xl border transition-colors ${theme.card}`}
-      >
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={activeBanner.id}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: 'easeInOut' }}
-            className={
-              compact
-                ? 'flex min-h-[88px] sm:min-h-[76px] flex-col justify-center gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between'
-                : 'flex min-h-[112px] sm:min-h-[96px] flex-col justify-center gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4'
-            }
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={activeBanner.id}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: 'easeInOut' }}
+          className={`flex h-[30px] w-full min-w-0 items-center gap-2 rounded-lg border pl-2 pr-0.5 transition-colors ${theme.card}`}
+        >
+          {hasImage ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={activeBanner.image_url!}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              onError={() =>
+                setFailedImages((prev) => ({
+                  ...prev,
+                  [activeBanner.id]: true,
+                }))
+              }
+              className="h-5 w-5 shrink-0 rounded object-cover"
+            />
+          ) : (
+            <LeadIcon className={`h-3.5 w-3.5 shrink-0 ${theme.icon}`} aria-hidden="true" />
+          )}
+
+          <p
+            className="min-w-0 flex-1 truncate text-[11px] leading-none sm:text-xs"
+            title={fullTextLabel}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              {hasImage && (
-                <div
-                  className={`relative shrink-0 overflow-hidden rounded-xl border border-black/10 dark:border-white/10 ${
-                    compact
-                      ? 'h-14 w-20 sm:h-14 sm:w-24'
-                      : 'h-16 w-24 sm:h-16 sm:w-28'
-                  }`}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={activeBanner.image_url!}
-                    alt={activeBanner.title}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    onError={() =>
-                      setFailedImages((prev) => ({
-                        ...prev,
-                        [activeBanner.id]: true,
-                      }))
-                    }
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-              )}
+            {badgeText && (
+              <span
+                className={`mr-1.5 hidden rounded px-1 py-0.5 align-middle text-[9px] font-bold tracking-wide uppercase leading-none sm:inline ${theme.badge}`}
+              >
+                {badgeText}
+              </span>
+            )}
+            <span className={`font-bold ${theme.title}`}>{activeBanner.title}</span>
+            {subtitle && (
+              <span className={`hidden sm:inline ${theme.subtitle}`}> · {subtitle}</span>
+            )}
+            {sponsor && (
+              <span className={`hidden md:inline ${theme.subtitle}`}> · by {sponsor}</span>
+            )}
+          </p>
 
-              <div className="min-w-0 flex-1">
-                <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                  {activeBanner.badge_text?.trim() && (
-                    <span
-                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase leading-none ${theme.badge}`}
-                    >
-                      {activeBanner.theme_style === 'festive' ? (
-                        <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
-                      ) : (
-                        <Megaphone className="h-2.5 w-2.5" aria-hidden="true" />
-                      )}
-                      {activeBanner.badge_text.trim()}
-                    </span>
-                  )}
-                  {activeBanner.sponsor_name?.trim() && (
-                    <span className={`truncate text-[10px] font-medium ${theme.sponsor}`}>
-                      by {activeBanner.sponsor_name.trim()}
-                    </span>
-                  )}
-                </div>
-
-                <h3
-                  className={`line-clamp-1 font-bold leading-snug ${
-                    compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
-                  } ${theme.title}`}
-                >
-                  {activeBanner.title}
-                </h3>
-
-                {activeBanner.subtitle?.trim() && (
-                  <p
-                    className={`mt-0.5 line-clamp-1 sm:line-clamp-2 leading-snug ${
-                      compact ? 'text-[11px]' : 'text-xs'
-                    } ${theme.subtitle}`}
-                  >
-                    {activeBanner.subtitle.trim()}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
-              {promoCode && (
-                <button
-                  type="button"
-                  onClick={(e) => void handleCopyPromo(e)}
-                  aria-label={`Copy promo code ${promoCode}`}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 font-mono text-[11px] font-bold tracking-wider uppercase transition ${theme.promoBtn}`}
-                >
-                  {copiedId === activeBanner.id ? (
-                    <>
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>{promoCode}</span>
-                      <Copy className="h-3 w-3 opacity-75" aria-hidden="true" />
-                    </>
-                  )}
-                </button>
-              )}
-
-              {isInternalLink ? (
-                <Link
-                  href={safeTarget}
-                  onClick={handleCtaClick}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition ${theme.ctaBtn}`}
-                >
-                  <span>{ctaText}</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
+          {promoCode && (
+            <button
+              type="button"
+              onClick={(e) => void handleCopyPromo(e)}
+              aria-label={`Copy promo code ${promoCode}`}
+              className={`${HIT_AREA} inline-flex h-[22px] shrink-0 items-center gap-1 rounded-md px-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${theme.promoBtn}`}
+            >
+              {copiedId === activeBanner.id ? (
+                <>
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                  <span>Copied</span>
+                </>
               ) : (
-                <a
-                  href={safeTarget}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={handleCtaClick}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition ${theme.ctaBtn}`}
-                >
-                  <span>{ctaText}</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
+                <>
+                  <span className="max-w-[88px] truncate">{promoCode}</span>
+                  <Copy className="h-2.5 w-2.5 opacity-75" aria-hidden="true" />
+                </>
               )}
-            </div>
-          </motion.div>
-        </AnimatePresence>
+            </button>
+          )}
 
-        {count > 1 && (
-          <div className="flex items-center justify-between border-t border-black/5 px-3 py-1.5 dark:border-white/10">
-            <div className="flex items-center gap-1.5">
-              {slotBanners.map((b, idx) => {
-                const isCurrent = idx === activeIndex % count;
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    aria-label={`Show banner ${idx + 1} of ${count}`}
-                    onClick={() => {
-                      setDirection(idx > activeIndex % count ? 1 : -1);
-                      setActiveIndex(idx);
-                    }}
-                    className={`h-1.5 rounded-full transition-all ${
-                      isCurrent ? `w-5 ${theme.dotActive}` : `w-1.5 ${theme.dotInactive}`
-                    }`}
-                  />
-                );
-              })}
-            </div>
+          {isInternalLink ? (
+            <Link
+              href={safeTarget}
+              onClick={handleCtaClick}
+              aria-label={ctaText}
+              className={ctaClass}
+            >
+              <span className={promoCode ? 'hidden sm:inline' : 'max-w-[96px] truncate'}>
+                {ctaText}
+              </span>
+              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </Link>
+          ) : (
+            <a
+              href={safeTarget}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleCtaClick}
+              aria-label={ctaText}
+              className={ctaClass}
+            >
+              <span className={promoCode ? 'hidden sm:inline' : 'max-w-[96px] truncate'}>
+                {ctaText}
+              </span>
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          )}
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label="Previous banner"
-                onClick={() => handleStep(-1)}
-                className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition ${theme.navBtn}`}
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Next banner"
-                onClick={() => handleStep(1)}
-                className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition ${theme.navBtn}`}
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+          {count > 1 && (
+            <button
+              type="button"
+              onClick={handleNext}
+              aria-label={`Show next banner (${(activeIndex % count) + 1} of ${count})`}
+              className={`${HIT_AREA} inline-flex h-[22px] shrink-0 items-center gap-0.5 rounded-md px-1 text-[10px] font-semibold tabular-nums opacity-70 transition hover:opacity-100`}
+            >
+              <span>
+                {(activeIndex % count) + 1}/{count}
+              </span>
+              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleDismiss}
+            aria-label="Dismiss promotion"
+            data-testid={`promo-banner-dismiss-${placement}`}
+            className="-mx-1 -my-[7px] inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md opacity-60 transition hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

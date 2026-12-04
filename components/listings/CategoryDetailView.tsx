@@ -35,6 +35,10 @@ import { useAppStore } from '@/lib/store';
 import { getPublicGoogleMapsApiKey } from '@/lib/env';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import { AreaUnit, Listing, PanoramaScene } from '@/lib/types';
+import {
+  formatListingPrice,
+  formatPriceOrRequest,
+} from '@/lib/verticals/listing-vertical-config';
 
 interface CategoryDetailViewProps {
   listing: Listing;
@@ -366,7 +370,7 @@ export function CategoryDetailView({
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-semibold text-[var(--ps-text)]">
-                    {re.priceLabel}
+                    {formatListingPrice(listing, { compact: true })}
                   </span>
                 </>
               )}
@@ -374,7 +378,9 @@ export function CategoryDetailView({
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-semibold text-[var(--ps-text)]">
-                    From ₹{listing.serviceDetails.startingPrice}
+                    {Number(listing.serviceDetails.startingPrice) > 0
+                      ? `From ${formatPriceOrRequest(listing.serviceDetails.startingPrice)}`
+                      : formatPriceOrRequest(null)}
                   </span>
                 </>
               )}
@@ -940,7 +946,7 @@ export function CategoryDetailView({
                             </div>
                             <div className="pt-2 border-t border-[var(--ps-border)] flex items-center justify-between text-xs">
                               <span className="font-bold text-[var(--ps-text)] tabular-nums">
-                                ₹{prod.price.toLocaleString('en-IN')}{' '}
+                                {formatPriceOrRequest(prod.price)}{' '}
                                 <span className="font-normal text-[10px] text-[var(--ps-text-muted)]">
                                   (Sample)
                                 </span>

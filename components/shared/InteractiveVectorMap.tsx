@@ -43,6 +43,10 @@ import {
   shouldShowPlotAndBoundary,
 } from '@/lib/rules';
 import { CHURACHANDPUR_SAMPLE_CENTER } from '@/lib/seed-data';
+import {
+  formatListingPrice,
+  PRICE_ON_REQUEST_LABEL,
+} from '@/lib/verticals/listing-vertical-config';
 import { buildLamkaRoadRoutePath } from '@/components/discovery/RouteRenderer';
 
 const CATEGORY_COLORS: Record<
@@ -895,7 +899,10 @@ export function InteractiveVectorMap({
               const isHovered = hoveredListingId === item.id;
               const re = item.realEstateDetails!;
               const parts: string[] = [];
-              if (re.priceLabel) parts.push(re.priceLabel);
+              // Shared formatter (never '₹0'); skip the on-request placeholder so the
+              // polygon label still falls back to area / title.
+              const rePolygonPrice = formatListingPrice(item, { compact: true });
+              if (rePolygonPrice !== PRICE_ON_REQUEST_LABEL) parts.push(rePolygonPrice);
               if (typeof re.plotAreaSqm === 'number' && re.plotAreaSqm > 0) {
                 parts.push(formatArea(re.plotAreaSqm, areaUnit));
               }
@@ -1067,9 +1074,9 @@ export function InteractiveVectorMap({
           const priceBubbleText =
             isRealEstatePin && rePriceNum > 0
               ? formatIndianPropertyPrice(rePriceNum, rePricePeriod)
-              : item.realEstateDetails?.priceLabel ||
-                getListingPriceLabel(item) ||
-                item.title.slice(0, 10);
+              : isRealEstatePin
+                ? formatListingPrice(item, { compact: true })
+                : getListingPriceLabel(item) || item.title.slice(0, 10);
 
           if (isRealEstatePin && !isRealEstateMode) {
             return (
@@ -1168,7 +1175,8 @@ export function InteractiveVectorMap({
             isHotelStayPin &&
             hotelMinRateRaw !== null &&
             hotelMinRateRaw !== undefined &&
-            Number.isFinite(Number(hotelMinRateRaw))
+            Number.isFinite(Number(hotelMinRateRaw)) &&
+            Number(hotelMinRateRaw) > 0
               ? Math.round(Number(hotelMinRateRaw))
               : null;
 

@@ -593,6 +593,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
             category: row.category || 'business',
             subcategory: row.subcategory || 'General',
             listingVertical: row.listing_vertical || null,
+            verticalSummary:
+              row.vertical_summary && typeof row.vertical_summary === 'object'
+                ? row.vertical_summary
+                : null,
             isBusTravel: isBusOrTravelListingRow(row),
             locality: row.locality || 'Churachandpur',
             address: row.address || 'Churachandpur',

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useHydrated } from '@/hooks/useHydrated';
+import { getActiveModalLockCount, useModalLock } from '@/hooks/useModalLock';
 import { PhoneInput } from '@/components/ui/PhoneInput';
 import {
   AlertCircle,
@@ -246,11 +247,99 @@ export function OwnerBookingManager({
   const isSuperAdminBypass = Boolean(entitlements?.is_super_admin_bypass);
   const currentUserId = user?.id ?? null;
 
+  // v38d: delegated booking staff may edit rooms / spaces (listing_booking_resources)
+  // only when the DB operator rule allows it. `is_booking_operator_for` is the exact
+  // RLS predicate on listing_booking_resources (super_admin OR owner OR active
+  // staff grant with the `booking_checkin` scope on a live parent listing), so the
+  // UI never offers an editor that RLS would refuse. Owners are unaffected.
+  const [staffResourceAccess, setStaffResourceAccess] = useState<{
+    listingId: string;
+    allowed: boolean;
+  } | null>(null);
+  const [listingOwnerId, setListingOwnerId] = useState<{
+    listingId: string;
+    ownerId: string;
+  } | null>(null);
+  const staffCanEditResources = Boolean(
+    isStaffMode &&
+      selectedListing?.id &&
+      staffResourceAccess?.listingId === selectedListing.id &&
+      staffResourceAccess.allowed
+  );
+  const canEditResources = !isStaffMode || staffCanEditResources;
+
+  useEffect(() => {
+    if (!isStaffMode || !selectedListing?.id || !isSupabaseConfigured()) return;
+    let active = true;
+    const listingId = selectedListing.id;
+    void (async () => {
+      try {
+        const [operatorRes, ownerRes] = await Promise.all([
+          supabase.rpc('is_booking_operator_for', { p_listing_id: listingId }),
+          supabase
+            .from('listings')
+            .select('owner_id')
+            .eq('id', listingId)
+            .maybeSingle(),
+        ]);
+        if (!active) return;
+        setStaffResourceAccess({
+          listingId,
+          allowed: !operatorRes.error && operatorRes.data === true,
+        });
+        const ownerId = (ownerRes.data as { owner_id?: string | null } | null)
+          ?.owner_id;
+        setListingOwnerId(ownerId ? { listingId, ownerId: String(ownerId) } : null);
+      } catch {
+        if (active) setStaffResourceAccess({ listingId, allowed: false });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isStaffMode, selectedListing?.id]);
+
+  // Staff inherit the parent owner's resource quota (never the staff member's own plan).
+  const {
+    entitlements: parentOwnerEntitlements,
+    loading: parentOwnerEntitlementsLoading,
+    limit: parentOwnerLimit,
+  } = useEffectiveEntitlements(
+    isStaffMode && listingOwnerId?.listingId === selectedListing?.id
+      ? listingOwnerId?.ownerId
+      : null,
+    isStaffMode ? selectedListing?.id || null : null
+  );
+  // Staff quota state: never fall back to the catalog default while the parent
+  // owner's entitlements are unresolved. 'unavailable' = owner could not be
+  // resolved for this listing (fail closed: Add stays disabled).
+  const staffOwnerLookupDone = Boolean(
+    isStaffMode &&
+      selectedListing?.id &&
+      staffResourceAccess?.listingId === selectedListing.id
+  );
+  const staffOwnerKnown = Boolean(
+    isStaffMode &&
+      selectedListing?.id &&
+      listingOwnerId?.listingId === selectedListing.id
+  );
+  const staffQuotaState: 'ready' | 'loading' | 'unavailable' = !isStaffMode
+    ? 'ready'
+    : staffOwnerLookupDone && !staffOwnerKnown
+      ? 'unavailable'
+      : !staffOwnerKnown ||
+          parentOwnerEntitlementsLoading ||
+          parentOwnerEntitlements === null
+        ? 'loading'
+        : 'ready';
+
   const [subTab, setSubTab] = useState<BookingSubTab>('live_desk');
   const effectiveSubTab: BookingSubTab = isStaffMode
     ? subTab === 'bus_routes'
       ? 'bus_routes'
-      : 'live_desk'
+      : subTab === 'setup' && staffCanEditResources
+        ? 'setup'
+        : 'live_desk'
     : subTab;
 
   // Data state
@@ -973,16 +1062,48 @@ export function OwnerBookingManager({
   const baseResourceQuotaLimit = isHotel
     ? getLimit(entitlements, 'max_room_types')
     : getLimit(entitlements, 'max_booking_resources');
-  const resourceQuotaLimit = isSuperAdminBypass
-    ? -1
-    : planGates.maxBookableResources !== null
-      ? planGates.maxBookableResources
-      : baseResourceQuotaLimit;
+  // Staff: parent owner's effective limit (honours super-admin bypass and
+  // entitlement overrides). The owner's `planGates.maxBookableResources` comes
+  // from the owner's own user_subscriptions row, which staff cannot read, so
+  // staff precedence is effective-entitlements only. Only meaningful when
+  // staffQuotaState === 'ready'.
+  const resourceQuotaLimit = isStaffMode
+    ? isHotel
+      ? parentOwnerLimit('max_room_types')
+      : parentOwnerLimit('max_booking_resources')
+    : isSuperAdminBypass
+      ? -1
+      : planGates.maxBookableResources !== null
+        ? planGates.maxBookableResources
+        : baseResourceQuotaLimit;
 
   const handleCancelResourceModal = useCallback(() => {
     setResourceStagedFile(null);
     setIsResourceModalOpen(false);
   }, []);
+
+  // Resource modal: scroll-lock + Android back (LIFO history stack) + Escape.
+  // Dismissal is ignored while a save/upload is in flight.
+  const handleDismissResourceModal = useCallback(() => {
+    if (isSavingResource) return;
+    handleCancelResourceModal();
+  }, [isSavingResource, handleCancelResourceModal]);
+  useModalLock(isResourceModalOpen, handleDismissResourceModal);
+  useEffect(() => {
+    if (!isResourceModalOpen) return;
+    // Lock count with only this modal open (useModalLock's effect runs first).
+    // A higher count means a nested picker (CustomSelectModal, z-[98]) is on
+    // top and owns this Escape press.
+    const baseLockCount = getActiveModalLockCount();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (getActiveModalLockCount() > baseLockCount) return;
+      e.preventDefault();
+      handleDismissResourceModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isResourceModalOpen, handleDismissResourceModal]);
 
   // Open Resource Add/Edit modal
   const openResourceModal = (res?: ListingBookingResource) => {
@@ -1021,12 +1142,25 @@ export function OwnerBookingManager({
         addons: Array.isArray(res.addons) ? [...res.addons] : [],
       });
     } else {
+      if (staffQuotaState !== 'ready') {
+        emitNotice(
+          'error',
+          staffQuotaState === 'loading'
+            ? 'Checking plan limits… please try again in a moment.'
+            : 'Plan limits could not be verified. Ask the business owner to add new spaces.'
+        );
+        return;
+      }
       if (resourceQuotaLimit >= 0 && resources.length >= resourceQuotaLimit) {
         emitNotice(
           'error',
           `Quota reached (${resourceQuotaLimit} ${
             isHotel ? 'room types' : 'booking resources'
-          }). Upgrade your plan or contact admin.`
+          }). ${
+            isStaffMode
+              ? 'Ask the business owner to upgrade their plan.'
+              : 'Upgrade your plan or contact admin.'
+          }`
         );
         return;
       }
@@ -1198,6 +1332,8 @@ export function OwnerBookingManager({
   };
 
   const handleDeleteResource = async (res: ListingBookingResource) => {
+    // Deleting inventory stays owner-only even though RLS would allow booking staff.
+    if (isStaffMode) return;
     const ok = await confirm({
       title: 'Delete Resource / Room Type?',
       description: `Remove "${res.name}" permanently from your booking inventory?`,
@@ -1472,6 +1608,15 @@ export function OwnerBookingManager({
                         label: isHotel ? 'Stays Live Desk' : 'Turfs & Venues',
                         icon: Trophy,
                       },
+                      ...(staffCanEditResources
+                        ? [
+                            {
+                              id: 'setup' as const,
+                              label: isHotel ? 'Rooms & Rates' : 'Spaces & Rates',
+                              icon: Layers,
+                            },
+                          ]
+                        : []),
                       {
                         id: 'bus_routes',
                         label: 'Bus Routes & Schedules',
@@ -1853,11 +1998,24 @@ export function OwnerBookingManager({
       )}
 
       {/* ================================================================= */}
-      {/* SUB-TAB 2: RESOURCES / ROOM TYPES & HOTEL PROFILE (OWNER ONLY)    */}
+      {/* SUB-TAB 2: RESOURCES / ROOM TYPES & HOTEL PROFILE                 */}
+      {/* Owner: full setup. Booking staff (v38d): resource add/edit only.  */}
       {/* ================================================================= */}
-      {effectiveSubTab === 'setup' && !isStaffMode && (
+      {effectiveSubTab === 'setup' && canEditResources && (
         <div className="space-y-5 min-w-0">
-          {/* Listing-Level Online Booking Mode Configuration (v35b) */}
+          {isStaffMode && (
+            <p
+              data-testid="staff-resource-editor-note"
+              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2.5 text-[11px] text-[var(--ps-text-muted)]"
+            >
+              You can add and edit {isHotel ? 'room types' : 'spaces'}, rates
+              and photos for this listing. Booking mode,{' '}
+              {isHotel ? 'hotel profile, ' : ''}payout/UPI settings and deleting
+              are managed by the business owner.
+            </p>
+          )}
+          {/* Listing-Level Online Booking Mode Configuration (v35b) — owner only */}
+          {!isStaffMode && (
           <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1914,6 +2072,7 @@ export function OwnerBookingManager({
               </div>
             </div>
           </div>
+          )}
 
           {/* Resource / Room Types CRUD */}
           <div className="space-y-3">
@@ -1928,18 +2087,36 @@ export function OwnerBookingManager({
               onResetFilters={() => setResourceSearch('')}
               actions={
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)]">
-                    Quota: {resources.length} /{' '}
-                    {resourceQuotaLimit < 0 ? 'Unlimited' : resourceQuotaLimit}
+                  <span
+                    data-testid="resource-quota-badge"
+                    aria-live="polite"
+                    className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)]"
+                  >
+                    {staffQuotaState === 'loading' ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Checking plan limits…
+                      </span>
+                    ) : staffQuotaState === 'unavailable' ? (
+                      'Plan limits unavailable — ask the owner to add spaces'
+                    ) : (
+                      <>
+                        Quota: {resources.length} /{' '}
+                        {resourceQuotaLimit < 0
+                          ? 'Unlimited'
+                          : resourceQuotaLimit}
+                      </>
+                    )}
                   </span>
                   <button
                     type="button"
                     disabled={
-                      resourceQuotaLimit >= 0 &&
-                      resources.length >= resourceQuotaLimit
+                      staffQuotaState !== 'ready' ||
+                      (resourceQuotaLimit >= 0 &&
+                        resources.length >= resourceQuotaLimit)
                     }
                     onClick={() => openResourceModal()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-bold text-[hsl(var(--color-primary-foreground))] disabled:opacity-50"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-bold text-[hsl(var(--color-primary-foreground))] disabled:opacity-50"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>{isHotel ? 'Add Room Type' : 'Add Space'}</span>
@@ -2017,19 +2194,22 @@ export function OwnerBookingManager({
                             <button
                               type="button"
                               onClick={() => openResourceModal(r)}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+                              className="inline-flex h-11 min-h-[44px] items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
                             >
                               <Edit3 className="h-3 w-3" />
                               <span>Edit</span>
                             </button>
+                            {!isStaffMode && (
                             <button
                               type="button"
                               onClick={() => void handleDeleteResource(r)}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-rose-500/30 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20"
+                              aria-label={`Delete ${r.name}`}
+                              className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-rose-500/30 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20"
                               title="Delete resource"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2040,8 +2220,8 @@ export function OwnerBookingManager({
             </ResponsiveTableScroll>
           </div>
 
-          {/* Hotel Profile Card (only for hotel_stay) */}
-          {isHotel && (
+          {/* Hotel Profile Card (only for hotel_stay) — owner only (payment/UPI policy) */}
+          {isHotel && !isStaffMode && (
             <form
               onSubmit={handleSaveHotelProfile}
               className="rounded-2xl border border-indigo-500/30 bg-[var(--ps-surface)] p-4 space-y-4"
@@ -2561,7 +2741,7 @@ export function OwnerBookingManager({
         isResourceModalOpen &&
         createPortal(
           <div
-            onClick={() => !isSavingResource && handleCancelResourceModal()}
+            onClick={handleDismissResourceModal}
             data-scroll-lock="true" className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
           >
             <form
@@ -2578,7 +2758,9 @@ export function OwnerBookingManager({
                 <button
                   type="button"
                   onClick={handleCancelResourceModal}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)]"
+                  disabled={isSavingResource}
+                  aria-label="Close"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50"
                 >
                   <X className="h-4 w-4" />
                 </button>

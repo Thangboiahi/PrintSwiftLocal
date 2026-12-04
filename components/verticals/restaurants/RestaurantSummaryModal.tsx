@@ -18,6 +18,7 @@ import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import type { MenuDietType } from '@/lib/commerce/types';
 import { supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
+import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 
 export interface RestaurantSummaryModalProps {
   listing: Listing;
@@ -292,7 +293,7 @@ export function RestaurantSummaryModal({
                     )}
                   </div>
                   <span className="font-mono font-extrabold text-orange-700 dark:text-orange-300 shrink-0 tabular-nums">
-                    ₹{Math.round(dish.base_price_inr).toLocaleString('en-IN')}
+                    {formatPriceOrRequest(dish.base_price_inr)}
                   </span>
                 </div>
               ))}

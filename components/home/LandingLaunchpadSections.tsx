@@ -36,7 +36,11 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { formatIndianPropertyPrice } from '@/lib/real-estate/helpers';
+import {
+  formatPriceOrRequest,
+  formatRealEstateDealType,
+  type RealEstateDealLabel,
+} from '@/lib/verticals/listing-vertical-config';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { ShareButton } from '@/components/ui/ShareButton';
 import {
@@ -67,6 +71,22 @@ import type {
   LandingListingPreview,
   LandingMarketPreview,
 } from '@/components/home/LandingClient';
+
+/**
+ * Deal ribbon for homepage property cards via the shared deal-type formatter.
+ * `app/page.tsx` already maps `pg_hostel` → 'PG / Hostel', so accept that too.
+ */
+function resolveLandingDealLabel(
+  transactionType: string | null | undefined
+): RealEstateDealLabel | null {
+  const raw = String(transactionType || '').trim();
+  if (!raw) return null;
+  return (
+    formatRealEstateDealType(raw) ||
+    formatRealEstateDealType(raw.toLowerCase().replace(/[\s/]+/g, '_')) ||
+    (/^pg\b/i.test(raw) ? 'PG / Hostel' : null)
+  );
+}
 
 export type HubModuleSwitchesMap = Partial<
   Record<string, boolean | { enabled?: boolean } | undefined>
@@ -433,7 +453,10 @@ export function HeroAutosuggestSearch({
           title: item.title,
           subtitle: item.locality,
           href: buildListingRoute(item.id),
-          badge: formatIndianPropertyPrice(item.priceInr, item.pricePeriod),
+          badge: formatPriceOrRequest(item.priceInr, {
+            period: item.pricePeriod,
+            compact: true,
+          }),
         });
       }
     }
@@ -481,7 +504,7 @@ export function HeroAutosuggestSearch({
           title: d.name,
           subtitle: d.restaurantName,
           href: `/listing/${encodeURIComponent(d.listingId)}`,
-          priceLabel: `₹${Math.round(d.priceInr)}`,
+          priceLabel: formatPriceOrRequest(d.priceInr),
         });
       }
     }
@@ -498,7 +521,7 @@ export function HeroAutosuggestSearch({
           href: p.listingId
             ? `/listing/${encodeURIComponent(p.listingId)}`
             : `/marketplace?q=${encodeURIComponent(p.title)}`,
-          priceLabel: `₹${Math.round(p.price)}`,
+          priceLabel: formatPriceOrRequest(p.price),
         });
       }
     }
@@ -1512,12 +1535,15 @@ export function HubVerticalSpotlights({
                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center text-[var(--ps-text-muted)]">
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white">
                         {item.vertical === 'restaurant_food' ? (
-                          <UtensilsCrossed className="w-7 h-7" />
+                          <UtensilsCrossed className="w-7 h-7" aria-hidden="true" />
                         ) : (
-                          <Store className="w-7 h-7" />
+                          <Store className="w-7 h-7" aria-hidden="true" />
                         )}
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-200">
+                          {item.vertical === 'restaurant_food' ? 'Restaurant' : 'Shop'}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -1642,12 +1668,15 @@ export function HubVerticalSpotlights({
                           className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[var(--ps-text-muted)]">
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white">
                           {item.vertical === 'hotel_stay' ? (
-                            <BedDouble className="w-7 h-7" />
+                            <BedDouble className="w-7 h-7" aria-hidden="true" />
                           ) : (
-                            <Calendar className="w-7 h-7" />
+                            <Calendar className="w-7 h-7" aria-hidden="true" />
                           )}
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-200">
+                            {item.vertical === 'hotel_stay' ? 'Stay' : 'Venue'}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -1711,10 +1740,12 @@ export function HubVerticalSpotlights({
 
           <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-3.5 md:overflow-visible md:pb-0">
             {realEstate.slice(0, 4).map((prop) => {
-              const formattedPrice = formatIndianPropertyPrice(
-                prop.priceInr,
-                prop.pricePeriod
-              );
+              // Shared formatter: price <= 0 → 'Price on Req' (never '₹0').
+              const formattedPrice = formatPriceOrRequest(prop.priceInr, {
+                period: prop.pricePeriod,
+                compact: true,
+              });
+              const dealLabel = resolveLandingDealLabel(prop.transactionType);
               return (
                 <div
                   key={prop.id}
@@ -1751,14 +1782,19 @@ export function HubVerticalSpotlights({
                           className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[var(--ps-text-muted)]">
-                          <Home className="w-7 h-7" />
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white">
+                          <Home className="w-7 h-7" aria-hidden="true" />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-200">
+                            Real Estate
+                          </span>
                         </div>
                       )}
                       <div className="absolute top-2 left-2 flex flex-wrap gap-1 max-w-[72%]">
-                        <span className="px-2 py-0.5 rounded-full bg-violet-700/95 text-white text-[10px] font-extrabold uppercase">
-                          FOR {prop.transactionType || 'SALE'}
-                        </span>
+                        {dealLabel && (
+                          <span className="px-2 py-0.5 rounded-full bg-violet-700/95 text-white text-[10px] font-extrabold uppercase">
+                            {dealLabel}
+                          </span>
+                        )}
                         {prop.isBoosted && (
                           <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold">
                             <Sparkles className="w-2.5 h-2.5" />

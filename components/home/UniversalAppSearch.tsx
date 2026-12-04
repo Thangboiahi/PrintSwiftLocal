@@ -65,6 +65,7 @@ import { formatIndianPropertyPrice } from '@/lib/real-estate/helpers';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
+import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 import type {
   LandingCivicHighlightItem,
   LandingDishPreviewItem,
@@ -1226,9 +1227,9 @@ export function UniversalAppSearch({
         group: 'items',
         sectionLabel: 'Items & Food Dishes',
         title: clean,
-        subtitle: `${splitSamplePrefix(d.restaurantName).title || d.restaurantName} · ₹${Math.round(d.priceInr)}`,
+        subtitle: `${splitSamplePrefix(d.restaurantName).title || d.restaurantName} · ${formatPriceOrRequest(d.priceInr)}`,
         href: `/listing/${encodeURIComponent(d.listingId)}?item=${encodeURIComponent(d.id)}`,
-        badge: `₹${Math.round(d.priceInr)}`,
+        badge: formatPriceOrRequest(d.priceInr),
         keywords: `${clean} ${d.restaurantName} ${d.dietaryType} dish menu`,
         icon: 'food',
       });
@@ -1240,11 +1241,11 @@ export function UniversalAppSearch({
         group: 'items',
         sectionLabel: 'Items & Food Dishes',
         title: clean,
-        subtitle: `${splitSamplePrefix(p.shopName).title || p.shopName} · ₹${Math.round(p.price)}`,
+        subtitle: `${splitSamplePrefix(p.shopName).title || p.shopName} · ${formatPriceOrRequest(p.price)}`,
         href: p.listingId
           ? `/listing/${encodeURIComponent(p.listingId)}?item=${encodeURIComponent(p.id)}`
           : `/marketplace?q=${encodeURIComponent(clean)}`,
-        badge: `₹${Math.round(p.price)}`,
+        badge: formatPriceOrRequest(p.price),
         keywords: `${clean} ${p.shopName} ${p.category} product`,
         icon: 'shop',
       });

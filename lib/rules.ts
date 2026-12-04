@@ -22,6 +22,13 @@ import {
 } from './types';
 import { generateCoverImageDataUri } from './media-generator';
 import {
+  formatListingPrice,
+  formatPriceOrRequest,
+  getListingNumericPriceInr,
+  isListingPriceOnRequest,
+  PRICE_ON_REQUEST_LABEL,
+} from './verticals/listing-vertical-config';
+import {
   matchesLocalityFilter,
   matchesLocalityKeyword,
   type LocalityInputItem,
@@ -534,20 +541,43 @@ export function getListingNumericPrice(listing: Listing): number | null {
   return null;
 }
 
+/** True when a free-text price label carries a non-zero amount (rejects '₹0', '₹ 0.00', ''). */
+function hasNonZeroPriceAmount(label: string): boolean {
+  return /[1-9]/.test(label);
+}
+
+/**
+ * Display price label for a listing card / tooltip. Never returns '₹0':
+ * zero / missing / `price_on_request` prices resolve to 'Price on Req'
+ * (real estate) or null (other categories, so callers hide the chip).
+ */
 export function getListingPriceLabel(listing: Listing): string | null {
-  if (listing.category === 'real_estate' && listing.realEstateDetails?.priceLabel) {
-    return listing.realEstateDetails.priceLabel.replace(/\s*\(Sample\)/i, '');
+  if (listing.category === 'real_estate') {
+    if (isListingPriceOnRequest(listing)) return PRICE_ON_REQUEST_LABEL;
+    if (getListingNumericPriceInr(listing, 'real_estate') !== null) {
+      return formatListingPrice(listing, { compact: true });
+    }
+    const raw = listing.realEstateDetails?.priceLabel?.replace(/\s*\(Sample\)/i, '').trim();
+    return raw && hasNonZeroPriceAmount(raw) ? raw : PRICE_ON_REQUEST_LABEL;
   }
   if (listing.category === 'service' && listing.serviceDetails?.priceRangeText) {
-    return listing.serviceDetails.priceRangeText.replace(/\s*\(Sample\)/i, '');
+    const text = listing.serviceDetails.priceRangeText.replace(/\s*\(Sample\)/i, '').trim();
+    if (text && hasNonZeroPriceAmount(text)) return text;
+    const starting = listing.serviceDetails.startingPrice;
+    return typeof starting === 'number' && starting > 0
+      ? `From ${formatPriceOrRequest(starting)}`
+      : null;
   }
   if (listing.category === 'business' && listing.businessDetails) {
-    const cat = listing.businessDetails.catalogue;
-    if (cat && cat.length > 0) {
-      const minP = Math.min(...cat.map((c) => c.price));
-      return `From ₹${minP.toLocaleString('en-IN')} (${listing.businessDetails.priceRange})`;
+    const tier = listing.businessDetails.priceRange;
+    const prices = (listing.businessDetails.catalogue ?? [])
+      .map((c) => c.price)
+      .filter((p) => Number.isFinite(p) && p > 0);
+    if (prices.length > 0) {
+      const from = `From ${formatPriceOrRequest(Math.min(...prices))}`;
+      return tier ? `${from} (${tier})` : from;
     }
-    return `Price Tier: ${listing.businessDetails.priceRange}`;
+    return tier ? `Price Tier: ${tier}` : null;
   }
   return null;
 }
@@ -2058,6 +2088,13 @@ export interface SelectedListingOverlayLayoutParams {
   isDrawToolboxOpen?: boolean;
   isSplitScreen?: boolean;
   isMobileLandscape?: boolean;
+  /**
+   * Fullscreen Pick N Drop HUD is visible (fullscreen map + Pick N Drop open +
+   * not in A/B picker mode). Its collapsed bar (summary + service switch,
+   * ~130px incl. bottom-4) owns the bottom of the map, so the floating card and
+   * bottom-docked toolbars are lifted above it.
+   */
+  isPndHudVisible?: boolean;
 }
 
 export interface SelectedListingOverlayLayoutResult {
@@ -2089,7 +2126,9 @@ export function resolveSelectedListingOverlayLayout(
     isDrawToolboxOpen = false,
     isSplitScreen,
     isMobileLandscape = false,
+    isPndHudVisible = false,
   } = params;
+  const liftAbovePndHud = isFullscreenMap && isPndHudVisible;
 
   const effectiveSplitScreen =
     isSplitScreen !== undefined ? isSplitScreen : isDesktopViewport;
@@ -2126,7 +2165,9 @@ export function resolveSelectedListingOverlayLayout(
   let positionClasses = '';
   if (shouldRenderFloatingOverlay) {
     if (isFullscreenMap || effectiveSplitScreen) {
-      const verticalClass = isMobileLandscape
+      const verticalClass = liftAbovePndHud
+        ? 'bottom-[140px]'
+        : isMobileLandscape
         ? 'bottom-2'
         : isFullscreenMap
           ? 'bottom-3'
@@ -2147,7 +2188,15 @@ export function resolveSelectedListingOverlayLayout(
   let toolbarBottomOffsetClass = effectiveSplitScreen
     ? 'bottom-3 lg:bottom-7'
     : 'bottom-[92px] lg:bottom-7';
-  if (isFullscreenMap) {
+  if (liftAbovePndHud) {
+    if (shouldRenderFloatingOverlay) {
+      toolbarBottomOffsetClass = hasBottomLeftToolbar
+        ? 'bottom-[352px] sm:bottom-[368px]'
+        : 'bottom-[352px] sm:bottom-[148px]';
+    } else {
+      toolbarBottomOffsetClass = 'bottom-[148px]';
+    }
+  } else if (isFullscreenMap) {
     if (shouldRenderFloatingOverlay) {
       toolbarBottomOffsetClass = hasBottomLeftToolbar
         ? 'bottom-[212px] sm:bottom-[228px] lg:bottom-[228px]'

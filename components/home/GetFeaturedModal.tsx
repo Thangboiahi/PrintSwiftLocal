@@ -26,6 +26,7 @@ import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { PHONE_REGEX } from '@/lib/validators';
 import { useModalLock } from '@/hooks/useModalLock';
+import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 
 
 export type FeaturedSlotSection =
@@ -193,7 +194,10 @@ export function GetFeaturedModal({
                 ),
                 entityType: 'product',
                 slotSection: 'featured_products',
-                subtitle: `Product · ₹${Number(p.price || 0).toLocaleString('en-IN')}/${String(p.unit || 'unit')}`,
+                subtitle:
+                  Number(p.price || 0) > 0
+                    ? `Product · ${formatPriceOrRequest(Number(p.price))}/${String(p.unit || 'unit')}`
+                    : `Product · ${formatPriceOrRequest(null)}`,
               });
             }
           }

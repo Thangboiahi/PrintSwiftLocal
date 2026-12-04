@@ -82,6 +82,7 @@ import {
   normalizeWhatsAppPhone,
 } from '@/lib/utils/whatsapp';
 import { attachPublicAuthorProfiles } from '@/lib/supabase/public-profiles';
+import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 
 type BulletinCategory =
   | 'announcement'
@@ -1444,7 +1445,9 @@ export default function BulletinPage() {
                           : item.title;
                       const chipSub = hasProduct
                         ? item.linkedProduct?.price != null
-                          ? `₹${Number(item.linkedProduct.price).toLocaleString('en-IN')}/${item.linkedProduct.unit || 'item'}`
+                          ? Number(item.linkedProduct.price) > 0
+                            ? `${formatPriceOrRequest(item.linkedProduct.price)}/${item.linkedProduct.unit || 'item'}`
+                            : formatPriceOrRequest(null)
                           : item.linkedListing?.title || 'Shop & Food'
                         : hasListing
                           ? item.linkedListing?.locality || activeHubName

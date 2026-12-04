@@ -25,6 +25,7 @@ import { ShopSummaryModal } from '@/components/verticals/shops/ShopSummaryModal'
 import { resolveListingVertical } from '@/components/verticals/MapCardRegistry';
 import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
+import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
 import { CATEGORY_LABELS, getListingPriceLabel } from '@/lib/rules';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import type { Listing } from '@/lib/types';
@@ -277,7 +278,7 @@ export function SummaryModalRegistry({
         onClose={onClose}
         testId="quick-summary-modal"
         ariaLabel={`Quick summary for ${listing.title}`}
-        categoryLabel={listing.subcategory || CATEGORY_LABELS[listing.category]}
+        categoryLabel={getListingVerticalConfig(listing).eyebrowLabel}
         shareVerticalBadge={CATEGORY_LABELS[listing.category]}
         sharePriceLabel={priceLabel || null}
         priceHighlight={

@@ -95,6 +95,12 @@ import {
   type PopularLocalityRecord,
 } from '@/lib/home/homepage-config';
 import { attachPublicAuthorProfiles } from '@/lib/supabase/public-profiles';
+import {
+  formatPriceOrRequest,
+  getListingVerticalConfig,
+} from '@/lib/verticals/listing-vertical-config';
+import type { Listing, ListingCategory } from '@/lib/types';
+import type { ListingVertical } from '@/lib/verticals/types';
 
 export interface LandingListingPreview {
   id: string;
@@ -102,6 +108,8 @@ export interface LandingListingPreview {
   category: string;
   subcategory: string;
   listingVertical?: string | null;
+  /** Raw `listings.vertical_summary` — lets cards resolve the shared vertical config. */
+  verticalSummary?: Record<string, unknown> | null;
   isBusTravel?: boolean;
   locality: string;
   address: string;
@@ -282,14 +290,24 @@ function resolveListingHumanLabel(listing: LandingListingPreview): string {
   ) {
     return 'Bus & Travel';
   }
-  const v = String(listing.listingVertical || '').toLowerCase();
-  if (v === 'restaurant_food') return 'Food & Café';
-  if (v === 'shop_catalogue') return 'Local Shop';
-  if (v === 'print_digital') return 'Print & Digital';
-  if (v === 'hotel_stay') return 'Hotel & Stay';
-  if (v === 'real_estate') return 'Real Estate';
-  if (v === 'public_civic') return 'Civic & Help';
-  if (v === 'booking_venue') return 'Turf & Venue';
+  // Shared vertical config: most specific human eyebrow (subcategory → property /
+  // stay type → vertical name), never 'General'. Preview rows are a partial Listing.
+  try {
+    const pseudoListing = {
+      id: listing.id,
+      title: listing.title,
+      category: (listing.category || 'business') as ListingCategory,
+      subcategory: listing.subcategory || '',
+      listing_vertical: (listing.listingVertical || null) as ListingVertical | null,
+      vertical_summary: listing.verticalSummary || null,
+      locality: listing.locality,
+      address: listing.address,
+    } as unknown as Listing;
+    const eyebrow = getListingVerticalConfig(pseudoListing).eyebrowLabel;
+    if (eyebrow) return eyebrow;
+  } catch {
+    // fall through to the legacy label below
+  }
   const sub = String(listing.subcategory || '').trim();
   if (sub && sub.toLowerCase() !== 'general') {
     return formatCategoryLabel(sub);
@@ -326,6 +344,8 @@ interface ResilientThumbProps {
   src: string | null;
   alt: string;
   fallbackIcon: React.ReactNode;
+  /** Optional vertical label shown under the icon when there is no cover. */
+  fallbackLabel?: string | null;
   className?: string;
 }
 
@@ -333,18 +353,28 @@ function ResilientThumb({
   src,
   alt,
   fallbackIcon,
+  fallbackLabel,
   className = 'h-32 w-full',
 }: ResilientThumbProps) {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
+    // High-contrast no-cover fallback: white icon + slate-200 label on a dark gradient.
     return (
       <div
-        className={`relative flex items-center justify-center overflow-hidden bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 ${className}`}
+        className={`relative flex flex-col items-center justify-center gap-1.5 overflow-hidden bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white ${className}`}
       >
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 text-theme-primary shadow-xs">
+        <div
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white shadow-xs"
+          aria-hidden="true"
+        >
           {fallbackIcon}
         </div>
+        {fallbackLabel && (
+          <span className="max-w-[90%] truncate px-2 text-[10px] font-bold uppercase tracking-wider text-slate-200">
+            {fallbackLabel}
+          </span>
+        )}
       </div>
     );
   }
@@ -705,6 +735,7 @@ export default function LandingClient({
                 listingVertical: row.listing_vertical
                   ? String(row.listing_vertical)
                   : null,
+                verticalSummary: vs,
                 isBusTravel:
                   vs.booking_mode === 'per_seat' ||
                   Boolean(vs.has_bus_routes) ||
@@ -1987,6 +2018,7 @@ export default function LandingClient({
                           src={listing.imageUrl}
                           alt={clean.title}
                           fallbackIcon={<Building2 className="h-4 w-4" />}
+                          fallbackLabel={catLabel}
                           className="h-28 w-full"
                         />
                         <div className="flex flex-1 flex-col justify-between p-3 pb-2">
@@ -2121,7 +2153,13 @@ export default function LandingClient({
                 const productHref = product.listingId
                   ? `/listing/${encodeURIComponent(product.listingId)}`
                   : `/marketplace?hub=${encodeURIComponent(activeHubSlug)}&q=${encodeURIComponent(product.title)}`;
-                const priceText = `₹${product.price.toLocaleString('en-IN')} / ${product.unit}`;
+                // Shared formatter: price <= 0 / missing → 'Price on Req' (never '₹0').
+                const hasProductPrice = Number(product.price) > 0;
+                const productPriceLabel = formatPriceOrRequest(product.price);
+                const priceText =
+                  hasProductPrice && product.unit
+                    ? `${productPriceLabel} / ${product.unit}`
+                    : productPriceLabel;
                 return (
                   <motion.div
                     key={product.id}
@@ -2163,11 +2201,13 @@ export default function LandingClient({
                               )}
                             </div>
                             <p className="mt-1 text-sm font-extrabold tabular-nums text-[var(--ps-accent)] leading-snug pb-0.5">
-                              ₹{product.price.toLocaleString('en-IN')}
-                              <span className="text-[11px] font-normal text-[var(--ps-text-muted)] leading-snug">
-                                {' '}
-                                / {product.unit}
-                              </span>
+                              {productPriceLabel}
+                              {hasProductPrice && product.unit ? (
+                                <span className="text-[11px] font-normal text-[var(--ps-text-muted)] leading-snug">
+                                  {' '}
+                                  / {product.unit}
+                                </span>
+                              ) : null}
                             </p>
                           </div>
                         </div>

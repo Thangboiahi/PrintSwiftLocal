@@ -68,6 +68,7 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import type { ListingCategory } from '@/lib/types';
 import { attachPublicAuthorProfiles } from '@/lib/supabase/public-profiles';
+import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 
 type SavedHubTab =
   | 'places'
@@ -1484,13 +1485,18 @@ export default function SavedHubPage() {
                   prod.shopPhone || office.whatsapp
                 );
                 const templateBase = (office.whatsapp_enquiry_template || '').trim();
+                // Never quote '₹0' for zero / missing product prices.
+                const savedProdHasPrice = Number(prod.priceInr) > 0;
+                const savedProdPriceNote = savedProdHasPrice
+                  ? ` (${formatPriceOrRequest(prod.priceInr)})`
+                  : '';
                 const enquiryMsg = templateBase
-                  ? `${templateBase} — "${prod.title}" (₹${prod.priceInr}) at ${prod.shopName}`
+                  ? `${templateBase} — "${prod.title}"${savedProdPriceNote} at ${prod.shopName}`
                   : buildContextualWhatsAppMessage({
                       type: 'listing_enquiry',
                       listingTitle: prod.shopName,
                       locality: prod.shopLocality,
-                      customNote: `Saw "${prod.title}" (₹${prod.priceInr}) saved on DD oodle. Is it currently available?`,
+                      customNote: `Saw "${prod.title}"${savedProdPriceNote} saved on DD oodle. Is it currently available?`,
                     });
                 const waHref = waDigits
                   ? buildWhatsAppUrl(waDigits, enquiryMsg)
@@ -1520,11 +1526,13 @@ export default function SavedHubPage() {
                       <div className="p-3.5 space-y-1.5">
                         <div className="flex items-baseline justify-between gap-2">
                           <span className="text-base font-extrabold tabular-nums text-[var(--ps-text)]">
-                            ₹{prod.priceInr.toLocaleString('en-IN')}
-                            <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
-                              {' '}
-                              / {prod.unit}
-                            </span>
+                            {formatPriceOrRequest(prod.priceInr)}
+                            {savedProdHasPrice && prod.unit ? (
+                              <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
+                                {' '}
+                                / {prod.unit}
+                              </span>
+                            ) : null}
                           </span>
                           <div className="flex items-center gap-1.5">
                             {crossHubLabel && (

@@ -44,6 +44,7 @@ import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import { useAppStore } from '@/lib/store';
 import { AreaUnit, Listing } from '@/lib/types';
 import { ListingThumbnail } from './SelectedListingCard';
+import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface ListingCardProps {
@@ -153,6 +154,10 @@ export function ListingCard({
     (Array.isArray(re?.panoramas) &&
       re.panoramas.some((p) => Boolean(p?.imageUrl?.trim())));
 
+  const eyebrowLabel = useMemo(
+    () => getListingVerticalConfig(item, { printProfile }).eyebrowLabel,
+    [item, printProfile]
+  );
   const vertical =
     item.is_civic_record || item.listing_vertical === 'public_civic'
       ? 'public_civic'
@@ -341,7 +346,7 @@ export function ListingCard({
 
   const handleOpenRichShare = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const categoryText = item.subcategory || CATEGORY_LABELS[item.category] || item.category;
+    const categoryText = eyebrowLabel;
     const payload = buildListingSharePayload(
       {
         id: item.id,
@@ -420,7 +425,7 @@ export function ListingCard({
             <div className="flex items-center justify-between gap-1.5">
               <div className="flex items-center gap-1 min-w-0 overflow-hidden">
                 <span className="px-1.5 py-0.5 rounded-md bg-[var(--ps-surface-alt)] text-[9.5px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] truncate max-w-[140px]">
-                  {item.subcategory || CATEGORY_LABELS[item.category]}
+                  {eyebrowLabel}
                 </span>
                 {showOutsideViewportBadge && (
                   <span

@@ -55,6 +55,7 @@ import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
 import { emitBadgesRefresh, setCartCount } from '@/lib/badges/badge-bus';
+import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 
 export interface RestaurantMenuClientProps {
   listingId: string;
@@ -792,7 +793,7 @@ export function RestaurantMenuClient({
                     <ShareButton
                       compact
                       title={item.name}
-                      text={`${item.name} (₹${Math.round(item.base_price_inr).toLocaleString('en-IN')}) at ${listingTitle} on DD oodle`}
+                      text={`${item.name}${Number(item.base_price_inr) > 0 ? ` (${formatPriceOrRequest(item.base_price_inr)})` : ''} at ${listingTitle} on DD oodle`}
                       url={`/listing/${encodeURIComponent(listingId)}?item=${encodeURIComponent(item.id)}`}
                       label={`Share ${item.name}`}
                       testId={`share-menu-item-${item.id}`}
@@ -806,7 +807,9 @@ export function RestaurantMenuClient({
                   </p>
                 )}
                 <p className="font-mono text-xs font-extrabold text-orange-700 dark:text-orange-300">
-                  ₹{Math.round(item.base_price_inr).toLocaleString('en-IN')}
+                  {formatPriceOrRequest(item.base_price_inr, {
+                    onRequestLabel: item.variants.length > 0 ? 'See options' : undefined,
+                  })}
                   {item.variants.length > 0 && (
                     <span className="ml-1 font-sans text-[10px] font-normal text-[var(--ps-text-muted)]">
                       · Customizable

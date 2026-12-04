@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
-import { ShareButton } from '@/components/ui/ShareButton';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
@@ -42,6 +41,7 @@ import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
 import { emitBadgesRefresh, setCartCount } from '@/lib/badges/badge-bus';
+import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 
 export interface StorefrontProductItem {
   id: string;
@@ -52,6 +52,47 @@ export interface StorefrontProductItem {
   unit_label: string | null;
   shop_category_tag: string | null;
   in_stock: boolean;
+  /** v38d: first product photo (`marketplace_products.image_urls[0]`) for the 52px thumb. */
+  image_url?: string | null;
+  /** v38d: tracked stock count (only when `track_inventory`), else null. */
+  stock_quantity?: number | null;
+}
+
+function formatStockLabel(prod: StorefrontProductItem): string {
+  if (!prod.in_stock) return 'Out of stock';
+  if (typeof prod.stock_quantity === 'number' && prod.stock_quantity > 0) {
+    return prod.stock_quantity <= 5
+      ? `Only ${prod.stock_quantity} left`
+      : `${prod.stock_quantity} in stock`;
+  }
+  return 'In stock';
+}
+
+/** 52×52 product thumbnail with a text-free icon fallback (and broken-image recovery). */
+function StorefrontThumb({ src, title }: { src: string | null | undefined; title: string }) {
+  const [failed, setFailed] = useState(false);
+  const url = src?.trim() || '';
+  if (!url || failed) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]"
+      >
+        <Package className="h-5 w-5" />
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt={title}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="h-[52px] w-[52px] shrink-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] object-cover"
+    />
+  );
 }
 
 export interface ShopStorefrontClientProps {
@@ -104,7 +145,8 @@ export function ShopStorefrontClient({
   // Basket: productId -> qty
   const [cart, setCart] = useState<Record<string, number>>({});
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  useModalLock(Boolean(isCheckoutOpen));
+  // v38d: Android back / swipe-back closes the checkout sheet (LIFO modal back stack).
+  useModalLock(Boolean(isCheckoutOpen), () => setIsCheckoutOpen(false));
   const allowPickNDrop = Boolean(profile.allow_pick_n_drop && canDispatchPnd);
   const [handoverMode, setHandoverMode] = useState<ShopHandoverMode>(
     profile.allow_counter_pickup || !allowPickNDrop
@@ -181,6 +223,16 @@ export function ShopStorefrontClient({
     };
   }, [canOrderOnline]);
 
+  // v38d: Escape closes the checkout sheet (not while an order is being placed).
+  useEffect(() => {
+    if (!isCheckoutOpen || typeof window === 'undefined') return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !isSubmitting) setIsCheckoutOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isCheckoutOpen, isSubmitting]);
+
   const categoryTags = useMemo(() => {
     const set = new Set<string>();
     for (const p of products) {
@@ -220,6 +272,18 @@ export function ShopStorefrontClient({
   useEffect(() => {
     setCartCount(totalItems);
   }, [totalItems]);
+
+  // v38d: while the floating cart bar is mounted, flag <html> so the AssistantWidget
+  // launcher (z-[55], docks on either edge near the bottom) hides instead of covering it.
+  const isFloatingCartVisible = canOrderOnline && totalItems > 0;
+  useEffect(() => {
+    if (!isFloatingCartVisible || typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.setAttribute('data-floating-cart-open', 'true');
+    return () => {
+      root.removeAttribute('data-floating-cart-open');
+    };
+  }, [isFloatingCartVisible]);
 
   const subtotalInr = cartEntries.reduce(
     (s, e) => s + e.product.price * e.qty,
@@ -383,7 +447,7 @@ export function ShopStorefrontClient({
   return (
     <section
       data-testid="shop-storefront-client"
-      className="rounded-2xl border border-sky-500/30 bg-[var(--ps-surface)] p-5 shadow-xs space-y-4"
+      className="rounded-2xl border border-sky-500/30 bg-[var(--ps-surface)] p-3 sm:p-5 shadow-xs space-y-4"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
@@ -485,161 +549,205 @@ export function ShopStorefrontClient({
 
       {/* Search & Filters (Subscribed) */}
       {hasActiveEntitlement && (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[180px]">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+        <div className="space-y-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
             <input
-              type="text"
+              type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search items in this store…"
-              className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-8 pr-3 text-xs"
+              aria-label="Search items in this store"
+              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
             />
           </div>
-          <label className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={inStockOnly}
-              onChange={(e) => setInStockOnly(e.target.checked)}
-            />
-            <span>In Stock Only</span>
-          </label>
-          {categoryTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setSelectedTag('all')}
-                className={`h-7 rounded-md px-2 text-[11px] font-bold ${
-                  selectedTag === 'all'
-                    ? 'bg-sky-600 text-white'
-                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                }`}
-              >
-                All
-              </button>
-              {categoryTags.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => setSelectedTag(tag)}
-                  className={`h-7 rounded-md px-2 text-[11px] font-bold ${
-                    selectedTag === tag
-                      ? 'bg-sky-600 text-white'
-                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                  }`}
+          {/* v38d: In Stock toggle + horizontally scrollable category chips (single row) */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={inStockOnly}
+              onClick={() => setInStockOnly((v) => !v)}
+              data-testid="shop-in-stock-toggle"
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors cursor-pointer ${
+                inStockOnly
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+              }`}
+            >
+              {inStockOnly ? (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Package className="h-3.5 w-3.5 text-[var(--ps-text-muted)]" aria-hidden="true" />
+              )}
+              <span>In Stock Only</span>
+            </button>
+            {categoryTags.length > 0 && (
+              <>
+                <span aria-hidden="true" className="h-6 w-px shrink-0 bg-[var(--ps-border)]" />
+                <div
+                  role="group"
+                  aria-label="Filter by category"
+                  data-testid="shop-category-chips"
+                  className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar"
                 >
-                  {tag}
-                </button>
-              ))}
-            </div>
-          )}
+                  {['all', ...categoryTags].map((tag) => {
+                    const active = selectedTag === tag;
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSelectedTag(tag)}
+                        className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full border px-3 text-[11px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[var(--btn-primary-bg)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        {tag === 'all' ? 'All' : tag}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Product Grid (max 8 read-only if !hasActiveEntitlement) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {(hasActiveEntitlement ? filteredProducts : products.slice(0, 8)).map(
-          (prod) => {
-            const qty = cart[prod.id] || 0;
-            return (
-              <div
-                key={prod.id}
-                data-item-id={prod.id}
-                className={`rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 flex flex-col justify-between gap-2 transition-all duration-300 ${
-                  !prod.in_stock ? 'opacity-60' : ''
-                } ${
-                  highlightedItemId === prod.id
-                    ? 'ring-2 ring-[var(--ps-accent)] bg-[var(--ps-accent)]/8'
-                    : ''
-                }`}
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="text-xs font-extrabold text-[var(--ps-text)] line-clamp-2">
+      {/* v38d: compact catalogue rows (max 8 read-only if !hasActiveEntitlement) */}
+      {(() => {
+        const visibleProducts = hasActiveEntitlement
+          ? filteredProducts
+          : products.slice(0, 8);
+        if (visibleProducts.length === 0) {
+          return (
+            <p
+              data-testid="shop-catalogue-empty"
+              className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-6 text-center text-xs text-[var(--ps-text-muted)]"
+            >
+              {products.length === 0
+                ? 'This store has not published catalogue items yet.'
+                : 'No items match your filters.'}
+            </p>
+          );
+        }
+        return (
+          <ul
+            data-testid="shop-catalogue-list"
+            className="divide-y divide-[var(--ps-border)] overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]"
+          >
+            {visibleProducts.map((prod) => {
+              const qty = cart[prod.id] || 0;
+              const unitText = prod.unit_label || prod.unit || 'Unit';
+              const stockText = formatStockLabel(prod);
+              return (
+                <li
+                  key={prod.id}
+                  data-item-id={prod.id}
+                  className={`flex items-center gap-3 px-3 py-2 transition-colors duration-300 ${
+                    highlightedItemId === prod.id
+                      ? 'bg-[var(--ps-accent)]/10 ring-2 ring-inset ring-[var(--ps-accent)]'
+                      : ''
+                  }`}
+                >
+                  <div className={!prod.in_stock ? 'opacity-60' : ''}>
+                    <StorefrontThumb src={prod.image_url} title={prod.title} />
+                  </div>
+
+                  <div className={`min-w-0 flex-1 ${!prod.in_stock ? 'opacity-70' : ''}`}>
+                    <p
+                      className="truncate text-xs font-extrabold text-[var(--ps-text)]"
+                      title={prod.description ? `${prod.title} — ${prod.description}` : prod.title}
+                    >
                       {prod.title}
                     </p>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="font-mono text-xs font-extrabold text-sky-700 dark:text-sky-300 tabular-nums">
-                        ₹{Math.round(prod.price).toLocaleString('en-IN')}
-                      </span>
-                      {canDispatchPnd && (
-                        <Link
-                          href={`/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listingId)}&itemId=${encodeURIComponent(prod.id)}&itemTitle=${encodeURIComponent(prod.title)}&serviceType=parcel`}
-                          title={`Pick N Drop ${prod.title}`}
-                          aria-label={`Book Pick N Drop for ${prod.title}`}
-                          data-testid={`pnd-shop-item-${prod.id}`}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors"
-                        >
-                          <Truck className="h-3 w-3" aria-hidden="true" />
-                        </Link>
-                      )}
-                      <ShareButton
-                        compact
-                        title={prod.title}
-                        text={`${prod.title} (₹${Math.round(prod.price).toLocaleString('en-IN')}) at ${listingTitle} on DD oodle`}
-                        url={`/listing/${encodeURIComponent(listingId)}?item=${encodeURIComponent(prod.id)}`}
-                        label={`Share ${prod.title}`}
-                        testId={`share-shop-item-${prod.id}`}
-                        className="h-6 w-6"
-                      />
-                    </div>
-                  </div>
-                  <p className="mt-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                    {prod.unit_label || prod.unit || 'Unit'}
-                    {prod.shop_category_tag ? ` · ${prod.shop_category_tag}` : ''}
-                  </p>
-                  {prod.description && (
-                    <p className="mt-1 text-[11px] text-[var(--ps-text-muted)] line-clamp-2">
-                      {prod.description}
-                    </p>
-                  )}
-                </div>
-
-                {canOrderOnline && (
-                  <div className="flex items-center justify-end pt-1">
-                    {!prod.in_stock ? (
-                      <span className="rounded-md bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                        Out of Stock
-                      </span>
-                    ) : qty === 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => adjustQty(prod.id, 1)}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-sky-600 hover:bg-sky-700 px-3.5 text-xs font-bold text-white transition-colors cursor-pointer"
+                    <p className="truncate text-[11px] font-medium text-[var(--ps-text-muted)]">
+                      <span>{unitText}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span
+                        className={
+                          prod.in_stock
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : 'text-rose-700 dark:text-rose-300'
+                        }
                       >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>Add</span>
-                      </button>
-                    ) : (
-                      <div className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-500/10 px-0.5">
-                        <button
-                          type="button"
-                          onClick={() => adjustQty(prod.id, -1)}
-                          aria-label={`Decrease ${prod.title} quantity`}
-                          className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 cursor-pointer"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="min-w-[20px] text-center font-mono text-xs font-extrabold tabular-nums">
-                          {qty}
+                        {stockText}
+                      </span>
+                    </p>
+                    <p className="font-mono text-xs font-extrabold text-[var(--ps-text)] tabular-nums">
+                      {formatPriceOrRequest(prod.price)}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center">
+                    {canDispatchPnd && qty === 0 && (
+                      <Link
+                        href={`/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listingId)}&itemId=${encodeURIComponent(prod.id)}&itemTitle=${encodeURIComponent(prod.title)}&serviceType=parcel`}
+                        title={`Pick N Drop ${prod.title}`}
+                        aria-label={`Book Pick N Drop for ${prod.title}`}
+                        data-testid={`pnd-shop-item-${prod.id}`}
+                        className="inline-flex h-11 w-11 items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] transition-colors"
+                      >
+                        <Truck className="h-4 w-4" aria-hidden="true" />
+                      </Link>
+                    )}
+                    {canOrderOnline &&
+                      (!prod.in_stock ? (
+                        <span className="inline-flex min-h-[44px] items-center px-1 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                          Sold out
                         </span>
+                      ) : qty === 0 ? (
                         <button
                           type="button"
                           onClick={() => adjustQty(prod.id, 1)}
-                          aria-label={`Increase ${prod.title} quantity`}
-                          className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 cursor-pointer"
+                          aria-label={`Add ${prod.title} to cart`}
+                          data-testid={`shop-add-${prod.id}`}
+                          className="group inline-flex min-h-[44px] items-center py-1.5 pl-1 cursor-pointer"
                         >
-                          <Plus className="h-3.5 w-3.5" />
+                          <span className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--btn-primary-bg)] bg-[var(--btn-primary-bg)] px-3 text-[11px] font-extrabold text-[var(--btn-primary-fg)] transition-opacity group-hover:opacity-90">
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Add</span>
+                          </span>
                         </button>
-                      </div>
-                    )}
+                      ) : (
+                        <div
+                          role="group"
+                          aria-label={`${prod.title} quantity`}
+                          className="inline-flex items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => adjustQty(prod.id, -1)}
+                            aria-label={`Decrease ${prod.title} quantity`}
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-l-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                          >
+                            <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <span
+                            aria-live="polite"
+                            className="min-w-[20px] text-center font-mono text-xs font-extrabold tabular-nums text-[var(--ps-text)]"
+                          >
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => adjustQty(prod.id, 1)}
+                            aria-label={`Increase ${prod.title} quantity`}
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-r-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
                   </div>
-                )}
-              </div>
-            );
-          }
-        )}
-      </div>
+                </li>
+              );
+            })}
+          </ul>
+        );
+      })()}
 
       {/* Free Basic Listing Call/Enquire Strip */}
       {!hasActiveEntitlement && (
@@ -660,29 +768,52 @@ export function ShopStorefrontClient({
         </div>
       )}
 
-      {/* Sticky Bottom Basket Bar */}
-      {canOrderOnline && totalItems > 0 && (
-        <div className="sticky bottom-16 lg:bottom-4 z-30 flex items-center justify-between gap-3 rounded-2xl border border-sky-500/40 bg-slate-950 px-4 py-3 text-white shadow-xl">
-          <div>
-            <p className="text-xs font-extrabold">
-              {totalItems} {totalItems === 1 ? 'item' : 'items'} ·{' '}
-              <span className="font-mono">
-                ₹{Math.round(subtotalInr).toLocaleString('en-IN')}
-              </span>
-            </p>
-            <p className="text-[10px] text-slate-300">
-              {meetsMinOrder
-                ? 'Ready for pickup or Pick N Drop checkout'
-                : `Add ₹${Math.ceil(profile.min_order_inr - subtotalInr)} more to meet min order`}
-            </p>
-          </div>
+      {/* v38d: floating cart bar — sits above the portrait BottomNav (56px incl. safe area;
+          bar bottom = 4rem + safe area, so it clears it); in landscape (no bottom nav) it drops
+          to the viewport edge, and on compact landscape (<1024px) it is inset past the 78px
+          vertical nav rail. While mounted it sets html[data-floating-cart-open] so the
+          AssistantWidget launcher hides instead of covering View Cart. Opens the existing checkout. */}
+      {isFloatingCartVisible && (
+        <div
+          data-testid="shop-floating-cart-bar"
+          className="pointer-events-none fixed inset-x-0 z-[45] flex justify-center px-3 bottom-[calc(4rem+env(safe-area-inset-bottom))] landscape:bottom-[calc(1rem+env(safe-area-inset-bottom))] [@media(orientation:landscape)_and_(max-width:1023px)]:pl-[90px]"
+        >
           <button
             type="button"
             onClick={() => setIsCheckoutOpen(true)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 px-4 text-xs font-extrabold text-slate-950 cursor-pointer"
+            aria-label={`View cart: ${totalItems} ${totalItems === 1 ? 'item' : 'items'}, ${formatPriceOrRequest(subtotalInr)}`}
+            className="pointer-events-auto flex min-h-[52px] w-full max-w-xl items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-950 px-4 py-2 text-left text-white shadow-xl transition-colors hover:bg-slate-900 cursor-pointer"
           >
-            <span>Checkout</span>
-            <ArrowRight className="h-3.5 w-3.5" />
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10">
+                <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+                <span className="absolute -right-1.5 -top-1.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-black text-white tabular-nums">
+                  {totalItems}
+                </span>
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-extrabold">
+                  View Cart ·{' '}
+                  {[
+                    profile.allow_counter_pickup || !allowPickNDrop
+                      ? 'Counter Pickup'
+                      : null,
+                    allowPickNDrop ? 'Pick N Drop' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' / ')}
+                </span>
+                <span className="block truncate text-[10px] text-slate-200">
+                  {meetsMinOrder
+                    ? `${totalItems} ${totalItems === 1 ? 'item' : 'items'} in cart`
+                    : `Add ₹${Math.ceil(profile.min_order_inr - subtotalInr).toLocaleString('en-IN')} more to meet min order`}
+                </span>
+              </span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-sm font-extrabold tabular-nums">
+              {formatPriceOrRequest(subtotalInr)}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </span>
           </button>
         </div>
       )}

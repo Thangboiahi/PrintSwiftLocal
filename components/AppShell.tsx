@@ -213,6 +213,22 @@ function AppShellInner({
     };
   }, []);
 
+  // v38d: DiscoveryWorkspace publishes whether /explore has a selected listing
+  const [isExploreListingSelected, setIsExploreListingSelected] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncExploreSelection = () => {
+      setIsExploreListingSelected(
+        document.documentElement.dataset.exploreListingSelected === 'true'
+      );
+    };
+    syncExploreSelection();
+    window.addEventListener('dd:explore-selection-change', syncExploreSelection);
+    return () => {
+      window.removeEventListener('dd:explore-selection-change', syncExploreSelection);
+    };
+  }, []);
+
   const isHeaderHidden =
     !isFullscreenMap &&
     !isMobileSearchFocused &&
@@ -668,7 +684,12 @@ function AppShellInner({
           />
 
           <OfflineBanner />
-          <GlobalAnnouncementBar />
+          {/* v38d: auto-hide on /explore while a listing is selected (fullscreen
+              already unmounts the whole top chrome). Height re-measures via the
+              ResizeObserver on topChromeRef → --app-header-height stays correct. */}
+          {!(pathname === '/explore' && isExploreListingSelected) && (
+            <GlobalAnnouncementBar />
+          )}
         </motion.div>
       )}
 

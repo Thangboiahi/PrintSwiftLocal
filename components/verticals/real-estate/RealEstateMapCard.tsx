@@ -21,10 +21,16 @@ import {
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import {
-  formatIndianPropertyPrice,
   formatSangamArea,
   getFreshnessState,
 } from '@/lib/real-estate/helpers';
+import {
+  formatPriceOrRequest,
+  getListingNumericPriceInr,
+  getRealEstateDealLabel,
+  isListingPriceOnRequest,
+  type RealEstateDealLabel,
+} from '@/lib/verticals/listing-vertical-config';
 import type {
   RealEstateAvailabilityStatus,
   RealEstateDealType,
@@ -50,6 +56,13 @@ export interface RealEstateMapCardProps {
   onCenterOnMap: () => void;
   onToggleSave: () => void;
 }
+
+const DEAL_LABEL_TO_TYPE: Record<RealEstateDealLabel, RealEstateDealType> = {
+  'For Sale': 'sale',
+  'For Rent': 'rent',
+  'For Lease': 'lease',
+  'PG / Hostel': 'pg_hostel',
+};
 
 const DEAL_RIBBON_META: Record<
   RealEstateDealType,
@@ -98,25 +111,23 @@ export function RealEstateMapCard({
   const summary = (item.vertical_summary || {}) as Record<string, unknown>;
   const re = item.realEstateDetails;
 
-  const dealType = (
-    typeof summary.deal_type === 'string' &&
-    summary.deal_type in DEAL_RIBBON_META
-      ? summary.deal_type
-      : 'sale'
-  ) as RealEstateDealType;
+  // Shared deal resolver (vertical_summary.deal_type → deal_type → legacy is_rental).
+  const dealLabel = getRealEstateDealLabel(item);
+  const dealType: RealEstateDealType | null = dealLabel
+    ? DEAL_LABEL_TO_TYPE[dealLabel]
+    : null;
   const propertyType = (
     typeof summary.property_type === 'string' &&
     summary.property_type in PROPERTY_TYPE_SHORT
       ? summary.property_type
       : 'house'
   ) as RealEstatePropertyType;
-  const priceInr = Number(summary.price_inr ?? re?.askingPrice ?? 0);
   const pricePeriod = (
     typeof summary.price_period === 'string'
       ? summary.price_period
-      : dealType === 'sale'
-        ? 'total'
-        : 'monthly'
+      : dealType === 'rent' || dealType === 'pg_hostel'
+        ? 'monthly'
+        : 'total'
   ) as RealEstatePricePeriod;
 
   const bedrooms =
@@ -190,8 +201,16 @@ export function RealEstateMapCard({
     specParts.push(sangamFormatted);
   }
 
-  const dealRibbon = DEAL_RIBBON_META[dealType];
-  const priceLabel = formatIndianPropertyPrice(priceInr, pricePeriod);
+  const dealRibbon = dealType ? DEAL_RIBBON_META[dealType] : null;
+  // Never '₹0': price <= 0 / price_on_request → 'Price on Req'.
+  const priceLabel = formatPriceOrRequest(
+    getListingNumericPriceInr(item, 'real_estate'),
+    {
+      priceOnRequest: isListingPriceOnRequest(item),
+      period: pricePeriod,
+      compact: true,
+    }
+  );
   const coverUrl = item.coverImage?.trim() || '';
   const cleanTitle = item.title.replace(/^\[SAMPLE\]\s*/i, '');
 
@@ -203,10 +222,14 @@ export function RealEstateMapCard({
     e.stopPropagation();
     openShareSheet({
       title: cleanTitle,
-      text: `${cleanTitle} (${dealRibbon.label}) in ${item.locality} on DD oodle`,
+      text: dealRibbon
+        ? `${cleanTitle} (${dealRibbon.label}) in ${item.locality} on DD oodle`
+        : `${cleanTitle} in ${item.locality} on DD oodle`,
       url: `/listing/${encodeURIComponent(item.id)}`,
       imageUrl: coverUrl || null,
-      verticalBadge: `Real Estate · ${dealRibbon.label}`,
+      verticalBadge: dealRibbon
+        ? `Real Estate · ${dealRibbon.label}`
+        : 'Real Estate',
       categoryLabel: PROPERTY_TYPE_SHORT[propertyType],
       locality: item.locality,
       priceLabel,
@@ -257,11 +280,13 @@ export function RealEstateMapCard({
               <Home className="h-6 w-6" />
             </div>
           )}
-          <span
-            className={`absolute left-0 top-0 rounded-br-lg px-1.5 py-0.5 text-[8.5px] font-extrabold tracking-wider ${dealRibbon.cls}`}
-          >
-            {dealRibbon.label}
-          </span>
+          {dealRibbon && (
+            <span
+              className={`absolute left-0 top-0 rounded-br-lg px-1.5 py-0.5 text-[8.5px] font-extrabold tracking-wider ${dealRibbon.cls}`}
+            >
+              {dealRibbon.label}
+            </span>
+          )}
         </div>
 
         <div className="min-w-0 flex-1 space-y-1">

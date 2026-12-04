@@ -19,7 +19,10 @@ import { RestaurantMapCard } from '@/components/verticals/restaurants/Restaurant
 import { ShopMapCard } from '@/components/verticals/shops/ShopMapCard';
 import type { Listing } from '@/lib/types';
 import type { ListingVertical } from '@/lib/verticals/types';
-import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
+import {
+  resolveListingLiveCapabilities,
+  resolveListingVertical as resolveSharedListingVertical,
+} from '@/lib/verticals/capabilities';
 
 export interface MapCardRegistryProps extends ListingCardProps {
   onOpenSummary: (listing: Listing) => void;
@@ -34,19 +37,12 @@ const TURNAROUND_LABELS: Record<string, string> = {
   next_day: 'Next-Day',
 };
 
+/** Delegates to the shared client+server-safe resolver in `lib/verticals/capabilities`. */
 export function resolveListingVertical(
   listing: Listing,
   hasPrintProfile: boolean
 ): ListingVertical {
-  if (listing.is_civic_record || listing.listing_vertical === 'public_civic') {
-    return 'public_civic';
-  }
-  if (listing.listing_vertical && listing.listing_vertical !== 'general') {
-    return listing.listing_vertical;
-  }
-  if (hasPrintProfile) return 'print_digital';
-  if (listing.category === 'real_estate') return 'real_estate';
-  return 'general';
+  return resolveSharedListingVertical(listing, hasPrintProfile);
 }
 
 export function MapCardRegistry({

@@ -178,6 +178,7 @@ import {
   ResponsiveLayoutProfile,
 } from '@/lib/types';
 import { ListingThumbnail, SelectedListingCard } from './SelectedListingCard';
+import { ListingSummarySheetActionsContext } from './ListingSummarySheetShell';
 import { ListingFeed } from '@/components/listings/ListingFeed';
 import { InteractiveVectorMap } from '@/components/shared/InteractiveVectorMap';
 import {
@@ -215,6 +216,7 @@ import {
   PriceRangeFilterOption,
 } from './FilterDrawerModal';
 import { PickNDropPanel } from '@/components/pickndrop/PickNDropPanel';
+import { PickNDropFullscreenHud } from './PickNDropFullscreenHud';
 import { PickNDropCrosshairPicker } from '@/components/pickndrop/PickNDropCrosshairPicker';
 import {
   PickNDropRouteLayer,
@@ -234,7 +236,15 @@ import {
   type JourneyTravelMode,
   type JourneyTurnStep,
 } from './MapJourneyStudio';
-import { RealEstateZoomPolygonsLayer } from './RealEstateZoomPolygonsLayer';
+import {
+  RealEstateZoomPolygonsLayer,
+  extractExactRealEstatePolygon,
+  fitMapToPlotPolygon,
+} from './RealEstateZoomPolygonsLayer';
+import {
+  formatListingPrice as formatPlotPriceLabel,
+  PRICE_ON_REQUEST_LABEL,
+} from '@/lib/verticals/listing-vertical-config';
 import {
   patchPickNDropDraft,
   readPickNDropDraft,
@@ -556,9 +566,9 @@ function getRealEstatePolygonLabel(
   const re = listing.realEstateDetails;
   if (!re) return listing.title;
   const parts: string[] = [];
-  if (re.priceLabel) {
-    parts.push(re.priceLabel);
-  }
+  // v38d: never surface the stale '₹0' realEstateDetails.priceLabel — shared formatter
+  // returns 'Price on Req' for price <= 0 / price_on_request.
+  parts.push(formatPlotPriceLabel(listing, { compact: true }));
   if (typeof re.plotAreaSqm === 'number' && re.plotAreaSqm > 0) {
     parts.push(formatArea(re.plotAreaSqm, areaUnit));
   }
@@ -902,22 +912,61 @@ function MapGeometryAndViewportSync({
     };
   }, [map, suppressNextIdleRef]);
 
-  // Smoothly pan to selected listing without forcing an aggressive zoom-in that shrinks map bounds
+  // Smoothly pan to selected listing without forcing an aggressive zoom-in that shrinks map bounds.
+  // v38d: real-estate plots with a polygon instead fit the boundary (mobile-aware padding)
+  // and cap the zoom adaptively by plot area (see fitMapToPlotPolygon).
   const prevSelectedIdRef = useRef<string | null>(null);
+  const plotFitCleanupRef = useRef<(() => void) | null>(null);
+  const plotFitRef = useRef<{ listingId: string; at: number } | null>(null);
+  const selectedListingRef = useRef<Listing | null>(selectedListing);
+  useEffect(() => {
+    selectedListingRef.current = selectedListing;
+  }, [selectedListing]);
+  useEffect(() => {
+    return () => {
+      plotFitCleanupRef.current?.();
+      plotFitCleanupRef.current = null;
+    };
+  }, []);
+  /** Fits the selected plot polygon; returns false when the listing has no valid ring. */
+  const fitSelectedPlot = useCallback(
+    (listing: Listing): boolean => {
+      if (!map) return false;
+      const plotRing = extractExactRealEstatePolygon(listing);
+      if (!plotRing) return false;
+      plotFitCleanupRef.current?.();
+      plotFitCleanupRef.current = null;
+      const cleanup = fitMapToPlotPolygon(map, plotRing);
+      if (!cleanup) return false;
+      plotFitCleanupRef.current = cleanup;
+      plotFitRef.current = { listingId: listing.id, at: Date.now() };
+      programmaticMoveUntilRef.current = Date.now() + 2000;
+      if (suppressNextIdleRef) {
+        suppressNextIdleRef.current = true;
+      }
+      return true;
+    },
+    [map, suppressNextIdleRef]
+  );
   useEffect(() => {
     if (!map) return;
     const nextId = selectedListing?.id || null;
     if (nextId && nextId !== prevSelectedIdRef.current && selectedListing) {
       prevSelectedIdRef.current = nextId;
-      programmaticMoveUntilRef.current = Date.now() + 650;
+      plotFitCleanupRef.current?.();
+      plotFitCleanupRef.current = null;
       if (suppressNextIdleRef) {
         suppressNextIdleRef.current = true;
       }
-      map.panTo(selectedListing.coordinates);
+      // Plot polygon → fitBounds + adaptive zoom cap; otherwise a plain pan.
+      if (!fitSelectedPlot(selectedListing)) {
+        programmaticMoveUntilRef.current = Date.now() + 650;
+        map.panTo(selectedListing.coordinates);
+      }
     } else if (!nextId) {
       prevSelectedIdRef.current = null;
     }
-  }, [map, selectedListing, isDesktopPanelOpen, suppressNextIdleRef]);
+  }, [map, selectedListing, isDesktopPanelOpen, suppressNextIdleRef, fitSelectedPlot]);
 
   // Recenter trigger
   useEffect(() => {
@@ -938,6 +987,33 @@ function MapGeometryAndViewportSync({
     if (!map || !clusterExpansionTarget) return;
     if (clusterExpansionTarget.seq === prevClusterSeqRef.current) return;
     prevClusterSeqRef.current = clusterExpansionTarget.seq;
+    // v38d: centre-on-listing / zoom-to-item requests for the selected plot use the
+    // polygon fit (+ adaptive zoom cap) instead of a flat panTo + setZoom that would
+    // undo the fit performed by the selection effect above.
+    const selectedForPlot = selectedListingRef.current;
+    const plotRing = selectedForPlot
+      ? extractExactRealEstatePolygon(selectedForPlot)
+      : null;
+    if (selectedForPlot && plotRing) {
+      const near = (a: LatLngPoint, b: LatLngPoint) =>
+        Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lng - b.lng) < 1e-5;
+      const lats = plotRing.map((pt) => pt.lat);
+      const lngs = plotRing.map((pt) => pt.lng);
+      const bboxCenter = {
+        lat: (Math.min(...lats) + Math.max(...lats)) / 2,
+        lng: (Math.min(...lngs) + Math.max(...lngs)) / 2,
+      };
+      const targetsSelectedPlot =
+        near(clusterExpansionTarget.center, selectedForPlot.coordinates) ||
+        near(clusterExpansionTarget.center, bboxCenter);
+      if (targetsSelectedPlot) {
+        const recentFit = plotFitRef.current;
+        const alreadyFitting =
+          recentFit?.listingId === selectedForPlot.id &&
+          Date.now() - recentFit.at < 1500;
+        if (alreadyFitting || fitSelectedPlot(selectedForPlot)) return;
+      }
+    }
     programmaticMoveUntilRef.current = Date.now() + 650;
     if (suppressNextIdleRef) {
       suppressNextIdleRef.current = true;
@@ -949,7 +1025,7 @@ function MapGeometryAndViewportSync({
     };
     map.panTo(clusterExpansionTarget.center);
     map.setZoom(clusterExpansionTarget.zoom);
-  }, [map, clusterExpansionTarget, suppressNextIdleRef]);
+  }, [map, clusterExpansionTarget, suppressNextIdleRef, fitSelectedPlot]);
 
   // Zoom +/- button sync
   const prevZoomSeqRef = useRef<number>(0);
@@ -1232,15 +1308,14 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
       summary.price_period === 'monthly' || summary.price_period === 'yearly'
         ? summary.price_period
         : 'total';
-    const rawFallbackLabel =
-      listing.realEstateDetails?.priceLabel || getListingPriceLabel(listing);
-    const hasNumericPriceLabel =
-      typeof rawFallbackLabel === 'string' && /\d/.test(rawFallbackLabel);
+    // v38d: never fall back to the stale '₹0' realEstateDetails.priceLabel — the shared
+    // formatter returns 'Price on Req' for price <= 0 / price_on_request.
+    const sharedPlotPrice = formatPlotPriceLabel(listing, { compact: true });
     const priceBubbleText =
       Number.isFinite(summaryPrice) && summaryPrice > 0
         ? formatIndianPropertyPrice(summaryPrice, summaryPeriod)
-        : hasNumericPriceLabel
-          ? rawFallbackLabel
+        : sharedPlotPrice !== PRICE_ON_REQUEST_LABEL
+          ? sharedPlotPrice
           : null;
     const isBoosted = caps.isBoostedRealEstate;
 
@@ -3316,6 +3391,20 @@ export function DiscoveryWorkspace({
   const [selectedListingId, setSelectedListingId] = useState<string | null>(
     null
   );
+  // v38d: publish "explore has a selected listing" so AppShell can auto-hide the
+  // GlobalAnnouncementBar (same window-event pattern as dd:console-drawer-change).
+  const hasExploreSelection = Boolean(selectedListingId);
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const publish = (selected: boolean) => {
+      if (selected) root.dataset.exploreListingSelected = 'true';
+      else delete root.dataset.exploreListingSelected;
+      window.dispatchEvent(new Event('dd:explore-selection-change'));
+    };
+    publish(hasExploreSelection);
+    return () => publish(false);
+  }, [hasExploreSelection]);
   const [selectedFullListingsById, setSelectedFullListingsById] = useState<
     Record<string, Listing>
   >({});
@@ -5588,6 +5677,12 @@ export function DiscoveryWorkspace({
     [mapZoomLevel]
   );
 
+  // Summary sheet header actions (Recenter lives only in the sheet, not the floating card)
+  const summarySheetActions = useMemo(
+    () => ({ onRecenterListing: handleCenterOnListing }),
+    [handleCenterOnListing]
+  );
+
   // Zoom to Item: For listings with area geometry, fit the map to that geometry; for point-only listings, centre the point and use an appropriate zoom (Step 4F-A)
   const handleZoomToItem = useCallback((target: Listing) => {
     if (!hasValidListingCoordinates(target)) return;
@@ -6369,6 +6464,10 @@ export function DiscoveryWorkspace({
     }
   };
 
+  // v38d: fullscreen Pick N Drop HUD owns the bottom of the map while visible
+  const isPndHudVisible =
+    isActiveView && isFullscreenMap && isPickNDropOpen && !isPndPickerMode;
+
   // Step 4A & 4C: Coordinated Selected Listing Overlay Layout
   const selectedOverlayLayout = useMemo(
     () =>
@@ -6383,6 +6482,7 @@ export function DiscoveryWorkspace({
         mapToolbarPosition,
         drawToolboxPosition,
         isDrawToolboxOpen,
+        isPndHudVisible,
       }),
     [
       selectedListing,
@@ -6395,6 +6495,7 @@ export function DiscoveryWorkspace({
       mapToolbarPosition,
       drawToolboxPosition,
       isDrawToolboxOpen,
+      isPndHudVisible,
     ]
   );
 
@@ -7844,7 +7945,12 @@ export function DiscoveryWorkspace({
             activeLayoutProfile.useBottomNav ? 'pb-20' : 'pb-6'
           } max-w-[1600px] w-full mx-auto`}
         >
-          <PromoBannerSlot placement="explore_top" compact className="mb-3" />
+          <PromoBannerSlot
+            placement="explore_top"
+            compact
+            className="mb-3"
+            hidden={Boolean(selectedListingId) || isFullscreenMap}
+          />
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <div className="flex items-center gap-2">
@@ -8746,6 +8852,46 @@ export function DiscoveryWorkspace({
               />
             )}
 
+            {/* Pick N Drop fullscreen HUD: the docked sheet/side panel unmount in fullscreen, so this hosts the same PickNDropPanel (quotes + booking) in a collapsible floating sheet */}
+            {isActiveView && isFullscreenMap && isPickNDropOpen && (
+              <PickNDropFullscreenHud
+                activeFareInr={pndActiveFareInr}
+                isSuppressed={isPndPickerMode}
+                // Handed back once on HUD unmount (fullscreen exit) — never live, see HUD header.
+                onServiceModeChange={setPndServiceType}
+                onVehicleSlugChange={setPndVehicleSlug}
+                panelProps={{
+                  isActive: isPickNDropOpen,
+                  onBackToListings: handleClosePickNDrop,
+                  pickup: pndPickup,
+                  dropoff: pndDropoff,
+                  onChangePickup: updatePndPickup,
+                  onChangeDropoff: updatePndDropoff,
+                  activePinTarget: pndPinTarget,
+                  onSelectPinTarget: (target) => {
+                    setPndPinTarget(target);
+                    patchPickNDropDraft({ activePinTarget: target });
+                    if (target) {
+                      setIsPndPickerMode(true);
+                      setPndPickerStep(target);
+                    }
+                  },
+                  onTripTypeChange: setPndTripType,
+                  initialServiceMode: pndServiceType,
+                  initialTripType: pndTripType,
+                  initialVehicleSlug: pndVehicleSlug,
+                  routeMetrics: pndRouteMetrics,
+                  isRouting: pndIsRouting,
+                  routeError: pndRouteError,
+                  onRetryRoute: handleRetryPndRoute,
+                  attachedItem: pndAttachedItem,
+                  onDismissAttachedItem: () => setPndAttachedItem(null),
+                  initialNotes: pndInitialNotes,
+                  onActiveFareChange: setPndActiveFareInr,
+                }}
+              />
+            )}
+
             {/* Phase 60-B/C: Fallback Tap-to-Pin Banner (only shown when crosshair picker is NOT active so dual Dropoff banners never stack) */}
             {isPickNDropOpen && pndPinTarget && !isPndPickerMode && (
               <div
@@ -8910,9 +9056,11 @@ export function DiscoveryWorkspace({
                     </div>
                     <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
                       {hoveredListing.locality}
-                      {getListingPriceLabel(hoveredListing)
-                        ? ` · ${getListingPriceLabel(hoveredListing)}`
-                        : ''}
+                      {(() => {
+                        // Safe label: never '₹0' (zero/missing/on-request → 'Price on Req' or hidden).
+                        const hoverPriceLabel = getListingPriceLabel(hoveredListing);
+                        return hoverPriceLabel ? ` · ${hoverPriceLabel}` : '';
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -9362,7 +9510,6 @@ export function DiscoveryWorkspace({
                     variant="mobile-overlay"
                     isLoadingDetails={isLoadingSelectedDetails}
                     onClearSelection={handleClearSelection}
-                    onCenterOnMap={() => handleCenterOnListing(selectedListing)}
                     onZoomToItem={() => handleZoomToItem(selectedListing)}
                     onGetDirections={handleGetDirectionsToListing}
                     routeEstimate={
@@ -9591,7 +9738,11 @@ export function DiscoveryWorkspace({
                           : 'Tap expand to finish your Pick N Drop booking'}
                       </div>
                     ) : (
-                      (selectedListing || filteredListings[0]) && (
+                      // Hide the 'Selected:' strip while the floating selected card is open
+                      // (it already shows the same listing); 'Top match:' remains when nothing is selected.
+                      (selectedListing
+                        ? !selectedOverlayLayout.shouldRenderFloatingOverlay
+                        : Boolean(filteredListings[0])) && (
                         <div className="text-[11px] text-[var(--ps-text-muted)] truncate mt-0.5">
                           {selectedListing ? 'Selected: ' : 'Top match: '}
                           <strong className="text-[var(--ps-text)]">
@@ -9637,6 +9788,7 @@ export function DiscoveryWorkspace({
                         placement="explore_top"
                         compact
                         className="col-span-full"
+                        hidden={Boolean(selectedListingId) || isFullscreenMap}
                       />
                     )}
                     {panelMode === 'pick_n_drop' ? (
@@ -9982,7 +10134,11 @@ export function DiscoveryWorkspace({
                   }`}
                 >
                   {panelMode !== 'pick_n_drop' && (
-                    <PromoBannerSlot placement="explore_top" compact />
+                    <PromoBannerSlot
+                      placement="explore_top"
+                      compact
+                      hidden={Boolean(selectedListingId) || isFullscreenMap}
+                    />
                   )}
                   {panelMode === 'pick_n_drop' ? (
                     <PickNDropPanel
@@ -10158,6 +10314,9 @@ export function DiscoveryWorkspace({
 
       {/* Phase 72-B: Polymorphic Summary Modal Registry (Portal z-[85], terminal for public_civic) */}
       {isActiveView && (
+        <ListingSummarySheetActionsContext.Provider
+          value={summarySheetActions}
+        >
         <SummaryModalRegistry
           listing={summaryModalListing}
           printProfile={
@@ -10178,6 +10337,7 @@ export function DiscoveryWorkspace({
             handleGetDirectionsToListing(target);
           }}
         />
+        </ListingSummarySheetActionsContext.Provider>
       )}
 
       {/* =====================================================================

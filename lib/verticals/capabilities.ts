@@ -88,22 +88,36 @@ export function toLightweightLogoSrc(rawUrl: string, sizePx = 64): string {
   }
 }
 
+/**
+ * Single source of truth for resolving a listing's vertical (client + server safe).
+ * Re-used by MapCardRegistry / SummaryModalRegistry (via their re-export),
+ * `resolveListingLiveCapabilities` and `getListingVerticalConfig`.
+ */
+export function resolveListingVertical(
+  listing: Listing,
+  hasPrintProfile: boolean
+): ListingVertical {
+  if (listing.is_civic_record || listing.listing_vertical === 'public_civic') {
+    return 'public_civic';
+  }
+  if (listing.listing_vertical && listing.listing_vertical !== 'general') {
+    return listing.listing_vertical;
+  }
+  if (hasPrintProfile) return 'print_digital';
+  if (listing.category === 'real_estate') return 'real_estate';
+  return 'general';
+}
+
 export function resolveListingLiveCapabilities(
   listing: Listing,
   printProfile?: PrintProfileBadgeSummary | null,
   hubSwitches?: HubModuleSwitchFlags | null
 ): ListingLiveCapabilities {
   const summary = (listing.vertical_summary || {}) as Record<string, unknown>;
-  const vertical: ListingVertical =
-    listing.is_civic_record || listing.listing_vertical === 'public_civic'
-      ? 'public_civic'
-      : listing.listing_vertical && listing.listing_vertical !== 'general'
-        ? listing.listing_vertical
-        : printProfile
-          ? 'print_digital'
-          : listing.category === 'real_estate'
-            ? 'real_estate'
-            : 'general';
+  const vertical: ListingVertical = resolveListingVertical(
+    listing,
+    Boolean(printProfile)
+  );
 
   const isOfficialPrintSwift =
     vertical !== 'public_civic' &&

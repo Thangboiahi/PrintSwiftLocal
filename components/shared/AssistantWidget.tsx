@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -110,6 +111,9 @@ const DEFAULT_DOCK_STATE: PersistedDockState = {
 };
 const LAUNCHER_SIZE = 44;
 const EDGE_MARGIN = 12;
+/** Below Tailwind `sm` (640px) the opened assistant renders as a bottom sheet. */
+const MOBILE_SHEET_MAX_WIDTH_PX = 640;
+const MOBILE_SHEET_MEDIA_QUERY = `(max-width: ${MOBILE_SHEET_MAX_WIDTH_PX - 0.02}px)`;
 const EDGE_SPRING = { type: 'spring', stiffness: 420, damping: 32 } as const;
 const DRAG_THRESHOLD_PX = 6;
 
@@ -395,9 +399,19 @@ function resolveAssistantReply(
 function detectExternalOverlayOpen(isSelfMobileModalLocked: boolean): boolean {
   if (typeof document === 'undefined') return false;
   const activeCount = getActiveModalLockCount();
-  const externalLockCount = isSelfMobileModalLocked
-    ? Math.max(0, activeCount - 1)
-    : activeCount;
+  // GlobalOverlayScrollGuard holds one extra lock whenever any aria-modal /
+  // data-scroll-lock element is mounted. When the only such element is our own
+  // mobile sheet, that lock is ours too and must not count as external —
+  // otherwise the sheet closes itself ~1 frame after opening.
+  const overlayEls = Array.from(
+    document.querySelectorAll('[aria-modal="true"], [data-scroll-lock="true"]')
+  );
+  const guardLockIsSelf =
+    overlayEls.length > 0 &&
+    overlayEls.every((el) => el.closest('[data-testid="assistant-widget-root"]'));
+  const selfLockCount =
+    (isSelfMobileModalLocked ? 1 : 0) + (guardLockIsSelf ? 1 : 0);
+  const externalLockCount = Math.max(0, activeCount - selfLockCount);
   if (externalLockCount > 0) return true;
   const externalDialogs = document.querySelectorAll(
     '[role="dialog"][aria-modal="true"]:not([data-testid="assistant-widget-panel"])'
@@ -409,6 +423,21 @@ function detectPndDrawerOpen(): boolean {
   if (typeof document === 'undefined') return false;
   return (
     document.documentElement.getAttribute('data-pnd-drawer-open') === 'true'
+  );
+}
+
+/**
+ * v38d: shop storefront floating cart bar (max-w-xl, centered) occupies the launcher's
+ * bottom dock band on viewports < 1024px; on wider screens the edge-docked launcher
+ * sits clear of it, so only hide below that.
+ */
+function detectFloatingCartOpen(): boolean {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return false;
+  }
+  return (
+    window.innerWidth < 1024 &&
+    document.documentElement.getAttribute('data-floating-cart-open') === 'true'
   );
 }
 
@@ -742,8 +771,18 @@ export function AssistantWidget() {
   useEffect(() => {
     if (!mounted || typeof window === 'undefined') return;
 
+    // < 640px (Tailwind `sm`) renders the opened panel as a bottom sheet.
+    // matchMedia keeps this responsive to rotation/resize; the initial state
+    // stays `false` so SSR and the first client render agree.
+    const mediaQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia(MOBILE_SHEET_MEDIA_QUERY)
+        : null;
+
     const syncViewportMode = () => {
-      const nextIsMobile = window.innerWidth < 768;
+      const nextIsMobile = mediaQuery
+        ? mediaQuery.matches
+        : window.innerWidth < MOBILE_SHEET_MAX_WIDTH_PX;
       setIsMobileViewport(nextIsMobile);
       if (nextIsMobile && isOpen) {
         window.requestAnimationFrame(scrollMessagesToBottom);
@@ -751,11 +790,39 @@ export function AssistantWidget() {
     };
 
     syncViewportMode();
-    window.addEventListener('resize', syncViewportMode);
+    if (mediaQuery) {
+      if (typeof mediaQuery.addEventListener === 'function') {
+        mediaQuery.addEventListener('change', syncViewportMode);
+      } else {
+        mediaQuery.addListener(syncViewportMode);
+      }
+    } else {
+      window.addEventListener('resize', syncViewportMode);
+    }
     return () => {
-      window.removeEventListener('resize', syncViewportMode);
+      if (mediaQuery) {
+        if (typeof mediaQuery.removeEventListener === 'function') {
+          mediaQuery.removeEventListener('change', syncViewportMode);
+        } else {
+          mediaQuery.removeListener(syncViewportMode);
+        }
+      } else {
+        window.removeEventListener('resize', syncViewportMode);
+      }
     };
   }, [mounted, isOpen, scrollMessagesToBottom]);
+
+  // Escape closes the opened panel (mobile sheet and desktop window).
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen]);
 
   const snapLauncherTo = useCallback(
     (target: PersistedDockState, withSpring: boolean) => {
@@ -802,7 +869,10 @@ export function AssistantWidget() {
   }, [mounted, clampPanelPosition, pathname, snapLauncherTo]);
 
   const isMobileDrawerLockedRef = useRef(isMobileDrawerLocked);
-  useEffect(() => {
+  // Layout effect: must update before useModalLock's passive effect acquires the
+  // scroll lock and synchronously dispatches OVERLAY_STATE_EVENT; otherwise
+  // syncOverlay counts our own lock as an external overlay and closes the sheet.
+  useLayoutEffect(() => {
     isMobileDrawerLockedRef.current = isMobileDrawerLocked;
   }, [isMobileDrawerLocked]);
 
@@ -818,7 +888,8 @@ export function AssistantWidget() {
     const syncOverlay = () => {
       const next = detectExternalOverlayOpen(isMobileDrawerLockedRef.current);
       setIsOverlayOpen(next);
-      setIsPndDrawerOpen(detectPndDrawerOpen());
+      // Both bottom surfaces hide the closed launcher (see isLauncherHidden).
+      setIsPndDrawerOpen(detectPndDrawerOpen() || detectFloatingCartOpen());
       if (next) {
         setIsOpen(false);
       }
@@ -826,11 +897,18 @@ export function AssistantWidget() {
 
     syncOverlay();
     window.addEventListener(OVERLAY_STATE_EVENT, syncOverlay);
+    // Re-evaluate the width-gated floating-cart check on resize / rotation.
+    window.addEventListener('resize', syncOverlay);
 
     const observer = new MutationObserver(syncOverlay);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-modal-open', 'data-pnd-drawer-open', 'style'],
+      attributeFilter: [
+        'data-modal-open',
+        'data-pnd-drawer-open',
+        'data-floating-cart-open',
+        'style',
+      ],
     });
     observer.observe(document.body, {
       childList: true,
@@ -841,6 +919,7 @@ export function AssistantWidget() {
 
     return () => {
       window.removeEventListener(OVERLAY_STATE_EVENT, syncOverlay);
+      window.removeEventListener('resize', syncOverlay);
       observer.disconnect();
     };
   }, [mounted]);
@@ -1041,7 +1120,7 @@ export function AssistantWidget() {
       data-testid="assistant-widget-root"
       aria-hidden={isLauncherHidden}
       className={`ddoodle-assistant-root pointer-events-none fixed inset-0 overflow-hidden transition-opacity duration-200 ${
-        isOpen ? 'z-[85]' : 'z-[55]'
+        isOpen ? 'z-[100]' : 'z-[55]'
       } ${isLauncherHidden ? 'opacity-0' : 'opacity-100'}`}
     >
       <AnimatePresence mode="wait">
@@ -1094,12 +1173,16 @@ export function AssistantWidget() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 onClick={() => setIsOpen(false)}
-                className="pointer-events-auto fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-[84]"
+                aria-hidden="true"
+                data-testid="assistant-mobile-backdrop"
+                className="pointer-events-auto fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-[99]"
               />
             )}
 
             <motion.div
-              key="assistant-panel"
+              // Separate keys remount the panel when crossing the `sm`
+              // breakpoint so no stale desktop drag transform carries over.
+              key={isMobileViewport ? 'assistant-panel-sheet' : 'assistant-panel'}
               drag={!isMobileViewport}
               dragControls={panelDragControls}
               dragListener={false}
@@ -1107,12 +1190,12 @@ export function AssistantWidget() {
               onDragEnd={handlePanelDragEnd}
               initial={
                 isMobileViewport
-                  ? { opacity: 0, y: 40 }
+                  ? { opacity: 0, x: 0, y: 40 }
                   : { opacity: 0, scale: 0.96, y: 8 }
               }
               animate={
                 isMobileViewport
-                  ? { opacity: 1, y: 0 }
+                  ? { opacity: 1, x: 0, y: 0 }
                   : { opacity: 1, scale: 1, y: 0 }
               }
               exit={
@@ -1123,7 +1206,8 @@ export function AssistantWidget() {
               transition={{ type: 'spring', stiffness: 380, damping: 30 }}
               style={
                 isMobileViewport
-                  ? undefined
+                  ? // Bottom sheet: never apply saved desktop left/top or drag offsets.
+                    { x: 0, left: 0, right: 0, bottom: 0, top: 'auto' }
                   : {
                       left: panelPos.x,
                       top: panelPos.y,
@@ -1137,9 +1221,9 @@ export function AssistantWidget() {
               aria-modal={isMobileViewport ? 'true' : 'false'}
               aria-label={`${shortName} Help Assistant`}
               data-testid="assistant-widget-panel"
-              className={`pointer-events-auto fixed shadow-2xl bg-white dark:bg-slate-900 flex flex-col z-[85] ${
+              className={`pointer-events-auto fixed shadow-2xl bg-white dark:bg-slate-900 flex flex-col z-[100] ${
                 isMobileViewport
-                  ? 'inset-x-0 bottom-0 w-full max-w-full max-h-[84dvh] h-[80dvh] overflow-hidden rounded-t-3xl border-t border-slate-200 dark:border-slate-800'
+                  ? 'inset-x-0 bottom-0 w-full max-w-full h-[78dvh] max-h-[78dvh] overflow-hidden rounded-t-2xl border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]'
                   : 'w-[min(390px,calc(100vw-24px))] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800'
               }`}
             >
@@ -1474,7 +1558,11 @@ export function AssistantWidget() {
                   e.preventDefault();
                   appendInteraction(inputValue, true);
                 }}
-                className="flex items-center gap-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shrink-0 w-full max-w-full"
+                className={`flex items-center gap-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 pt-2.5 shrink-0 w-full max-w-full ${
+                  isMobileViewport
+                    ? 'pb-2.5'
+                    : 'pb-[max(0.625rem,env(safe-area-inset-bottom))]'
+                }`}
               >
                 <input
                   type="text"

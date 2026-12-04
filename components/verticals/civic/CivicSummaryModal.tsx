@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
-  Crosshair,
   ExternalLink,
   FileCheck2,
   Flag,
@@ -423,20 +422,11 @@ export function CivicSummaryModal({
                 },
               ]
             : []),
-          ...(onCenterOnMap
-            ? [
-                {
-                  key: 'focus',
-                  label: 'Highlight Pin',
-                  icon: Crosshair,
-                  onClick: () => {
-                    onCenterOnMap(listing);
-                    onClose();
-                  },
-                },
-              ]
-            : []),
         ]}
+        // Map focus lives only in the shared sheet-header Recenter control (no
+        // duplicate "Highlight Pin" shortcut); hosts without the Explore context
+        // (e.g. the civic directory) still get it via this prop.
+        onRecenter={onCenterOnMap ? () => onCenterOnMap(listing) : undefined}
       >
         {isLoading ? (
           <div className="space-y-3">
