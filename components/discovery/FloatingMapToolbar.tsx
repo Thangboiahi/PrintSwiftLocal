@@ -172,6 +172,7 @@ interface FloatingMapToolbarProps {
   hasSelectedListing?: boolean;
   hasActivePolygonEdits?: boolean;
   isHidden?: boolean;
+  isDesktopSidebarCollapsed?: boolean;
   onPositionChange?: (pos: MapToolbarPosition) => void;
   isPickNDropOpen?: boolean;
   onTogglePickNDrop?: () => void;
@@ -203,6 +204,7 @@ export function FloatingMapToolbar({
   hasSelectedListing = false,
   hasActivePolygonEdits = false,
   isHidden = false,
+  isDesktopSidebarCollapsed = false,
   onPositionChange,
   isPickNDropOpen = false,
   onTogglePickNDrop,
@@ -415,7 +417,8 @@ export function FloatingMapToolbar({
       const detail = (ev as CustomEvent<{ sourceId?: string }>).detail;
       if (detail?.sourceId === 'map-toolbox') return;
       if (dragSessionRef.current.active) return;
-      computeAndCommitDock(dockRef.current, undefined, false);
+      const shouldCommit = detail?.sourceId === 'discovery-header-sync';
+      computeAndCommitDock(dockRef.current, undefined, shouldCommit);
     };
 
     const handleLayoutShiftSync = () => {
@@ -479,7 +482,7 @@ export function FloatingMapToolbar({
     }, 16);
     const settleTimer = window.setTimeout(() => {
       computeAndCommitDock(dockRef.current, undefined, true);
-    }, 240);
+    }, 360);
     return () => {
       window.clearTimeout(timer);
       window.clearTimeout(settleTimer);
@@ -488,6 +491,7 @@ export function FloatingMapToolbar({
     isCollapsed,
     isHidden,
     isFullscreenMap,
+    isDesktopSidebarCollapsed,
     mobileSheetState,
     hasSelectedListing,
     isPickNDropOpen,
@@ -754,7 +758,7 @@ export function FloatingMapToolbar({
           ? 'max-h-[calc(100%-236px)]'
           : 'max-h-[calc(100%-224px)] sm:max-h-[calc(100%-36px)]';
       }
-      return 'max-h-[calc(100%-36px)]';
+      return 'max-h-[calc(100%-96px)] lg:max-h-[calc(100%-36px)]';
     }
     if (isSplitScreen) {
       if (hasSelectedListing && position.endsWith('left')) {
@@ -767,7 +771,7 @@ export function FloatingMapToolbar({
       return 'max-h-[calc(100%-296px)] sm:max-h-[calc(100%-312px)] lg:max-h-[calc(100%-36px)]';
     }
     if (mobileSheetState === 'partial') {
-      return 'max-h-[calc(57%-76px)] lg:max-h-[calc(100%-36px)]';
+      return 'max-h-[calc(48%-24px)] lg:max-h-[calc(100%-36px)]';
     }
     return 'max-h-[calc(100%-156px)] lg:max-h-[calc(100%-36px)]';
   };

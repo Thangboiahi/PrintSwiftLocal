@@ -20,7 +20,6 @@ import {
 import { MarkerClusterer, type Marker } from '@googlemaps/markerclusterer';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowLeftRight,
   ArrowUpDown,
   BedDouble,
@@ -52,10 +51,8 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
-  Minus,
   Navigation,
   Package,
-  PanelRightClose,
   PanelRightOpen,
   Printer,
   RotateCcw,
@@ -218,21 +215,14 @@ import {
   PRICE_RANGE_LABELS,
   PriceRangeFilterOption,
 } from './FilterDrawerModal';
-import { PickNDropPanel } from '@/components/pickndrop/PickNDropPanel';
-import { PickNDropFullscreenHud } from './PickNDropFullscreenHud';
-import { ExploreActionFullscreenHud } from './ExploreActionFullscreenHud';
-import { UniversalActionBody } from '@/components/actions/UniversalActionBody';
+import {
+  ExploreUnifiedSheet,
+  type ExploreSheetSize,
+} from './ExploreUnifiedSheet';
 import { UniversalActionHostOverride } from '@/components/actions/UniversalActionProvider';
-import {
-  UniversalActionGlyph,
-  getUniversalActionSubtitle,
-} from '@/components/actions/action-icons';
+import { getUniversalActionSubtitle } from '@/components/actions/action-icons';
 import type { UniversalActionTarget } from '@/lib/discovery/listing-actions';
-import {
-  UnifiedBookingFlow,
-  type UnifiedBookingLiveSummary,
-} from '@/components/bookings/UnifiedBookingFlow';
-import { formatBookingInr } from '@/lib/bookings/client-helpers';
+import type { UnifiedBookingLiveSummary } from '@/components/bookings/UnifiedBookingFlow';
 import { PickNDropCrosshairPicker } from '@/components/pickndrop/PickNDropCrosshairPicker';
 import {
   PickNDropRouteLayer,
@@ -806,28 +796,16 @@ function MapGeometryAndViewportSync({
       }
     };
 
-    const handleDrag = () => {
-      const center = map.getCenter();
-      if (!center) return;
-      const currentLat = center.lat();
-      if (initialDragLat === null) {
-        initialDragLat = currentLat;
-        return;
-      }
-      if (Math.abs(currentLat - initialDragLat) > 0.08) {
-        if (currentLat - initialDragLat < -0.08) {
-          // Map panned UP (user looking south, lat decreases) -> hide header
-          onMapDragPanVisibilityChangeRef.current?.(false);
-        } else if (currentLat - initialDragLat > 0.08) {
-          // Map panned DOWN (user looking north, lat increases) -> reveal header
-          onMapDragPanVisibilityChangeRef.current?.(true);
-        }
-        initialDragLat = currentLat;
-      }
-    };
-
     const handleDragEnd = () => {
       isDragging = false;
+      const center = map.getCenter();
+      if (center && initialDragLat !== null) {
+        const deltaLat = center.lat() - initialDragLat;
+        // 3x less sensitive header pan threshold (0.012 lat) evaluated strictly on dragend
+        if (Math.abs(deltaLat) > 0.012) {
+          onMapDragPanVisibilityChangeRef.current?.(deltaLat > 0);
+        }
+      }
       initialDragLat = null;
       scheduleUserMapSync();
     };
@@ -887,7 +865,6 @@ function MapGeometryAndViewportSync({
     };
 
     const dragStartListener = map.addListener('dragstart', handleDragStart);
-    const dragListener = map.addListener('drag', handleDrag);
     const dragEndListener = map.addListener('dragend', handleDragEnd);
     const zoomChangedListener = map.addListener(
       'zoom_changed',
@@ -919,7 +896,6 @@ function MapGeometryAndViewportSync({
         clearTimeout(idleSnapDebounceTimer);
       }
       dragStartListener.remove();
-      dragListener.remove();
       dragEndListener.remove();
       zoomChangedListener.remove();
       idleListener.remove();
@@ -2876,16 +2852,42 @@ export function DiscoveryWorkspace({
   >('listings');
   const isPickNDropOpen = panelMode === 'pick_n_drop';
   // UniversalActionHost (Pass 1): ONE target for booking / print / restaurant / shop /
-  // visit / enquiry. Rendered in the sheet/sidebar (`panelMode === 'action'`), the
-  // fullscreen `ExploreActionFullscreenHud`, or (off-Explore) `UniversalActionModal`.
+  // visit / enquiry. Rendered inside ExploreUnifiedSheet in normal & fullscreen modes.
   const [activeActionTarget, setActiveActionTarget] =
     useState<UniversalActionTarget | null>(null);
-  // Mobile sheet state saved when an action force-expands a collapsed/partial sheet
-  // (restored on close so the user returns to exactly the map view they left).
+  // Sheet state saved when an action or fullscreen mode overrides the list view.
   const sheetStateBeforeActionRef = useRef<MobileSheetState | null>(null);
-  const [isBookingHudExpanded, setIsBookingHudExpanded] =
-    useState<boolean>(false);
-  const [bookingHudExpandSeq, setBookingHudExpandSeq] = useState<number>(0);
+  const sheetStateBeforeFullscreenRef = useRef<MobileSheetState | null>(null);
+  const selectedListingIdBeforeActionRef = useRef<string | null>(null);
+
+  // Fullscreen Map State (Native Fullscreen API + Graceful Viewport-Fill CSS Fallback on iOS/WebViews)
+  const [isFullscreenMap, setIsFullscreenMap] = useState<boolean>(false);
+  const onFullscreenMapChangeRef = useRef(onFullscreenMapChange);
+  onFullscreenMapChangeRef.current = onFullscreenMapChange;
+
+  // Never keep fullscreen active across view deactivation or component unmount
+  useEffect(() => {
+    if (!isActiveView) {
+      setIsFullscreenMap(false);
+      onFullscreenMapChangeRef.current?.(false);
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    }
+  }, [isActiveView]);
+
+  useEffect(() => {
+    return () => {
+      onFullscreenMapChangeRef.current?.(false);
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    };
+  }, []);
+
+  // Unified Sheet 3-State Size ('collapsed' | 'partial' | 'expanded') & Scroll Preservation
+  const [mobileSheetState, setMobileSheetState] =
+    useState<MobileSheetState>('partial');
   const [bookingLiveSummary, setBookingLiveSummary] =
     useState<UnifiedBookingLiveSummary | null>(null);
   const bookingLiveSummaryRef = useRef<UnifiedBookingLiveSummary | null>(null);
@@ -2898,18 +2900,6 @@ export function DiscoveryWorkspace({
     },
     []
   );
-  const handleCloseExploreBooking = useCallback(() => {
-    setPanelMode('listings');
-    setActiveActionTarget(null);
-    setIsBookingHudExpanded(false);
-    setBookingLiveSummary(null);
-    bookingLiveSummaryRef.current = null;
-    const restoreSheetState = sheetStateBeforeActionRef.current;
-    sheetStateBeforeActionRef.current = null;
-    if (restoreSheetState) {
-      setMobileSheetState(restoreSheetState);
-    }
-  }, []);
   const [pndPickup, setPndPickup] = useState<PickNDropPoint | null>(null);
   const [pndDropoff, setPndDropoff] = useState<PickNDropPoint | null>(null);
   const [pndPinTarget, setPndPinTarget] = useState<
@@ -2957,8 +2947,6 @@ export function DiscoveryWorkspace({
   );
   const [pndPickerSnappedListing, setPndPickerSnappedListing] =
     useState<Listing | null>(null);
-  const [pndHudExpandSeq, setPndHudExpandSeq] = useState<number>(0);
-  const [isPndHudExpanded, setIsPndHudExpanded] = useState<boolean>(false);
 
   // Pass V10: Unified Route, Directions & Pick N Drop Journey Studio state
   const [isJourneyStudioOpen, setIsJourneyStudioOpen] = useState<boolean>(false);
@@ -3008,7 +2996,10 @@ export function DiscoveryWorkspace({
     setIsPndPickerMode(false);
     setPndPickerSnappedListing(null);
     patchPickNDropDraft({ activePinTarget: null });
-  }, []);
+    if (isFullscreenMap) {
+      setMobileSheetState('collapsed');
+    }
+  }, [isFullscreenMap]);
 
   // Pass V3-B: Keep shared cross-page Pick N Drop draft & custom markers in sync
   const updatePndPickup = useCallback((next: PickNDropPoint | null) => {
@@ -3400,74 +3391,6 @@ export function DiscoveryWorkspace({
     });
   }, [clearMapLongPressTimer]);
 
-  // Fullscreen Map State (Native Fullscreen API + Graceful Viewport-Fill CSS Fallback on iOS/WebViews)
-  const [isFullscreenMap, setIsFullscreenMap] = useState<boolean>(false);
-  const onFullscreenMapChangeRef = useRef(onFullscreenMapChange);
-  onFullscreenMapChangeRef.current = onFullscreenMapChange;
-
-  // Never keep fullscreen active across view deactivation or component unmount
-  useEffect(() => {
-    if (!isActiveView) {
-      setIsFullscreenMap(false);
-      onFullscreenMapChangeRef.current?.(false);
-      if (typeof document !== 'undefined' && document.fullscreenElement) {
-        void document.exitFullscreen?.().catch(() => {});
-      }
-    }
-  }, [isActiveView]);
-
-  useEffect(() => {
-    return () => {
-      onFullscreenMapChangeRef.current?.(false);
-      if (typeof document !== 'undefined' && document.fullscreenElement) {
-        void document.exitFullscreen?.().catch(() => {});
-      }
-    };
-  }, []);
-
-  const toggleFullscreenMap = useCallback(() => {
-    suppressNextCameraMoveRef.current = true;
-    // Snapshot latest resource/date selections before transferring between inline drawer and fullscreen HUD
-    if (isActionOpen && bookingLiveSummaryRef.current) {
-      const latest = bookingLiveSummaryRef.current;
-      setActiveActionTarget((prev) =>
-        prev
-          ? {
-              ...prev,
-              initialResourceId: latest.resourceId ?? prev.initialResourceId,
-              initialCheckIn: latest.checkIn || prev.initialCheckIn,
-              initialCheckOut: latest.checkOut || prev.initialCheckOut,
-            }
-          : prev
-      );
-    }
-    // Side effects run outside the state updater (updaters must stay pure)
-    const next = !isFullscreenMap;
-    setIsFullscreenMap(next);
-    onFullscreenMapChange?.(next);
-    if (typeof document !== 'undefined') {
-      try {
-        if (next) {
-          const el = splitContainerRef.current as
-            | (HTMLDivElement & {
-                requestFullscreen?: () => Promise<void>;
-                webkitRequestFullscreen?: () => Promise<void>;
-              })
-            | null;
-          if (el?.requestFullscreen) {
-            void el.requestFullscreen().catch(() => {});
-          } else if (el?.webkitRequestFullscreen) {
-            void el.webkitRequestFullscreen().catch(() => {});
-          }
-        } else if (document.fullscreenElement && document.exitFullscreen) {
-          void document.exitFullscreen().catch(() => {});
-        }
-      } catch {
-        // Graceful CSS viewport-fill fallback already active via isFullscreenMap
-      }
-    }
-  }, [isActionOpen, isFullscreenMap, onFullscreenMapChange, setIsFullscreenMap]);
-
   // Selected & Hovered Listing State (Parts F & G + Phase 50-B Single-Listing Full Fetch)
   const [selectedListingId, setSelectedListingId] = useState<string | null>(
     null
@@ -3498,6 +3421,9 @@ export function DiscoveryWorkspace({
   // Suppress SelectedListingCard whenever Pick N Drop or Explore Booking mode becomes active
   useEffect(() => {
     if (!isPickNDropOpen && !isActionOpen) return;
+    if (isPickNDropOpen) {
+      selectedListingIdBeforeActionRef.current = null;
+    }
     setSelectedListingId(null);
     setSummaryModalListing(null);
   }, [isPickNDropOpen, isActionOpen]);
@@ -3512,13 +3438,9 @@ export function DiscoveryWorkspace({
     items: Listing[];
   } | null>(null);
 
-  // Mobile 3-State Bottom Sheet ('collapsed' | 'partial' | 'expanded') & Scroll Preservation (Part E & Step 4D DEF-03)
-  const [mobileSheetState, setMobileSheetState] =
-    useState<MobileSheetState>('partial');
-  const mobileSheetListRef = useRef<HTMLDivElement | null>(null);
-  const mobileSheetScrollTopRef = useRef<number>(0);
-  const desktopListRef = useRef<HTMLDivElement | null>(null);
-  const desktopListScrollTopRef = useRef<number>(0);
+  // Scroll Preservation Refs
+  const unifiedSheetScrollRef = useRef<HTMLDivElement | null>(null);
+  const unifiedSheetScrollTopRef = useRef<number>(0);
   const listModeContainerRef = useRef<HTMLDivElement | null>(null);
   const listModeScrollTopRef = useRef<number>(0);
   const lastAutoScrolledListingIdRef = useRef<string | null>(null);
@@ -4227,6 +4149,68 @@ export function DiscoveryWorkspace({
   const isTabletPortrait = activeLayoutProfile.isTabletPortrait;
   const isDesktopViewport = activeLayoutProfile.isDesktop;
 
+  const toggleFullscreenMap = useCallback(() => {
+    suppressNextCameraMoveRef.current = true;
+    const next = !isFullscreenMap;
+    if (next) {
+      if (panelMode === 'listings') {
+        sheetStateBeforeFullscreenRef.current = mobileSheetState;
+        setMobileSheetState('collapsed');
+      } else if (panelMode === 'pick_n_drop' && isSplitScreen && !isPndPickerMode) {
+        setMobileSheetState('partial');
+      } else if (panelMode === 'action' && isSplitScreen) {
+        setMobileSheetState('expanded');
+      }
+    } else {
+      if (panelMode === 'listings') {
+        if (isSplitScreen) {
+          updateDesktopPanelOpen(true);
+          if (mobileSheetState === 'collapsed') {
+            setMobileSheetState('partial');
+          }
+        } else if (sheetStateBeforeFullscreenRef.current) {
+          if (mobileSheetState === 'collapsed') {
+            setMobileSheetState(sheetStateBeforeFullscreenRef.current);
+          }
+        }
+        sheetStateBeforeFullscreenRef.current = null;
+      } else if (isSplitScreen) {
+        updateDesktopPanelOpen(true);
+      }
+    }
+    setIsFullscreenMap(next);
+    onFullscreenMapChange?.(next);
+    if (typeof document !== 'undefined') {
+      try {
+        if (next) {
+          const el = splitContainerRef.current as
+            | (HTMLDivElement & {
+                requestFullscreen?: () => Promise<void>;
+                webkitRequestFullscreen?: () => Promise<void>;
+              })
+            | null;
+          if (el?.requestFullscreen) {
+            void el.requestFullscreen().catch(() => {});
+          } else if (el?.webkitRequestFullscreen) {
+            void el.webkitRequestFullscreen().catch(() => {});
+          }
+        } else if (document.fullscreenElement && document.exitFullscreen) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      } catch {
+        // Graceful CSS viewport-fill fallback already active via isFullscreenMap
+      }
+    }
+  }, [
+    isFullscreenMap,
+    panelMode,
+    mobileSheetState,
+    isSplitScreen,
+    isPndPickerMode,
+    onFullscreenMapChange,
+    updateDesktopPanelOpen,
+  ]);
+
   // Always collapse the filter/category tray on route entry, query navigation,
   // or short mobile landscape viewports so it never persists open across page loads.
   useEffect(() => {
@@ -4479,66 +4463,31 @@ export function DiscoveryWorkspace({
     ]
   );
 
-  // Step 4D DEF-01 & DEF-03: Restore mobile/tablet bottom-sheet scroll position ONLY in listings mode
-  useEffect(() => {
-    if (!isActiveView) return;
-    suppressNextCameraMoveRef.current = true;
-    if (discoveryMode !== 'map' || panelMode !== 'listings') return;
-    if (
-      (mobileSheetState === 'partial' || mobileSheetState === 'expanded') &&
-      mobileSheetListRef.current
-    ) {
-      const savedTop = mobileSheetScrollTopRef.current;
-      mobileSheetListRef.current.scrollTop = savedTop;
-      const rafId = requestAnimationFrame(() => {
-        if (mobileSheetListRef.current) {
-          mobileSheetListRef.current.scrollTop = savedTop;
-        }
-      });
-      return () => cancelAnimationFrame(rafId);
-    }
-  }, [isActiveView, discoveryMode, panelMode, mobileSheetState, isSplitScreen]);
-
-  // Step 4D DEF-03: Restore desktop/split sidebar scroll position ONLY in listings mode
+  // Restore unified sheet scroll position when returning to listings mode
   useEffect(() => {
     if (!isActiveView || discoveryMode !== 'map' || panelMode !== 'listings') return;
-    if (isDesktopPanelOpen && desktopListRef.current) {
-      const savedTop = desktopListScrollTopRef.current;
-      desktopListRef.current.scrollTop = savedTop;
-      const rafId = requestAnimationFrame(() => {
-        if (desktopListRef.current) {
-          desktopListRef.current.scrollTop = savedTop;
-        }
-      });
-      return () => cancelAnimationFrame(rafId);
+    if (
+      (isSplitScreen && !isFullscreenMap && isDesktopPanelOpen) ||
+      ((!isSplitScreen || isFullscreenMap) && mobileSheetState !== 'collapsed')
+    ) {
+      if (unifiedSheetScrollRef.current) {
+        const savedTop = unifiedSheetScrollTopRef.current;
+        unifiedSheetScrollRef.current.scrollTop = savedTop;
+        const rafId = requestAnimationFrame(() => {
+          if (unifiedSheetScrollRef.current) {
+            unifiedSheetScrollRef.current.scrollTop = savedTop;
+          }
+        });
+        return () => cancelAnimationFrame(rafId);
+      }
     }
-  }, [isActiveView, discoveryMode, panelMode, isDesktopPanelOpen, isSplitScreen]);
-
-  // Reset inline action body scroll to top (Step 1) whenever a new action opens
-  const activeActionKey = activeActionTarget
-    ? `${activeActionTarget.kind}:${activeActionTarget.listingId}`
-    : null;
-  useEffect(() => {
-    if (!isActiveView || panelMode !== 'action' || !activeActionKey) return;
-    const resetActionScroll = () => {
-      if (mobileSheetListRef.current) {
-        mobileSheetListRef.current.scrollTop = 0;
-      }
-      if (desktopListRef.current) {
-        desktopListRef.current.scrollTop = 0;
-      }
-    };
-    resetActionScroll();
-    const rafId = requestAnimationFrame(() => {
-      resetActionScroll();
-      requestAnimationFrame(resetActionScroll);
-    });
-    return () => cancelAnimationFrame(rafId);
   }, [
     isActiveView,
+    discoveryMode,
     panelMode,
-    activeActionKey,
     mobileSheetState,
+    isSplitScreen,
+    isFullscreenMap,
     isDesktopPanelOpen,
   ]);
 
@@ -5838,6 +5787,12 @@ export function DiscoveryWorkspace({
       setIsPndPickerMode(false);
       setPndPickerSnappedListing(null);
       patchPickNDropDraft({ activePinTarget: null });
+      if (
+        selectedListingIdBeforeActionRef.current === null &&
+        selectedListingId
+      ) {
+        selectedListingIdBeforeActionRef.current = selectedListingId;
+      }
       setSelectedListingId(null);
       setSummaryModalListing(null);
       setActiveClusterSummary(null);
@@ -5851,7 +5806,13 @@ export function DiscoveryWorkspace({
       setDiscoveryMode('map');
 
       if (isFullscreenMap) {
-        setBookingHudExpandSeq((s) => s + 1);
+        if (
+          sheetStateBeforeActionRef.current === null &&
+          panelMode !== 'action'
+        ) {
+          sheetStateBeforeActionRef.current = mobileSheetState;
+        }
+        setMobileSheetState('expanded');
       } else if (isSplitScreen) {
         updateDesktopPanelOpen(true);
       } else {
@@ -5866,6 +5827,7 @@ export function DiscoveryWorkspace({
       }
     },
     [
+      selectedListingId,
       isFullscreenMap,
       isSplitScreen,
       panelMode,
@@ -5877,6 +5839,25 @@ export function DiscoveryWorkspace({
     ]
   );
 
+  const handleCloseExploreBooking = useCallback(() => {
+    setPanelMode('listings');
+    setActiveActionTarget(null);
+    setBookingLiveSummary(null);
+    bookingLiveSummaryRef.current = null;
+    const restoreSheetState = sheetStateBeforeActionRef.current;
+    sheetStateBeforeActionRef.current = null;
+    if (restoreSheetState) {
+      setMobileSheetState(restoreSheetState);
+    } else if (isFullscreenMap) {
+      setMobileSheetState('collapsed');
+    }
+    const restoreSelectedId = selectedListingIdBeforeActionRef.current;
+    selectedListingIdBeforeActionRef.current = null;
+    if (restoreSelectedId) {
+      setSelectedListingId(restoreSelectedId);
+    }
+  }, [isFullscreenMap, setMobileSheetState]);
+
   // Legacy booking entry (summary sheets / selected card) → generic action host.
   const handleOpenExploreBooking = useCallback(
     (target: Omit<UniversalActionTarget, 'kind'>) => {
@@ -5884,28 +5865,6 @@ export function DiscoveryWorkspace({
     },
     [handleStartExploreAction]
   );
-
-  // Smoothly transfer active booking between fullscreen HUD and inline drawer on fullscreen toggle
-  const prevFullscreenForBookingRef = useRef<boolean>(isFullscreenMap);
-  useEffect(() => {
-    const prev = prevFullscreenForBookingRef.current;
-    prevFullscreenForBookingRef.current = isFullscreenMap;
-    if (prev === isFullscreenMap || !isActionOpen) return;
-
-    if (!isFullscreenMap) {
-      if (isSplitScreen) {
-        updateDesktopPanelOpen(true);
-      } else {
-        setMobileSheetState('expanded');
-      }
-    }
-  }, [
-    isFullscreenMap,
-    isActionOpen,
-    isSplitScreen,
-    updateDesktopPanelOpen,
-    setMobileSheetState,
-  ]);
 
   // Summary sheet header actions (Recenter + Explore inline/HUD booking handoff)
   const summarySheetActions = useMemo(
@@ -6299,6 +6258,7 @@ export function DiscoveryWorkspace({
   }, [pendingFocusListingId, activeDirectoryListings, handleCenterOnListing]);
 
   const handleClearSelection = useCallback(() => {
+    selectedListingIdBeforeActionRef.current = null;
     setSelectedListingId(null);
     setSummaryModalListing(null);
   }, []);
@@ -6768,17 +6728,37 @@ export function DiscoveryWorkspace({
     }
   };
 
-  // v38d: fullscreen Pick N Drop / Booking HUD owns the bottom of the map while visible
+  // Fullscreen Pick N Drop / Action HUD owns the bottom of the map while active
   const isPndHudVisible =
     isActiveView &&
     isFullscreenMap &&
     ((isPickNDropOpen && !isPndPickerMode) || isActionOpen);
 
-  // Step 4A & 4C: Coordinated Selected Listing Overlay Layout
+  const hasFullscreenBottomListBar =
+    isActiveView &&
+    isFullscreenMap &&
+    panelMode === 'listings' &&
+    mobileSheetState === 'collapsed' &&
+    !isSplitScreen;
+
+  const isFullscreenListSheetOpen =
+    isActiveView &&
+    isFullscreenMap &&
+    panelMode === 'listings' &&
+    mobileSheetState !== 'collapsed' &&
+    (!isSplitScreen || mobileSheetState === 'expanded');
+
+  const isUnifiedSheetExpanded =
+    mobileSheetState === 'expanded' && (!isSplitScreen || isFullscreenMap);
+
   const selectedOverlayLayout = useMemo(
     () =>
       resolveSelectedListingOverlayLayout({
-        hasSelectedListing: Boolean(selectedListing) && !isActionOpen,
+        hasSelectedListing:
+          Boolean(selectedListing) &&
+          !isPickNDropOpen &&
+          !isActionOpen &&
+          !isUnifiedSheetExpanded,
         isFullscreenMap,
         isDesktopViewport,
         isSplitScreen,
@@ -6789,10 +6769,14 @@ export function DiscoveryWorkspace({
         drawToolboxPosition,
         isDrawToolboxOpen,
         isPndHudVisible,
+        hasFullscreenBottomListBar,
+        isFullscreenListSheetOpen,
       }),
     [
       selectedListing,
+      isPickNDropOpen,
       isActionOpen,
+      isUnifiedSheetExpanded,
       isFullscreenMap,
       isDesktopViewport,
       isSplitScreen,
@@ -6803,13 +6787,15 @@ export function DiscoveryWorkspace({
       drawToolboxPosition,
       isDrawToolboxOpen,
       isPndHudVisible,
+      hasFullscreenBottomListBar,
+      isFullscreenListSheetOpen,
     ]
   );
 
   const mobileToolbarBottomOffsetClass =
     selectedOverlayLayout.toolbarBottomOffsetClass;
 
-  // Step 4D DEF-03: Auto-scroll selected listing card into view ONLY when selectedListingId actually changes
+  // Auto-scroll selected listing card into view ONLY when selectedListingId actually changes
   useEffect(() => {
     if (!selectedListingId) {
       lastAutoScrolledListingIdRef.current = null;
@@ -6822,27 +6808,17 @@ export function DiscoveryWorkspace({
 
     const rafId = requestAnimationFrame(() => {
       if (
-        selectedOverlayLayout.shouldHighlightInSidebar &&
-        desktopListRef.current
+        (selectedOverlayLayout.shouldHighlightInSidebar ||
+          selectedOverlayLayout.shouldHighlightInMobileSheet) &&
+        unifiedSheetScrollRef.current
       ) {
-        const cardEl = desktopListRef.current.querySelector<HTMLElement>(
+        const cardEl = unifiedSheetScrollRef.current.querySelector<HTMLElement>(
           `[data-testid="listing-card-${selectedListingId}"]`
         );
         if (cardEl) {
           cardEl.scrollIntoView({ block: 'nearest' });
-          desktopListScrollTopRef.current = desktopListRef.current.scrollTop;
-        }
-      } else if (
-        selectedOverlayLayout.shouldHighlightInMobileSheet &&
-        mobileSheetListRef.current
-      ) {
-        const cardEl = mobileSheetListRef.current.querySelector<HTMLElement>(
-          `[data-testid="listing-card-${selectedListingId}"]`
-        );
-        if (cardEl) {
-          cardEl.scrollIntoView({ block: 'nearest' });
-          mobileSheetScrollTopRef.current =
-            mobileSheetListRef.current.scrollTop;
+          unifiedSheetScrollTopRef.current =
+            unifiedSheetScrollRef.current.scrollTop;
         }
       }
     });
@@ -6882,7 +6858,6 @@ export function DiscoveryWorkspace({
     });
     setPndAttachedItem(null);
     setActiveActionTarget(null);
-    setIsBookingHudExpanded(false);
     setBookingLiveSummary(null);
     bookingLiveSummaryRef.current = null;
     setPanelMode('pick_n_drop');
@@ -7022,24 +6997,28 @@ export function DiscoveryWorkspace({
       );
     };
     const raf = window.requestAnimationFrame(dispatchSync);
-    const settleTimer = window.setTimeout(dispatchSync, 240);
+    const midTimer = window.setTimeout(dispatchSync, 180);
+    const settleTimer = window.setTimeout(dispatchSync, 360);
     return () => {
       window.cancelAnimationFrame(raf);
+      window.clearTimeout(midTimer);
       window.clearTimeout(settleTimer);
     };
   }, [
     isHeaderVisible,
     headerHeight,
     isFullscreenMap,
+    isSplitScreen,
+    isDesktopPanelOpen,
     mobileSheetState,
     isPickNDropOpen,
     isPndPickerMode,
   ]);
-  const mapDragStartLatRef = useRef<number | null>(null);
   const mapOverlayFrameRef = useRef<HTMLDivElement | null>(null);
   const feedScrollStateRef = useRef<
     WeakMap<HTMLElement, { lastY: number; anchorY: number; dir: 'up' | 'down' | null }>
   >(new WeakMap());
+  const lastHeaderVisibilityToggleAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -7051,20 +7030,26 @@ export function DiscoveryWorkspace({
   }, []);
 
   const handleSetHeaderVisible = useCallback(
-    (visible: boolean) => {
+    (visible: boolean, force = false) => {
+      const now = Date.now();
+      if (!force && now - lastHeaderVisibilityToggleAtRef.current < 350) {
+        return;
+      }
+      lastHeaderVisibilityToggleAtRef.current = now;
       setInternalHeaderVisible(visible);
       onListScrollDirectionChange?.(visible ? 'up' : 'down');
     },
     [onListScrollDirectionChange]
   );
 
-  // Pass V7: Calm, deliberate scroll evaluator for #explore-scroll-container
-  // Ignore deltas < 10px & elastic overscroll; require 96px downward (at scrollTop > 140) to hide,
-  // 56px upward (or scrollTop < 48) to reveal, with 280ms hysteresis cooldown.
-  const lastFeedHeaderToggleAtRef = useRef<number>(0);
+  // Calm, 3x less sensitive scroll evaluator for #explore-scroll-container:
+  // Ignore deltas < 18px & elastic overscroll; never hide below scrollTop 120;
+  // require 288px cumulative downward scroll to hide, 168px upward scroll to reveal,
+  // with directional accumulator reset on direction reversal and 350ms cooldown.
   const handleExploreFeedScroll = useCallback(
     (el: HTMLElement) => {
       if (el.clientHeight <= 0) return;
+      if (el.scrollHeight <= el.clientHeight + 240) return;
       const currentScrollY = el.scrollTop;
       const maxScrollY = Math.max(0, el.scrollHeight - el.clientHeight);
       if (currentScrollY < 0 || (maxScrollY > 0 && currentScrollY > maxScrollY)) {
@@ -7078,20 +7063,19 @@ export function DiscoveryWorkspace({
       };
 
       const stepDelta = currentScrollY - state.lastY;
-      if (Math.abs(stepDelta) < 10 && currentScrollY >= 48) {
+      if (Math.abs(stepDelta) < 18 && currentScrollY >= 120) {
         return;
       }
 
       const now = Date.now();
-      const canToggle = now - lastFeedHeaderToggleAtRef.current >= 280;
+      const canToggle = now - lastHeaderVisibilityToggleAtRef.current >= 350;
 
-      if (currentScrollY < 48) {
+      if (currentScrollY < 120) {
         state.lastY = currentScrollY;
         state.anchorY = currentScrollY;
         state.dir = 'up';
         feedScrollStateRef.current.set(el, state);
         if (!isHeaderVisible && canToggle) {
-          lastFeedHeaderToggleAtRef.current = now;
           handleSetHeaderVisible(true);
         }
         return;
@@ -7102,8 +7086,7 @@ export function DiscoveryWorkspace({
           state.dir = 'up';
           state.anchorY = state.lastY;
         }
-        if (state.anchorY - currentScrollY >= 56 && canToggle) {
-          lastFeedHeaderToggleAtRef.current = now;
+        if (state.anchorY - currentScrollY >= 168 && canToggle) {
           handleSetHeaderVisible(true);
           state.anchorY = currentScrollY;
         }
@@ -7114,12 +7097,11 @@ export function DiscoveryWorkspace({
         }
         const deltaY = currentScrollY - state.anchorY;
         if (
-          currentScrollY > 140 &&
-          deltaY >= 96 &&
+          currentScrollY >= 120 &&
+          deltaY >= 288 &&
           !isSearchFocused &&
           canToggle
         ) {
-          lastFeedHeaderToggleAtRef.current = now;
           handleSetHeaderVisible(false);
           state.anchorY = currentScrollY;
         }
@@ -8326,7 +8308,7 @@ export function DiscoveryWorkspace({
         <motion.header
           initial={false}
           animate={{ y: isHeaderVisible || isSearchFocused ? '0%' : '-100%' }}
-          transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+          transition={{ duration: 0.3, ease: 'easeOut' }}
           className="fixed top-0 inset-x-0 z-[50] bg-[var(--ps-surface)]/95 border-b border-[var(--ps-border)]/80 shadow-2xs"
         >
           {discoveryControlsInner}
@@ -8377,7 +8359,7 @@ export function DiscoveryWorkspace({
           ref={listModeContainerRef}
           initial={false}
           animate={{ paddingTop: isHeaderVisible ? headerHeight + 16 : 16 }}
-          transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+          transition={{ duration: 0.3, ease: 'easeOut' }}
           onScroll={(e) => {
             handleExploreFeedScroll(e.currentTarget);
             listModeScrollTopRef.current = e.currentTarget.scrollTop;
@@ -8927,7 +8909,7 @@ export function DiscoveryWorkspace({
               animate={{
                 top: isHeaderVisible && !isFullscreenMap ? headerHeight : 0,
               }}
-              transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+              transition={{ duration: 0.3, ease: 'easeOut' }}
               className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
             >
             {/* Phase 57: Unified Top Overlay Row Inside Synced Map Overlay Frame
@@ -8954,7 +8936,7 @@ export function DiscoveryWorkspace({
                         setIsFullscreenMap(false);
                         onFullscreenMapChange?.(false);
                       }
-                      handleSetHeaderVisible(true);
+                      handleSetHeaderVisible(true, true);
                     }}
                     className="h-9 min-w-9 p-0.5 rounded-full shadow-md bg-[var(--ps-surface)]/95 backdrop-blur-md border border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:scale-105 transition-all"
                   />
@@ -9147,9 +9129,13 @@ export function DiscoveryWorkspace({
                   ))
               }
               isHidden={!isHeaderVisible}
+              isDesktopSidebarCollapsed={
+                !isFullscreenMap && isSplitScreen && !isDesktopPanelOpen
+              }
               onPositionChange={setMapToolbarPosition}
               isPickNDropOpen={isPickNDropOpen}
               onTogglePickNDrop={() => {
+                selectedListingIdBeforeActionRef.current = null;
                 setSelectedListingId(null);
                 setSummaryModalListing(null);
                 setPanelMode('pick_n_drop');
@@ -9157,7 +9143,7 @@ export function DiscoveryWorkspace({
                 setActiveDrawTool('none');
                 if (isFullscreenMap) {
                   setIsPndPickerMode(false);
-                  setPndHudExpandSeq((s) => s + 1);
+                  setMobileSheetState('partial');
                   return;
                 }
                 if (isSplitScreen) {
@@ -9184,7 +9170,7 @@ export function DiscoveryWorkspace({
               }
               className={`pointer-events-auto absolute left-3 ${
                 isHidden || isFullscreenMap ? 'top-14' : 'top-3'
-              } z-[28] w-10 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 backdrop-blur-md shadow-lg flex flex-col items-center divide-y divide-[var(--ps-border)]/70 overflow-hidden transition-[top] duration-200`}
+              } z-[28] w-10 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 backdrop-blur-md shadow-lg flex flex-col items-center divide-y divide-[var(--ps-border)]/70 overflow-hidden transition-[top] duration-300 ease-out`}
             >
               {/* 1. Top Button: Fullscreen / Exit Fullscreen */}
               <button
@@ -9271,10 +9257,10 @@ export function DiscoveryWorkspace({
             </div>
 
             {/* Pass V7: Compact Horizontal Corner-Docking Pick N Drop Handle (Top-Right by default above Map Toolbox).
-                Hidden while the expanded fullscreen PnD or Booking sheet is open so floating chips never overlap. */}
+                Hidden while the unified fullscreen PnD or Action sheet is expanded so floating chips never overlap. */}
             {!(
-              (isFullscreenMap && isPickNDropOpen && isPndHudExpanded && !isPndPickerMode) ||
-              (isFullscreenMap && isActionOpen && isBookingHudExpanded)
+              (isFullscreenMap && isPickNDropOpen && mobileSheetState !== 'collapsed' && !isPndPickerMode) ||
+              (isFullscreenMap && isActionOpen && mobileSheetState !== 'collapsed')
             ) && (
             <DraggablePickNDropHandle
               mapViewportRef={mapOverlayFrameRef}
@@ -9290,13 +9276,16 @@ export function DiscoveryWorkspace({
                       : 'Route Ready'
               }
               isHeaderHiddenOrFullscreen={isHidden || isFullscreenMap}
+              isDesktopSidebarCollapsed={
+                !isFullscreenMap && isSplitScreen && !isDesktopPanelOpen
+              }
               onClear={handleResetAndClosePickNDrop}
               onToggle={() => {
                 const wasAlreadyOpen = panelMode === 'pick_n_drop';
+                selectedListingIdBeforeActionRef.current = null;
                 setSelectedListingId(null);
                 setSummaryModalListing(null);
                 setActiveActionTarget(null);
-                setIsBookingHudExpanded(false);
                 setBookingLiveSummary(null);
                 bookingLiveSummaryRef.current = null;
                 setPanelMode('pick_n_drop');
@@ -9307,7 +9296,7 @@ export function DiscoveryWorkspace({
                 if (isFullscreenMap) {
                   if (wasAlreadyOpen || (pndPickup && pndDropoff)) {
                     setIsPndPickerMode(false);
-                    setPndHudExpandSeq((s) => s + 1);
+                    setMobileSheetState('partial');
                   } else {
                     setIsPndPickerMode(true);
                     const nextStep = !pndPickup ? 'pickup' : 'dropoff';
@@ -9340,71 +9329,6 @@ export function DiscoveryWorkspace({
               }}
             />
             )}
-
-            {/* Pick N Drop fullscreen HUD: the docked sheet/side panel unmount in fullscreen, so this hosts the same PickNDropPanel (quotes + booking) in a collapsible floating sheet */}
-            {isActiveView && isFullscreenMap && isPickNDropOpen && (
-              <PickNDropFullscreenHud
-                activeFareInr={pndActiveFareInr}
-                isSuppressed={isPndPickerMode}
-                expandSignal={pndHudExpandSeq}
-                onClear={handleResetAndClosePickNDrop}
-                onExpandedChange={setIsPndHudExpanded}
-                // Handed back once on HUD unmount (fullscreen exit) — never live, see HUD header.
-                onServiceModeChange={setPndServiceType}
-                onVehicleSlugChange={setPndVehicleSlug}
-                panelProps={{
-                  isActive: isPickNDropOpen,
-                  onBackToListings: handleClosePickNDrop,
-                  pickup: pndPickup,
-                  dropoff: pndDropoff,
-                  onChangePickup: updatePndPickup,
-                  onChangeDropoff: updatePndDropoff,
-                  onSwapPoints: () => {
-                    const prevA = pndPickup;
-                    const prevB = pndDropoff;
-                    updatePndPickup(prevB);
-                    updatePndDropoff(prevA);
-                  },
-                  activePinTarget: pndPinTarget,
-                  onSelectPinTarget: (target) => {
-                    setPndPinTarget(target);
-                    patchPickNDropDraft({ activePinTarget: target });
-                    if (target) {
-                      setIsPndPickerMode(true);
-                      setPndPickerStep(target);
-                    }
-                  },
-                  onTripTypeChange: setPndTripType,
-                  initialServiceMode: pndServiceType,
-                  initialTripType: pndTripType,
-                  initialVehicleSlug: pndVehicleSlug,
-                  routeMetrics: pndRouteMetrics,
-                  isRouting: pndIsRouting,
-                  routeError: pndRouteError,
-                  onRetryRoute: handleRetryPndRoute,
-                  attachedItem: pndAttachedItem,
-                  onDismissAttachedItem: () => setPndAttachedItem(null),
-                  initialNotes: pndInitialNotes,
-                  onActiveFareChange: setPndActiveFareInr,
-                }}
-              />
-            )}
-
-            {/* UniversalActionHost fullscreen presentation: one collapsible HUD for booking, print, food, shop, site visit & enquiry */}
-            {isActiveView &&
-              isFullscreenMap &&
-              isActionOpen &&
-              activeActionTarget && (
-                <ExploreActionFullscreenHud
-                  key={`${activeActionTarget.kind}:${activeActionTarget.listingId}`}
-                  target={activeActionTarget}
-                  defaultExpanded
-                  expandSignal={bookingHudExpandSeq}
-                  onClose={handleCloseExploreBooking}
-                  onExpandedChange={setIsBookingHudExpanded}
-                  onBookingLiveSummaryChange={handleBookingLiveSummaryChange}
-                />
-              )}
 
             {/* Phase 60-B/C: Fallback Tap-to-Pin Banner (only shown when crosshair picker is NOT active so dual Dropoff banners never stack) */}
             {isPickNDropOpen && pndPinTarget && !isPndPickerMode && (
@@ -9708,28 +9632,6 @@ export function DiscoveryWorkspace({
                 internalUsageAttributionIds={[
                   'gmp_mcp_codeassist_v1_aistudio',
                 ]}
-                onDragstart={(e) => {
-                  const center = e.map.getCenter();
-                  mapDragStartLatRef.current = center ? center.lat() : null;
-                }}
-                onDrag={(e) => {
-                  const center = e.map.getCenter();
-                  if (!center) return;
-                  const currentLat = center.lat();
-                  const initialLat = mapDragStartLatRef.current;
-                  if (initialLat === null) {
-                    mapDragStartLatRef.current = currentLat;
-                    return;
-                  }
-                  if (Math.abs(currentLat - initialLat) > 0.004) {
-                    if (currentLat - initialLat < -0.004) {
-                      handleSetHeaderVisible(false);
-                    } else if (currentLat - initialLat > 0.004) {
-                      handleSetHeaderVisible(true);
-                    }
-                    mapDragStartLatRef.current = currentLat;
-                  }
-                }}
                 onClick={(e) => {
                   if (suppressNextMapClickAfterLongPressRef.current) return;
                   if (
@@ -10011,11 +9913,12 @@ export function DiscoveryWorkspace({
 
             {/* ===============================================================
                 STEP 4A: UNIFIED FLOATING SELECTED LISTING OVERLAY
-                Visible in Full-Screen Map Mode, Collapsed Split Sidebar,
-                and Mobile/Tablet Portrait above the Collapsed Bottom Sheet Bar
+                Hidden whenever PnD/Action is open or list sheet is expanded;
+                clears collapsed fullscreen pill on portrait screens.
                =============================================================== */}
             {!isPickNDropOpen &&
               !isActionOpen &&
+              !isUnifiedSheetExpanded &&
               selectedListing &&
               selectedOverlayLayout.shouldRenderFloatingOverlay && (
                 <div
@@ -10072,558 +9975,6 @@ export function DiscoveryWorkspace({
                 </div>
               )}
 
-            {/* ===============================================================
-                MOBILE & TABLET PORTRAIT 3-STATE LISTING BOTTOM SHEET
-                (Rendered in portrait modes; uses 2-column compact card grid on Tablet Portrait;
-                 Phase 27: Strict overflow-hidden & collapsed height guard prevents card bleed)
-               =============================================================== */}
-            {isActiveView &&
-              !isFullscreenMap &&
-              !isSplitScreen &&
-              !(panelMode === 'pick_n_drop' && isPndPickerMode) && (
-              <div
-                data-testid="mobile-listing-bottom-sheet"
-                data-explore-mobile-sheet="true"
-                data-sheet-state={mobileSheetState}
-                className={`absolute left-0 right-0 bottom-0 z-[35] bg-[var(--ps-surface)]/98 backdrop-blur-md rounded-t-3xl border-t border-[var(--ps-border)] shadow-xl flex flex-col overflow-hidden transition-all duration-200 pointer-events-auto ${
-                  panelMode === 'pick_n_drop' || panelMode === 'action'
-                    ? mobileSheetState === 'expanded'
-                      ? 'h-[84%]'
-                      : mobileSheetState === 'collapsed'
-                        ? panelMode === 'action'
-                          ? 'h-[86px] max-h-[86px]'
-                          : 'h-[76px] max-h-[76px]'
-                        : 'h-[50%] max-h-[480px] min-h-[260px]'
-                    : mobileSheetState === 'collapsed'
-                      ? 'h-[76px] max-h-[76px]'
-                      : mobileSheetState === 'partial'
-                        ? isTabletPortrait
-                          ? 'h-[42%] max-h-[420px] min-h-[230px]'
-                          : 'h-[40%] max-h-[320px] min-h-[200px]'
-                        : 'h-[78%]'
-                }`}
-              >
-                {/* Sheet Drag Handle & Sticky Header */}
-                <div
-                  onPointerDown={handleSheetPointerDown}
-                  onPointerUp={handleSheetPointerUp}
-                  data-testid="mobile-sheet-handle"
-                  className={`relative z-20 px-3 pt-1.5 pb-1.5 bg-[var(--ps-surface)] ${
-                    mobileSheetState === 'collapsed'
-                      ? 'border-b-0 h-full'
-                      : 'border-b border-[var(--ps-border)]/70'
-                  } cursor-grab active:cursor-grabbing select-none shrink-0 overflow-hidden`}
-                >
-                  <div className="h-1 w-10 bg-gray-300 dark:bg-gray-600 rounded-full mx-auto mb-1" />
-                  <div
-                    className={`flex items-center justify-between gap-2 ${
-                      panelMode === 'action'
-                        ? 'pr-0'
-                        : panelMode === 'pick_n_drop'
-                          ? 'pr-12'
-                          : 'pr-[136px]'
-                    }`}
-                  >
-                    {panelMode === 'pick_n_drop' ? (
-                      <div className="min-w-0 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleClosePickNDrop();
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          data-testid="mobile-sheet-back-to-listings-btn"
-                          className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 text-[10px] font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] shrink-0"
-                        >
-                          <ArrowLeft className="h-3 w-3" />
-                          <span>Listings</span>
-                        </button>
-                        <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-700 dark:text-emerald-400 truncate">
-                          <Package className="h-3.5 w-3.5 shrink-0" />
-                          <span>Pick N Drop</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleResetAndClosePickNDrop();
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          aria-label="Clear Pick N Drop route and exit"
-                          title="Clear & Exit Pick N Drop"
-                          data-testid="mobile-sheet-pnd-clear-btn"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 shrink-0"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ) : panelMode === 'action' && activeActionTarget ? (
-                      <div className="min-w-0 flex items-center gap-1.5 flex-1">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCloseExploreBooking();
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          aria-label="Back to listings"
-                          data-testid="mobile-sheet-booking-back-btn"
-                          className="inline-flex min-h-[44px] h-11 -my-1 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] shrink-0 cursor-pointer"
-                        >
-                          <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-                          <span>Back</span>
-                        </button>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex min-w-0 items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)] leading-tight">
-                            <UniversalActionGlyph
-                              target={activeActionTarget}
-                              className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]"
-                            />
-                            <span
-                              className="truncate"
-                              data-testid="mobile-sheet-action-title"
-                            >
-                              {(activeActionTarget.kind === 'booking' &&
-                                bookingLiveSummary?.listingTitle) ||
-                                activeActionTarget.listingTitle}
-                            </span>
-                          </div>
-                          <p
-                            data-testid="mobile-sheet-action-subtitle"
-                            className="mt-0.5 truncate text-[11px] font-medium leading-tight text-[var(--ps-text-muted)]"
-                          >
-                            {activeActionSubtitle}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveClusterSummary(null);
-                            setMobileSheetState(
-                              mobileSheetState === 'expanded'
-                                ? 'collapsed'
-                                : 'expanded'
-                            );
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          aria-expanded={mobileSheetState === 'expanded'}
-                          aria-label={
-                            mobileSheetState === 'expanded'
-                              ? `Collapse ${activeActionSubtitle} panel`
-                              : `Expand ${activeActionSubtitle} panel`
-                          }
-                          data-testid="booking-sheet-toggle-btn"
-                          className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] -my-1 items-center justify-center rounded-xl border border-[var(--ps-border)]/70 bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] shrink-0 transition-colors cursor-pointer"
-                        >
-                          {mobileSheetState === 'expanded' ? (
-                            <ChevronDown className="w-4 h-4" />
-                          ) : (
-                            <ChevronUp className="w-4 h-4" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCloseExploreBooking();
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          aria-label={`Close ${activeActionSubtitle}`}
-                          title={`Close ${activeActionSubtitle}`}
-                          data-testid="mobile-sheet-booking-close-btn"
-                          className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 -my-1 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 shrink-0 cursor-pointer"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="min-w-0 flex items-center gap-1.5">
-                        <span className="text-xs font-extrabold text-[var(--ps-text)] shrink-0">
-                          {filteredListings.length} Listings
-                        </span>
-                        <span
-                          data-testid="mobile-sheet-scope-badge"
-                          data-scope={searchScope}
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold border shrink-0 ${
-                            searchScope === 'global'
-                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30'
-                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                          }`}
-                        >
-                          {searchScope === 'global' ? (
-                            <Globe className="w-2.5 h-2.5" />
-                          ) : (
-                            <MapPin className="w-2.5 h-2.5" />
-                          )}
-                          <span className="truncate max-w-[92px]">
-                            {searchScope === 'global'
-                              ? 'Entire Directory'
-                              : 'Visible Map Area'}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setFeedReloadSeq((n) => n + 1);
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          disabled={isFeedRefreshing}
-                          aria-label="Reload listings"
-                          title="Reload listings"
-                          data-testid="mobile-sheet-reload-btn"
-                          className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 transition-colors shrink-0"
-                        >
-                          <RotateCcw className={`w-3.5 h-3.5 ${isFeedRefreshing ? 'animate-spin' : ''}`} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Pick N Drop uses one clean collapse/expand toggle; Action mode keeps toggle inline above */}
-                  {panelMode === 'pick_n_drop' ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveClusterSummary(null);
-                        setMobileSheetState(
-                          mobileSheetState === 'expanded' ? 'collapsed' : 'expanded'
-                        );
-                      }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      aria-expanded={mobileSheetState === 'expanded'}
-                      aria-label={
-                        mobileSheetState === 'expanded'
-                          ? 'Collapse Pick N Drop panel'
-                          : 'Expand Pick N Drop panel'
-                      }
-                      data-testid="pnd-sheet-toggle-btn"
-                      className="absolute top-1.5 right-2 z-20 inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)]/70 bg-[var(--ps-bg)]/90 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
-                    >
-                      {mobileSheetState === 'expanded' ? (
-                        <ChevronDown className="w-4 h-4" />
-                      ) : (
-                        <ChevronUp className="w-4 h-4" />
-                      )}
-                    </button>
-                  ) : panelMode === 'listings' ? (
-                    /* Accessible 44x44px touch targets with compact visual pills pinned on the sheet header */
-                    <div
-                      role="group"
-                      aria-label="Results panel size"
-                      data-testid="mobile-sheet-size-control"
-                      onClick={(e) => e.stopPropagation()}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      className="absolute top-0.5 right-1 z-20 inline-flex items-center shrink-0"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveClusterSummary(null);
-                          setMobileSheetState('collapsed');
-                        }}
-                        aria-pressed={mobileSheetState === 'collapsed'}
-                        aria-label="Collapse results panel"
-                        title="Collapse results panel"
-                        data-testid="sheet-collapse-btn"
-                        className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
-                      >
-                        <span
-                          className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
-                            mobileSheetState === 'collapsed'
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                              : 'border-[var(--ps-border)]/80 bg-[var(--ps-bg)]/95 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                          }`}
-                        >
-                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveClusterSummary(null);
-                          setMobileSheetState('partial');
-                        }}
-                        aria-pressed={mobileSheetState === 'partial'}
-                        aria-label="Partial expansion results panel"
-                        title="Partial expansion"
-                        data-testid="sheet-partial-btn"
-                        className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
-                      >
-                        <span
-                          className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
-                            mobileSheetState === 'partial'
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                              : 'border-[var(--ps-border)]/80 bg-[var(--ps-bg)]/95 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                          }`}
-                        >
-                          <Minus className="w-3.5 h-3.5 shrink-0" />
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveClusterSummary(null);
-                          setMobileSheetState('expanded');
-                        }}
-                        aria-pressed={mobileSheetState === 'expanded'}
-                        aria-label="Full expansion results panel"
-                        title="Full expansion"
-                        data-testid="sheet-expand-btn"
-                        className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
-                      >
-                        <span
-                          className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
-                            mobileSheetState === 'expanded'
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                              : 'border-[var(--ps-border)]/80 bg-[var(--ps-bg)]/95 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                          }`}
-                        >
-                          <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                        </span>
-                      </button>
-                    </div>
-                  ) : null}
-
-                  {/* Collapsed Preview Line */}
-                  {mobileSheetState === 'collapsed' &&
-                    (panelMode === 'pick_n_drop' ? (
-                      <div className="text-[11px] text-[var(--ps-text-muted)] truncate mt-0.5">
-                        {pndPinTarget
-                          ? `Tap map to place Point ${pndPinTarget === 'pickup' ? 'A (Pickup)' : 'B (Dropoff)'}`
-                          : 'Tap expand to finish your Pick N Drop booking'}
-                      </div>
-                    ) : panelMode === 'action' ? (
-                      <div className="flex items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)] truncate mt-1 pr-12">
-                        <span className="truncate">
-                          {activeActionTarget?.kind === 'booking'
-                            ? bookingLiveSummary?.selectionSummary ||
-                              'Tap expand to select slot & confirm booking'
-                            : `Tap expand to continue · ${activeActionSubtitle}`}
-                        </span>
-                        {bookingLiveSummary?.totalInr !== null &&
-                          bookingLiveSummary?.totalInr !== undefined && (
-                            <span className="shrink-0 font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                              · {formatBookingInr(bookingLiveSummary.totalInr)}
-                            </span>
-                          )}
-                      </div>
-                    ) : (
-                      // Hide the 'Selected:' strip while the floating selected card is open
-                      // (it already shows the same listing); 'Top match:' remains when nothing is selected.
-                      (selectedListing
-                        ? !selectedOverlayLayout.shouldRenderFloatingOverlay
-                        : Boolean(filteredListings[0])) && (
-                        <div className="text-[11px] text-[var(--ps-text-muted)] truncate mt-0.5">
-                          {selectedListing ? 'Selected: ' : 'Top match: '}
-                          <strong className="text-[var(--ps-text)]">
-                            {
-                              splitSamplePrefix(
-                                (selectedListing || filteredListings[0]).title
-                              ).title
-                            }
-                          </strong>{' '}
-                          ({(selectedListing || filteredListings[0]).locality})
-                        </div>
-                      )
-                    ))}
-                </div>
-
-                {/* Scrollable Body inside Partial / Expanded Sheet (kept mounted while collapsed in Booking mode so form inputs persist) */}
-                {(mobileSheetState !== 'collapsed' || panelMode === 'action') && (
-                  <div
-                    id="explore-scroll-container"
-                    data-explore-scroll="true"
-                    ref={mobileSheetListRef}
-                    onScroll={(e) => {
-                      if (
-                        isActiveView &&
-                        !summaryModalListing &&
-                        panelMode === 'listings' &&
-                        e.currentTarget.clientHeight > 0
-                      ) {
-                        handleExploreFeedScroll(e.currentTarget);
-                        mobileSheetScrollTopRef.current =
-                          e.currentTarget.scrollTop;
-                      }
-                    }}
-                    data-testid="mobile-sheet-results-list"
-                    className={
-                      mobileSheetState === 'collapsed'
-                        ? 'hidden'
-                        : panelMode === 'pick_n_drop'
-                          ? 'flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3 pb-24'
-                          : panelMode === 'action'
-                            ? 'flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-2.5 sm:p-3 pb-8'
-                            : 'flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start'
-                    }
-                  >
-                    {panelMode === 'listings' && (
-                      <PromoBannerSlot
-                        placement="explore_top"
-                        compact
-                        className="col-span-full"
-                        hidden={Boolean(selectedListingId) || isFullscreenMap}
-                      />
-                    )}
-                    {panelMode === 'pick_n_drop' ? (
-                      <PickNDropPanel
-                        isActive={isPickNDropOpen}
-                        onBackToListings={handleClosePickNDrop}
-                        pickup={pndPickup}
-                        dropoff={pndDropoff}
-                        onChangePickup={updatePndPickup}
-                        onChangeDropoff={updatePndDropoff}
-                        onSwapPoints={() => {
-                          const prevA = pndPickup;
-                          const prevB = pndDropoff;
-                          updatePndPickup(prevB);
-                          updatePndDropoff(prevA);
-                        }}
-                        activePinTarget={pndPinTarget}
-                        onSelectPinTarget={(target) => {
-                          setPndPinTarget(target);
-                          patchPickNDropDraft({ activePinTarget: target });
-                          if (target) {
-                            setIsPndPickerMode(true);
-                            setPndPickerStep(target);
-                            if (!isSplitScreen) {
-                              setMobileSheetState('collapsed');
-                            }
-                          }
-                        }}
-                        onTripTypeChange={setPndTripType}
-                        initialServiceMode={pndServiceType}
-                        initialTripType={pndTripType}
-                        initialVehicleSlug={pndVehicleSlug}
-                        routeMetrics={pndRouteMetrics}
-                        isRouting={pndIsRouting}
-                        routeError={pndRouteError}
-                        onRetryRoute={handleRetryPndRoute}
-                        showReturnToFullFormLink
-                        attachedItem={pndAttachedItem}
-                        onDismissAttachedItem={() => setPndAttachedItem(null)}
-                        initialNotes={pndInitialNotes}
-                        onActiveFareChange={setPndActiveFareInr}
-                      />
-                    ) : panelMode === 'action' && activeActionTarget ? (
-                      activeActionTarget.kind === 'booking' ? (
-                        <UnifiedBookingFlow
-                          key={activeActionTarget.listingId}
-                          listingId={activeActionTarget.listingId}
-                          listingTitle={activeActionTarget.listingTitle}
-                          listingVertical={activeActionTarget.listingVertical}
-                          initialMode={activeActionTarget.initialMode}
-                          initialResourceId={activeActionTarget.initialResourceId}
-                          initialScheduleId={activeActionTarget.initialScheduleId}
-                          initialCheckIn={activeActionTarget.initialCheckIn}
-                          initialCheckOut={activeActionTarget.initialCheckOut}
-                          embeddedInModal
-                          compactSingleColumn
-                          onClose={handleCloseExploreBooking}
-                          
-                          onLiveSummaryChange={handleBookingLiveSummaryChange}
-                        />
-                      ) : (
-                        <UniversalActionBody
-                          key={`${activeActionTarget.kind}:${activeActionTarget.listingId}`}
-                          target={activeActionTarget}
-                          onClose={handleCloseExploreBooking}
-                        />
-                      )
-                    ) : (
-                      <>
-                        {selectedListing &&
-                          !filteredListings.some(
-                            (l) => l.id === selectedListing.id
-                          ) &&
-                          renderListingResultCard(
-                            selectedListing,
-                            false,
-                            'mobile-sheet'
-                          )}
-                    <Suspense
-                      fallback={
-                        <SkeletonCardList
-                          count={4}
-                          className="col-span-full grid grid-cols-1 md:grid-cols-2 gap-2.5"
-                        />
-                      }
-                    >
-                      {effectiveIsLoading ? (
-                        <SkeletonCardList
-                          count={4}
-                          className="col-span-full grid grid-cols-1 md:grid-cols-2 gap-2.5"
-                        />
-                      ) : effectiveError !== null ? (
-                        <ErrorState
-                          compact
-                          className="col-span-full"
-                          description={effectiveError}
-                          retry={handleRetryDiscoveryFetch}
-                          onRetry={handleRetryDiscoveryFetch}
-                        />
-                      ) : selectedCategory === 'vehicles' ? (
-                        renderVehicleFeedSection(
-                          'grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start'
-                        )
-                      ) : filteredListings.length === 0 ? (
-                        <EmptyState
-                          compact
-                          className="col-span-full"
-                          title={exploreEmptyStateTitle}
-                          actions={
-                            <>
-                              {searchScope === 'map_area' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSwitchSearchScope('global')}
-                                  data-testid="empty-state-search-global-btn"
-                                  className="min-h-[44px] inline-flex items-center justify-center gap-1 px-3.5 py-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold"
-                                >
-                                  <Globe className="w-3 h-3" />
-                                  <span>Search Entire Directory</span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={resetAllFilters}
-                                data-testid="empty-state-reset-filters-btn"
-                                className="min-h-[44px] inline-flex items-center justify-center px-3.5 py-2.5 rounded-lg bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] text-xs font-semibold"
-                              >
-                                Reset Filters
-                              </button>
-                            </>
-                          }
-                        />
-                      ) : (
-                        <ListingFeed
-                          initialItems={filteredListings}
-                          bounds={liveViewportBounds}
-                          isLoading={effectiveIsLoading}
-                          onSelectListing={handleSelectListing}
-                          onReloadFeed={handleRetryDiscoveryFetch}
-                          hideReloadBar
-                          reloadSignal={feedReloadSeq}
-                          onRefreshingChange={setIsFeedRefreshing}
-                          className="col-span-full"
-                          gridClassName="grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start"
-                          renderCard={(item) =>
-                            renderListingResultCard(item, false, 'mobile-sheet')
-                          }
-                        />
-                        )}
-                      </Suspense>
-                    </>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Split-Screen Subtle Minimal Window Edge Tab when Contextual Panel is Collapsed */}
             {!isFullscreenMap && isSplitScreen && !isDesktopPanelOpen && (
               <motion.button
@@ -10632,12 +9983,14 @@ export function DiscoveryWorkspace({
                 animate={{
                   top: (isHeaderVisible ? headerHeight : 0) + 12,
                 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+                transition={{ duration: 0.3, ease: 'easeOut' }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={() => updateDesktopPanelOpen(true)}
                 aria-label="Expand contextual listing panel"
                 title="Expand Contextual Listing Panel"
                 data-testid="desktop-sidebar-expand-edge-btn"
-                className="inline-flex items-center gap-1.5 absolute right-3 z-20 px-2.5 py-1.5 rounded-lg bg-[var(--ps-surface)]/90 backdrop-blur-md border border-[var(--ps-border)]/70 shadow-sm text-[11px] font-medium text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface)] transition-colors"
+                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 absolute right-3 z-30 px-3 py-2 rounded-xl bg-[var(--ps-surface)]/95 backdrop-blur-md border border-[var(--ps-border)]/80 shadow-md text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface)] transition-colors cursor-pointer"
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
@@ -10658,12 +10011,10 @@ export function DiscoveryWorkspace({
             )}
           </div>
 
-          {/* =================================================================
-              STEP 4C / 4D: INTERACTIVE SPLIT-SCREEN RESIZE HANDLE
-              Allows resizing between Map and Listing Panel with min/max guards
-             ================================================================= */}
+          {/* Interactive Split-Screen Resize Handle */}
           {!isFullscreenMap && isSplitScreen && isDesktopPanelOpen && (
             <div
+              key="split-screen-resize-handle"
               role="separator"
               aria-orientation="vertical"
               aria-label="Resize map and listing panel split"
@@ -10693,326 +10044,145 @@ export function DiscoveryWorkspace({
             </div>
           )}
 
-          {/* =================================================================
-              ADAPTIVE SPLIT-SCREEN CONTEXTUAL LISTING PANEL
-              (Phase 39-C: Uses Framer Motion top padding on the UI panel so it
-               fluidly pushes down when the fixed header returns without resizing map)
-             ================================================================= */}
-          {isActiveView && !isFullscreenMap && isSplitScreen && isDesktopPanelOpen && (
-            <aside
-              aria-label="Contextual discovery results and selected listing panel"
-              data-testid="desktop-discovery-sidebar"
-              data-layout-profile={activeLayoutProfile.profile}
-              data-listing-split-pct={effectiveListingSplitPct}
-              data-map-split-pct={Number(
-                (100 - effectiveListingSplitPct).toFixed(1)
-              )}
-              style={{
-                width: `${effectiveListingSplitPct}%`,
-                minWidth: `${activeLayoutProfile.minListingWidthPx}px`,
-                maxWidth: '50%',
-              }}
-              className="relative z-30 w-full lg:w-[450px] shrink-0 h-full overflow-y-auto bg-[var(--ps-surface)] flex lg:border-l border-[var(--ps-border)] flex-col"
-            >
-              <motion.div
-                initial={false}
-                animate={{
-                  paddingTop: isHeaderVisible && !isFullscreenMap ? headerHeight : 0,
-                }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-                className="flex flex-col h-full min-h-0"
-              >
-                <div
-                  className={`sticky top-0 z-20 ${
-                    isMobileLandscape ? 'px-2.5 py-1.5' : 'px-3.5 py-2'
-                  } border-b border-[var(--ps-border)]/70 bg-[var(--ps-surface)]/95 backdrop-blur-md flex items-center justify-between gap-2 shrink-0`}
-                >
-                  {panelMode === 'action' && activeActionTarget ? (
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleCloseExploreBooking}
-                        aria-label="Back to listings"
-                        data-testid="desktop-sidebar-booking-back-btn"
-                        className="inline-flex min-h-[44px] h-11 -my-1.5 items-center gap-1 px-2.5 text-[11px] rounded-xl font-bold border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0 cursor-pointer"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                        <span>Back</span>
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <h2 className="flex items-center gap-1.5 text-xs font-extrabold tracking-tight text-[var(--ps-text)] leading-tight truncate">
-                          <UniversalActionGlyph
-                            target={activeActionTarget}
-                            className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]"
-                          />
-                          <span
-                            className="truncate"
-                            data-testid="desktop-sidebar-action-title"
-                          >
-                            {(activeActionTarget.kind === 'booking' &&
-                              bookingLiveSummary?.listingTitle) ||
-                              activeActionTarget.listingTitle}
-                          </span>
-                        </h2>
-                        <p
-                          data-testid="desktop-sidebar-action-subtitle"
-                          className="mt-0.5 truncate text-[11px] font-medium leading-tight text-[var(--ps-text-muted)]"
-                        >
-                          {activeActionSubtitle}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCloseExploreBooking}
-                        aria-label={`Close ${activeActionSubtitle}`}
-                        title={`Close ${activeActionSubtitle}`}
-                        data-testid="desktop-sidebar-booking-close-btn"
-                        className="flex min-h-[44px] min-w-[44px] h-11 w-11 -my-1.5 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                  <>
-                  <div className="flex items-center gap-2 min-w-0">
-                    {/* Subtle macOS/Windows Minimal Window Controls */}
-                    <button
-                      type="button"
-                      onClick={() => updateDesktopPanelOpen(false)}
-                      aria-label="Collapse contextual listing panel"
-                      title="Minimize / hide side panel"
-                      data-testid="desktop-sidebar-collapse-btn"
-                      className="group inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
-                    >
-                      <span className="w-2 h-2 rounded-full bg-amber-400/80 group-hover:bg-rose-500 transition-colors" />
-                      <PanelRightClose className="w-3.5 h-3.5 stroke-[1.5] opacity-75 group-hover:opacity-100" />
-                    </button>
-
-                    <div className="min-w-0">
-                      <h2 className="flex items-center gap-1.5 text-xs font-bold tracking-tight text-[var(--ps-text)] truncate">
-                        {panelMode === 'pick_n_drop' ? (
-                          <>
-                            <Package className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                            <span>Pick N Drop</span>
-                          </>
-                        ) : searchScope === 'global' ? (
-                          `Entire Directory (${filteredListings.length})`
-                        ) : (
-                          `Visible Map Area (${filteredListings.length})`
-                        )}
-                      </h2>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {panelMode === 'pick_n_drop' ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={handleClosePickNDrop}
-                          data-testid="desktop-sidebar-back-to-listings-btn"
-                          className="inline-flex h-7 items-center gap-1 px-2 text-[10px] rounded-md font-semibold border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
-                        >
-                          <ArrowLeft className="w-3 h-3" />
-                          <span>Listings</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleResetAndClosePickNDrop}
-                          aria-label="Close Pick N Drop"
-                          data-testid="pnd-drawer-close-btn"
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setFeedReloadSeq((n) => n + 1);
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          disabled={isFeedRefreshing}
-                          aria-label="Reload listings"
-                          title="Reload listings"
-                          data-testid="desktop-header-reload-btn"
-                          className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 transition-colors shrink-0"
-                        >
-                          <RotateCcw className={`w-3.5 h-3.5 ${isFeedRefreshing ? 'animate-spin' : ''}`} />
-                        </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSwitchSearchScope(
-                            searchScope === 'map_area' ? 'global' : 'map_area'
-                          )
-                        }
-                        data-testid="active-search-scope-badge"
-                        data-scope={searchScope}
-                        title="Click to switch search scope"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] rounded-md font-medium border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors"
-                      >
-                        {searchScope === 'global' ? (
-                          <Globe className="w-2.5 h-2.5 text-[var(--ps-accent)]" />
-                        ) : (
-                          <MapPin className="w-2.5 h-2.5 text-[var(--ps-accent)]" />
-                        )}
-                        <span>
-                          {searchScope === 'global' ? 'Directory' : 'Map Area'}
-                        </span>
-                      </button>
-                      </>
+          {/* ONE UNIFIED EXPLORE SHEET (stays mounted across normal <-> fullscreen and list <-> pnd <-> action) */}
+          <ExploreUnifiedSheet
+            key="explore-unified-sheet"
+            isActiveView={isActiveView}
+            presentation={
+              isFullscreenMap
+                ? 'fullscreen-floating'
+                : isSplitScreen
+                  ? 'sidebar'
+                  : 'drawer'
+            }
+            mode={
+              panelMode === 'pick_n_drop'
+                ? 'pnd'
+                : panelMode === 'action'
+                  ? 'action'
+                  : 'list'
+            }
+            sheetSize={
+              mobileSheetState === 'partial' ? 'half' : mobileSheetState
+            }
+            onChangeSheetSize={(nextSize: ExploreSheetSize) => {
+              setActiveClusterSummary(null);
+              if (!isFullscreenMap && isSplitScreen) {
+                if (nextSize === 'collapsed') {
+                  updateDesktopPanelOpen(false);
+                } else {
+                  updateDesktopPanelOpen(true);
+                  setMobileSheetState(
+                    nextSize === 'half' ? 'partial' : 'expanded'
+                  );
+                }
+              } else {
+                setMobileSheetState(
+                  nextSize === 'half' ? 'partial' : nextSize
+                );
+              }
+            }}
+            isSuppressed={
+              (isFullscreenMap || !isSplitScreen) &&
+              isPickNDropOpen &&
+              isPndPickerMode
+            }
+            isSidebarOpen={isDesktopPanelOpen}
+            isHeaderVisible={isHeaderVisible && !isFullscreenMap}
+            headerHeight={headerHeight}
+            sidebarStyle={{
+              width: `${effectiveListingSplitPct}%`,
+              minWidth: `${activeLayoutProfile.minListingWidthPx}px`,
+              maxWidth: '50%',
+            }}
+            layoutProfileName={activeLayoutProfile.profile}
+            listingSplitPct={effectiveListingSplitPct}
+            mapSplitPct={Number((100 - effectiveListingSplitPct).toFixed(1))}
+            isMobileLandscape={isMobileLandscape}
+            filteredListingsCount={filteredListings.length}
+            searchScope={searchScope}
+            onSwitchSearchScope={handleSwitchSearchScope}
+            isFeedRefreshing={isFeedRefreshing}
+            onReloadFeed={() => setFeedReloadSeq((n) => n + 1)}
+            listBody={(() => {
+              const isSidebarContext = !isFullscreenMap && isSplitScreen;
+              const cardContext = isSidebarContext
+                ? 'desktop-sidebar'
+                : 'mobile-sheet';
+              const gridClass = isSidebarContext
+                ? isMobileLandscape
+                  ? 'space-y-2'
+                  : 'space-y-3'
+                : isFullscreenMap && isSplitScreen
+                  ? 'col-span-full space-y-2.5'
+                  : 'grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start';
+              return (
+                <>
+                  <PromoBannerSlot
+                    placement="explore_top"
+                    compact
+                    className={isSidebarContext ? '' : 'col-span-full'}
+                    hidden={Boolean(selectedListingId) || isFullscreenMap}
+                  />
+                  {selectedListing &&
+                    !filteredListings.some((l) => l.id === selectedListing.id) &&
+                    renderListingResultCard(
+                      selectedListing,
+                      false,
+                      cardContext
                     )}
-                  </div>
-                  </>
-                  )}
-                </div>
-
-                <div
-                  id="explore-scroll-container"
-                  data-explore-scroll="true"
-                  ref={desktopListRef}
-                  data-testid="desktop-sidebar-results-list"
-                  onScroll={(e) => {
-                    if (
-                      isActiveView &&
-                      !summaryModalListing &&
-                      panelMode === 'listings' &&
-                      e.currentTarget.clientHeight > 0
-                    ) {
-                      handleExploreFeedScroll(e.currentTarget);
-                      desktopListScrollTopRef.current =
-                        e.currentTarget.scrollTop;
-                    }
-                  }}
-                  className={`flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain ${
-                    isMobileLandscape
-                      ? 'p-2 space-y-2'
-                      : panelMode === 'action'
-                        ? 'p-3 space-y-2.5'
-                        : 'p-3.5 space-y-3'
-                  }`}
-                >
-                  {panelMode === 'listings' && (
-                    <PromoBannerSlot
-                      placement="explore_top"
-                      compact
-                      hidden={Boolean(selectedListingId) || isFullscreenMap}
-                    />
-                  )}
-                  {panelMode === 'pick_n_drop' ? (
-                    <PickNDropPanel
-                      isActive={isPickNDropOpen}
-                      onBackToListings={handleClosePickNDrop}
-                      pickup={pndPickup}
-                      dropoff={pndDropoff}
-                      onChangePickup={updatePndPickup}
-                      onChangeDropoff={updatePndDropoff}
-                      onSwapPoints={() => {
-                        const prevA = pndPickup;
-                        const prevB = pndDropoff;
-                        updatePndPickup(prevB);
-                        updatePndDropoff(prevA);
-                      }}
-                      activePinTarget={pndPinTarget}
-                      onSelectPinTarget={(target) => {
-                        setPndPinTarget(target);
-                        patchPickNDropDraft({ activePinTarget: target });
-                        if (target) {
-                          setIsPndPickerMode(true);
-                          setPndPickerStep(target);
-                        }
-                      }}
-                      onTripTypeChange={setPndTripType}
-                      initialServiceMode={pndServiceType}
-                      initialTripType={pndTripType}
-                      initialVehicleSlug={pndVehicleSlug}
-                      routeMetrics={pndRouteMetrics}
-                      isRouting={pndIsRouting}
-                      routeError={pndRouteError}
-                      onRetryRoute={handleRetryPndRoute}
-                      showReturnToFullFormLink
-                      attachedItem={pndAttachedItem}
-                      onDismissAttachedItem={() => setPndAttachedItem(null)}
-                      initialNotes={pndInitialNotes}
-                      onActiveFareChange={setPndActiveFareInr}
-                    />
-                  ) : panelMode === 'action' && activeActionTarget ? (
-                    activeActionTarget.kind === 'booking' ? (
-                      <UnifiedBookingFlow
-                        key={activeActionTarget.listingId}
-                        listingId={activeActionTarget.listingId}
-                        listingTitle={activeActionTarget.listingTitle}
-                        listingVertical={activeActionTarget.listingVertical}
-                        initialMode={activeActionTarget.initialMode}
-                        initialResourceId={activeActionTarget.initialResourceId}
-                        initialScheduleId={activeActionTarget.initialScheduleId}
-                        initialCheckIn={activeActionTarget.initialCheckIn}
-                        initialCheckOut={activeActionTarget.initialCheckOut}
-                        embeddedInModal
-                        compactSingleColumn
-                        onClose={handleCloseExploreBooking}
-                        
-                        onLiveSummaryChange={handleBookingLiveSummaryChange}
-                      />
-                    ) : (
-                      <UniversalActionBody
-                        key={`${activeActionTarget.kind}:${activeActionTarget.listingId}`}
-                        target={activeActionTarget}
-                        onClose={handleCloseExploreBooking}
-                      />
-                    )
-                  ) : (
-                    <>
-                      {selectedListing &&
-                        !filteredListings.some(
-                          (l) => l.id === selectedListing.id
-                        ) &&
-                        renderListingResultCard(
-                          selectedListing,
-                          false,
-                          'desktop-sidebar'
-                        )}
                   <Suspense
                     fallback={
                       <SkeletonCardList
                         count={4}
-                        compact={isMobileLandscape}
-                        className={isMobileLandscape ? 'space-y-2' : 'space-y-3'}
+                        compact={isSidebarContext && isMobileLandscape}
+                        className={
+                          isSidebarContext
+                            ? isMobileLandscape
+                              ? 'space-y-2'
+                              : 'space-y-3'
+                            : 'col-span-full grid grid-cols-1 md:grid-cols-2 gap-2.5'
+                        }
                       />
                     }
                   >
                     {effectiveIsLoading ? (
                       <SkeletonCardList
                         count={4}
-                        compact={isMobileLandscape}
-                        className={isMobileLandscape ? 'space-y-2' : 'space-y-3'}
+                        compact={isSidebarContext && isMobileLandscape}
+                        className={
+                          isSidebarContext
+                            ? isMobileLandscape
+                              ? 'space-y-2'
+                              : 'space-y-3'
+                            : 'col-span-full grid grid-cols-1 md:grid-cols-2 gap-2.5'
+                        }
                       />
                     ) : effectiveError !== null ? (
                       <ErrorState
                         compact
+                        className={isSidebarContext ? '' : 'col-span-full'}
                         description={effectiveError}
                         retry={handleRetryDiscoveryFetch}
                         onRetry={handleRetryDiscoveryFetch}
                       />
                     ) : selectedCategory === 'vehicles' ? (
-                      renderVehicleFeedSection(
-                        isMobileLandscape ? 'space-y-2' : 'space-y-3'
-                      )
+                      renderVehicleFeedSection(gridClass)
                     ) : filteredListings.length === 0 ? (
                       <EmptyState
                         compact
+                        className={isSidebarContext ? '' : 'col-span-full'}
                         title={exploreEmptyStateTitle}
                         actions={
                           <>
                             {searchScope === 'map_area' && (
                               <button
                                 type="button"
-                                onClick={() => handleSwitchSearchScope('global')}
+                                onClick={() =>
+                                  handleSwitchSearchScope('global')
+                                }
                                 data-testid="empty-state-search-global-btn"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]"
+                                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold"
                               >
                                 <Globe className="w-3.5 h-3.5" />
                                 <span>Search Entire Directory</span>
@@ -11022,7 +10192,7 @@ export function DiscoveryWorkspace({
                               type="button"
                               onClick={resetAllFilters}
                               data-testid="empty-state-reset-filters-btn"
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)]"
+                              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] text-xs font-semibold"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               <span>Reset All Filters</span>
@@ -11040,25 +10210,81 @@ export function DiscoveryWorkspace({
                         hideReloadBar
                         reloadSignal={feedReloadSeq}
                         onRefreshingChange={setIsFeedRefreshing}
-                        gridClassName={
-                          isMobileLandscape ? 'space-y-2' : 'space-y-3'
-                        }
+                        className={isSidebarContext ? '' : 'col-span-full'}
+                        gridClassName={gridClass}
                         renderCard={(item) =>
-                          renderListingResultCard(
-                            item,
-                            false,
-                            'desktop-sidebar'
-                          )
+                          renderListingResultCard(item, false, cardContext)
                         }
                       />
-                      )}
-                    </Suspense>
-                    </>
-                  )}
-                </div>
-              </motion.div>
-            </aside>
-          )}
+                    )}
+                  </Suspense>
+                </>
+              );
+            })()}
+            pndPanelProps={{
+              isActive: isPickNDropOpen,
+              onBackToListings: handleClosePickNDrop,
+              pickup: pndPickup,
+              dropoff: pndDropoff,
+              onChangePickup: updatePndPickup,
+              onChangeDropoff: updatePndDropoff,
+              onSwapPoints: () => {
+                const prevA = pndPickup;
+                const prevB = pndDropoff;
+                updatePndPickup(prevB);
+                updatePndDropoff(prevA);
+              },
+              activePinTarget: pndPinTarget,
+              onSelectPinTarget: (target) => {
+                setPndPinTarget(target);
+                patchPickNDropDraft({ activePinTarget: target });
+                if (target) {
+                  setIsPndPickerMode(true);
+                  setPndPickerStep(target);
+                  if (!isSplitScreen || isFullscreenMap) {
+                    setMobileSheetState('collapsed');
+                  }
+                }
+              },
+              onTripTypeChange: setPndTripType,
+              initialServiceMode: pndServiceType,
+              initialTripType: pndTripType,
+              initialVehicleSlug: pndVehicleSlug,
+              routeMetrics: pndRouteMetrics,
+              isRouting: pndIsRouting,
+              routeError: pndRouteError,
+              onRetryRoute: handleRetryPndRoute,
+              showReturnToFullFormLink: true,
+              attachedItem: pndAttachedItem,
+              onDismissAttachedItem: () => setPndAttachedItem(null),
+              initialNotes: pndInitialNotes,
+              onActiveFareChange: setPndActiveFareInr,
+            }}
+            pndActiveFareInr={pndActiveFareInr}
+            onClosePnd={handleClosePickNDrop}
+            onResetAndClosePnd={handleResetAndClosePickNDrop}
+            onPndServiceModeChange={setPndServiceType}
+            onPndVehicleSlugChange={setPndVehicleSlug}
+            actionTarget={activeActionTarget}
+            actionSubtitle={activeActionSubtitle}
+            onCloseAction={handleCloseExploreBooking}
+            bookingLiveSummary={bookingLiveSummary}
+            onBookingLiveSummaryChange={handleBookingLiveSummaryChange}
+            scrollContainerRef={unifiedSheetScrollRef}
+            onScrollBody={(el) => {
+              if (
+                isActiveView &&
+                !summaryModalListing &&
+                panelMode === 'listings' &&
+                el.clientHeight > 0
+              ) {
+                handleExploreFeedScroll(el);
+                unifiedSheetScrollTopRef.current = el.scrollTop;
+              }
+            }}
+            onHandlePointerDown={handleSheetPointerDown}
+            onHandlePointerUp={handleSheetPointerUp}
+          />
         </div>
       )}
 

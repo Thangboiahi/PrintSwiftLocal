@@ -2095,6 +2095,17 @@ export interface SelectedListingOverlayLayoutParams {
    * bottom-docked toolbars are lifted above it.
    */
   isPndHudVisible?: boolean;
+  /**
+   * Fullscreen Explore list mode collapsed pill sits at the bottom of the
+   * viewport on portrait screens, so SelectedListingCard and bottom toolbars
+   * must clear ~76px above it.
+   */
+  hasFullscreenBottomListBar?: boolean;
+  /**
+   * Fullscreen Explore list sheet is in half/expanded state covering the
+   * mobile bottom viewport, so hide floating SelectedListingCard.
+   */
+  isFullscreenListSheetOpen?: boolean;
 }
 
 export interface SelectedListingOverlayLayoutResult {
@@ -2127,6 +2138,8 @@ export function resolveSelectedListingOverlayLayout(
     isSplitScreen,
     isMobileLandscape = false,
     isPndHudVisible = false,
+    hasFullscreenBottomListBar = false,
+    isFullscreenListSheetOpen = false,
   } = params;
   const liftAbovePndHud = isFullscreenMap && isPndHudVisible;
 
@@ -2141,9 +2154,10 @@ export function resolveSelectedListingOverlayLayout(
 
   const shouldHighlightInMobileSheet =
     hasSelectedListing &&
-    !isFullscreenMap &&
-    !effectiveSplitScreen &&
-    mobileSheetState !== 'collapsed';
+    ((!isFullscreenMap &&
+      !effectiveSplitScreen &&
+      mobileSheetState !== 'collapsed') ||
+      (isFullscreenMap && isFullscreenListSheetOpen));
 
   const shouldRenderFloatingOverlay =
     hasSelectedListing &&
@@ -2167,11 +2181,13 @@ export function resolveSelectedListingOverlayLayout(
     if (isFullscreenMap || effectiveSplitScreen) {
       const verticalClass = liftAbovePndHud
         ? 'bottom-[140px]'
-        : isMobileLandscape
-        ? 'bottom-2'
-        : isFullscreenMap
-          ? 'bottom-3'
-          : 'bottom-3 lg:bottom-4';
+        : isFullscreenMap && hasFullscreenBottomListBar
+          ? 'bottom-[80px] lg:bottom-3'
+          : isMobileLandscape
+            ? 'bottom-2'
+            : isFullscreenMap
+              ? 'bottom-3'
+              : 'bottom-3 lg:bottom-4';
       const horizontalClass = isMobileLandscape
         ? 'left-2.5 right-2.5 sm:left-3 sm:right-auto sm:w-[340px] max-w-[calc(100%-20px)]'
         : 'left-2.5 right-2.5 sm:left-3 sm:right-auto sm:w-[360px] md:w-[380px] max-w-[calc(100%-20px)]';
@@ -2197,10 +2213,23 @@ export function resolveSelectedListingOverlayLayout(
       toolbarBottomOffsetClass = 'bottom-[148px]';
     }
   } else if (isFullscreenMap) {
-    if (shouldRenderFloatingOverlay) {
-      toolbarBottomOffsetClass = hasBottomLeftToolbar
-        ? 'bottom-[212px] sm:bottom-[228px] lg:bottom-[228px]'
-        : 'bottom-[212px] sm:bottom-7 lg:bottom-7';
+    if (isFullscreenListSheetOpen) {
+      toolbarBottomOffsetClass =
+        mobileSheetState === 'expanded'
+          ? 'bottom-[86%] lg:bottom-7'
+          : 'bottom-[55dvh] lg:bottom-7';
+    } else if (shouldRenderFloatingOverlay) {
+      if (hasFullscreenBottomListBar) {
+        toolbarBottomOffsetClass = hasBottomLeftToolbar
+          ? 'bottom-[280px] sm:bottom-[296px] lg:bottom-[228px]'
+          : 'bottom-[280px] sm:bottom-[84px] lg:bottom-7';
+      } else {
+        toolbarBottomOffsetClass = hasBottomLeftToolbar
+          ? 'bottom-[212px] sm:bottom-[228px] lg:bottom-[228px]'
+          : 'bottom-[212px] sm:bottom-7 lg:bottom-7';
+      }
+    } else if (hasFullscreenBottomListBar) {
+      toolbarBottomOffsetClass = 'bottom-[84px] lg:bottom-7';
     } else {
       toolbarBottomOffsetClass = 'bottom-4 lg:bottom-7';
     }
@@ -2220,9 +2249,9 @@ export function resolveSelectedListingOverlayLayout(
   } else if (mobileSheetState === 'collapsed') {
     toolbarBottomOffsetClass = 'bottom-[92px] lg:bottom-7';
   } else if (mobileSheetState === 'partial') {
-    toolbarBottomOffsetClass = 'bottom-[43%] lg:bottom-7';
+    toolbarBottomOffsetClass = 'bottom-[55%] lg:bottom-7';
   } else {
-    toolbarBottomOffsetClass = 'bottom-[80%] lg:bottom-7';
+    toolbarBottomOffsetClass = 'bottom-[88%] lg:bottom-7';
   }
 
   return {

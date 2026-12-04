@@ -1340,7 +1340,7 @@ export function PrintOrderClient({
       data-testid="print-order-page"
       className={
         embedded
-          ? 'w-full min-w-0 overflow-x-hidden pb-2'
+          ? 'w-full min-w-0 max-w-none overflow-x-hidden pb-2'
           : 'mx-auto w-full max-w-5xl pb-24 lg:pb-12'
       }
     >
@@ -1543,7 +1543,13 @@ export function PrintOrderClient({
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                   Confirmed Launch Capabilities
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                <div
+                  className={
+                    embedded
+                      ? 'grid grid-cols-1 sm:grid-cols-2 gap-2'
+                      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2'
+                  }
+                >
                   {confirmedCapabilities.map((cap) => (
                     <div
                       key={cap.key}
@@ -1931,7 +1937,13 @@ export function PrintOrderClient({
                     /* ======================================================= */
                     /* INSTANT PRINT WORKSPACE (2-COLUMN ON DESKTOP)           */
                     /* ======================================================= */
-                    <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-4 items-start">
+                    <div
+                      className={
+                        embedded
+                          ? 'w-full min-w-0 max-w-none grid grid-cols-1 gap-4 items-start'
+                          : 'grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-4 items-start'
+                      }
+                    >
                       {/* Left Column: Upload, Per-File Config, Handover */}
                       <div className="space-y-4 min-w-0">
                         {/* 1. Upload Zone */}
@@ -2094,13 +2106,13 @@ export function PrintOrderClient({
                                   : 'Set now · applied to files you add'}
                               </span>
                             </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               {/* Color vs B&W */}
-                              <div className="space-y-1">
+                              <div className="min-w-0 space-y-1">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                   Color
                                 </span>
-                                <div className="grid grid-cols-2 gap-1">
+                                <div className="grid grid-cols-2 gap-1.5">
                                   {(
                                     [
                                       ['bw', 'B&W'],
@@ -2113,7 +2125,7 @@ export function PrintOrderClient({
                                       disabled={mode === 'color' && !canColor}
                                       data-testid={`print-global-color-${mode}`}
                                       onClick={() => applyGlobalPrintConfig({ color_mode: mode })}
-                                      className={`min-h-[44px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                      className={`min-h-[44px] min-w-0 rounded-lg border px-2 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                                         defaultFileConfig.color_mode === mode
                                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                                           : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -2126,11 +2138,11 @@ export function PrintOrderClient({
                               </div>
 
                               {/* Sides */}
-                              <div className="space-y-1">
+                              <div className="min-w-0 space-y-1">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                   Sides
                                 </span>
-                                <div className="grid grid-cols-2 gap-1">
+                                <div className="grid grid-cols-2 gap-1.5">
                                   {(
                                     [
                                       [false, 'Single'],
@@ -2143,7 +2155,7 @@ export function PrintOrderClient({
                                       disabled={duplex && !canDuplex}
                                       data-testid={`print-global-duplex-${duplex ? 'on' : 'off'}`}
                                       onClick={() => applyGlobalPrintConfig({ duplex })}
-                                      className={`min-h-[44px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                      className={`min-h-[44px] min-w-0 rounded-lg border px-2 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                                         defaultFileConfig.duplex === duplex
                                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                                           : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -2156,11 +2168,11 @@ export function PrintOrderClient({
                               </div>
 
                               {/* Paper Size */}
-                              <div className="space-y-1">
+                              <div className="min-w-0 space-y-1">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                   Paper
                                 </span>
-                                <div className="grid grid-cols-2 gap-1">
+                                <div className="grid grid-cols-2 gap-1.5">
                                   {(['A4', 'A3'] as const).map((sz) => (
                                     <button
                                       key={sz}
@@ -2168,7 +2180,7 @@ export function PrintOrderClient({
                                       disabled={sz === 'A3' && !canA3}
                                       data-testid={`print-global-paper-${sz}`}
                                       onClick={() => applyGlobalPrintConfig({ paper_size: sz })}
-                                      className={`min-h-[44px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                      className={`min-h-[44px] min-w-0 rounded-lg border px-2 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                                         defaultFileConfig.paper_size === sz
                                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                                           : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -2181,11 +2193,11 @@ export function PrintOrderClient({
                               </div>
 
                               {/* Copies Stepper */}
-                              <div className="space-y-1">
+                              <div className="min-w-0 space-y-1">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                   Copies
                                 </span>
-                                <div className="flex items-center gap-1">
+                                <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
                                     aria-label="Decrease copies"
@@ -2200,7 +2212,7 @@ export function PrintOrderClient({
                                   </button>
                                   <span
                                     data-testid="print-global-copies"
-                                    className="flex-1 text-center text-sm font-bold tabular-nums text-[var(--ps-text)]"
+                                    className="min-w-[2rem] flex-1 text-center text-sm font-bold tabular-nums text-[var(--ps-text)]"
                                   >
                                     {defaultFileConfig.copies}
                                   </span>
@@ -2220,15 +2232,15 @@ export function PrintOrderClient({
                               </div>
 
                               {/* Page Range */}
-                              <div className="space-y-1 col-span-2">
+                              <div className="min-w-0 space-y-1 sm:col-span-2">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                   Pages
                                 </span>
-                                <div className="flex items-center gap-1">
+                                <div className="flex min-w-0 items-center gap-1.5">
                                   <button
                                     type="button"
                                     onClick={() => applyGlobalPrintConfig({ page_range: 'all' })}
-                                    className={`min-h-[44px] shrink-0 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
+                                    className={`min-h-[44px] min-w-[48px] shrink-0 rounded-lg border px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                                       defaultFileConfig.page_range.trim().toLowerCase() === 'all'
                                         ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                                         : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -2251,7 +2263,7 @@ export function PrintOrderClient({
                                         page_range: e.target.value.replace(/[^0-9,\-\s]/g, '') || 'all',
                                       })
                                     }
-                                    className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                                    className="min-h-[44px] w-full min-w-0 flex-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
                                   />
                                 </div>
                               </div>
@@ -2574,7 +2586,7 @@ export function PrintOrderClient({
                                     {/* Capability-Gated Per-File Options */}
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[var(--ps-border)]/60">
                                       {/* Color Mode */}
-                                      <div className="space-y-1">
+                                      <div className="min-w-0 space-y-1">
                                         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                           Ink / Color
                                         </span>
@@ -2619,7 +2631,7 @@ export function PrintOrderClient({
                                       </div>
 
                                       {/* Sides (Single vs Duplex) */}
-                                      <div className="space-y-1">
+                                      <div className="min-w-0 space-y-1">
                                         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                           Print Sides
                                         </span>
@@ -2631,7 +2643,7 @@ export function PrintOrderClient({
                                                 duplex: false,
                                               })
                                             }
-                                            className={`h-8 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                                            className={`h-8 min-w-0 rounded-lg border px-1.5 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                                               !cfg.duplex
                                                 ? 'border-theme-primary bg-theme-primary/12 text-theme-primary'
                                                 : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -2737,7 +2749,7 @@ export function PrintOrderClient({
                                       </div>
 
                                       {/* Pages per Sheet */}
-                                      <div className="space-y-1">
+                                      <div className="min-w-0 space-y-1">
                                         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                           Pages / Sheet
                                         </span>
@@ -2752,7 +2764,7 @@ export function PrintOrderClient({
                                                     pages_per_sheet: nup,
                                                   })
                                                 }
-                                                className={`h-8 rounded-lg border text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                                                className={`h-8 min-w-0 rounded-lg border px-1 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
                                                   cfg.pages_per_sheet === nup
                                                     ? 'border-theme-primary bg-theme-primary/12 text-theme-primary'
                                                     : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -2766,7 +2778,7 @@ export function PrintOrderClient({
                                       </div>
 
                                       {/* Page Range */}
-                                      <div className="space-y-1">
+                                      <div className="min-w-0 space-y-1">
                                         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                                           Page Range
                                         </span>
@@ -2991,7 +3003,13 @@ export function PrintOrderClient({
                       </div>
 
                       {/* Right Column: Live Immutable Quote & Dual-Rail Payment Card */}
-                      <aside className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4 lg:sticky lg:top-[128px]">
+                      <aside
+                        className={
+                          embedded
+                            ? 'w-full min-w-0 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4'
+                            : 'rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4 lg:sticky lg:top-[128px]'
+                        }
+                      >
                         <div className="flex items-center justify-between gap-2">
                           <h2 className="text-sm font-bold text-[var(--ps-text)]">
                             Live Quote &amp; Payment
@@ -3312,7 +3330,11 @@ export function PrintOrderClient({
                   ) : (
                     <form
                       onSubmit={(e) => void handleSubmitCustomDigital(e)}
-                      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-4 max-w-2xl"
+                      className={
+                        embedded
+                          ? 'w-full min-w-0 max-w-none rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4'
+                          : 'rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-4 max-w-2xl'
+                      }
                     >
                       <div className="space-y-0.5">
                         <h2 className="text-sm font-bold text-[var(--ps-text)]">

@@ -1207,7 +1207,7 @@ export function UnifiedBookingFlow({
       data-testid="unified-booking-flow"
       className={
         embeddedInModal
-          ? 'w-full space-y-4'
+          ? 'w-full min-w-0 max-w-none space-y-4'
           : 'mx-auto w-full max-w-5xl px-4 sm:px-6 pb-20 lg:pb-12 space-y-4'
       }
     >
@@ -1264,9 +1264,13 @@ export function UnifiedBookingFlow({
       {isLoadingMetadata ? (
         <div
           data-testid="unified-booking-skeleton"
-          className="grid grid-cols-1 lg:grid-cols-12 gap-4"
+          className={
+            compactSingleColumn
+              ? 'w-full min-w-0 flex flex-col gap-4'
+              : 'grid grid-cols-1 lg:grid-cols-12 gap-4'
+          }
         >
-          <div className="lg:col-span-7 space-y-4">
+          <div className={compactSingleColumn ? 'min-w-0 space-y-4' : 'lg:col-span-7 space-y-4'}>
             <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
               <div className="dd-shimmer h-4 w-40 rounded-md" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1291,7 +1295,7 @@ export function UnifiedBookingFlow({
               </div>
             </div>
           </div>
-          <div className="lg:col-span-5">
+          <div className={compactSingleColumn ? 'min-w-0' : 'lg:col-span-5'}>
             <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
               <div className="dd-shimmer h-4 w-36 rounded-md" />
               <div className="dd-shimmer h-11 rounded-xl" />
@@ -1701,12 +1705,12 @@ export function UnifiedBookingFlow({
           onSubmit={handleSubmitBooking}
           className={
             compactSingleColumn
-              ? 'flex flex-col gap-4'
+              ? 'w-full min-w-0 flex flex-col gap-4'
               : 'grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start'
           }
         >
           {/* LEFT COLUMN: Selection Flow */}
-          <div className={compactSingleColumn ? 'space-y-4' : 'lg:col-span-7 space-y-4'}>
+          <div className={compactSingleColumn ? 'min-w-0 space-y-4' : 'lg:col-span-7 space-y-4'}>
             {flowType === 'booking_venue' ? (
               /* MODE 1: VENUE & TURF BOOKING */
               <>
@@ -2490,7 +2494,7 @@ export function UnifiedBookingFlow({
           <div
             className={
               compactSingleColumn
-                ? 'space-y-4'
+                ? 'min-w-0 space-y-4'
                 : `lg:col-span-5 space-y-4 ${
                     embeddedInModal
                       ? 'lg:sticky lg:top-0'

@@ -289,7 +289,7 @@ export function RealEstateDetailClient({
       data-testid="real-estate-pro-detail"
       className={
         isVisitOnly
-          ? 'min-w-0 overflow-x-hidden space-y-3 rounded-2xl border border-violet-500/25 bg-[var(--ps-surface)] p-3.5 sm:p-4 shadow-xs'
+          ? 'w-full min-w-0 max-w-none overflow-x-hidden space-y-3 rounded-2xl border border-violet-500/25 bg-[var(--ps-surface)] p-3.5 sm:p-4 shadow-xs'
           : 'space-y-4 rounded-2xl border border-violet-500/25 bg-[var(--ps-surface)] p-5 shadow-xs'
       }
     >

@@ -553,7 +553,7 @@ export function RestaurantMenuClient({
       data-testid="restaurant-menu-client"
       className={
         embedded
-          ? 'min-w-0 overflow-x-hidden rounded-2xl border border-orange-500/30 bg-[var(--ps-surface)] p-3 sm:p-4 shadow-xs space-y-3'
+          ? 'w-full min-w-0 max-w-none overflow-x-hidden rounded-2xl border border-orange-500/30 bg-[var(--ps-surface)] p-3 sm:p-4 shadow-xs space-y-3'
           : 'rounded-2xl border border-orange-500/30 bg-[var(--ps-surface)] p-5 shadow-xs space-y-4'
       }
     >
@@ -756,7 +756,7 @@ export function RestaurantMenuClient({
       </div>
 
       {/* Menu Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className={embedded ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 sm:grid-cols-2 gap-3'}>
         {filteredMenu.map((item) => {
           const itemCartQty = cartLines
             .filter((l) => l.menuItem.id === item.id)

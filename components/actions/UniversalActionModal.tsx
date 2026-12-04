@@ -97,7 +97,7 @@ export function UniversalActionModal({ target, onClose }: UniversalActionModalPr
         </div>
         <div
           data-testid="universal-action-modal-body"
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 sm:p-4 [@media(max-height:500px)]:p-2.5 pb-6"
+          className="w-full flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain pt-4 pb-6 px-4"
         >
           <UniversalActionBody key={`${target.kind}:${target.listingId}`} target={target} onClose={onClose} />
         </div>

@@ -157,10 +157,29 @@ export function computeMiddleDockBand(
       }
     }
 
+    // Reserve top-right lane clearance below the collapsed desktop/split-screen sidebar expand button
+    if (side === 'right') {
+      const expandBtn = document.querySelector<HTMLElement>(
+        '[data-testid="desktop-sidebar-expand-edge-btn"]'
+      );
+      if (expandBtn) {
+        const rect = expandBtn.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const localBottom = Math.round(
+            rect.bottom - containerViewportTop + DEFAULT_EDGE_MARGIN
+          );
+          if (localBottom > minY && localBottom < containerH * 0.65) {
+            minY = Math.max(minY, localBottom);
+          }
+        }
+      }
+    }
+
     // Check bottom sheets, HUDs, or mobile bottom nav so bottom-corner widgets stay above them
     const bottomOverlaySelectors = [
       '[data-testid="mobile-results-sheet"]',
       '[data-explore-mobile-sheet="true"]',
+      '[data-testid="explore-unified-fullscreen-hud"]',
       '[data-testid="pnd-fullscreen-hud"]',
       '[data-testid="floating-selected-listing-overlay"]',
       '.nav-bottom-responsive',
@@ -229,7 +248,7 @@ export function measureExploreBottomExclusion(
 
   let exclusion = 28;
   const sheetEl = document.querySelector<HTMLElement>(
-    '[data-testid="mobile-results-sheet"], [data-explore-mobile-sheet="true"], [data-testid="pnd-fullscreen-hud"]'
+    '[data-testid="mobile-results-sheet"], [data-explore-mobile-sheet="true"], [data-testid="explore-unified-fullscreen-hud"], [data-testid="pnd-fullscreen-hud"]'
   );
   if (sheetEl) {
     const rect = sheetEl.getBoundingClientRect();

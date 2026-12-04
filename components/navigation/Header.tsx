@@ -488,7 +488,7 @@ export function Header({
     if (!force && nextHidden === isHiddenStateRef.current) {
       return false;
     }
-    if (!force && now - lastToggleAtRef.current < 280) {
+    if (!force && now - lastToggleAtRef.current < 350) {
       return false;
     }
     isHiddenStateRef.current = nextHidden;
@@ -508,6 +508,9 @@ export function Header({
       if (currentScrollY < 0 || (maxScrollY > 0 && currentScrollY > maxScrollY)) {
         return;
       }
+      if (maxScrollY < 240) {
+        return;
+      }
     }
 
     const state = windowScrollStateRef.current;
@@ -515,8 +518,8 @@ export function Header({
     const delta = currentScrollY - prevY;
     const suppressed = isConsoleRevealSuppressed();
 
-    // Near-top reveal (< 48px) — suppressed during console drawer/tab transitions
-    if (currentScrollY < 48) {
+    // Near-top guard (< 120px): never hide, auto-reveal cleanly
+    if (currentScrollY < 120) {
       state.lastY = currentScrollY;
       state.anchorY = currentScrollY;
       state.dir = 'up';
@@ -526,8 +529,8 @@ export function Header({
       return;
     }
 
-    // Ignore micro-scrolls (< 10px) to avoid jitter
-    if (Math.abs(delta) < 10) {
+    // Dead-zone (< 18px): ignore micro-scroll jitter
+    if (Math.abs(delta) < 18) {
       return;
     }
 
@@ -537,8 +540,8 @@ export function Header({
         state.dir = 'up';
         state.anchorY = prevY;
       }
-      // Reveal after >= 56px cumulative upward scroll (unless console nav suppressed)
-      if (!suppressed && state.anchorY - currentScrollY >= 56) {
+      // 3x threshold: reveal after >= 168px cumulative upward scroll
+      if (!suppressed && state.anchorY - currentScrollY >= 168) {
         if (commitHeaderHidden(false)) {
           state.anchorY = currentScrollY;
         }
@@ -550,10 +553,10 @@ export function Header({
         state.anchorY = prevY;
       }
       const deltaDown = currentScrollY - state.anchorY;
-      // Hide after >= 96px cumulative downward scroll and scrollY > 140px
+      // 3x threshold: hide after >= 288px cumulative downward scroll (and scrollY >= 120px)
       if (
-        currentScrollY > 140 &&
-        deltaDown >= 96 &&
+        currentScrollY >= 120 &&
+        deltaDown >= 288 &&
         !isUnifiedMenuOpen &&
         !isNotificationsOpen &&
         !isSearchFocused
@@ -602,7 +605,7 @@ export function Header({
       };
       const suppressed = isConsoleRevealSuppressed();
 
-      if (currentScrollY < 48) {
+      if (currentScrollY < 120) {
         existing.lastY = currentScrollY;
         existing.anchorY = currentScrollY;
         existing.dir = 'up';
@@ -614,7 +617,7 @@ export function Header({
       }
 
       const delta = currentScrollY - existing.lastY;
-      if (Math.abs(delta) < 10) {
+      if (Math.abs(delta) < 18) {
         return;
       }
 
@@ -623,7 +626,7 @@ export function Header({
           existing.dir = 'up';
           existing.anchorY = existing.lastY;
         }
-        if (!suppressed && existing.anchorY - currentScrollY >= 56) {
+        if (!suppressed && existing.anchorY - currentScrollY >= 168) {
           if (commitHeaderHidden(false)) {
             existing.anchorY = currentScrollY;
           }
@@ -635,8 +638,8 @@ export function Header({
         }
         const deltaDown = currentScrollY - existing.anchorY;
         if (
-          currentScrollY > 140 &&
-          deltaDown >= 96 &&
+          currentScrollY >= 120 &&
+          deltaDown >= 288 &&
           !isUnifiedMenuOpen &&
           !isNotificationsOpen &&
           !isSearchFocused
@@ -661,6 +664,7 @@ export function Header({
       if (target === window || target === document) {
         const docEl = document.documentElement;
         const maxScrollY = Math.max(0, docEl.scrollHeight - window.innerHeight);
+        if (maxScrollY < 240) return;
         evaluateScroll(window, window.scrollY, maxScrollY);
         return;
       }
@@ -674,13 +678,13 @@ export function Header({
         ) {
           return;
         }
-        // Track #explore-scroll-container and primary main/overlay scroll views (ignore tiny dropdown menus)
+        // Track #explore-scroll-container and primary main/overlay scroll views (ignore tiny dropdown menus or shallow scrollers)
         const isTrackedContainer =
           target.id === 'explore-scroll-container' ||
           target.dataset.exploreScroll === 'true' ||
           target.tagName === 'MAIN' ||
           target.clientHeight >= 240;
-        if (!isTrackedContainer || target.scrollHeight <= target.clientHeight + 96) {
+        if (!isTrackedContainer || target.scrollHeight <= target.clientHeight + 240) {
           return;
         }
         const maxScrollY = Math.max(0, target.scrollHeight - target.clientHeight);

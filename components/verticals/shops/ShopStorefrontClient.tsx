@@ -452,7 +452,7 @@ export function ShopStorefrontClient({
       data-testid="shop-storefront-client"
       className={
         embedded
-          ? 'min-w-0 overflow-x-hidden rounded-2xl border border-sky-500/30 bg-[var(--ps-surface)] p-3 sm:p-4 shadow-xs space-y-3'
+          ? 'w-full min-w-0 max-w-none overflow-x-hidden rounded-2xl border border-sky-500/30 bg-[var(--ps-surface)] p-3 sm:p-4 shadow-xs space-y-3'
           : 'rounded-2xl border border-sky-500/30 bg-[var(--ps-surface)] p-3 sm:p-5 shadow-xs space-y-4'
       }
     >

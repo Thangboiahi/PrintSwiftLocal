@@ -182,7 +182,7 @@ function AppShellInner({
     (nextDir: 'up' | 'down' | null, force = false) => {
       const now = Date.now();
       if (!force && nextDir === mobileScrollDirRef.current) return;
-      if (!force && now - lastScrollDirToggleAtRef.current < 280) return;
+      if (!force && now - lastScrollDirToggleAtRef.current < 350) return;
       mobileScrollDirRef.current = nextDir;
       lastScrollDirToggleAtRef.current = now;
       setMobileScrollDirectionState(nextDir);
@@ -612,7 +612,7 @@ function AppShellInner({
           data-console-drawer-open={isConsoleDrawerOpen ? 'true' : 'false'}
           initial={false}
           animate={{ y: isHeaderHidden ? '-100%' : '0%' }}
-          transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+          transition={{ duration: 0.3, ease: 'easeOut' }}
           className={`fixed top-0 left-0 right-0 w-full flex flex-col will-change-transform ${
             isConsoleDrawerOpen ? 'z-[30]' : 'z-[50]'
           }`}

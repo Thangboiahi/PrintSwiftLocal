@@ -27,6 +27,8 @@ export interface DraggablePickNDropHandleProps {
   /** Explicitly clears all Pick N Drop selections and exits Pick N Drop mode. */
   onClear?: () => void;
   isHeaderHiddenOrFullscreen?: boolean;
+  /** True when the split-screen desktop sidebar is collapsed and the top-right expand tab is shown */
+  isDesktopSidebarCollapsed?: boolean;
   /** Compact stage text shown while Pick N Drop is active or has pins (e.g. "Pin Dropoff (B)"). */
   stageLabel?: string | null;
 }
@@ -65,6 +67,7 @@ export function DraggablePickNDropHandle({
   onToggle,
   onClear,
   isHeaderHiddenOrFullscreen = false,
+  isDesktopSidebarCollapsed = false,
   stageLabel = null,
 }: DraggablePickNDropHandleProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -173,7 +176,8 @@ export function DraggablePickNDropHandle({
       const detail = (ev as CustomEvent<{ sourceId?: string }>).detail;
       if (detail?.sourceId === 'pnd-handle') return;
       if (dragSessionRef.current.active) return;
-      computeAndCommitDock(dockRef.current, undefined, false);
+      const shouldCommit = detail?.sourceId === 'discovery-header-sync';
+      computeAndCommitDock(dockRef.current, undefined, shouldCommit);
     };
 
     const handleLayoutShiftSync = () => {
@@ -230,18 +234,25 @@ export function DraggablePickNDropHandle({
     };
   }, [computeAndCommitDock, mapViewportRef]);
 
-  // Re-sync horizontal width when open/pins badge state or header visibility changes
+  // Re-sync horizontal width & vertical lane when open/pins badge, header, or sidebar state changes
   useEffect(() => {
     if (dragSessionRef.current.active) return;
     const timer = window.setTimeout(() => {
       computeAndCommitDock(dockRef.current, undefined, true);
     }, 16);
-    return () => window.clearTimeout(timer);
+    const settleTimer = window.setTimeout(() => {
+      computeAndCommitDock(dockRef.current, undefined, true);
+    }, 360);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(settleTimer);
+    };
   }, [
     isOpen,
     hasActivePins,
     stageLabel,
     isHeaderHiddenOrFullscreen,
+    isDesktopSidebarCollapsed,
     computeAndCommitDock,
   ]);
 

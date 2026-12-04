@@ -136,7 +136,7 @@ export function EnquiryForm({
       data-testid="listing-enquiry-form-section"
       className={
         embedded
-          ? 'relative min-w-0 overflow-x-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 shadow-xs space-y-3'
+          ? 'relative w-full min-w-0 max-w-none overflow-x-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 shadow-xs space-y-3'
           : 'relative rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-4'
       }
     >
@@ -202,7 +202,7 @@ export function EnquiryForm({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className={embedded ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 gap-4 sm:grid-cols-2'}>
             <div className="space-y-1.5">
               <label
                 htmlFor="enquiry-sender-name"

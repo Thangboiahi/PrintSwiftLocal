@@ -208,7 +208,7 @@ function GenericActionHud({
         data-testid="explore-action-fullscreen-hud-body"
         className={
           isSheetOpen
-            ? 'min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain border-t border-[var(--ps-border)] p-2.5 sm:p-3 pb-4'
+            ? 'w-full flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain border-t border-[var(--ps-border)] pt-4 pb-6 px-4'
             : 'hidden'
         }
       >

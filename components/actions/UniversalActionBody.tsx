@@ -247,7 +247,7 @@ export function UniversalActionBody({
     );
   } else if (target.kind === 'enquiry') {
     content = (
-      <div data-testid="universal-action-enquiry" className="min-w-0">
+      <div data-testid="universal-action-enquiry" className="w-full min-w-0 max-w-none">
         <EnquiryForm
           listingId={target.listingId}
           listingTitle={target.listingTitle}
@@ -271,7 +271,7 @@ export function UniversalActionBody({
       switch (ctx.kind) {
         case 'print':
           content = ctx.listing ? (
-            <div data-testid="universal-action-print" className="min-w-0">
+            <div data-testid="universal-action-print" className="w-full min-w-0 max-w-none">
               <PrintOrderClient
                 listing={ctx.listing}
                 profile={ctx.profile}
@@ -285,7 +285,7 @@ export function UniversalActionBody({
           break;
         case 'restaurant':
           content = (
-            <div data-testid="universal-action-restaurant" className="min-w-0">
+            <div data-testid="universal-action-restaurant" className="w-full min-w-0 max-w-none">
               <RestaurantMenuClient
                 listingId={ctx.listing.id}
                 listingTitle={ctx.listing.title}
@@ -310,7 +310,7 @@ export function UniversalActionBody({
           break;
         case 'shop':
           content = (
-            <div data-testid="universal-action-shop" className="min-w-0">
+            <div data-testid="universal-action-shop" className="w-full min-w-0 max-w-none">
               <ShopStorefrontClient
                 listingId={ctx.listing.id}
                 listingTitle={ctx.listing.title}
@@ -333,7 +333,7 @@ export function UniversalActionBody({
           break;
         case 'visit':
           content = (
-            <div data-testid="universal-action-visit" className="min-w-0">
+            <div data-testid="universal-action-visit" className="w-full min-w-0 max-w-none">
               <RealEstateDetailClient
                 listingId={ctx.listing.id}
                 listingTitle={ctx.listing.title}
@@ -358,7 +358,7 @@ export function UniversalActionBody({
     <div
       ref={rootRef}
       data-testid="universal-action-body-root"
-      className="w-full min-w-0 overflow-x-hidden"
+      className="w-full min-w-0 max-w-none overflow-x-hidden"
     >
       {content}
     </div>
