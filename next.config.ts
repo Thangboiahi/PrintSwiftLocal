@@ -77,6 +77,7 @@ export const PWA_RUNTIME_CACHING = [
 function withPWA(config: NextConfig): NextConfig {
   return {
     ...config,
+    outputFileTracingRoot: process.cwd(),
     headers: async () => {
       const existingHeaders = config.headers ? await config.headers() : [];
       return [
@@ -85,10 +86,16 @@ function withPWA(config: NextConfig): NextConfig {
           source: '/:path*',
           headers: [
             {
+              // Clickjacking guard via CSP (supersedes X-Frame-Options, which can't express the
+              // AI Studio allowlist). localhost embedding is dropped on Vercel production.
               key: 'Content-Security-Policy',
               value:
-                "frame-ancestors 'self' https://aistudio.google.com https://*.google.com http://localhost:*;",
+                process.env.VERCEL_ENV === 'production'
+                  ? "frame-ancestors 'self' https://aistudio.google.com https://*.google.com;"
+                  : "frame-ancestors 'self' https://aistudio.google.com https://*.google.com http://localhost:*;",
             },
+            { key: 'X-Content-Type-Options', value: 'nosniff' },
+            { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           ],
         },
         {

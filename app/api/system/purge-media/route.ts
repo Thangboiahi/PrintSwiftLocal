@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSessionContext } from '@/lib/auth-server';
 import {
@@ -5,10 +6,21 @@ import {
   extractSupabaseAccessToken,
 } from '@/lib/pick-n-drop/fare';
 
+function safeSecretMatch(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 async function isAuthorizedMediaSweeper(req: NextRequest): Promise<boolean> {
+  // Fails closed: with CRON_SECRET unset no bearer value matches, so only a super_admin session passes.
   const cronSecret = (process.env.CRON_SECRET || '').trim();
-  const authHeader = req.headers.get('authorization') || '';
-  if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+  const authHeader = (req.headers.get('authorization') || '').trim();
+  const bearerValue = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  if (cronSecret && bearerValue && safeSecretMatch(bearerValue, cronSecret)) {
     return true;
   }
 

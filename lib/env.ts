@@ -192,11 +192,31 @@ export function auditPublicEnv(options?: { warn?: boolean }): PublicEnvAuditResu
 }
 
 /**
- * Invoked by `next.config.ts` at startup/build time to audit public environment
- * variables without crashing local preview or CI builds.
+ * Invoked by `next.config.ts` at startup/build time to audit public environment variables.
+ * Local dev, AI Studio previews and Vercel preview builds only warn. Vercel production builds
+ * (`VERCEL_ENV=production`), or any build with `STRICT_ENV_VALIDATION=true`, fail fast with a
+ * clear error when required Supabase / Google Maps public keys are missing, so a misconfigured
+ * deploy never ships a blank-map, auth-less app. Optional flags (`NEXT_PUBLIC_ENABLE_DEMO_AUTH`,
+ * `NEXT_PUBLIC_ENABLE_REMOTE_TRANSLATIONS`) are strict `=== 'true'` opt-ins and never required.
  */
 export function enforceBuildEnv(): PublicEnvAuditResult {
-  return auditPublicEnv({ warn: true });
+  const result = auditPublicEnv({ warn: true });
+  const strict =
+    (process.env.VERCEL_ENV || '').trim() === 'production' ||
+    (process.env.STRICT_ENV_VALIDATION || '').trim() === 'true';
+  if (strict && result.missingWarnings.length > 0) {
+    throw new Error(
+      `[DD oodle Env Guard] Production build blocked: required public env var(s) missing or placeholder: ${result.missingWarnings.join(
+        ', '
+      )}. Set them in the Vercel project (Production environment) and redeploy.`
+    );
+  }
+  if (strict && result.configured.demoAuth) {
+    console.warn(
+      '[DD oodle Env Guard] NEXT_PUBLIC_ENABLE_DEMO_AUTH=true in a production build — demo role shortcuts are exposed.'
+    );
+  }
+  return result;
 }
 
 /**
