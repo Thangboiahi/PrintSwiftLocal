@@ -25,15 +25,24 @@ export interface DevTestAccount {
   accentColor: string;
 }
 
-export const DEV_TEST_DEFAULT_PASSWORD =
-  process.env.NEXT_PUBLIC_DEV_TEST_PASSWORD || 'DDoodleTest#2026!';
+/**
+ * Phase 44b: `process.env.NODE_ENV` is inlined at build time, so in production bundles this
+ * folds to `''` and the minifier drops the dev password (and the NEXT_PUBLIC lookup) entirely.
+ * Production seeding uses the server-only `DEV_TEST_PASSWORD` in the seed API route instead.
+ */
+const IS_PRODUCTION_BUILD = process.env.NODE_ENV === 'production';
+
+export const DEV_TEST_DEFAULT_PASSWORD: string = IS_PRODUCTION_BUILD
+  ? ''
+  : process.env.NEXT_PUBLIC_DEV_TEST_PASSWORD || 'DDoodleTest#2026!';
 
 /**
- * Phase 44 Demo Auth Lock:
- * Strictly opt-in — Demo Auth shortcuts are rendered ONLY when
- * `NEXT_PUBLIC_ENABLE_DEMO_AUTH === 'true'`. Hidden and disabled by default.
+ * Phase 44 / 44b Demo Auth Lock:
+ * Demo quick-login shortcuts render ONLY in non-production builds AND when
+ * `NEXT_PUBLIC_ENABLE_DEMO_AUTH === 'true'`. Always off in production bundles.
  */
-export const ENABLE_DEV_ROLE_SHORTCUTS: boolean = isDemoAuthEnabled();
+export const ENABLE_DEV_ROLE_SHORTCUTS: boolean =
+  !IS_PRODUCTION_BUILD && isDemoAuthEnabled();
 
 export const DEV_TEST_ACCOUNTS: DevTestAccount[] = [
   {

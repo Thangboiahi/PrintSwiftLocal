@@ -48,7 +48,8 @@ loadEnvFile(path.resolve(process.cwd(), '.env'));
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const DEFAULT_PASSWORD = process.env.NEXT_PUBLIC_DEV_TEST_PASSWORD || 'DDoodleTest#2026!';
+const DEFAULT_PASSWORD =
+  process.env.DEV_TEST_PASSWORD || process.env.NEXT_PUBLIC_DEV_TEST_PASSWORD || 'DDoodleTest#2026!';
 const SUPER_ADMIN_EMAIL = 'thangboiahi@gmail.com';
 
 if (!SUPABASE_URL || !SERVICE_ROLE_KEY) {

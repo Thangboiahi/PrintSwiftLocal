@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import {
   DEV_TEST_ACCOUNTS,
+  DEV_TEST_DEFAULT_PASSWORD,
   ENABLE_DEV_ROLE_SHORTCUTS,
 } from '@/lib/auth/dev-test-accounts';
 
@@ -79,6 +80,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: 'Demo role account provisioning is disabled in this environment.' },
       { status: 403 }
+    );
+  }
+
+  // Phase 44b: production bundles strip the shared demo password, so production seeding uses
+  // the server-only DEV_TEST_PASSWORD (dev builds fall back to the shared dev default).
+  const seedPassword = normalizeEnvValue(
+    process.env.DEV_TEST_PASSWORD || DEV_TEST_DEFAULT_PASSWORD
+  );
+  if (!seedPassword) {
+    return NextResponse.json(
+      { error: 'Set the server-only DEV_TEST_PASSWORD env var to seed demo accounts in production.' },
+      { status: 400 }
     );
   }
 
@@ -239,7 +252,7 @@ export async function POST(req: NextRequest) {
       if (existing) {
         const { data: updated, error: updateErr } =
           await supabaseAdmin.auth.admin.updateUserById(existing.id, {
-            password: account.password,
+            password: seedPassword,
             email_confirm: true,
             user_metadata: {
               ...(existing.user_metadata || {}),
@@ -254,7 +267,7 @@ export async function POST(req: NextRequest) {
         const { data: created, error: createErr } =
           await supabaseAdmin.auth.admin.createUser({
             email: account.email,
-            password: account.password,
+            password: seedPassword,
             email_confirm: true,
             user_metadata: {
               full_name: account.fullName,

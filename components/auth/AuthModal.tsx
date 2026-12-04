@@ -173,7 +173,9 @@ export function AuthModal({
 
   if (!modalOpen) return null;
 
-  const demoAuthAllowed = isDemoAuthEnabled();
+  // Phase 44b: never in production builds (NODE_ENV is inlined, so this folds to `false`).
+  const demoAuthAllowed =
+    process.env.NODE_ENV !== 'production' && isDemoAuthEnabled();
 
   const handleGoogleSignIn = async () => {
     setErrorMessage(null);
