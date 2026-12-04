@@ -469,14 +469,14 @@ async function flowD2(page) {
     const addBtn = page
       .locator('div')
       .filter({ hasText: sku.title })
-      .filter({ has: page.getByRole('button', { name: /^\s*Add\s*$/ }) })
+      .filter({ has: page.getByRole('button', { name: /^\s*Add(\s.+\sto cart)?\s*$/ }) })
       .last()
-      .getByRole('button', { name: /^\s*Add\s*$/ })
+      .getByRole('button', { name: /^\s*Add(\s.+\sto cart)?\s*$/ })
       .first();
     await addBtn.waitFor({ state: 'visible', timeout: 30000 });
     await addBtn.click();
     await page.waitForTimeout(600);
-    await page.getByRole('button', { name: /Checkout/ }).last().click();
+    await page.getByRole('button', { name: /Checkout|View cart/i }).last().click();
     const sheet = page.locator('form[role="dialog"], [role="dialog"]').filter({ hasText: /Store Checkout/ }).last();
     await sheet.waitFor({ state: 'visible', timeout: 15000 });
     const nativeInSheet = await nativeControlCount(page);
@@ -546,9 +546,9 @@ async function flowD3(page) {
     const addBtn = page
       .locator('div')
       .filter({ hasText: item.name })
-      .filter({ has: page.getByRole('button', { name: /^\s*Add\s*$/ }) })
+      .filter({ has: page.getByRole('button', { name: /^\s*Add(\s.+\sto cart)?\s*$/ }) })
       .last()
-      .getByRole('button', { name: /^\s*Add\s*$/ })
+      .getByRole('button', { name: /^\s*Add(\s.+\sto cart)?\s*$/ })
       .first();
     await addBtn.waitFor({ state: 'visible', timeout: 30000 });
     await addBtn.click();

@@ -615,10 +615,10 @@ async function runM1(browser) {
       await search.fill('Rice');
       await cp.waitForTimeout(800);
     }
-    const addBtn = cp.locator('div').filter({ hasText: sku.title }).filter({ has: cp.getByRole('button', { name: /^\s*Add\s*$/ }) }).last().getByRole('button', { name: /^\s*Add\s*$/ }).first();
+    const addBtn = cp.locator('div').filter({ hasText: sku.title }).filter({ has: cp.getByRole('button', { name: /^\s*Add(\s.+\sto cart)?\s*$/ }) }).last().getByRole('button', { name: /^\s*Add(\s.+\sto cart)?\s*$/ }).first();
     await addBtn.click();
     await cp.waitForTimeout(600);
-    await cp.getByRole('button', { name: /Checkout/ }).last().click();
+    await cp.getByRole('button', { name: /Checkout|View cart/i }).last().click();
     const sheet = cp.locator('form[role="dialog"], [role="dialog"]').filter({ hasText: /Store Checkout/ }).last();
     await sheet.waitFor({ state: 'visible', timeout: 15000 });
     await sheet.getByRole('button', { name: /Counter Pickup/ }).first().click().catch(() => {});
