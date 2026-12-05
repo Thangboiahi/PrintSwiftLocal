@@ -15,9 +15,27 @@ BEGIN;
 -- =============================================================================
 
 ALTER TABLE public.reviews
+  ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS reviewer_name text,
+  ADD COLUMN IF NOT EXISTS author_name text,
+  ADD COLUMN IF NOT EXISTS moderation_status text NOT NULL DEFAULT 'approved',
+  ADD COLUMN IF NOT EXISTS owner_reply_updated_at timestamptz,
+  ADD COLUMN IF NOT EXISTS is_flagged boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS flag_reason text,
+  ADD COLUMN IF NOT EXISTS flagged_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS flagged_at timestamptz,
   ADD COLUMN IF NOT EXISTS is_verified_customer boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS target_owner_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+-- Keep legacy author_name and canonical reviewer_name synchronized on existing rows
+UPDATE public.reviews
+SET
+  reviewer_name = COALESCE(NULLIF(trim(reviewer_name), ''), NULLIF(trim(author_name), ''), 'DD oodle Member'),
+  author_name = COALESCE(NULLIF(trim(author_name), ''), NULLIF(trim(reviewer_name), ''), 'DD oodle Member')
+WHERE reviewer_name IS NULL
+   OR author_name IS NULL
+   OR reviewer_name IS DISTINCT FROM author_name;
 
 -- Backfill target_owner_id from parent listings
 UPDATE public.reviews r
@@ -180,6 +198,12 @@ BEGIN
   NEW.target_owner_id := v_listing.owner_id;
   NEW.updated_at := now();
 
+  -- Keep reviewer_name and author_name mirrored on every insert/update
+  IF COALESCE(NULLIF(trim(NEW.reviewer_name), ''), NULLIF(trim(NEW.author_name), '')) IS NOT NULL THEN
+    NEW.reviewer_name := COALESCE(NULLIF(trim(NEW.reviewer_name), ''), NULLIF(trim(NEW.author_name), ''));
+    NEW.author_name := NEW.reviewer_name;
+  END IF;
+
   IF v_uid IS NOT NULL THEN
     v_is_admin := public.is_pnd_admin(v_uid);
   END IF;
@@ -193,7 +217,7 @@ BEGIN
       NEW.listing_id,
       v_listing.owner_id
     );
-    IF NOT v_is_admin THEN
+    IF current_user IN ('authenticated', 'anon') AND NOT v_is_admin THEN
       NEW.owner_reply := NULL;
       NEW.moderation_status := 'approved';
     END IF;
@@ -209,7 +233,7 @@ BEGIN
     v_listing.owner_id
   );
 
-  IF v_uid IS NOT NULL AND NOT v_is_admin THEN
+  IF current_user IN ('authenticated', 'anon') AND v_uid IS NOT NULL AND NOT v_is_admin THEN
     IF OLD.user_id = v_uid THEN
       -- Reviewer editing own rating/comment cannot forge owner_reply or moderation fields
       NEW.owner_reply := OLD.owner_reply;
@@ -231,6 +255,9 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+-- Drop superseded v21a review-reply-only trigger so reviewer self-edits and I-4 updates pass cleanly
+DROP TRIGGER IF EXISTS trg_guard_review_reply_only_v21a ON public.reviews;
 
 DROP TRIGGER IF EXISTS trg_reviews_guard_and_stamp_i4 ON public.reviews;
 CREATE TRIGGER trg_reviews_guard_and_stamp_i4
@@ -384,6 +411,7 @@ BEGIN
     listing_id,
     user_id,
     reviewer_name,
+    author_name,
     rating,
     comment,
     target_owner_id
@@ -392,6 +420,7 @@ BEGIN
     p_listing_id,
     v_uid,
     v_name,
+    v_name,
     p_rating,
     NULLIF(v_comment, ''),
     v_listing.owner_id
@@ -399,6 +428,7 @@ BEGIN
   ON CONFLICT (listing_id, user_id) WHERE (user_id IS NOT NULL)
   DO UPDATE SET
     reviewer_name = EXCLUDED.reviewer_name,
+    author_name = EXCLUDED.author_name,
     rating = EXCLUDED.rating,
     comment = COALESCE(EXCLUDED.comment, public.reviews.comment),
     updated_at = now()
@@ -1227,7 +1257,7 @@ BEGIN
   END IF;
 END $$;
 
--- 5C. User-submitted hub_localities resolution notification
+-- 5C. User-submitted hub_localities resolution notification (schema-safe via to_jsonb)
 CREATE OR REPLACE FUNCTION public.trg_fn_notify_hub_locality_resolution_i4()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -1235,34 +1265,46 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
+  v_new jsonb := to_jsonb(NEW);
+  v_old jsonb := to_jsonb(OLD);
+  v_submitter_id uuid;
+  v_old_status text := lower(COALESCE(v_old->>'status', ''));
+  v_new_status text := lower(COALESCE(v_new->>'status', ''));
+  v_display_name text := COALESCE(NULLIF(trim(v_new->>'display_name'), ''), NULLIF(trim(v_new->>'name'), ''), 'locality');
   v_title text;
   v_msg text;
 BEGIN
-  IF NEW.submitted_by IS NULL THEN
+  BEGIN
+    v_submitter_id := NULLIF(COALESCE(v_new->>'submitted_by', v_new->>'created_by', ''), '')::uuid;
+  EXCEPTION WHEN OTHERS THEN
+    v_submitter_id := NULL;
+  END;
+
+  IF v_submitter_id IS NULL THEN
     RETURN NEW;
   END IF;
 
-  IF OLD.status IS NOT DISTINCT FROM NEW.status THEN
+  IF v_old_status IS NOT DISTINCT FROM v_new_status THEN
     RETURN NEW;
   END IF;
 
-  IF lower(COALESCE(OLD.status, '')) <> 'pending' THEN
+  IF v_old_status <> 'pending' THEN
     RETURN NEW;
   END IF;
 
-  IF lower(COALESCE(NEW.status, '')) NOT IN ('verified', 'approved', 'merged', 'rejected') THEN
+  IF v_new_status NOT IN ('verified', 'approved', 'merged', 'rejected') THEN
     RETURN NEW;
   END IF;
 
-  IF lower(NEW.status) = 'rejected' THEN
+  IF v_new_status = 'rejected' THEN
     v_title := 'Update on your locality submission';
-    v_msg := 'Your submitted area "' || COALESCE(NEW.display_name, 'locality') || '" could not be added right now. Thank you for helping map your hub!';
-  ELSIF lower(NEW.status) = 'merged' THEN
+    v_msg := 'Your submitted area "' || v_display_name || '" could not be added right now. Thank you for helping map your hub!';
+  ELSIF v_new_status = 'merged' THEN
     v_title := 'Locality submission merged — thank you!';
-    v_msg := 'Your area "' || COALESCE(NEW.display_name, 'locality') || '" was matched and merged with an existing hub locality.';
+    v_msg := 'Your area "' || v_display_name || '" was matched and merged with an existing hub locality.';
   ELSE
     v_title := 'New locality approved — thank you!';
-    v_msg := 'Your submitted locality "' || COALESCE(NEW.display_name, 'locality') || '" is now live on DD oodle!';
+    v_msg := 'Your submitted locality "' || v_display_name || '" is now live on DD oodle!';
   END IF;
 
   BEGIN
@@ -1279,8 +1321,8 @@ BEGIN
       metadata
     )
     VALUES (
-      NEW.submitted_by,
-      NEW.submitted_by,
+      v_submitter_id,
+      v_submitter_id,
       v_title,
       v_msg,
       'moderation',
@@ -1290,8 +1332,8 @@ BEGIN
       '/explore',
       jsonb_build_object(
         'source', 'hub_localities',
-        'locality_id', NEW.id,
-        'status', NEW.status
+        'locality_id', v_new->>'id',
+        'status', v_new->>'status'
       )
     );
   EXCEPTION WHEN OTHERS THEN
@@ -1304,7 +1346,14 @@ $$;
 
 DO $$
 BEGIN
-  IF to_regclass('public.hub_localities') IS NOT NULL THEN
+  IF to_regclass('public.hub_localities') IS NOT NULL
+     AND EXISTS (
+       SELECT 1
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'hub_localities'
+         AND column_name = 'status'
+     ) THEN
     DROP TRIGGER IF EXISTS trg_notify_hub_locality_resolution_i4 ON public.hub_localities;
     CREATE TRIGGER trg_notify_hub_locality_resolution_i4
       AFTER UPDATE OF status ON public.hub_localities
@@ -1313,7 +1362,7 @@ BEGIN
   END IF;
 END $$;
 
--- 5D. Also close loop on locality_suggestions if present
+-- 5D. Also close loop on locality_suggestions if present (schema-safe via to_jsonb)
 CREATE OR REPLACE FUNCTION public.trg_fn_notify_locality_suggestion_resolution_i4()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -1321,33 +1370,46 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
+  v_new jsonb := to_jsonb(NEW);
+  v_old jsonb := to_jsonb(OLD);
+  v_suggester_id uuid;
+  v_old_status text := lower(COALESCE(v_old->>'status', ''));
+  v_new_status text := lower(COALESCE(v_new->>'status', ''));
+  v_suggested_name text := COALESCE(NULLIF(trim(v_new->>'suggested_name'), ''), NULLIF(trim(v_new->>'name'), ''), 'locality');
+  v_review_note text := NULLIF(trim(COALESCE(v_new->>'review_note', v_new->>'admin_note', '')), '');
   v_title text;
   v_msg text;
 BEGIN
-  IF NEW.suggested_by IS NULL THEN
+  BEGIN
+    v_suggester_id := NULLIF(COALESCE(v_new->>'suggested_by', v_new->>'user_id', v_new->>'submitted_by', ''), '')::uuid;
+  EXCEPTION WHEN OTHERS THEN
+    v_suggester_id := NULL;
+  END;
+
+  IF v_suggester_id IS NULL THEN
     RETURN NEW;
   END IF;
 
-  IF OLD.status IS NOT DISTINCT FROM NEW.status THEN
+  IF v_old_status IS NOT DISTINCT FROM v_new_status THEN
     RETURN NEW;
   END IF;
 
-  IF lower(COALESCE(NEW.status, '')) NOT IN ('approved', 'rejected') THEN
+  IF v_new_status NOT IN ('approved', 'rejected') THEN
     RETURN NEW;
   END IF;
 
-  IF lower(NEW.status) = 'approved' THEN
+  IF v_new_status = 'approved' THEN
     v_title := 'Suggested locality approved — thank you!';
-    v_msg := 'Your suggested area "' || COALESCE(NEW.suggested_name, 'locality') || '" has been added to DD oodle.'
-      || CASE WHEN NULLIF(trim(COALESCE(NEW.review_note, '')), '') IS NOT NULL
-              THEN ' Note: ' || left(trim(NEW.review_note), 180)
+    v_msg := 'Your suggested area "' || v_suggested_name || '" has been added to DD oodle.'
+      || CASE WHEN v_review_note IS NOT NULL
+              THEN ' Note: ' || left(v_review_note, 180)
               ELSE ''
          END;
   ELSE
     v_title := 'Update on your locality suggestion';
-    v_msg := 'Your suggestion "' || COALESCE(NEW.suggested_name, 'locality') || '" was reviewed.'
-      || CASE WHEN NULLIF(trim(COALESCE(NEW.review_note, '')), '') IS NOT NULL
-              THEN ' Note: ' || left(trim(NEW.review_note), 180)
+    v_msg := 'Your suggestion "' || v_suggested_name || '" was reviewed.'
+      || CASE WHEN v_review_note IS NOT NULL
+              THEN ' Note: ' || left(v_review_note, 180)
               ELSE ' Thank you for helping keep our map accurate!'
          END;
   END IF;
@@ -1366,8 +1428,8 @@ BEGIN
       metadata
     )
     VALUES (
-      NEW.suggested_by,
-      NEW.suggested_by,
+      v_suggester_id,
+      v_suggester_id,
       v_title,
       v_msg,
       'moderation',
@@ -1377,8 +1439,8 @@ BEGIN
       '/explore',
       jsonb_build_object(
         'source', 'locality_suggestions',
-        'suggestion_id', NEW.id,
-        'status', NEW.status
+        'suggestion_id', v_new->>'id',
+        'status', v_new->>'status'
       )
     );
   EXCEPTION WHEN OTHERS THEN
@@ -1391,7 +1453,14 @@ $$;
 
 DO $$
 BEGIN
-  IF to_regclass('public.locality_suggestions') IS NOT NULL THEN
+  IF to_regclass('public.locality_suggestions') IS NOT NULL
+     AND EXISTS (
+       SELECT 1
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'locality_suggestions'
+         AND column_name = 'status'
+     ) THEN
     DROP TRIGGER IF EXISTS trg_notify_locality_suggestion_resolution_i4 ON public.locality_suggestions;
     CREATE TRIGGER trg_notify_locality_suggestion_resolution_i4
       AFTER UPDATE OF status ON public.locality_suggestions

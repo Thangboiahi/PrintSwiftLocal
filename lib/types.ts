@@ -231,6 +231,8 @@ export interface Listing {
   listing_vertical?: ListingVertical;
   vertical_summary?: VerticalSummary | null;
   is_civic_record?: boolean;
+  is_unclaimed?: boolean | null;
+  claim_status?: 'unclaimed' | 'claim_pending' | 'claimed' | string | null;
   lifecycle_status?: string | null;
   payment_mode?: 'upi' | 'manual' | 'both';
   paid_until?: string | null;
@@ -239,6 +241,9 @@ export interface Listing {
   whatsapp?: string | null;
   opening_hours?: string | null;
   daywise_hours?: import('@/lib/hours/daywise').DaywiseHoursMap | null;
+  is_temporarily_closed?: boolean | null;
+  temporary_closed_until?: string | null;
+  temporary_closed_reason?: string | null;
   booking_mode?: string | null;
   booking_enabled?: boolean | null;
   panoramas_360?: Array<{

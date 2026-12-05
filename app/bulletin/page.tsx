@@ -1640,16 +1640,23 @@ export default function BulletinPage() {
                               (item.linkedListing?.booking_enabled ||
                                 item.linkedListing?.listing_vertical === 'booking_venue' ||
                                 item.linkedListing?.listing_vertical === 'hotel_stay' ||
+                                item.linkedListing?.listing_vertical === 'vehicles_rentals' ||
+                                item.category === 'event' ||
                                 (item.linkedListing?.booking_mode &&
                                   item.linkedListing.booking_mode !== 'none')) && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setActiveBookingListing(item.linkedListing || null);
+                                    setActiveBookingListing(
+                                      item.linkedListing || {
+                                        id: item.linked_listing_id || '',
+                                        title: item.title,
+                                      }
+                                    );
                                   }}
                                   data-testid={`bulletin-quick-book-btn-${item.id}`}
-                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-emerald-700 transition cursor-pointer"
+                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-emerald-700 transition cursor-pointer"
                                 >
                                   <CalendarDays className="h-3.5 w-3.5" />
                                   <span>Book Now →</span>
@@ -2117,14 +2124,41 @@ export default function BulletinPage() {
                             )}
                         </div>
                       </div>
-                      <Link
-                        href={ctaHref}
-                        data-testid="bulletin-view-linked-listing"
-                        onClick={() => setActiveBulletin(null)}
-                        className="h-9 px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity shrink-0"
-                      >
-                        <span>{ctaLabel}</span>
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {hasListing &&
+                          (activeBulletin.linkedListing?.booking_enabled ||
+                            activeBulletin.linkedListing?.listing_vertical === 'booking_venue' ||
+                            activeBulletin.linkedListing?.listing_vertical === 'hotel_stay' ||
+                            activeBulletin.linkedListing?.listing_vertical === 'vehicles_rentals' ||
+                            activeBulletin.category === 'event' ||
+                            (activeBulletin.linkedListing?.booking_mode &&
+                              activeBulletin.linkedListing.booking_mode !== 'none')) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = activeBulletin.linkedListing || {
+                                  id: activeBulletin.linked_listing_id || '',
+                                  title: activeBulletin.title,
+                                };
+                                setActiveBulletin(null);
+                                setActiveBookingListing(target);
+                              }}
+                              data-testid="bulletin-detail-book-now-btn"
+                              className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                              <CalendarDays className="w-3.5 h-3.5" />
+                              <span>Book Now →</span>
+                            </button>
+                          )}
+                        <Link
+                          href={ctaHref}
+                          data-testid="bulletin-view-linked-listing"
+                          onClick={() => setActiveBulletin(null)}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity shrink-0"
+                        >
+                          <span>{ctaLabel}</span>
+                        </Link>
+                      </div>
                     </div>
                   );
                 })()}

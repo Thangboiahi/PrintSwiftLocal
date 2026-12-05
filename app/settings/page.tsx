@@ -32,12 +32,11 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
-  Trash2,
   Type,
 } from 'lucide-react';
 import { LocationPickerModal } from '@/components/map/LocationPickerModal';
 import { UnifiedHubModal } from '@/components/hub/UnifiedHubModal';
-import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { AccountDeactivationCard } from '@/components/settings/AccountDeactivationCard';
 import {
   useAppConfig,
   useHub,
@@ -93,6 +92,7 @@ import {
 } from '@/lib/supabase/translations';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastMessage } from '@/lib/hooks/useToastNotice';
+import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 
 const BASE_LANGUAGE_CATALOG: Array<{
   value: string;
@@ -192,8 +192,6 @@ function SettingsContent() {
   const [accountActionMessage, setAccountActionMessage] = useState<string | null>(
     null
   );
-  const { confirm: confirmSettingsAction, dialog: settingsConfirmDialog } =
-    useConfirmDialogState();
   const [defaultLocalitySelection, setDefaultLocalitySelection] =
     useState<LocalitySelection | null>(null);
   const setHubSaveFeedback = useToastMessage('success');
@@ -1875,56 +1873,9 @@ function SettingsContent() {
                   <Link2 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                   <span>Connected Accounts</span>
                 </Link>
-
-                <button
-                  type="button"
-                  data-testid="settings-delete-account-btn"
-                  onClick={() => {
-                    void confirmSettingsAction({
-                      title: 'Request Account Deletion',
-                      description:
-                        'Deleting your DD oodle account requires settling active bookings, deliveries, and business listings. Would you like to submit a deletion request to support?',
-                      confirmLabel: 'Submit Deletion Request',
-                      variant: 'danger',
-                    }).then(async (ok) => {
-                      if (!ok) return;
-                      const email =
-                        storeUser?.email ||
-                        session?.user?.email ||
-                        'authenticated user';
-                      try {
-                        const res = await fetch('/api/contact', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            name:
-                              storeUser?.user_metadata?.full_name ||
-                              'Account Holder',
-                            email: storeUser?.email || 'no-reply@ddoodle.in',
-                            subject: 'Account Deletion Request',
-                            message: `User (${email}, ID: ${storeUser?.id || 'unknown'}) requested account deletion from Settings.`,
-                          }),
-                        });
-                        if (res.ok) {
-                          setAccountActionMessage(
-                            'Deletion request submitted to the DD oodle support desk. Our team will verify pending orders and confirm via email.'
-                          );
-                          return;
-                        }
-                      } catch {
-                        // Fall back to contextual WhatsApp support below
-                      }
-                      setAccountActionMessage(
-                        'Please contact DD oodle Support via WhatsApp or the Contact page to complete account deletion verification.'
-                      );
-                    });
-                  }}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Delete Account</span>
-                </button>
               </div>
+
+              <AccountDeactivationCard />
 
               {accountActionMessage && (
                 <div
@@ -1962,6 +1913,9 @@ function SettingsContent() {
               <span>About &amp; Local Office</span>
             </Link>
           </div>
+
+          {/* Phase C-1: Install DD oodle App (PWA) */}
+          <PWAInstallButton variant="card" />
 
           {/* Device Data & Reset + Document Privacy */}
           <div
@@ -2029,7 +1983,6 @@ function SettingsContent() {
           </div>
         </section>
       </div>
-      {settingsConfirmDialog}
     </div>
   );
 }

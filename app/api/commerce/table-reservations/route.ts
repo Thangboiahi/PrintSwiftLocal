@@ -9,6 +9,7 @@ import {
   verifyIsCommerceOperatorForListing,
 } from '@/lib/commerce/server-helpers';
 import { isUuid } from '@/lib/payments/types';
+import { getListingTemporaryClosedState } from '@/lib/listings/availability';
 
 export async function POST(req: NextRequest) {
   try {
@@ -50,7 +51,9 @@ export async function POST(req: NextRequest) {
           .maybeSingle(),
         actor.supabaseAdmin
           .from('listings')
-          .select('id, status, lifecycle_status, feature_config')
+          .select(
+            'id, status, lifecycle_status, feature_config, is_temporarily_closed, temporary_closed_until, temporary_closed_reason'
+          )
           .eq('id', listingId)
           .maybeSingle(),
       ]);
@@ -74,6 +77,24 @@ export async function POST(req: NextRequest) {
               error:
                 'This restaurant is currently paused and not accepting new table reservations.',
               code: 'LISTING_PAUSED',
+            },
+            { status: 409 }
+          );
+        }
+        const tempClosed = getListingTemporaryClosedState(
+          listingRes.data as {
+            is_temporarily_closed?: boolean | null;
+            temporary_closed_until?: string | null;
+            temporary_closed_reason?: string | null;
+          }
+        );
+        if (tempClosed.isTemporarilyClosed) {
+          return NextResponse.json(
+            {
+              error:
+                tempClosed.bannerText ||
+                'This restaurant is temporarily closed and not accepting new table reservations right now.',
+              code: 'LISTING_TEMPORARILY_CLOSED',
             },
             { status: 409 }
           );

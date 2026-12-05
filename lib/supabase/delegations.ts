@@ -521,7 +521,7 @@ export async function fetchMyPendingStaffInvites(): Promise<PendingStaffInvite[]
   })).filter((r) => r.id);
 }
 
-/** Accepts or declines a pending staff invitation (`respond_to_staff_delegation`). */
+/** Accepts or declines a pending staff invitation (`respond_staff_invite` / `respond_to_staff_delegation`). */
 export async function respondToStaffInvite(
   delegationId: string,
   action: 'accept' | 'decline'
@@ -529,10 +529,20 @@ export async function respondToStaffInvite(
   if (!isSupabaseConfigured()) {
     throw new Error('Supabase backend is not configured.');
   }
-  const { data, error } = await supabase.rpc('respond_to_staff_delegation', {
+  const primary = await supabase.rpc('respond_staff_invite', {
     p_delegation_id: delegationId,
     p_action: action,
   });
+  let data = primary.data;
+  let error = primary.error;
+  if (error && /function .*respond_staff_invite|does not exist/i.test(error.message || '')) {
+    const fallback = await supabase.rpc('respond_to_staff_delegation', {
+      p_delegation_id: delegationId,
+      p_action: action,
+    });
+    data = fallback.data;
+    error = fallback.error;
+  }
   if (error) throw new Error(error.message);
   const payload = (data || {}) as Record<string, unknown>;
   return {
@@ -541,5 +551,23 @@ export async function respondToStaffInvite(
   };
 }
 
-/** Browser event fired after an invite response so badges / desks refresh instantly. */
+/** Voluntarily leaves an assigned business as delegated staff (`leave_staff_assignment`). */
+export async function leaveStaffAssignment(
+  delegationId: string
+): Promise<{ status: string; listing_id?: string }> {
+  if (!isSupabaseConfigured()) {
+    throw new Error('Supabase backend is not configured.');
+  }
+  const { data, error } = await supabase.rpc('leave_staff_assignment', {
+    p_delegation_id: delegationId,
+  });
+  if (error) throw new Error(error.message);
+  const payload = (data || {}) as Record<string, unknown>;
+  return {
+    status: String(payload.status || 'left_by_staff'),
+    listing_id: payload.listing_id ? String(payload.listing_id) : undefined,
+  };
+}
+
+/** Browser event fired after an invite response or staff exit so badges / desks refresh instantly. */
 export const STAFF_INVITES_CHANGED_EVENT = 'ddoodle:staff-invites-changed';

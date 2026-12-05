@@ -94,8 +94,13 @@ import {
   WorkspaceNavShell,
   type WorkspaceNavGroup,
 } from '@/components/workspaces/shared/WorkspaceNavShell';
+import { BusinessAvailabilitySwitch } from '@/components/workspaces/shared/BusinessAvailabilitySwitch';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
-import { normalizePermissionsJson } from '@/lib/supabase/delegations';
+import {
+  leaveStaffAssignment,
+  normalizePermissionsJson,
+  STAFF_INVITES_CHANGED_EVENT,
+} from '@/lib/supabase/delegations';
 import { useLiveNavBadges } from '@/lib/hooks/useLiveNavBadges';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
@@ -1875,6 +1880,71 @@ export default function OwnerStaffWorkspace({
     ]
   );
 
+  const [isLeavingBusiness, setIsLeavingBusiness] = useState(false);
+
+  const handleStaffLeaveBusiness = async () => {
+    if (!isStaffMode || !activeStaffAssignment || isLeavingBusiness) return;
+    const target = activeStaffAssignment;
+    const ok = await confirmDialogAction({
+      title: `Leave ${target.listingTitle}?`,
+      description: `You will immediately remove yourself as delegated staff for "${target.listingTitle}". The business owner will be notified and would need to send a fresh invite if you rejoin later.`,
+      confirmLabel: 'Leave This Business',
+      cancelLabel: 'Stay Assigned',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setIsLeavingBusiness(true);
+    try {
+      await leaveStaffAssignment(target.id);
+      const remaining = staffAssignments.filter((a) => a.id !== target.id);
+      setStaffAssignments(remaining);
+      setSelectedStaffListingId(remaining[0]?.listingId || '');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(STAFF_INVITES_CHANGED_EVENT));
+        window.dispatchEvent(new CustomEvent('printswift:profile-updated'));
+      }
+      emitBadgesRefresh('staff_left_business');
+      setStatusBanner({
+        type: 'success',
+        text: `You have left "${target.listingTitle}". The business owner has been notified.`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not leave this business right now.',
+      });
+    } finally {
+      setIsLeavingBusiness(false);
+    }
+  };
+
+  const activeOwnerPrimaryListing = useMemo(() => {
+    if (isStaffMode) return null;
+    if (initialListingId) {
+      const exact = accessibleListings.find((l) => l.id === initialListingId);
+      if (exact) return exact;
+    }
+    return (
+      accessibleListings.find(
+        (l) => l.status === 'published' && l.listing_vertical !== 'real_estate'
+      ) ||
+      accessibleListings[0] ||
+      null
+    );
+  }, [isStaffMode, initialListingId, accessibleListings]);
+
+  const activeStaffListingRecord = useMemo(() => {
+    if (!isStaffMode || !activeStaffAssignment) return null;
+    return (
+      accessibleListings.find((l) => l.id === activeStaffAssignment.listingId) ||
+      null
+    );
+  }, [isStaffMode, activeStaffAssignment, accessibleListings]);
+
   const sidebarContextSlot = isStaffMode ? (
     <div
       data-testid="staff-acting-for-context-pill"
@@ -1911,6 +1981,37 @@ export default function OwnerStaffWorkspace({
           })}
         </div>
       )}
+      {activeStaffAssignment && (
+        <div className="space-y-1.5 pt-1">
+          <BusinessAvailabilitySwitch
+            listingId={activeStaffAssignment.listingId}
+            listingTitle={activeStaffAssignment.listingTitle}
+            initialClosed={Boolean(activeStaffListingRecord?.is_temporarily_closed)}
+            initialClosedUntil={activeStaffListingRecord?.temporary_closed_until ?? null}
+            initialClosedReason={activeStaffListingRecord?.temporary_closed_reason ?? null}
+            disabled={isStaffDelegationPlanExpired || isStaffParentArchived}
+          />
+          <button
+            type="button"
+            disabled={isLeavingBusiness}
+            onClick={() => void handleStaffLeaveBusiness()}
+            data-testid="staff-leave-business-btn"
+            className="w-full min-h-[44px] px-3 py-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 text-[11px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {isLeavingBusiness ? 'Leaving…' : 'Leave This Business'}
+          </button>
+        </div>
+      )}
+    </div>
+  ) : activeOwnerPrimaryListing ? (
+    <div className="space-y-1.5">
+      <BusinessAvailabilitySwitch
+        listingId={activeOwnerPrimaryListing.id}
+        listingTitle={activeOwnerPrimaryListing.title}
+        initialClosed={Boolean(activeOwnerPrimaryListing.is_temporarily_closed)}
+        initialClosedUntil={activeOwnerPrimaryListing.temporary_closed_until ?? null}
+        initialClosedReason={activeOwnerPrimaryListing.temporary_closed_reason ?? null}
+      />
     </div>
   ) : undefined;
 

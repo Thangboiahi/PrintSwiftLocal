@@ -32,8 +32,17 @@ import {
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { ShareButton } from '@/components/ui/ShareButton';
+import {
+  clearPersistedCart,
+  getConflictingCartListing,
+  mergeGuestCartOnSignIn,
+  readPersistedCart,
+  writePersistedCart,
+  type PersistedCartSnapshot,
+} from '@/lib/commerce/cart-store';
 import { estimateLocalDeliveryFee } from '@/lib/commerce/pricing-engine';
 import type {
   CommercePaymentRail,
@@ -120,6 +129,8 @@ export interface ShopStorefrontClientProps {
   canDispatchPnd?: boolean;
   escrowRequired?: boolean;
   listingRefundPolicy?: string | null;
+  isTemporarilyClosed?: boolean;
+  temporaryClosedLabel?: string | null;
   /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
   embedded?: boolean;
 }
@@ -140,6 +151,8 @@ export function ShopStorefrontClient({
   canDispatchPnd = true,
   escrowRequired = false,
   listingRefundPolicy = null,
+  isTemporarilyClosed = false,
+  temporaryClosedLabel = null,
   embedded = false,
 }: ShopStorefrontClientProps) {
   const { user } = useAuth();
@@ -219,6 +232,14 @@ export function ShopStorefrontClient({
     shopUpi?: { upiId: string; payeeName: string; verified: boolean } | null;
   } | null>(null);
   const [copiedOtp, setCopiedOtp] = useState(false);
+  const [cartRestoredForScope, setCartRestoredForScope] = useState<string | null>(
+    null
+  );
+  const [cartSwitchConflict, setCartSwitchConflict] = useState<{
+    conflict: PersistedCartSnapshot;
+    pendingProductId: string;
+    pendingDelta: number;
+  } | null>(null);
 
   const prevShopUserIdRef = React.useRef<string>(user?.id || '');
   useEffect(() => {
@@ -228,6 +249,12 @@ export function ShopStorefrontClient({
 
     if (nextUserId && !prevUserId) {
       setErrorMsg((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+      const merged = mergeGuestCartOnSignIn(nextUserId);
+      if (merged && merged.kind === 'shop' && merged.listingId === listingId) {
+        setCart(merged.shopItems);
+        if (merged.note) setCustomerNote((prev) => prev || merged.note);
+      }
+      setCartRestoredForScope(`${listingId}:${nextUserId}`);
     } else if (!nextUserId && prevUserId) {
       setIsCheckoutOpen(false);
       setActiveIntent(null);
@@ -235,12 +262,52 @@ export function ShopStorefrontClient({
       setConfirmedOrder(null);
       setCart({});
       setCartCount(0);
+      clearPersistedCart(prevUserId, listingId);
       setDropoffAddress('');
       setDropoffCoords(null);
       setCustomerNote('');
       setErrorMsg(null);
+      setCartRestoredForScope(`${listingId}:guest`);
     }
-  }, [user?.id]);
+  }, [user?.id, listingId]);
+
+  // Hydrate persisted shop cart on mount / listing change
+  useEffect(() => {
+    if (!isHydrated) return;
+    const scopeKey = `${listingId}:${user?.id || 'guest'}`;
+    if (cartRestoredForScope === scopeKey) return;
+    const snap = user?.id
+      ? mergeGuestCartOnSignIn(user.id) || readPersistedCart(user.id)
+      : readPersistedCart(null);
+    if (snap && snap.kind === 'shop' && snap.listingId === listingId) {
+      setCart(snap.shopItems);
+      if (snap.note) setCustomerNote((prev) => prev || snap.note);
+    }
+    setCartRestoredForScope(scopeKey);
+  }, [isHydrated, listingId, user?.id, cartRestoredForScope]);
+
+  // Persist shop cart whenever quantities or note change after initial restore
+  useEffect(() => {
+    if (!isHydrated) return;
+    const scopeKey = `${listingId}:${user?.id || 'guest'}`;
+    if (cartRestoredForScope !== scopeKey) return;
+    writePersistedCart(user?.id ?? null, {
+      kind: 'shop',
+      listingId,
+      listingTitle,
+      shopItems: cart,
+      restaurantLines: [],
+      note: customerNote,
+    });
+  }, [
+    isHydrated,
+    cartRestoredForScope,
+    listingId,
+    listingTitle,
+    user?.id,
+    cart,
+    customerNote,
+  ]);
 
   const isBusyPaused = Boolean(
     mountNowMs > 0 &&
@@ -252,7 +319,8 @@ export function ShopStorefrontClient({
     isModuleEnabled &&
     hasActiveEntitlement &&
     profile.is_accepting_orders &&
-    !isBusyPaused;
+    !isBusyPaused &&
+    !isTemporarilyClosed;
 
   // Pass V9-B & v21b & Phase I-1: Deep-link ?item=<id> / ?product=<id> / #product-<id> smooth scroll + highlight
   useEffect(() => {
@@ -405,7 +473,7 @@ export function ShopStorefrontClient({
 
   const meetsMinOrder = subtotalInr >= Number(profile.min_order_inr || 0);
 
-  const adjustQty = (productId: string, delta: number) => {
+  const applyQtyDelta = (productId: string, delta: number) => {
     setCart((prev) => {
       const next = Math.max(0, Math.min(50, (prev[productId] || 0) + delta));
       if (next === 0) {
@@ -415,6 +483,32 @@ export function ShopStorefrontClient({
       }
       return { ...prev, [productId]: next };
     });
+  };
+
+  const adjustQty = (productId: string, delta: number) => {
+    if (delta > 0 && totalItems === 0) {
+      const conflict = getConflictingCartListing(user?.id ?? null, listingId);
+      if (conflict) {
+        setCartSwitchConflict({
+          conflict,
+          pendingProductId: productId,
+          pendingDelta: delta,
+        });
+        return;
+      }
+    }
+    applyQtyDelta(productId, delta);
+  };
+
+  const handleConfirmSwitchShopCart = () => {
+    if (!cartSwitchConflict) return;
+    const { conflict, pendingProductId, pendingDelta } = cartSwitchConflict;
+    if (conflict.listingId && !isSaved('listing', conflict.listingId)) {
+      void toggleSave('listing', conflict.listingId);
+    }
+    clearPersistedCart(user?.id ?? null);
+    setCartSwitchConflict(null);
+    applyQtyDelta(pendingProductId, pendingDelta);
   };
 
   const handleUseCurrentLocation = () => {
@@ -509,6 +603,7 @@ export function ShopStorefrontClient({
       setIsCheckoutOpen(false);
       setCart({});
       setCartCount(0);
+      clearPersistedCart(user?.id ?? null, listingId);
       emitBadgesRefresh('shop_order_placed');
 
       if (json.paymentIntent) {
@@ -568,9 +663,11 @@ export function ShopStorefrontClient({
                 <Clock className="h-3 w-3" />
                 {canOrderOnline
                   ? `Open · ~${profile.prep_time_mins}m prep`
-                  : !hasActiveEntitlement
-                    ? 'Showcase Only'
-                    : 'Ordering Paused'}
+                  : isTemporarilyClosed
+                    ? temporaryClosedLabel || 'Temporarily Closed'
+                    : !hasActiveEntitlement
+                      ? 'Showcase Only'
+                      : 'Ordering Paused'}
               </span>
             </div>
             <p className="text-xs text-[var(--ps-text-muted)]">
@@ -1251,6 +1348,26 @@ export function ShopStorefrontClient({
           }
         }}
         onClose={() => setActiveIntent(null)}
+      />
+
+      {/* Phase C-1: Single-Shop-Per-Checkout guard */}
+      <ConfirmDialog
+        isOpen={Boolean(cartSwitchConflict)}
+        title={`Switch cart to ${listingTitle}?`}
+        description={
+          cartSwitchConflict
+            ? `Your cart has items from ${cartSwitchConflict.conflict.listingTitle}. Switch cart to ${listingTitle} (saving ${cartSwitchConflict.conflict.listingTitle} to Saved) or keep ${cartSwitchConflict.conflict.listingTitle}?`
+            : undefined
+        }
+        confirmLabel={`Switch to ${listingTitle}`}
+        cancelLabel={
+          cartSwitchConflict
+            ? `Keep ${cartSwitchConflict.conflict.listingTitle}`
+            : 'Keep Existing Cart'
+        }
+        variant="warning"
+        onConfirm={handleConfirmSwitchShopCart}
+        onCancel={() => setCartSwitchConflict(null)}
       />
     </section>
   );

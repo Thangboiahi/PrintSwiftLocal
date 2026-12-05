@@ -42,6 +42,7 @@ import {
   ListingDetailHeroClient,
   type ListingHeroPrimaryCta,
 } from '@/components/listing/ListingDetailHeroClient';
+import { ClaimBusinessBannerAndModal } from '@/components/listing/ClaimBusinessModal';
 import {
   ListingAbout360Tour,
   ListingDetailTabs,
@@ -96,6 +97,7 @@ import {
 } from '@/lib/print-orders/client-helpers';
 import type { ListingPrintProfile } from '@/lib/print-orders/types';
 import { evaluateOpeningStatusIST } from '@/lib/hours/daywise';
+import { getListingTemporaryClosedState } from '@/lib/listings/availability';
 import { formatSangamArea } from '@/lib/real-estate/helpers';
 import type {
   ListingRealEstateProfile,
@@ -1108,25 +1110,35 @@ export default async function ListingDetailPage({
     listing.opening_hours ||
     null;
 
-  const evaluatedOpenStatus = listing.vertical_summary?.is_24x7
+  const tempClosedState = getListingTemporaryClosedState(listing);
+
+  const evaluatedOpenStatus = tempClosedState.isTemporarilyClosed
     ? {
-        isOpen: true,
-        statusLabel: 'Open now',
-        detailLabel: 'Open 24 hours',
+        isOpen: false,
+        statusLabel: 'Temporarily Closed',
+        detailLabel: tempClosedState.reopensLabel
+          ? `Reopens ${tempClosedState.reopensLabel}`
+          : 'Paused by owner',
       }
-    : (() => {
-        const res = evaluateOpeningStatusIST(
-          listing.daywise_hours ?? null,
-          heroFallbackHoursText
-        );
-        return res.hasSchedule
-          ? {
-              isOpen: res.isOpen,
-              statusLabel: res.statusLabel,
-              detailLabel: res.detailLabel,
-            }
-          : null;
-      })();
+    : listing.vertical_summary?.is_24x7
+      ? {
+          isOpen: true,
+          statusLabel: 'Open now',
+          detailLabel: 'Open 24 hours',
+        }
+      : (() => {
+          const res = evaluateOpeningStatusIST(
+            listing.daywise_hours ?? null,
+            heroFallbackHoursText
+          );
+          return res.hasSchedule
+            ? {
+                isOpen: res.isOpen,
+                statusLabel: res.statusLabel,
+                detailLabel: res.detailLabel,
+              }
+            : null;
+        })();
 
   // v38d: hero keeps identity facts (deal type / area); payment & delivery badges move
   // into the About & Hours tab.
@@ -1400,6 +1412,8 @@ export default async function ListingDetailPage({
         escrowRequired={
           hasPublicCapabilitiesRpc ? publicCapabilities.escrow_required : false
         }
+        isTemporarilyClosed={tempClosedState.isTemporarilyClosed}
+        temporaryClosedLabel={tempClosedState.badgeLabel}
       />
     )}
     {isRestaurantFoodVertical && restaurantProfile && (
@@ -1429,6 +1443,8 @@ export default async function ListingDetailPage({
         escrowRequired={
           hasPublicCapabilitiesRpc ? publicCapabilities.escrow_required : false
         }
+        isTemporarilyClosed={tempClosedState.isTemporarilyClosed}
+        temporaryClosedLabel={tempClosedState.badgeLabel}
       />
     )}
 
@@ -2139,6 +2155,22 @@ export default async function ListingDetailPage({
           </div>
         )}
 
+        {/* Phase C-1: Calm Temporarily Closed notice when owner/staff paused new orders */}
+        {(!listing.lifecycle_status || listing.lifecycle_status === 'active') &&
+          tempClosedState.isTemporarilyClosed && (
+            <div
+              role="status"
+              data-testid="listing-temporarily-closed-banner"
+              className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span className="min-w-0">
+                <strong className="font-bold">{tempClosedState.badgeLabel}:</strong>{' '}
+                New orders and bookings are paused right now. Any orders you have already placed remain active in My Activity.
+              </span>
+            </div>
+          )}
+
         {/* v27b: canonical hero — gallery FIRST, single identity header & single action strip */}
         <div data-testid="detail-section-media">
           <ListingDetailHeroClient
@@ -2168,8 +2200,14 @@ export default async function ListingDetailPage({
             canShow360={
               !hasPublicCapabilitiesRpc || publicCapabilities.can_show_360
             }
-            canDispatchPnd={liveFiveGateCapabilities.supportsPickNDrop}
-            bookingEnabled={liveFiveGateCapabilities.canBookVenueOrStay}
+            canDispatchPnd={
+              !tempClosedState.isTemporarilyClosed &&
+              liveFiveGateCapabilities.supportsPickNDrop
+            }
+            bookingEnabled={
+              !tempClosedState.isTemporarilyClosed &&
+              liveFiveGateCapabilities.canBookVenueOrStay
+            }
             bookingMode={
               listing.booking_mode ??
               (isHotelStayVertical
@@ -2431,6 +2469,20 @@ export default async function ListingDetailPage({
             </div>
           )}
         </section>
+
+        {/* Subtle "Own this business? Claim it" prompt for unclaimed non-civic businesses */}
+        <ClaimBusinessBannerAndModal
+          listingId={listing.id}
+          listingTitle={listing.title}
+          hubId={listing.hub_id}
+          ownerId={listing.ownerId}
+          isUnclaimed={listing.is_unclaimed}
+          claimStatus={listing.claim_status}
+          isCivicRecord={
+            Boolean(listing.is_civic_record) ||
+            String(effectiveRootKey) === 'public_civic'
+          }
+        />
 
         {/* Direct Owner Enquiry & Messaging Form (target of the header "Enquire" CTA) */}
         <div id={ENQUIRY_ANCHOR_ID} className={STICKY_SCROLL_MARGIN_CLASS}>

@@ -25,6 +25,10 @@ import {
 import { parseMapSettings } from '@/lib/map-settings';
 import { purgeCustomerOfflineOtps } from '@/lib/offline/pwa-store';
 import {
+  clearPersistedCart,
+  mergeGuestCartOnSignIn,
+} from '@/lib/commerce/cart-store';
+import {
   hardReloadToHome,
   requestServerSignOut,
   wipeClientAuthStorage,
@@ -1071,6 +1075,7 @@ export function useAuth(): UseAuthResult {
       } catch {
         // non-fatal
       }
+      clearPersistedCart();
       clearUnauthorizedViewRoleState();
       clearLegacySupabaseLocalStorage();
       wipeClientAuthStorage();
@@ -1102,6 +1107,7 @@ export function useAuth(): UseAuthResult {
         if (data?.session?.user) {
           const nextUser = data.session.user;
           lastDispatchedAuthUserId = nextUser.id;
+          mergeGuestCartOnSignIn(nextUser.id);
           const initialRole = resolveInitialRole(nextUser.email);
           setAuthStoreState((prev) => {
             const isSameUser = prev.user?.id === nextUser.id;
@@ -1221,6 +1227,10 @@ export function useAuth(): UseAuthResult {
             event === 'SIGNED_IN' && lastDispatchedAuthUserId !== nextUser.id;
           const isUserUpdated = event === 'USER_UPDATED';
 
+          if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
+            mergeGuestCartOnSignIn(nextUser.id);
+          }
+
           void syncAuthenticatedProfileRole(nextUser, session, true).then(() => {
             if (typeof window === 'undefined') return;
             if (isGenuineNewSignIn && lastDispatchedAuthUserId !== nextUser.id) {
@@ -1292,6 +1302,7 @@ export function useAuth(): UseAuthResult {
     const currentUserId = getAuthSnapshot().user?.id;
     lastDispatchedAuthUserId = null;
     await purgeCustomerOfflineOtps(currentUserId);
+    clearPersistedCart();
     clearUnauthorizedViewRoleState();
     clearLegacySupabaseLocalStorage();
     lastRawAuthSession = null;

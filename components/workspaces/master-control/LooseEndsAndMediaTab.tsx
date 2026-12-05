@@ -3,8 +3,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import {
   Archive,
+  Building2,
   CheckCircle2,
   Database,
   Ghost,
@@ -12,12 +14,14 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   Trash2,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
+import { BusinessClaimsQueuePanel } from '@/components/workspaces/shared/BusinessClaimsQueuePanel';
 import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
@@ -26,7 +30,13 @@ import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
-type LooseEndsSubView = 'custody' | 'staff' | 'orphans' | 'media';
+type LooseEndsSubView =
+  | 'custody'
+  | 'claims'
+  | 'transfers'
+  | 'staff'
+  | 'orphans'
+  | 'media';
 
 interface CustodyListingRow {
   id: string;
@@ -35,6 +45,15 @@ interface CustodyListingRow {
   listing_vertical: string;
   lifecycle_status: string;
   owner_id: string | null;
+  owner_name?: string | null;
+}
+
+interface TransferCandidateProfile {
+  id: string;
+  full_name: string | null;
+  username: string | null;
+  email: string | null;
+  role: string | null;
 }
 
 interface SuspendedStaffRow {
@@ -65,6 +84,7 @@ export function LooseEndsAndMediaTab({
   const [custodyListings, setCustodyListings] = useState<CustodyListingRow[]>(
     []
   );
+  const [activeListings, setActiveListings] = useState<CustodyListingRow[]>([]);
   const [suspendedStaff, setSuspendedStaff] = useState<SuspendedStaffRow[]>([]);
   const [ghostProductCount, setGhostProductCount] = useState(0);
   const [stuckEscrowCount, setStuckEscrowCount] = useState(0);
@@ -76,9 +96,26 @@ export function LooseEndsAndMediaTab({
   const [transferTarget, setTransferTarget] =
     useState<CustodyListingRow | null>(null);
   const [newOwnerId, setNewOwnerId] = useState('');
+  const [ownerLookupQuery, setOwnerLookupQuery] = useState('');
+  const [ownerCandidates, setOwnerCandidates] = useState<
+    TransferCandidateProfile[]
+  >([]);
+  const [isSearchingOwners, setIsSearchingOwners] = useState(false);
+  const [transferNote, setTransferNote] = useState('');
   const [reanchorStaff, setReanchorStaff] = useState(true);
   const [transferSubs, setTransferSubs] = useState(true);
   const [isTransferring, setIsTransferring] = useState(false);
+
+  const closeTransferModal = useCallback(() => {
+    if (isTransferring) return;
+    setTransferTarget(null);
+    setNewOwnerId('');
+    setOwnerLookupQuery('');
+    setOwnerCandidates([]);
+    setTransferNote('');
+  }, [isTransferring]);
+
+  useModalLock(Boolean(transferTarget), closeTransferModal);
 
   const loadAll = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -87,18 +124,26 @@ export function LooseEndsAndMediaTab({
     }
     setIsLoading(true);
     try {
-      const [custodyRes, staffRes, mediaRes, escrowRes] =
+      const [custodyRes, activeRes, staffRes, mediaRes, escrowRes] =
         await Promise.allSettled([
           supabase
             .from('listings')
             .select(
-              'id, title, locality, listing_vertical, lifecycle_status, owner_id'
+              'id, title, locality, listing_vertical, lifecycle_status, owner_id, owner_name'
             )
             .or(
               'lifecycle_status.in.(draining,archived_by_owner,custody_admin),owner_id.is.null'
             )
             .order('updated_at', { ascending: false })
             .limit(80),
+          supabase
+            .from('listings')
+            .select(
+              'id, title, locality, listing_vertical, lifecycle_status, owner_id, owner_name'
+            )
+            .eq('status', 'published')
+            .order('updated_at', { ascending: false })
+            .limit(100),
           supabase
             .from('staff_delegations')
             .select(
@@ -148,6 +193,24 @@ export function LooseEndsAndMediaTab({
         } else {
           setGhostProductCount(0);
         }
+      }
+
+      if (
+        activeRes.status === 'fulfilled' &&
+        !activeRes.value.error &&
+        Array.isArray(activeRes.value.data)
+      ) {
+        setActiveListings(
+          (activeRes.value.data as Array<Record<string, unknown>>).map((r) => ({
+            id: String(r.id || ''),
+            title: String(r.title || 'Listing'),
+            locality: String(r.locality || ''),
+            listing_vertical: String(r.listing_vertical || 'general'),
+            lifecycle_status: String(r.lifecycle_status || 'active'),
+            owner_id: r.owner_id ? String(r.owner_id) : null,
+            owner_name: r.owner_name ? String(r.owner_name) : null,
+          }))
+        );
       }
 
       if (
@@ -237,21 +300,55 @@ export function LooseEndsAndMediaTab({
     void loadAll();
   };
 
+  const handleSearchOwnerCandidates = async () => {
+    const q = ownerLookupQuery.trim();
+    if (!q || !isSupabaseConfigured()) return;
+    setIsSearchingOwners(true);
+    try {
+      const cleaned = q.replace(/^@/, '');
+      const { data } = await supabase
+        .from('profiles')
+        .select('id, full_name, username, email, role')
+        .or(
+          `email.ilike.%${cleaned}%,username.ilike.%${cleaned}%,full_name.ilike.%${cleaned}%`
+        )
+        .limit(8);
+      setOwnerCandidates((data || []) as TransferCandidateProfile[]);
+    } finally {
+      setIsSearchingOwners(false);
+    }
+  };
+
   const handleConfirmTransfer = async () => {
     if (!transferTarget || !newOwnerId.trim()) return;
     setIsTransferring(true);
     setAppStatus('saving', 'Transferring business ownership…');
     try {
-      const { error } = await supabase.rpc('transfer_business_ownership', {
-        p_listing_id: transferTarget.id,
-        p_new_owner_id: newOwnerId.trim(),
-        p_reanchor_staff: reanchorStaff,
-        p_transfer_subscriptions: transferSubs,
-      });
-      if (error) throw new Error(error.message);
+      let rpcErr = (
+        await supabase.rpc('transfer_listing_ownership_c2', {
+          p_listing_id: transferTarget.id,
+          p_new_owner_id: newOwnerId.trim(),
+          p_note: transferNote.trim() || null,
+          p_reanchor_staff: reanchorStaff,
+          p_transfer_subscriptions: transferSubs,
+        })
+      ).error;
+
+      // Graceful fallback if Phase C-2 SQL has not been applied yet
+      if (rpcErr && /function .*transfer_listing_ownership_c2/i.test(rpcErr.message)) {
+        rpcErr = (
+          await supabase.rpc('transfer_business_ownership', {
+            p_listing_id: transferTarget.id,
+            p_new_owner_id: newOwnerId.trim(),
+            p_reanchor_staff: reanchorStaff,
+            p_transfer_subscriptions: transferSubs,
+          })
+        ).error;
+      }
+
+      if (rpcErr) throw new Error(rpcErr.message);
       setAppStatus('success', 'Ownership transferred cleanly.');
-      setTransferTarget(null);
-      setNewOwnerId('');
+      closeTransferModal();
       void loadAll();
     } catch (err) {
       setAppStatus(
@@ -335,6 +432,16 @@ export function LooseEndsAndMediaTab({
     );
   }, [custodyListings, search]);
 
+  const filteredActiveListings = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return activeListings;
+    return activeListings.filter((l) =>
+      `${l.title} ${l.locality} ${l.owner_name || ''} ${l.listing_vertical}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [activeListings, search]);
+
   return (
     <div
       data-testid="loose-ends-and-media-tab"
@@ -349,6 +456,16 @@ export function LooseEndsAndMediaTab({
                 id: 'custody',
                 label: `Custody & Draining (${custodyListings.length})`,
                 icon: Archive,
+              },
+              {
+                id: 'claims',
+                label: 'Business Claims',
+                icon: Building2,
+              },
+              {
+                id: 'transfers',
+                label: `Transfer Ownership (${activeListings.length})`,
+                icon: UserCheck,
               },
               {
                 id: 'staff',
@@ -370,7 +487,7 @@ export function LooseEndsAndMediaTab({
                 key={t.id}
                 type="button"
                 onClick={() => setSubView(t.id)}
-                className={`h-8 px-3 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[40px] px-3 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer ${
                   active
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]'
@@ -386,12 +503,88 @@ export function LooseEndsAndMediaTab({
         <button
           type="button"
           onClick={() => void loadAll()}
-          className="h-8 px-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] font-semibold inline-flex items-center gap-1 cursor-pointer"
+          className="min-h-[40px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] font-semibold inline-flex items-center gap-1 cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
         </button>
       </div>
+
+      {/* 1B. Business Ownership Claims Verification Queue */}
+      {subView === 'claims' && (
+        <BusinessClaimsQueuePanel onClaimProcessed={() => void loadAll()} />
+      )}
+
+      {/* 1C. Superadmin Active Listing Ownership Transfer Desk */}
+      {subView === 'transfers' && (
+        <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
+          <WorkspaceTableToolbar
+            searchQuery={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search active published businesses to transfer ownership…"
+            hasActiveFilters={Boolean(search)}
+            onResetFilters={() => setSearch('')}
+          />
+
+          <ResponsiveTableScroll>
+            <table className="w-full text-left border-collapse min-w-[680px]">
+              <thead>
+                <tr className="border-b border-[var(--ps-border)] text-[10px] uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  <th className="py-2 px-3">Active Business</th>
+                  <th className="py-2 px-3">Vertical</th>
+                  <th className="py-2 px-3">Current Owner</th>
+                  <th className="py-2 px-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--ps-border)]/60">
+                {filteredActiveListings.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="py-8 text-center text-[var(--ps-text-muted)]"
+                    >
+                      No active published businesses match your search.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredActiveListings.map((item) => (
+                    <tr key={item.id}>
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-[var(--ps-text)]">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-[var(--ps-text-muted)]">
+                          {item.locality}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 capitalize text-[var(--ps-text-muted)]">
+                        {item.listing_vertical.replace(/_/g, ' ')}
+                      </td>
+                      <td className="py-2.5 px-3 text-[var(--ps-text-muted)]">
+                        {item.owner_name ||
+                          (item.owner_id
+                            ? item.owner_id.slice(0, 8)
+                            : 'Unassigned')}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setTransferTarget(item)}
+                          data-testid={`superadmin-transfer-btn-${item.id}`}
+                          className="min-h-[38px] px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>Transfer Ownership</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </ResponsiveTableScroll>
+        </section>
+      )}
 
       {/* 1. Custody, Draining & Archived Businesses */}
       {subView === 'custody' && (
@@ -651,22 +844,92 @@ export function LooseEndsAndMediaTab({
             aria-modal="true"
             aria-label="Transfer business ownership"
             data-testid="custody-transfer-modal"
+            onClick={closeTransferModal}
             className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
           >
-            <div className="w-full max-w-md rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl p-4 space-y-3 text-xs">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl p-4 space-y-3 text-xs"
+            >
               <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-2.5">
-                <span className="font-bold text-sm text-[var(--ps-text)]">
+                <span className="font-bold text-sm text-[var(--ps-text)] truncate">
                   Transfer Ownership: {transferTarget.title}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setTransferTarget(null)}
-                  className="w-7 h-7 rounded-lg border border-[var(--ps-border)] flex items-center justify-center cursor-pointer"
+                  onClick={closeTransferModal}
+                  aria-label="Close transfer modal"
+                  className="w-11 h-11 min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] flex items-center justify-center cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="space-y-2.5">
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    Find Registered User by Email, Name, or @username
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={ownerLookupQuery}
+                      onChange={(e) => setOwnerLookupQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleSearchOwnerCandidates();
+                        }
+                      }}
+                      placeholder="e.g. owner@example.com or @username"
+                      className="min-h-[44px] flex-1 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSearchOwnerCandidates()}
+                      disabled={isSearchingOwners || !ownerLookupQuery.trim()}
+                      className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      {isSearchingOwners ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Search className="w-3.5 h-3.5" />
+                      )}
+                      <span>Find</span>
+                    </button>
+                  </div>
+                  {ownerCandidates.length > 0 && (
+                    <div className="mt-2 space-y-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1.5 max-h-40 overflow-y-auto overscroll-contain">
+                      {ownerCandidates.map((cand) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => {
+                            setNewOwnerId(cand.id);
+                            setOwnerCandidates([]);
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors cursor-pointer ${
+                            newOwnerId === cand.id
+                              ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
+                              : 'hover:bg-[var(--ps-surface-alt)]'
+                          }`}
+                        >
+                          <div className="font-bold text-[var(--ps-text)]">
+                            {cand.full_name || cand.username || 'User'}{' '}
+                            {cand.role && (
+                              <span className="text-[10px] font-semibold uppercase text-[var(--ps-text-muted)]">
+                                · {cand.role}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--ps-text-muted)] truncate">
+                            {cand.email || cand.id}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <label className="block text-[11px] font-semibold mb-1">
                     Target Owner User UUID
@@ -676,16 +939,31 @@ export function LooseEndsAndMediaTab({
                     value={newOwnerId}
                     onChange={(e) => setNewOwnerId(e.target.value)}
                     placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                    className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-mono"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-mono"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    Handover Note (Optional — logged to Audit Trail &amp;
+                    Notifications)
+                  </label>
+                  <input
+                    type="text"
+                    value={transferNote}
+                    onChange={(e) => setTransferNote(e.target.value)}
+                    placeholder="e.g. Verified sale of business to new proprietor"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]"
+                  />
+                </div>
+
                 <label className="flex items-center gap-2 font-semibold cursor-pointer">
                   <input
                     type="checkbox"
                     checked={reanchorStaff}
                     onChange={(e) => setReanchorStaff(e.target.checked)}
                   />
-                  <span>Re-anchor suspended staff to new owner</span>
+                  <span>Re-anchor staff assignments to new owner</span>
                 </label>
                 <label className="flex items-center gap-2 font-semibold cursor-pointer">
                   <input
@@ -699,8 +977,8 @@ export function LooseEndsAndMediaTab({
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setTransferTarget(null)}
-                  className="h-9 px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-semibold cursor-pointer"
+                  onClick={closeTransferModal}
+                  className="min-h-[44px] px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -708,7 +986,7 @@ export function LooseEndsAndMediaTab({
                   type="button"
                   disabled={isTransferring || !newOwnerId.trim()}
                   onClick={() => void handleConfirmTransfer()}
-                  className="h-9 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   {isTransferring ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

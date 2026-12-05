@@ -61,6 +61,7 @@ import type {
   ListingBookingMode,
 } from '@/lib/bookings/bus-types';
 import { computeBookingPrice } from '@/lib/bookings/pricing-engine';
+import { buildPickNDropRideHref } from '@/lib/discovery/pnd-bridge';
 import type {
   ListingBookingResource,
   ListingHotelProfile,
@@ -1680,6 +1681,19 @@ export function UnifiedBookingFlow({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              <Link
+                href={buildPickNDropRideHref({
+                  dropoffListingId: listing.id,
+                  dropoffLabel: `${listing.title}${listing.locality ? ` · ${listing.locality}` : ''}`,
+                  notes: `Ride to booking ${confirmedState.booking.booking_code}`,
+                })}
+                onClick={onClose}
+                data-testid="booking-confirmed-pnd-ride-btn"
+                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-4 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/18 transition-colors"
+              >
+                <Car className="h-4 w-4 shrink-0" />
+                <span>Need a Pick N Drop ride there?</span>
+              </Link>
               <Link
                 href="/activity?tab=bookings"
                 onClick={onClose}

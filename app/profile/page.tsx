@@ -1582,6 +1582,28 @@ function ProfileContent() {
               </div>
               <ChevronRight className="h-4 w-4 text-[var(--ps-text-muted)] shrink-0" />
             </Link>
+
+            {/* Guarded Account Deactivation Link */}
+            <Link
+              href="/settings#deactivate-account"
+              data-testid="profile-deactivate-account-link"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/25 bg-rose-500/[0.03] px-4 py-3 hover:border-rose-500/45 transition-colors"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                  <Shield className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[var(--ps-text)]">
+                    Deactivate or Delete Account
+                  </p>
+                  <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                    Self-serve account closure with automatic active order &amp; payout checks
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 text-[var(--ps-text-muted)] shrink-0" />
+            </Link>
           </section>
 
           {/* Footer Quick Actions */}

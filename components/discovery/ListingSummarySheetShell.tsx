@@ -59,6 +59,7 @@ import { buildListingSharePayload, type SharePayload } from '@/lib/utils/share';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
+import { getListingTemporaryClosedState } from '@/lib/listings/availability';
 import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
 import { ReportListingIssueModal } from '@/components/discovery/ReportListingIssueModal';
@@ -288,6 +289,10 @@ export function ListingSummarySheetShell({
 
   const liveCaps = useMemo(
     () => resolveListingLiveCapabilities(listing),
+    [listing]
+  );
+  const tempClosedState = useMemo(
+    () => getListingTemporaryClosedState(listing),
     [listing]
   );
 
@@ -618,6 +623,15 @@ export function ListingSummarySheetShell({
                     >
                       <DDoodleLogo variant="icon" size={12} />
                       <span>Official DD oodle</span>
+                    </span>
+                  )}
+                  {tempClosedState.isTemporarilyClosed && (
+                    <span
+                      data-testid="summary-sheet-temp-closed-badge"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300"
+                    >
+                      <Clock className="h-3 w-3 shrink-0" />
+                      <span>{tempClosedState.badgeLabel}</span>
                     </span>
                   )}
                   {isSample && (

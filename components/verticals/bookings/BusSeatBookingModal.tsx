@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   Armchair,
   Bus,
+  Car,
   Check,
   CheckCircle2,
   Clock,
@@ -49,6 +51,7 @@ import {
   type SeatMatrixCell,
   type SeatPricingMode,
 } from '@/lib/bookings/bus-types';
+import { buildPickNDropRideHref } from '@/lib/discovery/pnd-bridge';
 
 export interface BusSeatBookingModalProps {
   open: boolean;
@@ -625,6 +628,22 @@ export function BusSeatBookingModal({
                     )}
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Link
+                        href={buildPickNDropRideHref({
+                          dropoffListingId: route?.listing_id || null,
+                          dropoffLabel:
+                            confirmedBooking.boarding_point ||
+                            route?.origin_city ||
+                            'Bus Boarding Point',
+                          notes: `Drop to bus boarding point (${confirmedBooking.booking_code})`,
+                        })}
+                        onClick={onClose}
+                        data-testid="bus-pass-pnd-ride-btn"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-4 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/18 transition-colors"
+                      >
+                        <Car className="h-4 w-4 shrink-0" />
+                        <span>Need a Pick N Drop ride there?</span>
+                      </Link>
                       {onViewMyPasses && (
                         <button
                           type="button"

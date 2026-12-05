@@ -57,6 +57,7 @@ import {
 } from '@/components/workspaces/shared/WorkspaceNavShell';
 import { HubFleetModesPanel } from '@/components/workspaces/hub/HubFleetModesPanel';
 import { ModerationReportsPanel } from '@/components/workspaces/shared/ModerationReportsPanel';
+import { BusinessClaimsQueuePanel } from '@/components/workspaces/shared/BusinessClaimsQueuePanel';
 import {
   getPreviewHubSlugCookie,
   useAuth,
@@ -2873,6 +2874,10 @@ export default function HubManagerWorkspace({
           ===================================================================== */}
       {activeTab === 'listings' && (
         <div className="space-y-4">
+          <BusinessClaimsQueuePanel
+            hubId={selectedHub?.id || null}
+            onClaimProcessed={() => void loadHubWorkspaceData()}
+          />
           <ModerationReportsPanel
             hubId={selectedHub?.id || null}
             onChanged={() => void loadHubWorkspaceData()}

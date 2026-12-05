@@ -20,6 +20,7 @@ import {
   MapPin,
   Megaphone,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Send,
@@ -31,6 +32,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
+import { CounterQrPosterModal } from '@/components/workspaces/shared/CounterQrPosterModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import { CompletenessIndicator } from '@/components/shared/CompletenessIndicator';
@@ -288,6 +290,7 @@ export function OwnerListingsPortfolioPanel({
     Record<string, PendingCategoryInfo>
   >({});
   const [renewTarget, setRenewTarget] = useState<Listing | null>(null);
+  const [qrPosterTarget, setQrPosterTarget] = useState<Listing | null>(null);
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(0);
 
@@ -1365,6 +1368,21 @@ export function OwnerListingsPortfolioPanel({
                             <Megaphone className="h-3.5 w-3.5" />
                             <span>Bulletin</span>
                           </button>
+                          {!isProperty &&
+                            (listing.status === 'published' ||
+                              (listing.status as string) === 'approved') && (
+                              <button
+                                type="button"
+                                onClick={() => setQrPosterTarget(listing)}
+                                data-testid={`owner-counter-qr-btn-${listing.id}`}
+                                title="Download / Print Counter QR Poster"
+                                aria-label={`Download or Print Counter QR Poster for ${listing.title}`}
+                                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                              >
+                                <QrCode className="h-3.5 w-3.5" />
+                                <span>Counter QR</span>
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => onPreviewListing(listing)}
@@ -1755,6 +1773,19 @@ export function OwnerListingsPortfolioPanel({
                           <Megaphone className="h-3.5 w-3.5" />
                           <span>Post to Bulletin</span>
                         </button>
+                        {!isProperty &&
+                          (listing.status === 'published' ||
+                            (listing.status as string) === 'approved') && (
+                            <button
+                              type="button"
+                              onClick={() => setQrPosterTarget(listing)}
+                              data-testid={`owner-counter-qr-mobile-btn-${listing.id}`}
+                              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                            >
+                              <QrCode className="h-3.5 w-3.5" />
+                              <span>Counter QR Poster</span>
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={() => onPreviewListing(listing)}
@@ -1833,6 +1864,12 @@ export function OwnerListingsPortfolioPanel({
           }}
         />
       )}
+
+      <CounterQrPosterModal
+        open={Boolean(qrPosterTarget)}
+        listing={qrPosterTarget}
+        onClose={() => setQrPosterTarget(null)}
+      />
 
       {confirmDialogNode}
     </section>

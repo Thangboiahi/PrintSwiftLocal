@@ -49,9 +49,18 @@ export interface CachedCivicDirectorySnapshot {
   items: OfflineCivicRecord[];
 }
 
+export type OfflineCustomerOtpKind =
+  | 'pick_n_drop'
+  | 'vehicle_booking'
+  | 'bus_boarding'
+  | 'resource_booking'
+  | 'print_order'
+  | 'shop_order'
+  | 'restaurant_order';
+
 export interface OfflineCustomerOtpItem {
   id: string;
-  kind: 'pick_n_drop' | 'vehicle_booking';
+  kind: OfflineCustomerOtpKind;
   code: string;
   title: string;
   status: string;
@@ -62,6 +71,8 @@ export interface OfflineCustomerOtpItem {
   returnOtp: string | null;
   startOtp: string | null;
   endOtp: string | null;
+  primaryOtp?: string | null;
+  otpLabel?: string | null;
   updatedAt: string;
 }
 
@@ -73,10 +84,14 @@ export interface CachedCustomerOtpsRecord {
 
 const COMPLETED_STATUSES = new Set([
   'completed',
+  'collected',
+  'delivered_confirmed',
   'cancelled',
   'canceled',
   'expired',
   'refunded',
+  'no_show',
+  'rejected',
 ]);
 
 function isIndexedDbAvailable(): boolean {
@@ -179,7 +194,7 @@ export async function loadCivicEmergencyCache(): Promise<CachedCivicDirectorySna
 export async function syncCustomerActiveOtpsCache(
   userId: string,
   items: OfflineCustomerOtpItem[],
-  kindFilter?: 'pick_n_drop' | 'vehicle_booking'
+  kindFilter?: OfflineCustomerOtpKind
 ): Promise<string | null> {
   if (!userId) return null;
   const db = await openOfflineDb();
@@ -199,7 +214,7 @@ export async function syncCustomerActiveOtpsCache(
       )
     : [];
 
-  const merged = [...activeIncoming, ...retainedOtherKinds].slice(0, 20);
+  const merged = [...activeIncoming, ...retainedOtherKinds].slice(0, 40);
   const syncedAt = new Date().toISOString();
 
   return new Promise((resolve) => {

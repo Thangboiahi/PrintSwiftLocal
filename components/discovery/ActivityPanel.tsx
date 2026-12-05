@@ -28,6 +28,7 @@ import {
   Truck,
   Users,
   UtensilsCrossed,
+  WifiOff,
   Zap,
 } from 'lucide-react';
 import {
@@ -82,6 +83,14 @@ import {
 } from '@/lib/supabase/notifications';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { ActivityTwoStagePassbook } from '@/components/discovery/ActivityTwoStagePassbook';
+import {
+  formatOfflineSyncTime,
+  loadCustomerActiveOtpsCache,
+  syncCustomerActiveOtpsCache,
+  type CachedCustomerOtpsRecord,
+  type OfflineCustomerOtpItem,
+} from '@/lib/offline/pwa-store';
+import { buildPickNDropRideHref } from '@/lib/discovery/pnd-bridge';
 
 export interface ActivityPanelProps {
   onBackToExplore?: () => void;
@@ -492,6 +501,9 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
   const [activeTab, setActiveTab] = useState<ActivityTab>('pick_n_drop');
   const [hubFilterMode, setHubFilterMode] = useState<'all' | 'active'>('all');
   const [nowMs, setNowMs] = useState<number>(0);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [offlineOtpSnapshot, setOfflineOtpSnapshot] =
+    useState<CachedCustomerOtpsRecord | null>(null);
 
   const [orders, setOrders] = useState<DeliveryOrderRecord[]>([]);
   const [printOrders, setPrintOrders] = useState<HydratedPrintOrderRow[]>([]);
@@ -1107,6 +1119,188 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
     return combined;
   }, [remoteEnquiries, storeEnquiries, listings]);
 
+  // Track online/offline connectivity and hydrate cached Offline Passbook OTPs when offline
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncNetworkState = () => {
+      const onlineNow = window.navigator.onLine !== false;
+      setIsOnline(onlineNow);
+      if (!onlineNow && activeUserId) {
+        void loadCustomerActiveOtpsCache(activeUserId).then((snap) => {
+          if (snap) setOfflineOtpSnapshot(snap);
+        });
+      }
+    };
+    syncNetworkState();
+    window.addEventListener('online', syncNetworkState);
+    window.addEventListener('offline', syncNetworkState);
+    return () => {
+      window.removeEventListener('online', syncNetworkState);
+      window.removeEventListener('offline', syncNetworkState);
+    };
+  }, [activeUserId]);
+
+  // Sync ALL active customer OTPs across every vertical into IndexedDB (strictly keyed by activeUserId)
+  useEffect(() => {
+    if (!activeUserId || !isOnline) return;
+    const otpItems: OfflineCustomerOtpItem[] = [];
+
+    for (const o of orders) {
+      const pOtp = o.secrets?.pickup_otp || null;
+      const dOtp = o.secrets?.dropoff_otp || null;
+      const rOtp = o.secrets?.return_otp || null;
+      if (!pOtp && !dOtp && !rOtp) continue;
+      otpItems.push({
+        id: o.id,
+        kind: 'pick_n_drop',
+        code: o.order_code || o.id.slice(0, 8),
+        title: o.instructions || 'Pick N Drop Delivery',
+        status: o.status,
+        pickupLabel: o.pickup_address || 'Pickup',
+        dropoffLabel: o.dropoff_address || null,
+        pickupOtp: pOtp,
+        dropoffOtp: dOtp,
+        returnOtp: rOtp,
+        startOtp: null,
+        endOtp: null,
+        primaryOtp: pOtp || dOtp || rOtp,
+        otpLabel: pOtp ? 'Pickup OTP' : dOtp ? 'Dropoff OTP' : 'Return OTP',
+        updatedAt: o.updated_at || o.created_at,
+      });
+    }
+
+    for (const vb of vehicleBookings) {
+      const sOtp = vb.start_otp || null;
+      const eOtp = vb.end_otp || null;
+      if (!sOtp && !eOtp) continue;
+      const isBus = vb.booking_mode === 'per_seat';
+      otpItems.push({
+        id: vb.id,
+        kind: isBus ? 'bus_boarding' : 'vehicle_booking',
+        code: vb.booking_code || vb.id.slice(0, 8),
+        title: vb.vehicleTitle,
+        status: vb.status,
+        pickupLabel: vb.standLocality || 'Boarding Stand',
+        dropoffLabel: null,
+        pickupOtp: null,
+        dropoffOtp: null,
+        returnOtp: null,
+        startOtp: sOtp,
+        endOtp: eOtp,
+        primaryOtp: sOtp || eOtp,
+        otpLabel: isBus ? 'Boarding OTP' : sOtp ? 'Trip Start OTP' : 'Trip End OTP',
+        updatedAt: vb.updated_at || vb.created_at,
+      });
+    }
+
+    for (const rb of resourceBookings) {
+      const otp = rb.checkin_otp_display_for_customer || null;
+      if (!otp) continue;
+      otpItems.push({
+        id: rb.id,
+        kind: 'resource_booking',
+        code: rb.booking_code || rb.id.slice(0, 8),
+        title: `${rb.listingTitle} — ${rb.resourceName}`,
+        status: rb.booking_status,
+        pickupLabel: rb.listingLocality || 'Venue / Stay',
+        dropoffLabel: null,
+        pickupOtp: null,
+        dropoffOtp: null,
+        returnOtp: null,
+        startOtp: null,
+        endOtp: null,
+        primaryOtp: otp,
+        otpLabel: 'Check-In OTP',
+        updatedAt: rb.updated_at || rb.created_at,
+      });
+    }
+
+    for (const po of printOrders) {
+      const otp = po.collection_otp_display_for_customer || null;
+      if (!otp) continue;
+      otpItems.push({
+        id: po.id,
+        kind: 'print_order',
+        code: po.order_code || po.id.slice(0, 8),
+        title: po.listingTitle || 'Print Shop Order',
+        status: po.fulfillment_status,
+        pickupLabel: po.listingLocality || 'Print Counter',
+        dropoffLabel: null,
+        pickupOtp: null,
+        dropoffOtp: null,
+        returnOtp: null,
+        startOtp: null,
+        endOtp: null,
+        primaryOtp: otp,
+        otpLabel: 'Collection OTP',
+        updatedAt: po.updated_at || po.created_at,
+      });
+    }
+
+    for (const so of shopOrders) {
+      const otp = so.pickup_otp_display_for_customer || null;
+      if (!otp) continue;
+      otpItems.push({
+        id: so.id,
+        kind: 'shop_order',
+        code: so.order_code || so.id.slice(0, 8),
+        title: so.listingTitle || 'Shop Order',
+        status: so.order_status,
+        pickupLabel: so.listingLocality || 'Shop Counter',
+        dropoffLabel: null,
+        pickupOtp: otp,
+        dropoffOtp: null,
+        returnOtp: null,
+        startOtp: null,
+        endOtp: null,
+        primaryOtp: otp,
+        otpLabel: 'Pickup OTP',
+        updatedAt: so.updated_at || so.created_at,
+      });
+    }
+
+    for (const ro of restaurantOrders) {
+      const otp = ro.pickup_otp_display_for_customer || null;
+      if (!otp) continue;
+      otpItems.push({
+        id: ro.id,
+        kind: 'restaurant_order',
+        code: ro.order_code || ro.id.slice(0, 8),
+        title: ro.listingTitle || 'Food Order',
+        status: ro.kitchen_status,
+        pickupLabel: ro.listingLocality || 'Kitchen Pickup',
+        dropoffLabel: null,
+        pickupOtp: otp,
+        dropoffOtp: null,
+        returnOtp: null,
+        startOtp: null,
+        endOtp: null,
+        primaryOtp: otp,
+        otpLabel: 'Order Pickup OTP',
+        updatedAt: ro.updated_at || ro.created_at,
+      });
+    }
+
+    void syncCustomerActiveOtpsCache(activeUserId, otpItems).then((syncedIso) => {
+      if (syncedIso) {
+        setOfflineOtpSnapshot({
+          userId: activeUserId,
+          syncedAt: syncedIso,
+          items: otpItems,
+        });
+      }
+    });
+  }, [
+    activeUserId,
+    isOnline,
+    orders,
+    vehicleBookings,
+    resourceBookings,
+    printOrders,
+    shopOrders,
+    restaurantOrders,
+  ]);
+
   const hubNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const h of hubs) {
@@ -1539,6 +1733,78 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             Track live orders, OTPs, and bookings in Active Now, or reorder and rate completed experiences in Past &amp; Closed.
           </p>
         </div>
+
+        {/* Phase C-1: Offline Passbook Card when device loses connectivity */}
+        {!isOnline && (
+          <div
+            role="status"
+            data-testid="activity-offline-passbook-card"
+            className="w-full rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <WifiOff className="h-4 w-4 text-amber-700 dark:text-amber-300 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                    Offline Passbook · Cached Active OTPs
+                  </p>
+                  <p className="text-[11px] text-amber-800/85 dark:text-amber-300/85">
+                    {offlineOtpSnapshot?.syncedAt
+                      ? `Last synced ${formatOfflineSyncTime(offlineOtpSnapshot.syncedAt)}`
+                      : 'Showing active passes saved on this device.'}
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/civic"
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/12 px-3 py-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20"
+              >
+                <Phone className="h-3.5 w-3.5 shrink-0" />
+                <span>Offline Helplines</span>
+              </Link>
+            </div>
+
+            {offlineOtpSnapshot && offlineOtpSnapshot.items.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {offlineOtpSnapshot.items.map((pass) => (
+                  <div
+                    key={`${pass.kind}-${pass.id}`}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        {pass.otpLabel || pass.kind.replace(/_/g, ' ')} · {pass.code}
+                      </p>
+                      <p className="text-xs font-extrabold text-[var(--ps-text)] truncate">
+                        {pass.title}
+                      </p>
+                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                        {pass.pickupLabel}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 font-mono text-sm font-extrabold tracking-widest text-emerald-800 dark:text-emerald-300">
+                        <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {pass.primaryOtp ||
+                            pass.pickupOtp ||
+                            pass.startOtp ||
+                            pass.dropoffOtp ||
+                            pass.endOtp ||
+                            '----'}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-amber-900/85 dark:text-amber-200/85">
+                No active OTP passes cached yet on this device. Open My Activity once while online to cache active OTPs automatically.
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {/* View Mode Toggle: Unified Passbook vs Category Ledger */}
@@ -2707,13 +2973,31 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)] pt-2.5">
-                        <Link
-                          href={`/listing/${encodeURIComponent(rb.listing_id)}`}
-                          className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-                        >
-                          <span>View Listing</span>
-                          <ExternalLink className="h-3 w-3" />
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Link
+                            href={`/listing/${encodeURIComponent(rb.listing_id)}`}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+                          >
+                            <span>View Listing</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </Link>
+                          {(rb.booking_status === 'confirmed' ||
+                            rb.booking_status === 'checked_in' ||
+                            rb.booking_status === 'pending_payment') && (
+                            <Link
+                              href={buildPickNDropRideHref({
+                                dropoffListingId: rb.listing_id,
+                                dropoffLabel: `${rb.listingTitle}${rb.listingLocality ? ` · ${rb.listingLocality}` : ''}`,
+                                notes: `Ride for booking ${rb.booking_code}`,
+                              })}
+                              data-testid={`activity-pass-pnd-ride-${rb.booking_code}`}
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/18 transition-colors"
+                            >
+                              <Car className="h-3.5 w-3.5 shrink-0" />
+                              <span>Need a Pick N Drop ride there?</span>
+                            </Link>
+                          )}
+                        </div>
                         {rb.booking_status === 'pending_payment' && (
                           <button
                             type="button"
@@ -2721,7 +3005,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                             onClick={() =>
                               void openPaymentForResourceBooking(rb)
                             }
-                            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3 text-xs font-bold text-white disabled:opacity-50"
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3 text-xs font-bold text-white disabled:opacity-50"
                           >
                             {creatingIntentForId === rb.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2875,13 +3159,33 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)] pt-2.5">
-                      <Link
-                        href={`/vehicles/${encodeURIComponent(bk.vehicle_listing_id)}`}
-                        className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-                      >
-                        <span>View Vehicle</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          href={`/vehicles/${encodeURIComponent(bk.vehicle_listing_id)}`}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+                        >
+                          <span>View Vehicle</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </Link>
+                        {(bk.status === 'confirmed' ||
+                          bk.status === 'soft_hold' ||
+                          bk.status === 'in_progress') && (
+                          <Link
+                            href={buildPickNDropRideHref({
+                              dropoffLabel:
+                                bk.pickup_location ||
+                                bk.standLocality ||
+                                bk.vehicleTitle,
+                              notes: `Ride to vehicle stand (${bk.booking_code})`,
+                            })}
+                            data-testid={`activity-vehicle-pnd-ride-${bk.booking_code}`}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/18 transition-colors"
+                          >
+                            <Car className="h-3.5 w-3.5 shrink-0" />
+                            <span>Need a Pick N Drop ride there?</span>
+                          </Link>
+                        )}
+                      </div>
                       {bk.status === 'soft_hold' && !holdExpired && (
                         <button
                           type="button"

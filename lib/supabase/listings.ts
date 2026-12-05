@@ -32,6 +32,8 @@ export interface SupabaseListingRow {
   listing_vertical?: string | null;
   vertical_summary?: Record<string, unknown> | null;
   is_civic_record?: boolean | null;
+  is_unclaimed?: boolean | null;
+  claim_status?: string | null;
   lifecycle_status?: string | null;
   payment_mode?: 'upi' | 'manual' | 'both' | string | null;
   paid_until?: string | null;
@@ -41,6 +43,9 @@ export interface SupabaseListingRow {
   whatsapp?: string | null;
   opening_hours?: string | null;
   daywise_hours?: Record<string, unknown> | null;
+  is_temporarily_closed?: boolean | null;
+  temporary_closed_until?: string | null;
+  temporary_closed_reason?: string | null;
   booking_mode?: string | null;
   booking_enabled?: boolean | null;
   panoramas_360?: Array<{
@@ -178,6 +183,8 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
     listing_vertical: resolvedVertical,
     vertical_summary: resolvedVerticalSummary,
     is_civic_record: isCivicRecord,
+    is_unclaimed: Boolean(row.is_unclaimed),
+    claim_status: typeof row.claim_status === 'string' ? row.claim_status : null,
     lifecycle_status: row.lifecycle_status ?? 'active',
     payment_mode:
       row.payment_mode === 'upi' ||
@@ -193,6 +200,15 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
     daywise_hours:
       row.daywise_hours && typeof row.daywise_hours === 'object'
         ? normalizeDaywiseHours(row.daywise_hours, row.opening_hours)
+        : null,
+    is_temporarily_closed: Boolean(row.is_temporarily_closed),
+    temporary_closed_until:
+      typeof row.temporary_closed_until === 'string'
+        ? row.temporary_closed_until
+        : null,
+    temporary_closed_reason:
+      typeof row.temporary_closed_reason === 'string'
+        ? row.temporary_closed_reason
         : null,
     booking_mode: row.booking_mode ?? null,
     booking_enabled:
@@ -494,7 +510,7 @@ export async function fetchPublishedListings(
   let primaryQuery = supabase
     .from('listings')
     .select(
-      'id, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, opening_hours, daywise_hours, booking_mode, booking_enabled, feature_config, official_asset_type, is_primary_free_listing, title, category, subcategory, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, status, created_at'
+      'id, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, opening_hours, daywise_hours, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, booking_mode, booking_enabled, feature_config, official_asset_type, is_primary_free_listing, title, category, subcategory, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, status, created_at'
     )
     .eq('status', 'published')
     .eq('lifecycle_status', 'active')

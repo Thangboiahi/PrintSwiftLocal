@@ -41,8 +41,17 @@ import {
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { DietIndicatorSquare } from '@/components/verticals/restaurants/RestaurantSummaryModal';
+import {
+  clearPersistedCart,
+  getConflictingCartListing,
+  mergeGuestCartOnSignIn,
+  readPersistedCart,
+  writePersistedCart,
+  type PersistedCartSnapshot,
+} from '@/lib/commerce/cart-store';
 import { estimateLocalDeliveryFee } from '@/lib/commerce/pricing-engine';
 import type {
   CommercePaymentRail,
@@ -106,6 +115,8 @@ export interface RestaurantMenuClientProps {
   canBookTable?: boolean;
   escrowRequired?: boolean;
   listingRefundPolicy?: string | null;
+  isTemporarilyClosed?: boolean;
+  temporaryClosedLabel?: string | null;
   /** UniversalActionHost entry view: 'reserve' auto-opens the table reservation modal. */
   initialView?: 'menu' | 'reserve' | null;
   /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
@@ -140,6 +151,8 @@ export function RestaurantMenuClient({
   canBookTable = true,
   escrowRequired = false,
   listingRefundPolicy = null,
+  isTemporarilyClosed = false,
+  temporaryClosedLabel = null,
   initialView = null,
   embedded = false,
 }: RestaurantMenuClientProps) {
@@ -154,6 +167,13 @@ export function RestaurantMenuClient({
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
   const [cartLines, setCartLines] = useState<CartDishLine[]>([]);
+  const [cartRestoredForScope, setCartRestoredForScope] = useState<string | null>(
+    null
+  );
+  const [cartSwitchConflict, setCartSwitchConflict] = useState<{
+    conflict: PersistedCartSnapshot;
+    pendingAction: () => void;
+  } | null>(null);
 
   // Customize Dish Modal (z-[105])
   const [customizingItem, setCustomizingItem] =
@@ -162,7 +182,9 @@ export function RestaurantMenuClient({
   const [selectedAddonKeys, setSelectedAddonKeys] = useState<string[]>([]);
 
   const allowPickNDrop = Boolean(profile.allow_pick_n_drop && canDispatchPnd);
-  const allowTableBooking = Boolean(profile.allow_table_booking && canBookTable);
+  const allowTableBooking = Boolean(
+    profile.allow_table_booking && canBookTable && !isTemporarilyClosed
+  );
 
   // Checkout Modal (z-[105])
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -337,6 +359,7 @@ export function RestaurantMenuClient({
         setTableConfirmed(null);
         setCartLines([]);
         setCartCount(0);
+        clearPersistedCart(prevUserId, listingId);
         setDropoffAddress('');
         setDropoffCoords(null);
         setCookingInstructions('');
@@ -345,6 +368,7 @@ export function RestaurantMenuClient({
         setSpecialRequest('');
         setErrorMsg(null);
         setTableError(null);
+        setCartRestoredForScope(`${listingId}:guest`);
       }
       return;
     }
@@ -352,6 +376,28 @@ export function RestaurantMenuClient({
     if (!prevUserId) {
       setErrorMsg((prev) => (prev && /sign in/i.test(prev) ? null : prev));
       setTableError((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+      const merged = mergeGuestCartOnSignIn(nextUserId);
+      if (merged && merged.kind === 'restaurant' && merged.listingId === listingId) {
+        const byId = new Map(menuItems.map((m) => [m.id, m]));
+        const hydratedLines: CartDishLine[] = [];
+        for (const l of merged.restaurantLines) {
+          const item = byId.get(l.menuItemId);
+          if (!item) continue;
+          hydratedLines.push({
+            lineKey: l.lineKey,
+            menuItem: item,
+            variantKey: l.variantKey,
+            variantLabel: l.variantLabel,
+            addonKeys: l.addonKeys,
+            addonLabels: l.addonLabels,
+            unitPriceInr: l.unitPriceInr,
+            qty: l.qty,
+          });
+        }
+        if (hydratedLines.length > 0) setCartLines(hydratedLines);
+        if (merged.note) setCookingInstructions((prev) => prev || merged.note);
+      }
+      setCartRestoredForScope(`${listingId}:${nextUserId}`);
     }
 
     let active = true;
@@ -373,7 +419,70 @@ export function RestaurantMenuClient({
     return () => {
       active = false;
     };
-  }, [user?.id]);
+  }, [user?.id, listingId, menuItems]);
+
+  // Hydrate persisted restaurant cart on mount / listing change
+  useEffect(() => {
+    if (!isHydrated) return;
+    const scopeKey = `${listingId}:${user?.id || 'guest'}`;
+    if (cartRestoredForScope === scopeKey) return;
+    const snap = user?.id
+      ? mergeGuestCartOnSignIn(user.id) || readPersistedCart(user.id)
+      : readPersistedCart(null);
+    if (snap && snap.kind === 'restaurant' && snap.listingId === listingId) {
+      const byId = new Map(menuItems.map((m) => [m.id, m]));
+      const hydratedLines: CartDishLine[] = [];
+      for (const l of snap.restaurantLines) {
+        const item = byId.get(l.menuItemId);
+        if (!item) continue;
+        hydratedLines.push({
+          lineKey: l.lineKey,
+          menuItem: item,
+          variantKey: l.variantKey,
+          variantLabel: l.variantLabel,
+          addonKeys: l.addonKeys,
+          addonLabels: l.addonLabels,
+          unitPriceInr: l.unitPriceInr,
+          qty: l.qty,
+        });
+      }
+      if (hydratedLines.length > 0) setCartLines(hydratedLines);
+      if (snap.note) setCookingInstructions((prev) => prev || snap.note);
+    }
+    setCartRestoredForScope(scopeKey);
+  }, [isHydrated, listingId, user?.id, menuItems, cartRestoredForScope]);
+
+  // Persist restaurant cart whenever lines or cooking instructions change
+  useEffect(() => {
+    if (!isHydrated) return;
+    const scopeKey = `${listingId}:${user?.id || 'guest'}`;
+    if (cartRestoredForScope !== scopeKey) return;
+    writePersistedCart(user?.id ?? null, {
+      kind: 'restaurant',
+      listingId,
+      listingTitle,
+      shopItems: {},
+      restaurantLines: cartLines.map((l) => ({
+        lineKey: l.lineKey,
+        menuItemId: l.menuItem.id,
+        variantKey: l.variantKey,
+        variantLabel: l.variantLabel,
+        addonKeys: l.addonKeys,
+        addonLabels: l.addonLabels,
+        unitPriceInr: l.unitPriceInr,
+        qty: l.qty,
+      })),
+      note: cookingInstructions,
+    });
+  }, [
+    isHydrated,
+    cartRestoredForScope,
+    listingId,
+    listingTitle,
+    user?.id,
+    cartLines,
+    cookingInstructions,
+  ]);
 
   const isKitchenPaused = Boolean(
     mountNowMs > 0 &&
@@ -385,7 +494,8 @@ export function RestaurantMenuClient({
     isModuleEnabled &&
     hasActiveEntitlement &&
     profile.is_kitchen_open &&
-    !isKitchenPaused;
+    !isKitchenPaused &&
+    !isTemporarilyClosed;
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -466,14 +576,7 @@ export function RestaurantMenuClient({
         : paymentRail;
   const meetsMinOrder = subtotalInr >= Number(profile.min_order_inr || 0);
 
-  const addSimpleOrCustomize = (item: RestaurantMenuItem) => {
-    if (!item.in_stock) return;
-    if (item.variants.length > 0 || item.addons.length > 0) {
-      setCustomizingItem(item);
-      setSelectedVariantKey(item.variants[0]?.key || '');
-      setSelectedAddonKeys([]);
-      return;
-    }
+  const commitSimpleDish = (item: RestaurantMenuItem) => {
     const lineKey = item.id;
     setCartLines((prev) => {
       const existing = prev.find((l) => l.lineKey === lineKey);
@@ -498,41 +601,89 @@ export function RestaurantMenuClient({
     });
   };
 
+  const addSimpleOrCustomize = (item: RestaurantMenuItem) => {
+    if (!item.in_stock) return;
+    if (item.variants.length > 0 || item.addons.length > 0) {
+      setCustomizingItem(item);
+      setSelectedVariantKey(item.variants[0]?.key || '');
+      setSelectedAddonKeys([]);
+      return;
+    }
+    if (totalItems === 0) {
+      const conflict = getConflictingCartListing(user?.id ?? null, listingId);
+      if (conflict) {
+        setCartSwitchConflict({
+          conflict,
+          pendingAction: () => commitSimpleDish(item),
+        });
+        return;
+      }
+    }
+    commitSimpleDish(item);
+  };
+
   const confirmCustomizedDish = () => {
     if (!customizingItem) return;
-    const variant = customizingItem.variants.find(
+    const itemSnap = customizingItem;
+    const variant = itemSnap.variants.find(
       (v) => v.key === selectedVariantKey
     );
-    const baseP = variant ? variant.price_inr : customizingItem.base_price_inr;
-    const addons = customizingItem.addons.filter((a) =>
+    const baseP = variant ? variant.price_inr : itemSnap.base_price_inr;
+    const addons = itemSnap.addons.filter((a) =>
       selectedAddonKeys.includes(a.key)
     );
     const addonSum = addons.reduce((s, a) => s + a.price_inr, 0);
     const sortedAddons = [...selectedAddonKeys].sort().join(',');
-    const lineKey = `${customizingItem.id}::${variant?.key || ''}::${sortedAddons}`;
+    const lineKey = `${itemSnap.id}::${variant?.key || ''}::${sortedAddons}`;
 
-    setCartLines((prev) => {
-      const existing = prev.find((l) => l.lineKey === lineKey);
-      if (existing) {
-        return prev.map((l) =>
-          l.lineKey === lineKey ? { ...l, qty: Math.min(30, l.qty + 1) } : l
-        );
-      }
-      return [
-        ...prev,
-        {
-          lineKey,
-          menuItem: customizingItem,
-          variantKey: variant?.key || null,
-          variantLabel: variant?.label || null,
-          addonKeys: addons.map((a) => a.key),
-          addonLabels: addons.map((a) => a.label),
-          unitPriceInr: baseP + addonSum,
-          qty: 1,
-        },
-      ];
-    });
+    const commitCustomized = () => {
+      setCartLines((prev) => {
+        const existing = prev.find((l) => l.lineKey === lineKey);
+        if (existing) {
+          return prev.map((l) =>
+            l.lineKey === lineKey ? { ...l, qty: Math.min(30, l.qty + 1) } : l
+          );
+        }
+        return [
+          ...prev,
+          {
+            lineKey,
+            menuItem: itemSnap,
+            variantKey: variant?.key || null,
+            variantLabel: variant?.label || null,
+            addonKeys: addons.map((a) => a.key),
+            addonLabels: addons.map((a) => a.label),
+            unitPriceInr: baseP + addonSum,
+            qty: 1,
+          },
+        ];
+      });
+    };
+
     setCustomizingItem(null);
+
+    if (totalItems === 0) {
+      const conflict = getConflictingCartListing(user?.id ?? null, listingId);
+      if (conflict) {
+        setCartSwitchConflict({
+          conflict,
+          pendingAction: commitCustomized,
+        });
+        return;
+      }
+    }
+    commitCustomized();
+  };
+
+  const handleConfirmSwitchRestaurantCart = () => {
+    if (!cartSwitchConflict) return;
+    const { conflict, pendingAction } = cartSwitchConflict;
+    if (conflict.listingId && !isSaved('listing', conflict.listingId)) {
+      void toggleSave('listing', conflict.listingId);
+    }
+    clearPersistedCart(user?.id ?? null);
+    setCartSwitchConflict(null);
+    pendingAction();
   };
 
   const adjustLineQty = (lineKey: string, delta: number) => {
@@ -618,6 +769,7 @@ export function RestaurantMenuClient({
       setIsCheckoutOpen(false);
       setCartLines([]);
       setCartCount(0);
+      clearPersistedCart(user?.id ?? null, listingId);
       emitBadgesRefresh('restaurant_order_placed');
 
       if (json.paymentIntent) {
@@ -732,9 +884,11 @@ export function RestaurantMenuClient({
                 <Clock className="h-3 w-3" />
                 {canOrderOnline
                   ? `Accepting Orders · ~${profile.prep_time_mins}m`
-                  : !hasActiveEntitlement
-                    ? 'Menu Preview'
-                    : 'Kitchen Paused'}
+                  : isTemporarilyClosed
+                    ? temporaryClosedLabel || 'Temporarily Closed'
+                    : !hasActiveEntitlement
+                      ? 'Menu Preview'
+                      : 'Kitchen Paused'}
               </span>
               {profile.is_pure_veg && (
                 <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
@@ -1659,6 +1813,26 @@ export function RestaurantMenuClient({
           }
         }}
         onClose={() => setActiveIntent(null)}
+      />
+
+      {/* Phase C-1: Single-Shop-Per-Checkout guard */}
+      <ConfirmDialog
+        isOpen={Boolean(cartSwitchConflict)}
+        title={`Switch cart to ${listingTitle}?`}
+        description={
+          cartSwitchConflict
+            ? `Your cart has items from ${cartSwitchConflict.conflict.listingTitle}. Switch cart to ${listingTitle} (saving ${cartSwitchConflict.conflict.listingTitle} to Saved) or keep ${cartSwitchConflict.conflict.listingTitle}?`
+            : undefined
+        }
+        confirmLabel={`Switch to ${listingTitle}`}
+        cancelLabel={
+          cartSwitchConflict
+            ? `Keep ${cartSwitchConflict.conflict.listingTitle}`
+            : 'Keep Existing Cart'
+        }
+        variant="warning"
+        onConfirm={handleConfirmSwitchRestaurantCart}
+        onCancel={() => setCartSwitchConflict(null)}
       />
     </section>
   );

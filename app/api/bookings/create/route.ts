@@ -26,6 +26,7 @@ import type {
   BookingPaymentRail,
   ListingHotelProfile,
 } from '@/lib/bookings/types';
+import { getListingTemporaryClosedState } from '@/lib/listings/availability';
 
 function isAllowedOnlineRail(val: unknown): val is BookingPaymentRail {
   return (
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [resourceRes, hotelProfileRes] = await Promise.all([
+    const [resourceRes, hotelProfileRes, listingRes] = await Promise.all([
       actor.supabaseAdmin
         .from('listing_booking_resources')
         .select('*')
@@ -85,7 +86,33 @@ export async function POST(req: NextRequest) {
         .select('*')
         .eq('listing_id', listingId)
         .maybeSingle(),
+      actor.supabaseAdmin
+        .from('listings')
+        .select('id, is_temporarily_closed, temporary_closed_until, temporary_closed_reason')
+        .eq('id', listingId)
+        .maybeSingle(),
     ]);
+
+    if (listingRes.data) {
+      const tempClosed = getListingTemporaryClosedState(
+        listingRes.data as {
+          is_temporarily_closed?: boolean | null;
+          temporary_closed_until?: string | null;
+          temporary_closed_reason?: string | null;
+        }
+      );
+      if (tempClosed.isTemporarilyClosed) {
+        return NextResponse.json(
+          {
+            error:
+              tempClosed.bannerText ||
+              'This business is temporarily closed and not accepting new bookings right now.',
+            code: 'LISTING_TEMPORARILY_CLOSED',
+          },
+          { status: 409 }
+        );
+      }
+    }
 
     if (resourceRes.error || !resourceRes.data) {
       return NextResponse.json(

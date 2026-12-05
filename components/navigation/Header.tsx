@@ -77,6 +77,7 @@ import {
   type LiveNavBadges,
 } from '@/lib/hooks/useLiveNavBadges';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import { AdminRole, AreaUnit, UserRoleType } from '@/lib/types';
 
 
@@ -1870,6 +1871,11 @@ export function Header({
                           <span>Settings &amp; Privacy</span>
                         </span>
                       </Link>
+
+                      <PWAInstallButton
+                        variant="drawer"
+                        onActionComplete={() => setIsUnifiedMenuOpen(false)}
+                      />
 
                       <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-[11px] font-medium text-[var(--ps-text-muted)]">
                         <Link
