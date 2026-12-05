@@ -413,15 +413,19 @@ export function WorkspaceNavShell({
                           </span>
                           {item.badge !== undefined &&
                             item.badge !== '' &&
-                            item.badge !== 0 && (
+                            (typeof item.badge === 'number'
+                              ? item.badge > 0
+                              : true) && (
                               <span
-                                className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
                                   isItemActive
                                     ? 'bg-[var(--ps-accent-fg)]/18 text-[var(--ps-accent-fg)]'
                                     : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
                                 }`}
                               >
-                                {item.badge}
+                                {typeof item.badge === 'number' && item.badge > 99
+                                  ? '99+'
+                                  : item.badge}
                               </span>
                             )}
                         </button>
@@ -536,9 +540,11 @@ export function WorkspaceNavShell({
                   <span>{item.shortLabel || item.label}</span>
                   {item.badge !== undefined &&
                     item.badge !== '' &&
-                    item.badge !== 0 && (
-                      <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text-muted)]">
-                        {item.badge}
+                    (typeof item.badge === 'number' ? item.badge > 0 : true) && (
+                      <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
+                        {typeof item.badge === 'number' && item.badge > 99
+                          ? '99+'
+                          : item.badge}
                       </span>
                     )}
                 </button>

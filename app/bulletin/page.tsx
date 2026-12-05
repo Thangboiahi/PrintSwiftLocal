@@ -20,6 +20,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Mail,
+  MapPin,
   Megaphone,
   MessageCircle,
   Newspaper,
@@ -48,6 +49,7 @@ import {
   type TiptapDoc,
 } from '@/components/bulletin/BulletinContentRenderer';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
@@ -360,6 +362,36 @@ function buildWhatsAppHref(
   });
 }
 
+function BulletinCardThumbnail({
+  src,
+  alt,
+}: {
+  src: string;
+  alt: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <div
+        data-testid="bulletin-thumb-ddoodle-fallback"
+        className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex items-center justify-center shrink-0"
+      >
+        <DDoodleLogo variant="icon" size={28} />
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-[var(--ps-border)] shrink-0"
+    />
+  );
+}
+
 export default function BulletinPage() {
   const isHydrated = useHydrated();
   const { setStatus, clearStatus } = useAppStatus();
@@ -374,7 +406,13 @@ export default function BulletinPage() {
         String(r || '').toLowerCase()
       )
     );
-  const { isSaved, toggleSave, isFollowing, toggleFollow } = useSavedInterests();
+  const {
+    isSaved,
+    toggleSave,
+    isFollowing,
+    toggleFollow,
+    favoriteLocalities,
+  } = useSavedInterests();
   const {
     activeHub,
     hubLocalities,
@@ -390,6 +428,8 @@ export default function BulletinPage() {
   const [mountNowMs, setMountNowMs] = useState<number>(0);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string>('all');
+  const [followingOnly, setFollowingOnly] = useState<boolean>(false);
+  const [myAreaOnly, setMyAreaOnly] = useState<boolean>(false);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -1032,6 +1072,58 @@ export default function BulletinPage() {
     return { phone, whatsapp, email, website };
   }, [activeBulletin, activeHubName, isHydrated]);
 
+  const displayedBulletins = useMemo(() => {
+    return bulletins.filter((item) => {
+      if (followingOnly) {
+        const followsAuthor =
+          Boolean(item.author_id) && isFollowing('author', item.author_id);
+        const followsShop =
+          Boolean(item.linked_listing_id) &&
+          isFollowing('shop_listing', item.linked_listing_id!);
+        if (!followsAuthor && !followsShop) {
+          return false;
+        }
+      }
+      if (myAreaOnly && favoriteLocalities.length > 0) {
+        const matchesAnyArea = favoriteLocalities.some((loc) => {
+          const locLower = loc.trim().toLowerCase();
+          if (!locLower) return false;
+          const hay = [
+            item.linkedListing?.locality || '',
+            item.locality_id || '',
+            item.title || '',
+            item.excerpt || '',
+            ...(item.custom_tags || []),
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (hay.includes(locLower)) return true;
+          return matchesLocalityKeyword(
+            {
+              locality:
+                item.linkedListing?.locality ||
+                item.locality_id ||
+                (item.custom_tags || []).join(' '),
+            },
+            locLower,
+            hubLocalities
+          );
+        });
+        if (!matchesAnyArea) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [
+    bulletins,
+    followingOnly,
+    myAreaOnly,
+    favoriteLocalities,
+    isFollowing,
+    hubLocalities,
+  ]);
+
   return (
     <ModulePausedGuard module="bulletin">
     <div
@@ -1149,6 +1241,54 @@ export default function BulletinPage() {
               </button>
             );
           })}
+
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-5 w-px shrink-0 bg-[var(--ps-border)]"
+          />
+
+          <button
+            type="button"
+            aria-pressed={followingOnly}
+            data-testid="bulletin-filter-following"
+            onClick={() => setFollowingOnly((prev) => !prev)}
+            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors border cursor-pointer ${
+              followingOnly
+                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Following</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={myAreaOnly}
+            data-testid="bulletin-my-area-filter-pill"
+            onClick={() => {
+              if (favoriteLocalities.length === 0) {
+                setStatus(
+                  'idle',
+                  'Pick 1–3 Favorite Localities in Settings → My Area to filter by your neighborhood'
+                );
+              }
+              setMyAreaOnly((prev) => !prev);
+            }}
+            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors border cursor-pointer ${
+              myAreaOnly
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              My Area
+              {favoriteLocalities.length > 0
+                ? ` (${favoriteLocalities.length})`
+                : ''}
+            </span>
+          </button>
         </div>
 
         {/* Secondary Nested Subcategory Chip Strip (e.g. Job -> Full-Time / Part-Time / Govt / Contractual) */}
@@ -1240,7 +1380,7 @@ export default function BulletinPage() {
             </div>
           ))}
         </div>
-      ) : bulletins.length === 0 ? (
+      ) : displayedBulletins.length === 0 ? (
         /* Empty State */
         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
           <div className="w-10 h-10 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] flex items-center justify-center text-[var(--ps-text-muted)] mx-auto">
@@ -1248,17 +1388,34 @@ export default function BulletinPage() {
           </div>
           <div className="space-y-1">
             <h2 className="text-sm font-bold text-[var(--ps-text)]">
-              {selectedCategory !== 'all' || selectedSubcategoryId !== 'all' || searchInput
+              {selectedCategory !== 'all' ||
+              selectedSubcategoryId !== 'all' ||
+              searchInput ||
+              followingOnly ||
+              myAreaOnly
                 ? `No bulletins match your filters in ${activeHubName}`
                 : `No bulletins in ${activeHubName} yet`}
             </h2>
             <p className="text-xs text-[var(--ps-text-muted)]">
-              {selectedCategory !== 'all' || selectedSubcategoryId !== 'all' || searchInput
-                ? 'Try clearing your search or switching back to All categories.'
-                : 'Share a job, event, or announcement — it will appear here for the whole hub.'}
+              {followingOnly
+                ? 'Follow local businesses or publishers to see their bulletins here.'
+                : myAreaOnly && favoriteLocalities.length === 0
+                  ? 'Add 1–3 Favorite Localities in Settings → My Area to filter by your neighborhood.'
+                  : selectedCategory !== 'all' ||
+                      selectedSubcategoryId !== 'all' ||
+                      searchInput ||
+                      myAreaOnly
+                    ? 'Try clearing your search or switching back to All categories.'
+                    : 'Share a job, event, or announcement — it will appear here for the whole hub.'}
             </p>
           </div>
-          {!(selectedCategory !== 'all' || selectedSubcategoryId !== 'all' || searchInput) && (
+          {!(
+            selectedCategory !== 'all' ||
+            selectedSubcategoryId !== 'all' ||
+            searchInput ||
+            followingOnly ||
+            myAreaOnly
+          ) && (
             <button
               type="button"
               onClick={() => setIsComposerOpen(true)}
@@ -1268,13 +1425,19 @@ export default function BulletinPage() {
               Post the first bulletin
             </button>
           )}
-          {(selectedCategory !== 'all' || selectedSubcategoryId !== 'all' || searchInput) && (
+          {(selectedCategory !== 'all' ||
+            selectedSubcategoryId !== 'all' ||
+            searchInput ||
+            followingOnly ||
+            myAreaOnly) && (
             <button
               type="button"
               onClick={() => {
                 setSelectedCategory('all');
                 setSelectedSubcategoryId('all');
                 setSearchInput('');
+                setFollowingOnly(false);
+                setMyAreaOnly(false);
               }}
               className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
             >
@@ -1286,7 +1449,7 @@ export default function BulletinPage() {
         /* Live Bulletin Feed Grid */
         <section className="space-y-4 min-w-0">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
-            {bulletins.map((item) => {
+            {displayedBulletins.map((item) => {
               const catMeta = CATEGORY_META[item.category] || CATEGORY_META.notice;
               const CatIcon = catMeta.icon;
               const roleMeta = getRoleBadgeMeta(item.authorRole);
@@ -1399,12 +1562,9 @@ export default function BulletinPage() {
                       </div>
 
                       {coverThumb && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                        <BulletinCardThumbnail
                           src={coverThumb}
                           alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-[var(--ps-border)] shrink-0"
                         />
                       )}
                     </div>

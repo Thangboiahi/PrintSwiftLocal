@@ -55,6 +55,7 @@ export interface SupabaseListingRow {
   is_primary_free_listing?: boolean | null;
   official_asset_type?: string | null;
   attached_hub_ids?: string[] | null;
+  payment_refund_policy?: string | null;
   owner_id?: string;
   owner_name?: string | null;
   owner_avatar_url?: string | null;
@@ -226,6 +227,10 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
     attached_hub_ids: Array.isArray(row.attached_hub_ids)
       ? row.attached_hub_ids
       : null,
+    payment_refund_policy:
+      typeof row.payment_refund_policy === 'string'
+        ? row.payment_refund_policy
+        : null,
     title: row.title || 'Untitled Listing',
     category: normalizedCategory,
     subcategory: row.subcategory || 'General',

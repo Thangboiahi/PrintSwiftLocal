@@ -42,6 +42,7 @@ import {
 import { CrossHubBanner } from '@/components/hub/CrossHubBanner';
 import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
@@ -383,6 +384,28 @@ export function PrintOrderClient({
   );
   const [selectedRail, setSelectedRail] =
     useState<PrintPaymentRail>('platform_escrow');
+  const [listingRefundPolicy, setListingRefundPolicy] = useState<string | null>(
+    null
+  );
+  const [policyAccepted, setPolicyAccepted] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void supabase
+      .from('listings')
+      .select('payment_refund_policy')
+      .eq('id', listing.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        const val = (data as { payment_refund_policy?: string | null })
+          .payment_refund_policy;
+        if (typeof val === 'string') setListingRefundPolicy(val);
+      });
+    return () => {
+      active = false;
+    };
+  }, [listing.id]);
 
   // Submission & modal state
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -917,6 +940,12 @@ export function PrintOrderClient({
     const token = await getAccessToken();
     if (!token) {
       setSubmitError('Please sign in before submitting your print order.');
+      return;
+    }
+    if (!forcedEscrow && selectedRail !== 'platform_escrow' && !policyAccepted) {
+      setSubmitError(
+        'Please read and accept the payment, cancellation & refund terms before confirming.'
+      );
       return;
     }
 
@@ -3275,6 +3304,39 @@ export function PrintOrderClient({
                               </span>
                             </div>
 
+                            <CheckoutPolicyAcceptance
+                              listingTitle={listing.title}
+                              listingPolicy={listingRefundPolicy}
+                              items={[
+                                {
+                                  name: 'Print & Digital Order',
+                                  use_custom_refund_policy: Boolean(
+                                    (profile as unknown as Record<string, unknown>)
+                                      ?.use_custom_refund_policy
+                                  ),
+                                  payment_refund_policy:
+                                    typeof (
+                                      profile as unknown as Record<string, unknown>
+                                    )?.payment_refund_policy === 'string'
+                                      ? String(
+                                          (
+                                            profile as unknown as Record<
+                                              string,
+                                              unknown
+                                            >
+                                          ).payment_refund_policy
+                                        )
+                                      : null,
+                                },
+                              ]}
+                              isNonEscrow={
+                                !forcedEscrow &&
+                                selectedRail !== 'platform_escrow'
+                              }
+                              accepted={policyAccepted}
+                              onAcceptedChange={setPolicyAccepted}
+                            />
+
                             {submitError && (
                               <div
                                 role="alert"
@@ -3301,7 +3363,13 @@ export function PrintOrderClient({
                             ) : (
                               <button
                                 type="button"
-                                disabled={isSubmitting || isQuoting}
+                                disabled={
+                                  isSubmitting ||
+                                  isQuoting ||
+                                  (!forcedEscrow &&
+                                    selectedRail !== 'platform_escrow' &&
+                                    !policyAccepted)
+                                }
                                 data-testid="print-submit-order-btn"
                                 onClick={() => void handleSubmitInstantOrder()}
                                 className="w-full min-h-[44px] rounded-xl bg-theme-primary text-theme-primary-foreground text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer shadow-xs"

@@ -833,14 +833,29 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
     const root = document.documentElement;
     root.setAttribute('data-theme-preset', themePreset);
 
+    const syncMapVariantToTheme = (isDarkTheme: boolean) => {
+      const nextVariant: MapAppearanceVariant = isDarkTheme ? 'dark' : 'light';
+      setMapAppearanceState(nextVariant);
+      setMapStyleState((prev) =>
+        prev === 'roadmap' || prev === 'dark'
+          ? isDarkTheme
+            ? 'dark'
+            : 'roadmap'
+          : prev
+      );
+    };
+
     const applyMode = (mode: AppearanceMode) => {
       if (mode === 'dark') {
         root.classList.add('dark');
+        syncMapVariantToTheme(true);
       } else if (mode === 'light') {
         root.classList.remove('dark');
+        syncMapVariantToTheme(false);
       } else {
         const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
         root.classList.toggle('dark', prefersDark);
+        syncMapVariantToTheme(prefersDark);
       }
     };
     applyMode(appearanceMode);
@@ -856,6 +871,7 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
       const mql = window.matchMedia('(prefers-color-scheme: dark)');
       const listener = (e: MediaQueryListEvent) => {
         root.classList.toggle('dark', e.matches);
+        syncMapVariantToTheme(e.matches);
       };
       mql.addEventListener('change', listener);
       return () => mql.removeEventListener('change', listener);

@@ -68,6 +68,7 @@ import {
 } from '@/components/verticals/shops/ShopStorefrontClient';
 import { getServerSessionContext } from '@/lib/auth-server';
 import { isRealHubUuid } from '@/lib/config/types';
+import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import {
   normalizeBookingResourceRow,
   normalizeHotelProfileRow,
@@ -1985,6 +1986,9 @@ export default async function ListingDetailPage({
     </>
   );
 
+  const isPublicCivicListing =
+    String(effectiveRootKey) === 'public_civic' || Boolean(listing.is_civic_record);
+
   const listingDetailTabs: ListingDetailTabDef[] = [
     ...(primaryTab
       ? [
@@ -1996,15 +2000,25 @@ export default async function ListingDetailPage({
         ]
       : []),
     { key: ABOUT_TAB_KEY, label: 'About & Hours', panel: aboutPanelNode },
-    {
-      key: REVIEWS_TAB_KEY,
-      label: 'Reviews',
-      count: listing.reviewCount,
-      panel: (
-        // Community Reviews, Average Rating & Owner Replies
-        <ReviewSection listingId={listing.id} listingTitle={listing.title} />
-      ),
-    },
+    ...(!isPublicCivicListing
+      ? [
+          {
+            key: REVIEWS_TAB_KEY,
+            label: isRealEstateVertical ? 'Agency Reviews' : 'Reviews',
+            count: listing.reviewCount,
+            panel: (
+              <ReviewSection
+                listingId={listing.id}
+                listingTitle={listing.title}
+                listingVertical={effectiveRootKey}
+                isCivicRecord={isPublicCivicListing}
+                ownerId={listing.ownerId || null}
+                ownerName={listing.ownerName || null}
+              />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -2145,6 +2159,8 @@ export default async function ListingDetailPage({
             rating={listing.rating}
             reviewCount={listing.reviewCount}
             isVerified={heroIsVerified}
+            logoUrl={resolveListingLogoDisplay(listing, printProfile).customLogoUrl}
+            isOfficial={resolveListingLogoDisplay(listing, printProfile).isOfficial}
             ownerName={listing.ownerName}
             ownerAvatar={listing.ownerAvatarUrl}
             galleryItems={normalizedGalleryItems}

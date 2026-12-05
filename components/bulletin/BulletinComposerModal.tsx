@@ -1170,6 +1170,13 @@ export function BulletinComposerModal({
         return;
       }
 
+      // Phase I-1: Ensure follower bell-notification fan-out runs on publish
+      void supabase
+        .rpc('notify_followers_on_bulletin_publish', {
+          p_bulletin_id: String(insertRes.data.id),
+        })
+        .then(() => undefined);
+
       onPublished?.();
       onClose();
     } catch (err) {

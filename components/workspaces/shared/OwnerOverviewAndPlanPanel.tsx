@@ -180,6 +180,7 @@ export function OwnerOverviewAndPlanPanel({
   );
   const [expiryBannerDismissed, setExpiryBannerDismissed] =
     useState<boolean>(false);
+  const [ownerFollowerCount, setOwnerFollowerCount] = useState<number>(0);
 
   // Also hydrate feature capabilities from the Owner's ID (Staff inherit Owner capabilities)
   const {
@@ -203,7 +204,7 @@ export function OwnerOverviewAndPlanPanel({
 
     setIsLoading(true);
     try {
-      const [rpcRes, pausedListingsRes, pausedStaffRes, savedItemsRes] =
+      const [rpcRes, pausedListingsRes, pausedStaffRes, savedItemsRes, followersRes] =
         await Promise.allSettled([
           supabase.rpc('get_owner_workspace_summary', {
             p_target_owner_id: targetOwnerId,
@@ -222,7 +223,29 @@ export function OwnerOverviewAndPlanPanel({
             .from('marketplace_products')
             .select('id, is_active')
             .eq('owner_id', targetOwnerId),
+          supabase.rpc('get_owner_follower_count', {
+            p_owner_id: targetOwnerId,
+          }),
         ]);
+
+      if (
+        followersRes.status === 'fulfilled' &&
+        !followersRes.value.error &&
+        followersRes.value.data &&
+        typeof followersRes.value.data === 'object'
+      ) {
+        const fData = followersRes.value.data as Record<string, unknown>;
+        setOwnerFollowerCount(
+          Math.max(
+            0,
+            Number(
+              fData.unique_followers ??
+                Number(fData.listing_followers ?? 0) +
+                  Number(fData.author_followers ?? 0)
+            )
+          )
+        );
+      }
 
       const pausedListingRows =
         pausedListingsRes.status === 'fulfilled' &&
@@ -1038,6 +1061,16 @@ export function OwnerOverviewAndPlanPanel({
                         <span>Super-Admin Override Active</span>
                       </span>
                     )}
+                    <span
+                      data-testid="owner-follower-count-badge"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] tabular-nums"
+                    >
+                      <Users className="h-3 w-3 text-[var(--ps-accent)]" />
+                      <span>
+                        {ownerFollowerCount}{' '}
+                        {ownerFollowerCount === 1 ? 'Follower' : 'Followers'}
+                      </span>
+                    </span>
                   </div>
                   <p className="text-[11px] text-[var(--ps-text-muted)]">
                     {activeSub?.plan_info ||

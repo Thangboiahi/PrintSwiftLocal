@@ -56,6 +56,7 @@ import {
   type WorkspaceNavGroup,
 } from '@/components/workspaces/shared/WorkspaceNavShell';
 import { HubFleetModesPanel } from '@/components/workspaces/hub/HubFleetModesPanel';
+import { ModerationReportsPanel } from '@/components/workspaces/shared/ModerationReportsPanel';
 import {
   getPreviewHubSlugCookie,
   useAuth,
@@ -302,6 +303,8 @@ interface HubDriverRow {
   kyc_verified: boolean;
   is_available: boolean;
   rating?: number | null;
+  avg_rating?: number | null;
+  rating_count?: number | null;
   total_trips?: number | null;
 }
 
@@ -925,7 +928,7 @@ export default function HubManagerWorkspace({
             .from('drivers')
             .select(
               // v21a (P0-05): canonical drivers columns aliased to the UI field names
-              'id, hub_id, profile_id, full_name, phone, license_number:license_no, kyc_verified, is_available:is_online'
+              'id, hub_id, profile_id, full_name, phone, license_number:license_no, kyc_verified, is_available:is_online, avg_rating, rating_count'
             )
             .eq('hub_id', hubId)
             .order('created_at', { ascending: false })
@@ -2869,10 +2872,15 @@ export default function HubManagerWorkspace({
           TAB 2: LISTINGS & PRODUCTS
           ===================================================================== */}
       {activeTab === 'listings' && (
-        <div
-          data-testid="hub-manager-panel-listings"
-          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-4 space-y-3"
-        >
+        <div className="space-y-4">
+          <ModerationReportsPanel
+            hubId={selectedHub?.id || null}
+            onChanged={() => void loadHubWorkspaceData()}
+          />
+          <div
+            data-testid="hub-manager-panel-listings"
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-4 space-y-3"
+          >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
@@ -3089,6 +3097,7 @@ export default function HubManagerWorkspace({
               )}
             </div>
           )}
+          </div>
         </div>
       )}
 
@@ -3771,6 +3780,11 @@ export default function HubManagerWorkspace({
                           >
                             {driver.is_available ? 'Online' : 'Offline'}
                           </span>
+                          {Number(driver.rating_count || 0) > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                              ★ {Number(driver.avg_rating || 0).toFixed(1)} ({Number(driver.rating_count || 0)})
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-[var(--ps-text-muted)]">
                           Phone: {driver.phone}{' '}

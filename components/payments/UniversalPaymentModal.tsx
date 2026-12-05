@@ -37,6 +37,8 @@ import {
 } from '@/lib/payments/utr';
 import { mapDuplicateUtrError } from '@/lib/mediator/types';
 import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
+import { AvailableOffersPicker } from '@/components/payments/AvailableOffersPicker';
+import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 
 const PAYMENT_PURPOSE_LABELS: Record<PaymentPurpose, string> = {
   pick_n_drop: 'Pick N Drop Escrow',
@@ -107,6 +109,8 @@ export interface UniversalPaymentModalProps {
   upiPayeeName?: string;
   title?: string;
   subtitle?: string;
+  refundPolicyHtml?: string | null;
+  isNonEscrow?: boolean;
   onSubmitted: (updatedIntent: PaymentIntentRecord) => void;
   onClose: () => void;
 }
@@ -224,6 +228,8 @@ export function UniversalPaymentModal({
   upiPayeeName = DEFAULT_PAYEE_NAME,
   title,
   subtitle,
+  refundPolicyHtml,
+  isNonEscrow = false,
   onSubmitted,
   onClose,
 }: UniversalPaymentModalProps) {
@@ -312,6 +318,7 @@ export function UniversalPaymentModal({
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [remainingMs, setRemainingMs] = useState<number>(-1);
+  const [policyAccepted, setPolicyAccepted] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeIntentId = activeIntent?.id ?? '';
@@ -328,6 +335,7 @@ export function UniversalPaymentModal({
       setPromoInput('');
       setPromoError(null);
       setErrorMessage(null);
+      setPolicyAccepted(false);
     });
   }, [open, activeIntentId, intent?.upi_utr_ref, intent?.payment_proof_path]);
 
@@ -470,8 +478,8 @@ export function UniversalPaymentModal({
     }
   };
 
-  const handleApplyPromo = async () => {
-    const cleanCode = promoInput.trim().toUpperCase();
+  const handleApplyPromo = async (overrideCode?: string) => {
+    const cleanCode = (overrideCode ?? promoInput).trim().toUpperCase();
     if (!cleanCode) {
       setPromoError('Enter a promo code first.');
       return;
@@ -1125,7 +1133,27 @@ export function UniversalPaymentModal({
                   {promoError}
                 </p>
               )}
+              <AvailableOffersPicker
+                intentId={activeIntent.id}
+                hubId={activeIntent.hub_id}
+                purpose={activeIntent.purpose}
+                amountInr={baseAmountInr}
+                appliedCode={activePromo?.code ?? null}
+                disabled={isExpired}
+                isApplying={isApplyingPromo}
+                onApplyCode={(code) => handleApplyPromo(code)}
+                className="mt-1.5"
+              />
             </div>
+
+            {refundPolicyHtml && (
+              <CheckoutPolicyAcceptance
+                listingPolicy={refundPolicyHtml}
+                isNonEscrow={isNonEscrow}
+                accepted={policyAccepted}
+                onAcceptedChange={setPolicyAccepted}
+              />
+            )}
 
             {/* Dual-Mode Method Switcher (ONLY shown when both Razorpay & Manual UPI are enabled) */}
             {showMethodTabs && (
@@ -1215,7 +1243,10 @@ export function UniversalPaymentModal({
                   type="button"
                   onClick={() => void handlePayWithRazorpay()}
                   disabled={
-                    isLaunchingRazorpay || isVerifyingRazorpay || isExpired
+                    isLaunchingRazorpay ||
+                    isVerifyingRazorpay ||
+                    isExpired ||
+                    (Boolean(refundPolicyHtml) && isNonEscrow && !policyAccepted)
                   }
                   data-testid="payment-razorpay-btn"
                   className="w-full h-10 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity disabled:opacity-50 shadow-xs"
@@ -1420,7 +1451,12 @@ export function UniversalPaymentModal({
                     </button>
                     <button
                       type="submit"
-                      disabled={isSubmitting || isExpired || !utrRef.trim()}
+                      disabled={
+                        isSubmitting ||
+                        isExpired ||
+                        !utrRef.trim() ||
+                        (Boolean(refundPolicyHtml) && isNonEscrow && !policyAccepted)
+                      }
                       data-testid="payment-submit-proof-btn"
                       className="flex-1 h-9 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity disabled:opacity-50"
                     >

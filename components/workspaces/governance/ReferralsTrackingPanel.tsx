@@ -179,6 +179,15 @@ export function ReferralsTrackingPanel({
   // Super-Admin settings draft state
   const [settingsDraft, setSettingsDraft] =
     useState<OnboardingAndReferralsConfig>(onboardingAndReferrals);
+  const [rewardConfigDraft, setRewardConfigDraft] = useState<{
+    mode: 'manual' | 'auto';
+    customer_reward_promo_code: string;
+    partner_bonus_days: number;
+  }>({
+    mode: 'manual',
+    customer_reward_promo_code: '',
+    partner_bonus_days: 14,
+  });
   const [isSavingSettings, setIsSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -186,6 +195,34 @@ export function ReferralsTrackingPanel({
       setSettingsDraft(onboardingAndReferrals);
     });
   }, [onboardingAndReferrals]);
+
+  useEffect(() => {
+    if (!isSuperAdmin || !isSupabaseConfigured()) return;
+    let active = true;
+    supabase
+      .from('platform_settings')
+      .select('value')
+      .eq('key', 'referral_reward_config')
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data?.value || typeof data.value !== 'object') return;
+        const val = data.value as Record<string, unknown>;
+        setRewardConfigDraft({
+          mode: val.mode === 'auto' ? 'auto' : 'manual',
+          customer_reward_promo_code:
+            typeof val.customer_reward_promo_code === 'string'
+              ? val.customer_reward_promo_code.toUpperCase()
+              : '',
+          partner_bonus_days: Math.max(
+            0,
+            Math.round(Number(val.partner_bonus_days ?? 14) || 0)
+          ),
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [isSuperAdmin]);
 
   const hubMap = useMemo(() => {
     const map = new Map<string, ServiceHubRecord>();
@@ -519,20 +556,46 @@ export function ReferralsTrackingPanel({
         support_whatsapp: settingsDraft.support_whatsapp?.trim() || '',
       };
 
+      const cleanRewardConfig = {
+        mode: rewardConfigDraft.mode === 'auto' ? 'auto' : 'manual',
+        customer_reward_promo_code: rewardConfigDraft.customer_reward_promo_code
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, ''),
+        partner_bonus_days: Math.max(
+          0,
+          Math.round(Number(rewardConfigDraft.partner_bonus_days) || 0)
+        ),
+      };
+
       if (onSavePlatformSetting) {
+        await onSavePlatformSetting(
+          'referral_reward_config',
+          cleanRewardConfig,
+          'Referral reward automation mode saved!'
+        );
         await onSavePlatformSetting(
           'onboarding_and_referrals',
           cleanPayload,
           'Onboarding fees & referral policy saved and applied live!'
         );
       } else {
+        const nowIso = new Date().toISOString();
         const { error } = await guardWrite(supabase.from('platform_settings').upsert(
-          {
-            key: 'onboarding_and_referrals',
-            value: cleanPayload,
-            updated_by: user?.id ?? null,
-            updated_at: new Date().toISOString(),
-          },
+          [
+            {
+              key: 'onboarding_and_referrals',
+              value: cleanPayload,
+              updated_by: user?.id ?? null,
+              updated_at: nowIso,
+            },
+            {
+              key: 'referral_reward_config',
+              value: cleanRewardConfig,
+              updated_by: user?.id ?? null,
+              updated_at: nowIso,
+            },
+          ],
           { onConflict: 'key' }
         ).select(), 'Platform settings');
         if (error) {
@@ -541,7 +604,7 @@ export function ReferralsTrackingPanel({
           return;
         }
         await refreshConfig(true);
-        const msg = 'Onboarding fees & referral policy saved!';
+        const msg = 'Onboarding fees & referral reward settings saved!';
         setStatus('success', msg);
         onNotice?.({ type: 'success', text: msg });
       }
@@ -802,6 +865,122 @@ export function ReferralsTrackingPanel({
                 placeholder="Invite friends, local shops, or drivers to DD oodle and earn verified community rewards."
                 className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)]"
               />
+            </div>
+          </div>
+
+          {/* Phase I-2: Superadmin Manual vs. Auto Referral Reward Mode */}
+          <div
+            data-testid="superadmin-referral-reward-mode"
+            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/80 p-3.5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                  Referral Reward Fulfillment Mode
+                </p>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Choose whether admins grant rewards manually or auto-issue rewards on first paid order / partner KYC approval.
+                </p>
+              </div>
+              <span
+                className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                  rewardConfigDraft.mode === 'auto'
+                    ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                {rewardConfigDraft.mode === 'auto'
+                  ? 'Auto Rewarding'
+                  : 'Manual Queue (Default)'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="referral-mode-manual-btn"
+                onClick={() =>
+                  setRewardConfigDraft((prev) => ({ ...prev, mode: 'manual' }))
+                }
+                className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                  rewardConfigDraft.mode === 'manual'
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <span className="block text-xs font-extrabold">
+                  Manual Rewarding (Default)
+                </span>
+                <span className="block text-[10px] opacity-85 mt-0.5">
+                  Admin reviews qualified referrals below and grants rewards manually.
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="referral-mode-auto-btn"
+                onClick={() =>
+                  setRewardConfigDraft((prev) => ({ ...prev, mode: 'auto' }))
+                }
+                className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                  rewardConfigDraft.mode === 'auto'
+                    ? 'border-emerald-600 bg-emerald-500/10 text-[var(--ps-text)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <span className="block text-xs font-extrabold">
+                  Auto Rewarding
+                </span>
+                <span className="block text-[10px] opacity-85 mt-0.5">
+                  Automatically grants promo code / bonus days on first paid order or KYC approval.
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1">
+                <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                  Customer Reward Promo Code (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={rewardConfigDraft.customer_reward_promo_code}
+                  onChange={(e) =>
+                    setRewardConfigDraft((prev) => ({
+                      ...prev,
+                      customer_reward_promo_code: e.target.value
+                        .toUpperCase()
+                        .slice(0, 32),
+                    }))
+                  }
+                  placeholder="e.g. REFREWARD50"
+                  data-testid="referral-auto-promo-code-input"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono uppercase text-[var(--ps-text)]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                  Partner Bonus Plan Days (On KYC Approval)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={rewardConfigDraft.partner_bonus_days}
+                  onChange={(e) =>
+                    setRewardConfigDraft((prev) => ({
+                      ...prev,
+                      partner_bonus_days: Math.max(
+                        0,
+                        Math.min(365, Math.round(Number(e.target.value) || 0))
+                      ),
+                    }))
+                  }
+                  data-testid="referral-auto-partner-days-input"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono text-[var(--ps-text)]"
+                />
+              </div>
             </div>
           </div>
 

@@ -1,51 +1,180 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertCircle,
   CheckCircle2,
   CornerDownRight,
+  Flag,
   Loader2,
+  LogIn,
   MessageSquareQuote,
+  Pencil,
   Send,
+  ShieldCheck,
   Star,
+  Trash2,
   User,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { ReviewListSkeleton } from '@/components/shared/Skeletons';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { FormModal } from '@/components/ui/FormModal';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 
 export interface SupabaseReviewRow {
   id: string;
   listing_id: string;
+  user_id?: string | null;
+  target_owner_id?: string | null;
   reviewer_name?: string | null;
   author_name?: string | null;
   rating: number;
   comment?: string | null;
   owner_reply?: string | null;
+  is_verified_customer?: boolean | null;
+  is_flagged?: boolean | null;
   created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface ReviewSectionProps {
   listingId: string;
   listingTitle?: string;
+  listingVertical?: string | null;
+  isCivicRecord?: boolean;
+  ownerId?: string | null;
+  ownerName?: string | null;
 }
 
-export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
+type ReviewReportReason = 'spam_fake' | 'abusive_language' | 'wrong_business';
+
+const REVIEW_REPORT_REASONS: ReadonlyArray<{
+  value: ReviewReportReason;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: 'spam_fake',
+    label: 'Spam / Fake',
+    hint: 'Bot, promotional spam, or fabricated feedback',
+  },
+  {
+    value: 'abusive_language',
+    label: 'Abusive Language',
+    hint: 'Harassment, hate speech, or offensive content',
+  },
+  {
+    value: 'wrong_business',
+    label: 'Wrong Business',
+    hint: 'Clearly about a different shop, venue, or property',
+  },
+];
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function ReviewSection({
+  listingId,
+  listingTitle,
+  listingVertical = null,
+  isCivicRecord = false,
+  ownerId = null,
+  ownerName = null,
+}: ReviewSectionProps) {
+  const isCivic = listingVertical === 'public_civic' || isCivicRecord === true;
+  const isRealEstate = listingVertical === 'real_estate';
+  const validOwnerId =
+    ownerId && UUID_RE.test(ownerId.trim()) ? ownerId.trim() : null;
+
   const [reviews, setReviews] = useState<SupabaseReviewRow[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
 
-  // "Write a Review" form state
+  // Auth state (read-only for signed-out visitors)
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [profileDisplayName, setProfileDisplayName] = useState<string>('');
+
+  // Composer / Edit state
+  const [isEditingExisting, setIsEditingExisting] = useState<boolean>(false);
   const [reviewerName, setReviewerName] = useState('');
   const [rating, setRating] = useState<number>(5);
   const [hoveredStar, setHoveredStar] = useState<number | null>(null);
   const [comment, setComment] = useState('');
+  const [touched, setTouched] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submitSuccess, setSubmitSuccess] = useState(false);
+  const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
+
+  // Delete confirmation state
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+
+  // Report review modal state
+  const [reportTarget, setReportTarget] = useState<SupabaseReviewRow | null>(
+    null
+  );
+  const [reportReason, setReportReason] =
+    useState<ReviewReportReason>('spam_fake');
+  const [reportDetails, setReportDetails] = useState('');
+  const [isReporting, setIsReporting] = useState(false);
+  const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
+  const [reportFeedback, setReportFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    let active = true;
+
+    const hydrateAuth = async () => {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (!active) return;
+        const uid = session?.user?.id ?? null;
+        setCurrentUserId(uid);
+        if (uid) {
+          const metaName =
+            (session?.user?.user_metadata?.full_name as string | undefined) ||
+            (session?.user?.user_metadata?.name as string | undefined) ||
+            '';
+          if (metaName.trim()) {
+            setProfileDisplayName(metaName.trim());
+            setReviewerName((prev) => (prev.trim() ? prev : metaName.trim()));
+          }
+          const { data: prof } = await supabase
+            .from('profiles')
+            .select('full_name')
+            .eq('id', uid)
+            .maybeSingle();
+          if (active && prof?.full_name && String(prof.full_name).trim()) {
+            const pName = String(prof.full_name).trim();
+            setProfileDisplayName(pName);
+            setReviewerName((prev) => (prev.trim() ? prev : pName));
+          }
+        }
+      } catch {
+        // non-blocking
+      }
+    };
+
+    void hydrateAuth();
+    const { data: sub } = supabase.auth.onAuthStateChange((_ev, session) => {
+      if (!active) return;
+      setCurrentUserId(session?.user?.id ?? null);
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
 
   const loadReviews = useCallback(async () => {
-    if (!listingId) {
+    if (isCivic || !listingId) {
       setIsLoading(false);
       return;
     }
@@ -57,14 +186,50 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
     }
 
     try {
-      const { data, error } = await supabase
-        .from('reviews')
-        .select('*')
-        .eq('listing_id', listingId)
-        .order('created_at', { ascending: false });
+      // On Real Estate listings, aggregate reviews attached to the listed agency / owner
+      // so buyer trust carries across the agent/owner's portfolio even after a plot sells.
+      let data: unknown[] | null = null;
+      let errMsg: string | null = null;
 
-      if (error) {
-        throw new Error(error.message);
+      if (isRealEstate && validOwnerId) {
+        const res = await supabase
+          .from('reviews')
+          .select('*')
+          .or(`listing_id.eq.${listingId},target_owner_id.eq.${validOwnerId}`)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (res.error) {
+          // Graceful fallback if target_owner_id migration hasn't been applied yet
+          const fallbackRes = await supabase
+            .from('reviews')
+            .select('*')
+            .eq('listing_id', listingId)
+            .order('created_at', { ascending: false })
+            .limit(100);
+          if (fallbackRes.error) {
+            errMsg = fallbackRes.error.message;
+          } else {
+            data = fallbackRes.data;
+          }
+        } else {
+          data = res.data;
+        }
+      } else {
+        const res = await supabase
+          .from('reviews')
+          .select('*')
+          .eq('listing_id', listingId)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (res.error) {
+          errMsg = res.error.message;
+        } else {
+          data = res.data;
+        }
+      }
+
+      if (errMsg) {
+        throw new Error(errMsg);
       }
 
       const dbReviews = Array.isArray(data) ? (data as SupabaseReviewRow[]) : [];
@@ -77,7 +242,7 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
     } finally {
       setIsLoading(false);
     }
-  }, [listingId]);
+  }, [isCivic, isRealEstate, listingId, validOwnerId]);
 
   useEffect(() => {
     let active = true;
@@ -92,6 +257,30 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
     };
   }, [loadReviews]);
 
+  const myExistingReview = useMemo(
+    () =>
+      currentUserId
+        ? reviews.find(
+            (r) => r.user_id === currentUserId && r.listing_id === listingId
+          ) ?? null
+        : null,
+    [currentUserId, listingId, reviews]
+  );
+
+  const isOwnListing = Boolean(
+    currentUserId && validOwnerId && currentUserId === validOwnerId
+  );
+
+  const verifiedCount = useMemo(
+    () => reviews.filter((r) => Boolean(r.is_verified_customer)).length,
+    [reviews]
+  );
+
+  const visibleReviews = useMemo(() => {
+    if (!verifiedOnly) return reviews;
+    return reviews.filter((r) => Boolean(r.is_verified_customer));
+  }, [reviews, verifiedOnly]);
+
   const averageRating = useMemo(() => {
     if (reviews.length === 0) return 0;
     const total = reviews.reduce(
@@ -101,12 +290,49 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
     return Number((total / reviews.length).toFixed(1));
   }, [reviews]);
 
+  const starBreakdown = useMemo(() => {
+    const counts: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    for (const r of reviews) {
+      const clamped = Math.min(5, Math.max(1, Math.round(Number(r.rating) || 5)));
+      counts[clamped] = (counts[clamped] || 0) + 1;
+    }
+    const total = Math.max(1, reviews.length);
+    return [5, 4, 3, 2, 1].map((star) => ({
+      star,
+      count: counts[star] || 0,
+      pct: Math.round(((counts[star] || 0) / total) * 100),
+    }));
+  }, [reviews]);
+
+  const startEditOwnReview = (rev: SupabaseReviewRow) => {
+    setIsEditingExisting(true);
+    setReviewerName(
+      rev.reviewer_name || rev.author_name || profileDisplayName || ''
+    );
+    setRating(Math.min(5, Math.max(1, Number(rev.rating) || 5)));
+    setComment(rev.comment || '');
+    setTouched(false);
+    setSubmitAttempted(false);
+    setSubmitError(null);
+    setSubmitSuccess(null);
+  };
+
   const handleSubmitReview = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setSubmitAttempted(true);
     setSubmitError(null);
-    setSubmitSuccess(false);
+    setSubmitSuccess(null);
 
-    const trimmedName = reviewerName.trim();
+    if (!currentUserId) {
+      setSubmitError('Please sign in to post a review.');
+      return;
+    }
+    if (isOwnListing) {
+      setSubmitError('Business owners cannot review their own listing.');
+      return;
+    }
+
+    const trimmedName = (reviewerName || profileDisplayName).trim();
     const trimmedComment = comment.trim();
 
     if (!trimmedName || !trimmedComment) {
@@ -123,49 +349,83 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
 
     try {
       if (!isSupabaseConfigured()) {
-        throw new Error(
-          'Supabase backend is not configured. Please check your environment variables.'
-        );
+        throw new Error('Backend is not configured right now.');
       }
 
-      // v21a (P0-16): reviews require a signed-in reviewer (anonymous inserts are blocked
-      // by RLS; owners cannot review their own listing). user_id defaults to auth.uid().
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session?.user?.id) {
-        throw new Error('Please sign in to post a review.');
+      // Prefer Phase I-4 atomic 1-review-per-user upsert RPC (server computes is_verified_customer)
+      const { data: rpcRow, error: rpcErr } = await supabase.rpc(
+        'upsert_my_listing_review_i4',
+        {
+          p_listing_id: listingId,
+          p_rating: rating,
+          p_comment: trimmedComment,
+          p_reviewer_name: trimmedName,
+        }
+      );
+
+      let savedRow: SupabaseReviewRow | null = null;
+
+      if (!rpcErr && rpcRow && typeof rpcRow === 'object') {
+        savedRow = rpcRow as SupabaseReviewRow;
+      } else if (
+        rpcErr &&
+        !/function .*upsert_my_listing_review_i4/i.test(rpcErr.message)
+      ) {
+        throw new Error(rpcErr.message);
+      } else if (myExistingReview) {
+        // Pre-migration fallback update
+        const { data, error } = await supabase
+          .from('reviews')
+          .update({
+            reviewer_name: trimmedName,
+            rating,
+            comment: trimmedComment,
+          })
+          .eq('id', myExistingReview.id)
+          .select('*')
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        savedRow = (data as SupabaseReviewRow | null) ?? null;
+      } else {
+        // Pre-migration fallback insert
+        const { data, error } = await supabase
+          .from('reviews')
+          .insert({
+            listing_id: listingId,
+            reviewer_name: trimmedName,
+            rating,
+            comment: trimmedComment,
+          })
+          .select('*')
+          .maybeSingle();
+        if (error) {
+          throw new Error(
+            /row-level security/i.test(error.message)
+              ? 'Business owners cannot review their own listing.'
+              : error.message
+          );
+        }
+        savedRow = (data as SupabaseReviewRow | null) ?? null;
       }
 
-      const { data, error } = await supabase
-        .from('reviews')
-        .insert({
-          listing_id: listingId,
-          reviewer_name: trimmedName,
-          rating,
-          comment: trimmedComment,
-        })
-        .select('*')
-        .maybeSingle();
-
-      if (error) {
-        throw new Error(
-          /row-level security/i.test(error.message)
-            ? 'Business owners cannot review their own listing.'
-            : error.message
-        );
-      }
-
-      if (data) {
-        setReviews((prev) => [data as SupabaseReviewRow, ...prev]);
+      if (savedRow) {
+        setReviews((prev) => [
+          savedRow!,
+          ...prev.filter((r) => r.id !== savedRow!.id),
+        ]);
       } else {
         await loadReviews();
       }
 
-      setReviewerName('');
-      setRating(5);
-      setComment('');
-      setSubmitSuccess(true);
+      setIsEditingExisting(false);
+      setTouched(false);
+      setSubmitAttempted(false);
+      setSubmitSuccess(
+        myExistingReview
+          ? 'Your review has been updated.'
+          : 'Thank you! Your review has been published.'
+      );
+      emitBadgesRefresh();
     } catch (err) {
       setSubmitError(
         err instanceof Error
@@ -177,46 +437,194 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
     }
   };
 
+  const handleConfirmDeleteOwnReview = async () => {
+    if (!deleteTargetId || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      const { error } = await supabase
+        .from('reviews')
+        .delete()
+        .eq('id', deleteTargetId);
+      if (error) throw new Error(error.message);
+      setReviews((prev) => prev.filter((r) => r.id !== deleteTargetId));
+      setDeleteTargetId(null);
+      setIsEditingExisting(false);
+      setComment('');
+      setRating(5);
+      setSubmitSuccess('Your review was deleted.');
+      emitBadgesRefresh();
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Could not delete review.'
+      );
+      setDeleteTargetId(null);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleSubmitReviewReport = async () => {
+    if (!reportTarget || isReporting) return;
+    setIsReporting(true);
+    setReportFeedback(null);
+    try {
+      const { error } = await supabase.rpc('report_review_i4', {
+        p_review_id: reportTarget.id,
+        p_reason: reportReason,
+        p_details: reportDetails.trim() || null,
+      });
+      if (error) {
+        // Pre-migration fallback
+        const fb = await supabase.rpc('flag_listing_review', {
+          p_review_id: reportTarget.id,
+          p_reason: `${reportReason}${reportDetails.trim() ? `: ${reportDetails.trim()}` : ''}`,
+        });
+        if (fb.error) throw new Error(error.message);
+      }
+      setReportedIds((prev) => ({ ...prev, [reportTarget.id]: true }));
+      setReportFeedback(
+        'Thank you — this review has been sent to our moderation team for verification.'
+      );
+      setReportTarget(null);
+      setReportDetails('');
+      setReportReason('spam_fake');
+      emitBadgesRefresh();
+    } catch (err) {
+      setReportFeedback(
+        err instanceof Error ? err.message : 'Unable to submit report right now.'
+      );
+    } finally {
+      setIsReporting(false);
+    }
+  };
+
+  // Civic / public listings never display community reviews
+  if (isCivic) {
+    return null;
+  }
+
+  const showComposer =
+    Boolean(currentUserId) &&
+    !isOwnListing &&
+    (!myExistingReview || isEditingExisting);
+
   return (
     <section
+      id="reviews"
       data-testid="listing-review-section"
-      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 shadow-xs space-y-6"
+      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-6 shadow-xs space-y-6"
     >
-      {/* Header & Average Rating Summary */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--ps-border)] pb-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <MessageSquareQuote className="h-5 w-5 text-amber-500" />
-            <h2 className="text-base font-bold text-[var(--ps-text)]">
-              Community Reviews &amp; Ratings
-            </h2>
-          </div>
-          {listingTitle && (
+      {/* Header & Star Breakdown */}
+      <div className="space-y-4 border-b border-[var(--ps-border)] pb-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <MessageSquareQuote className="h-5 w-5 text-amber-500" />
+              <h2 className="text-base font-bold text-[var(--ps-text)]">
+                {isRealEstate
+                  ? 'Agency & Owner Reviews'
+                  : 'Community Reviews & Ratings'}
+              </h2>
+            </div>
             <p className="text-xs text-[var(--ps-text-muted)]">
-              Public feedback and owner responses for {listingTitle}
+              {isRealEstate
+                ? `Verified buyer & tenant feedback across ${ownerName || 'this agent / owner'}'s property listings`
+                : listingTitle
+                  ? `Public feedback and owner responses for ${listingTitle}`
+                  : 'Verified customer reviews and business replies'}
             </p>
-          )}
+          </div>
+
+          {/* Average Rating Summary */}
+          <div
+            data-testid="review-average-summary"
+            className="flex items-center gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-2.5"
+          >
+            <div className="flex items-center gap-1 text-amber-500">
+              <Star className="h-5 w-5 fill-amber-400 text-amber-500" />
+              <span className="text-lg font-extrabold text-[var(--ps-text)] tabular-nums">
+                {reviews.length > 0 ? averageRating.toFixed(1) : '—'}
+              </span>
+            </div>
+            <div className="text-xs text-[var(--ps-text-muted)] border-l border-[var(--ps-border)] pl-3">
+              <div className="font-bold text-[var(--ps-text)]">
+                {reviews.length} {reviews.length === 1 ? 'Review' : 'Reviews'}
+              </div>
+              <div className="text-[11px]">
+                {verifiedCount > 0
+                  ? `${verifiedCount} Verified Customer${verifiedCount === 1 ? '' : 's'}`
+                  : 'Community Rating'}
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Average Rating Badge */}
-        <div
-          data-testid="review-average-summary"
-          className="flex items-center gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-2.5"
-        >
-          <div className="flex items-center gap-1 text-amber-500">
-            <Star className="h-5 w-5 fill-amber-400 text-amber-500" />
-            <span className="text-lg font-extrabold text-[var(--ps-text)]">
-              {reviews.length > 0 ? averageRating.toFixed(1) : '—'}
-            </span>
+        {/* 5★ to 1★ Star Breakdown Bar */}
+        {reviews.length > 0 && (
+          <div
+            data-testid="review-star-breakdown"
+            className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 sm:grid-cols-5 sm:gap-3"
+          >
+            {starBreakdown.map((row) => (
+              <div key={row.star} className="flex items-center gap-2 text-[11px]">
+                <span className="inline-flex w-8 shrink-0 items-center gap-0.5 font-bold text-[var(--ps-text)] tabular-nums">
+                  {row.star}
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                </span>
+                <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--ps-surface-alt)]">
+                  <div
+                    className="h-full rounded-full bg-amber-400 transition-all"
+                    style={{ width: `${row.pct}%` }}
+                  />
+                </div>
+                <span className="w-7 shrink-0 text-right font-mono text-[10px] text-[var(--ps-text-muted)] tabular-nums">
+                  {row.count}
+                </span>
+              </div>
+            ))}
           </div>
-          <div className="text-xs text-[var(--ps-text-muted)] border-l border-[var(--ps-border)] pl-3">
-            <div className="font-bold text-[var(--ps-text)]">
-              {reviews.length} {reviews.length === 1 ? 'Review' : 'Reviews'}
-            </div>
-            <div className="text-[11px]">Verified Community Rating</div>
+        )}
+
+        {/* Verified Only filter chip (shown whenever verified reviews exist) */}
+        {verifiedCount > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setVerifiedOnly(false)}
+              className={`min-h-[44px] inline-flex items-center rounded-xl border px-3.5 text-xs font-bold transition cursor-pointer ${
+                !verifiedOnly
+                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              All Reviews ({reviews.length})
+            </button>
+            <button
+              type="button"
+              data-testid="reviews-verified-only-chip"
+              onClick={() => setVerifiedOnly((prev) => !prev)}
+              className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition cursor-pointer ${
+                verifiedOnly
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Verified Only ({verifiedCount})</span>
+            </button>
           </div>
-        </div>
+        )}
       </div>
+
+      {reportFeedback && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{reportFeedback}</span>
+        </div>
+      )}
 
       {/* Reviews List */}
       <div className="space-y-4">
@@ -230,20 +638,24 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{fetchError}</span>
           </div>
-        ) : reviews.length === 0 ? (
+        ) : visibleReviews.length === 0 ? (
           <div
             data-testid="reviews-empty-state"
             className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-6 text-center text-xs text-[var(--ps-text-muted)]"
           >
-            No reviews yet for this listing. Be the first to share your
-            experience below!
+            {verifiedOnly
+              ? 'No verified customer reviews yet.'
+              : 'No reviews yet for this listing. Share your experience once you have visited or ordered!'}
           </div>
         ) : (
           <div className="space-y-3" data-testid="reviews-list">
-            {reviews.map((rev) => {
+            {visibleReviews.map((rev) => {
               const displayName =
-                rev.reviewer_name || rev.author_name || 'Community Visitor';
+                rev.reviewer_name || rev.author_name || 'Community Member';
               const starCount = Math.min(5, Math.max(1, Number(rev.rating) || 5));
+              const isMine = Boolean(currentUserId && rev.user_id === currentUserId);
+              const isVerifiedCustomer = Boolean(rev.is_verified_customer);
+              const isAlreadyReported = Boolean(reportedIds[rev.id]);
               const formattedDate = rev.created_at
                 ? new Date(rev.created_at).toLocaleDateString('en-IN', {
                     year: 'numeric',
@@ -259,35 +671,56 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
                   data-testid={`review-card-${rev.id}`}
                   className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3 text-xs"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--ps-surface-alt)] text-[var(--ps-accent)] font-bold">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ps-surface-alt)] text-[var(--ps-accent)] font-bold">
                         <User className="h-3.5 w-3.5" />
                       </span>
-                      <div>
-                        <span className="font-bold text-[var(--ps-text)] block">
-                          {displayName}
-                        </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-[var(--ps-text)] truncate">
+                            {displayName}
+                          </span>
+                          {isVerifiedCustomer && (
+                            <span
+                              data-testid={`review-verified-badge-${rev.id}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
+                            >
+                              <ShieldCheck className="h-3 w-3 shrink-0" />
+                              <span>Verified Customer</span>
+                            </span>
+                          )}
+                          {isMine && (
+                            <span className="rounded-md bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]">
+                              Your Review
+                            </span>
+                          )}
+                        </div>
                         <span className="text-[11px] text-[var(--ps-text-muted)]">
                           {formattedDate}
+                          {isRealEstate && rev.listing_id !== listingId
+                            ? ' · Agency Portfolio Review'
+                            : ''}
                         </span>
                       </div>
                     </div>
 
-                    <div
-                      className="flex items-center gap-0.5"
-                      aria-label={`Rated ${starCount} out of 5 stars`}
-                    >
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <Star
-                          key={n}
-                          className={`h-3.5 w-3.5 ${
-                            n <= starCount
-                              ? 'fill-amber-400 text-amber-500'
-                              : 'text-slate-300 dark:text-slate-700'
-                          }`}
-                        />
-                      ))}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div
+                        className="flex items-center gap-0.5"
+                        aria-label={`Rated ${starCount} out of 5 stars`}
+                      >
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <Star
+                            key={n}
+                            className={`h-3.5 w-3.5 ${
+                              n <= starCount
+                                ? 'fill-amber-400 text-amber-500'
+                                : 'text-slate-300 dark:text-slate-700'
+                            }`}
+                          />
+                        ))}
+                      </div>
                     </div>
                   </div>
 
@@ -312,6 +745,47 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
                       </p>
                     </div>
                   )}
+
+                  {/* Footer Actions: Edit/Delete for own review, subtle Report for others */}
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {isMine ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startEditOwnReview(rev)}
+                          data-testid={`review-edit-btn-${rev.id}`}
+                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-[11px] font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTargetId(rev.id)}
+                          data-testid={`review-delete-btn-${rev.id}`}
+                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/8 px-3 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </>
+                    ) : currentUserId ? (
+                      <button
+                        type="button"
+                        disabled={isAlreadyReported}
+                        onClick={() => {
+                          setReportTarget(rev);
+                          setReportReason('spam_fake');
+                          setReportDetails('');
+                        }}
+                        data-testid={`review-report-btn-${rev.id}`}
+                        className="min-h-[44px] inline-flex items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Flag className="h-3 w-3" />
+                        <span>{isAlreadyReported ? 'Reported' : 'Report'}</span>
+                      </button>
+                    ) : null}
+                  </div>
                 </article>
               );
             })}
@@ -319,145 +793,296 @@ export function ReviewSection({ listingId, listingTitle }: ReviewSectionProps) {
         )}
       </div>
 
-      {/* Write a Review Form */}
+      {/* Review Composer / Signed-Out Read-Only Prompt */}
       <div className="border-t border-[var(--ps-border)] pt-5">
-        <h3 className="text-sm font-bold text-[var(--ps-text)] mb-3">
-          Write a Review
-        </h3>
-
-        <form
-          onSubmit={handleSubmitReview}
-          className="space-y-4 text-xs"
-          noValidate
-        >
-          {submitError && (
-            <div
-              role="alert"
-              data-testid="review-submit-error"
-              className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+        {!currentUserId ? (
+          <div
+            data-testid="review-signin-prompt"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4"
+          >
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-[var(--ps-text)]">
+                Sign in to write a review
+              </p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Verified orders, bookings, and approved site visits automatically earn a Verified Customer badge.
+              </p>
+            </div>
+            <Link
+              href={`/login?next=${encodeURIComponent(`/listing/${listingId}#reviews`)}`}
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95"
             >
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{submitError}</span>
+              <LogIn className="h-3.5 w-3.5" />
+              <span>Sign in to write a review</span>
+            </Link>
+          </div>
+        ) : isOwnListing ? (
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 text-xs text-[var(--ps-text-muted)]">
+            You manage this listing. Owners and staff can publish official replies from the Reviews Manager tab in your Workspace.
+          </div>
+        ) : !showComposer && myExistingReview ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/8 p-4">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-[var(--ps-text)]">
+                You&apos;ve reviewed this listing ({myExistingReview.rating}/5 ★)
+              </p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Each account can keep 1 review per listing and update it anytime.
+              </p>
             </div>
-          )}
-
-          {submitSuccess && (
-            <div
-              role="status"
-              data-testid="review-submit-success"
-              className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+            <button
+              type="button"
+              onClick={() => startEditOwnReview(myExistingReview)}
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
             >
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>Thank you! Your review has been published.</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {/* Reviewer Name */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="review-reviewer-name"
-                className="block font-bold text-[var(--ps-text)]"
-              >
-                Your Name <span className="text-rose-500">*</span>
-              </label>
-              <input
-                id="review-reviewer-name"
-                type="text"
-                required
-                value={reviewerName}
-                onChange={(e) => setReviewerName(e.target.value)}
-                placeholder="e.g., Lunminlal Kipgen"
-                disabled={isSubmitting}
-                className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
-              />
+              <Pencil className="h-3.5 w-3.5" />
+              <span>Edit My Review</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[var(--ps-text)]">
+                {myExistingReview ? 'Edit Your Review' : 'Write a Review'}
+              </h3>
+              {isEditingExisting && (
+                <button
+                  type="button"
+                  onClick={() => setIsEditingExisting(false)}
+                  className="min-h-[44px] rounded-xl px-3 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
             </div>
 
-            {/* Interactive 1-5 Star Selector */}
-            <div className="space-y-1.5">
-              <span className="block font-bold text-[var(--ps-text)]">
-                Star Rating (1–5) <span className="text-rose-500">*</span>
-              </span>
-              <div
-                role="radiogroup"
-                aria-label="Select a star rating from 1 to 5"
-                className="flex items-center gap-1.5 pt-1"
-              >
-                {[1, 2, 3, 4, 5].map((starValue) => {
-                  const activeValue = hoveredStar ?? rating;
-                  const isFilled = starValue <= activeValue;
-                  return (
-                    <button
-                      key={starValue}
-                      type="button"
-                      role="radio"
-                      aria-checked={rating === starValue}
-                      aria-label={`Rate ${starValue} star${starValue > 1 ? 's' : ''}`}
-                      data-testid={`review-star-btn-${starValue}`}
-                      onClick={() => setRating(starValue)}
-                      onMouseEnter={() => setHoveredStar(starValue)}
-                      onMouseLeave={() => setHoveredStar(null)}
-                      disabled={isSubmitting}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] transition hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
-                    >
-                      <Star
-                        className={`h-4 w-4 transition-colors ${
-                          isFilled
-                            ? 'fill-amber-400 text-amber-500'
-                            : 'text-slate-300 dark:text-slate-600'
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-                <span className="ml-2 text-xs font-bold text-[var(--ps-text)]">
-                  {rating} / 5
-                </span>
+            <form
+              onSubmit={handleSubmitReview}
+              className="space-y-4 text-xs"
+              noValidate
+            >
+              {submitAttempted && submitError && (
+                <div
+                  role="alert"
+                  data-testid="review-submit-error"
+                  className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{submitError}</span>
+                </div>
+              )}
+
+              {submitSuccess && (
+                <div
+                  role="status"
+                  data-testid="review-submit-success"
+                  className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{submitSuccess}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="review-reviewer-name"
+                    className="block font-bold text-[var(--ps-text)]"
+                  >
+                    Your Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="review-reviewer-name"
+                    type="text"
+                    required
+                    value={reviewerName}
+                    onChange={(e) => {
+                      setReviewerName(e.target.value);
+                      setTouched(true);
+                    }}
+                    onBlur={() => setTouched(true)}
+                    placeholder="e.g., Lunminlal Kipgen"
+                    disabled={isSubmitting}
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block font-bold text-[var(--ps-text)]">
+                    Star Rating (1–5) <span className="text-rose-500">*</span>
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Select a star rating from 1 to 5"
+                    className="flex items-center gap-1.5"
+                  >
+                    {[1, 2, 3, 4, 5].map((starValue) => {
+                      const activeValue = hoveredStar ?? rating;
+                      const isFilled = starValue <= activeValue;
+                      return (
+                        <button
+                          key={starValue}
+                          type="button"
+                          role="radio"
+                          aria-checked={rating === starValue}
+                          aria-label={`Rate ${starValue} star${starValue > 1 ? 's' : ''}`}
+                          data-testid={`review-star-btn-${starValue}`}
+                          onClick={() => setRating(starValue)}
+                          onMouseEnter={() => setHoveredStar(starValue)}
+                          onMouseLeave={() => setHoveredStar(null)}
+                          disabled={isSubmitting}
+                          className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] transition hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer"
+                        >
+                          <Star
+                            className={`h-4 w-4 transition-colors ${
+                              isFilled
+                                ? 'fill-amber-400 text-amber-500'
+                                : 'text-slate-300 dark:text-slate-600'
+                            }`}
+                          />
+                        </button>
+                      );
+                    })}
+                    <span className="ml-1.5 text-xs font-bold text-[var(--ps-text)] tabular-nums">
+                      {rating} / 5
+                    </span>
+                  </div>
+                </div>
               </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="review-comment"
+                  className="block font-bold text-[var(--ps-text)]"
+                >
+                  Your Review <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  id="review-comment"
+                  rows={3}
+                  required
+                  value={comment}
+                  onChange={(e) => {
+                    setComment(e.target.value);
+                    setTouched(true);
+                  }}
+                  onBlur={() => setTouched(true)}
+                  placeholder="Share details about your visit, service quality, or responsiveness..."
+                  disabled={isSubmitting}
+                  className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
+                />
+                {touched && !comment.trim() && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    Please write a short comment before publishing.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end pt-1">
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  data-testid="review-submit-btn"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--ps-accent)] px-5 py-2.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] disabled:opacity-60 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Saving Review...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      <span>
+                        {myExistingReview ? 'Update Review' : 'Submit Review'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </>
+        )}
+      </div>
+
+      {/* Delete Own Review Confirmation */}
+      <ConfirmDialog
+        isOpen={Boolean(deleteTargetId)}
+        variant="danger"
+        title="Delete your review?"
+        description="Your rating and comment will be permanently removed from this listing."
+        confirmLabel="Delete Review"
+        loading={isDeleting}
+        onConfirm={() => void handleConfirmDeleteOwnReview()}
+        onCancel={() => {
+          if (!isDeleting) setDeleteTargetId(null);
+        }}
+      />
+
+      {/* Report Review Modal */}
+      <FormModal
+        isOpen={Boolean(reportTarget)}
+        title="Report Review"
+        subtitle="Send this review to DD oodle Moderation. Honest negative reviews are never silently removed."
+        isDirty={Boolean(reportDetails.trim())}
+        isValid={Boolean(reportReason)}
+        submitLabel="Submit Report"
+        isSubmitting={isReporting}
+        onSubmit={() => void handleSubmitReviewReport()}
+        onClose={() => {
+          if (!isReporting) setReportTarget(null);
+        }}
+      >
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <span className="block text-xs font-bold text-[var(--ps-text)]">
+              Why are you reporting this review?
+            </span>
+            <div className="space-y-2">
+              {REVIEW_REPORT_REASONS.map((opt) => {
+                const selected = reportReason === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setReportReason(opt.value)}
+                    className={`min-h-[44px] w-full rounded-xl border p-3 text-left transition cursor-pointer ${
+                      selected
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] hover:border-[var(--ps-accent)]/50'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-[var(--ps-text)]">
+                      {opt.label}
+                    </p>
+                    <p className="text-[11px] text-[var(--ps-text-muted)]">
+                      {opt.hint}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="space-y-1.5">
             <label
-              htmlFor="review-comment"
-              className="block font-bold text-[var(--ps-text)]"
+              htmlFor="review-report-note"
+              className="block text-xs font-bold text-[var(--ps-text)]"
             >
-              Your Review <span className="text-rose-500">*</span>
+              Additional context (optional)
             </label>
             <textarea
-              id="review-comment"
+              id="review-report-note"
               rows={3}
-              required
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              placeholder="Share details about your visit, service quality, or responsiveness..."
-              disabled={isSubmitting}
-              className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
+              maxLength={500}
+              value={reportDetails}
+              onChange={(e) => setReportDetails(e.target.value)}
+              placeholder="Add any helpful detail for our moderators..."
+              className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
             />
           </div>
-
-          <div className="flex items-center justify-end pt-1">
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              data-testid="review-submit-btn"
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--ps-accent)] px-5 py-2.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] disabled:opacity-60"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Submitting Review...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="h-3.5 w-3.5" />
-                  <span>Submit Review</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
+        </div>
+      </FormModal>
     </section>
   );
 }

@@ -35,6 +35,7 @@ import {
 import { CrossHubBanner } from '@/components/hub/CrossHubBanner';
 import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
@@ -263,6 +264,29 @@ export function UnifiedBookingFlow({
   );
   const [activeBusSchedule, setActiveBusSchedule] =
     useState<BusScheduleRecord | null>(initialSchedule || null);
+  const [listingRefundPolicy, setListingRefundPolicy] = useState<string | null>(
+    null
+  );
+  const [policyAccepted, setPolicyAccepted] = useState(false);
+
+  useEffect(() => {
+    if (!effectiveListingId || !isSupabaseConfigured()) return;
+    let active = true;
+    void supabase
+      .from('listings')
+      .select('payment_refund_policy')
+      .eq('id', effectiveListingId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        const val = (data as { payment_refund_policy?: string | null })
+          .payment_refund_policy;
+        if (typeof val === 'string') setListingRefundPolicy(val);
+      });
+    return () => {
+      active = false;
+    };
+  }, [effectiveListingId]);
 
   // Sync incoming initialSchedule changes
   useEffect(() => {
@@ -1004,7 +1028,12 @@ export function UnifiedBookingFlow({
       selectionSummary: summaryText,
       totalInr: liveQuote ? liveQuote.total_amount_inr : null,
       payNowInr: liveQuote ? liveQuote.pay_now_inr : null,
-      canSubmit: Boolean(selectedResource && selectedWindow.isValid && liveQuote),
+      canSubmit: Boolean(
+        selectedResource &&
+          selectedWindow.isValid &&
+          liveQuote &&
+          !(liveQuote.pay_now_inr <= 0 && !policyAccepted)
+      ),
       isSubmitting,
       isConfirmed: Boolean(confirmedState),
       isBlocked: isBookingBlocked,
@@ -1022,6 +1051,7 @@ export function UnifiedBookingFlow({
     selectedWindow.isValid,
     selectedWindow.summaryLabel,
     liveQuote,
+    policyAccepted,
     isSubmitting,
     confirmedState,
     isBookingBlocked,
@@ -2769,6 +2799,51 @@ export function UnifiedBookingFlow({
                 </div>
               )}
 
+              {liveQuote && (
+                <CheckoutPolicyAcceptance
+                  listingTitle={listing.title}
+                  listingPolicy={
+                    listingRefundPolicy || hotelProfile?.cancellation_policy || null
+                  }
+                  items={
+                    selectedResource
+                      ? [
+                          {
+                            name: selectedResource.name,
+                            use_custom_refund_policy: Boolean(
+                              (
+                                selectedResource as unknown as Record<
+                                  string,
+                                  unknown
+                                >
+                              ).use_custom_refund_policy
+                            ),
+                            payment_refund_policy:
+                              typeof (
+                                selectedResource as unknown as Record<
+                                  string,
+                                  unknown
+                                >
+                              ).payment_refund_policy === 'string'
+                                ? String(
+                                    (
+                                      selectedResource as unknown as Record<
+                                        string,
+                                        unknown
+                                      >
+                                    ).payment_refund_policy
+                                  )
+                                : null,
+                          },
+                        ]
+                      : undefined
+                  }
+                  isNonEscrow={liveQuote.pay_now_inr <= 0}
+                  accepted={policyAccepted}
+                  onAcceptedChange={setPolicyAccepted}
+                />
+              )}
+
               {submitError && (
                 <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -2795,7 +2870,11 @@ export function UnifiedBookingFlow({
               ) : (
                 <button
                   type="submit"
-                  disabled={isSubmitting || !liveQuote}
+                  disabled={
+                    isSubmitting ||
+                    !liveQuote ||
+                    (liveQuote.pay_now_inr <= 0 && !policyAccepted)
+                  }
                   data-testid="booking-submit-btn"
                   className={`inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer ${primaryBtnClass}`}
                 >

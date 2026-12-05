@@ -58,6 +58,7 @@ import {
   isProductOutOfStock,
   type ListingInventoryUsage,
 } from '@/lib/marketplace/inventory';
+import { ItemRefundPolicyField } from '@/components/commerce/ItemRefundPolicyField';
 
 interface MarketplaceProductRow {
   id: string;
@@ -79,6 +80,8 @@ interface MarketplaceProductRow {
   stock_quantity?: number;
   sku?: string | null;
   track_inventory?: boolean;
+  payment_refund_policy?: string | null;
+  use_custom_refund_policy?: boolean;
 }
 
 interface CsvImportRow {
@@ -175,6 +178,8 @@ export function MarketplaceCatalogueManager({
   const [stockQuantity, setStockQuantity] = useState('0');
   const [trackInventory, setTrackInventory] = useState(true);
   const [saveAsPublished, setSaveAsPublished] = useState(true);
+  const [useCustomRefundPolicy, setUseCustomRefundPolicy] = useState(false);
+  const [paymentRefundPolicy, setPaymentRefundPolicy] = useState('');
 
   // Bulk CSV Import FormModal state
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
@@ -360,6 +365,8 @@ export function MarketplaceCatalogueManager({
         stockQuantity,
         trackInventory,
         saveAsPublished,
+        useCustomRefundPolicy,
+        paymentRefundPolicy,
       }),
     [
       listingId,
@@ -374,6 +381,8 @@ export function MarketplaceCatalogueManager({
       stockQuantity,
       trackInventory,
       saveAsPublished,
+      useCustomRefundPolicy,
+      paymentRefundPolicy,
     ]
   );
 
@@ -448,6 +457,8 @@ export function MarketplaceCatalogueManager({
     setTrackInventory(true);
     const canPublishNew = (usageByListing[defaultListing]?.publishRemaining ?? 1) > 0;
     setSaveAsPublished(canPublishNew);
+    setUseCustomRefundPolicy(false);
+    setPaymentRefundPolicy('');
     setTouchedFields({});
     setSubmitAttempted(false);
     setInitialFormSnapshot(
@@ -464,6 +475,8 @@ export function MarketplaceCatalogueManager({
         stockQuantity: '0',
         trackInventory: true,
         saveAsPublished: canPublishNew,
+        useCustomRefundPolicy: false,
+        paymentRefundPolicy: '',
       })
     );
     setIsFormOpen(true);
@@ -494,10 +507,14 @@ export function MarketplaceCatalogueManager({
     const nextQty = String(item.stock_quantity ?? 0);
     const nextTrack = item.track_inventory === true;
     const nextPublished = item.is_published !== false;
+    const nextUseCustomPolicy = Boolean(item.use_custom_refund_policy);
+    const nextRefundPolicy = item.payment_refund_policy || '';
     setSku(nextSku);
     setStockQuantity(nextQty);
     setTrackInventory(nextTrack);
     setSaveAsPublished(nextPublished);
+    setUseCustomRefundPolicy(nextUseCustomPolicy);
+    setPaymentRefundPolicy(nextRefundPolicy);
     setTouchedFields({});
     setSubmitAttempted(false);
     setInitialFormSnapshot(
@@ -514,6 +531,8 @@ export function MarketplaceCatalogueManager({
         stockQuantity: nextQty,
         trackInventory: nextTrack,
         saveAsPublished: nextPublished,
+        useCustomRefundPolicy: nextUseCustomPolicy,
+        paymentRefundPolicy: nextRefundPolicy,
       })
     );
     setIsFormOpen(true);
@@ -719,6 +738,10 @@ export function MarketplaceCatalogueManager({
           description: description.trim() || null,
           in_stock: trackInventory ? Number(stockQuantity) > 0 : inStock,
           thumbnail_url: finalThumbnailUrl,
+          use_custom_refund_policy: useCustomRefundPolicy,
+          payment_refund_policy: useCustomRefundPolicy
+            ? paymentRefundPolicy.trim() || null
+            : null,
         };
         if (hasInventoryColumns) {
           updatePayload.sku = sku.trim() || null;
@@ -730,8 +753,15 @@ export function MarketplaceCatalogueManager({
           .from('marketplace_products')
           .update(updatePayload)
           .eq('id', editingProductId).select(), 'Marketplace products');
-        if (error && /category_id/i.test(error.message || '')) {
+        if (
+          error &&
+          /category_id|payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
+            error.message || ''
+          )
+        ) {
           delete updatePayload.category_id;
+          delete updatePayload.payment_refund_policy;
+          delete updatePayload.use_custom_refund_policy;
           const retry = await guardWrite(supabase
             .from('marketplace_products')
             .update(updatePayload)
@@ -775,6 +805,10 @@ export function MarketplaceCatalogueManager({
           in_stock: trackInventory ? Number(stockQuantity) > 0 : inStock,
           thumbnail_url: finalThumbnailUrl,
           is_active: withinQuota,
+          use_custom_refund_policy: useCustomRefundPolicy,
+          payment_refund_policy: useCustomRefundPolicy
+            ? paymentRefundPolicy.trim() || null
+            : null,
         };
         if (hasInventoryColumns) {
           insertPayload.sku = sku.trim() || null;
@@ -787,8 +821,15 @@ export function MarketplaceCatalogueManager({
           .insert(insertPayload)
           .select('id')
           .single();
-        if (error && /category_id/i.test(error.message || '')) {
+        if (
+          error &&
+          /category_id|payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
+            error.message || ''
+          )
+        ) {
           delete insertPayload.category_id;
+          delete insertPayload.payment_refund_policy;
+          delete insertPayload.use_custom_refund_policy;
           const retry = await supabase
             .from('marketplace_products')
             .insert(insertPayload)
@@ -1880,6 +1921,20 @@ export function MarketplaceCatalogueManager({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Fresh local stock, home delivery available"
                 className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <ItemRefundPolicyField
+                useCustomPolicy={useCustomRefundPolicy}
+                onUseCustomPolicyChange={setUseCustomRefundPolicy}
+                customPolicyHtml={paymentRefundPolicy}
+                onCustomPolicyChange={setPaymentRefundPolicy}
+                parentListingPolicyHtml={
+                  listings.find((l) => l.id === listingId)
+                    ?.payment_refund_policy ?? null
+                }
+                itemLabel="this product"
               />
             </div>
           </div>

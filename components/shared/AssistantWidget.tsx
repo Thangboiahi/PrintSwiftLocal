@@ -22,12 +22,18 @@ import {
 } from 'framer-motion';
 import {
   ArrowUpRight,
+  Bookmark,
   BookOpen,
   BotMessageSquare,
   ChevronDown,
   ChevronRight,
+  CreditCard,
   HelpCircle,
+  Home,
+  LifeBuoy,
   MessageCircle,
+  MessageSquare,
+  Package,
   RotateCcw,
   Send,
   ShieldCheck,
@@ -45,6 +51,16 @@ import {
 import { FLOATING_DOCK_SYNC_EVENT } from '@/lib/map/floating-dock';
 import type { HelpbotFaqRecord } from '@/lib/config/types';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { onBadgesRefresh } from '@/lib/badges/badge-bus';
+import {
+  formatAssistantBadgeCount,
+  onAssistantOpen,
+  type AssistantChannel,
+  type AssistantItemContext,
+} from '@/lib/assistant/assistant-bus';
+import { AssistantEnquiriesChannel } from '@/components/shared/assistant/AssistantEnquiriesChannel';
+import { AssistantVisitsChannel } from '@/components/shared/assistant/AssistantVisitsChannel';
+import { AssistantSupportChannel } from '@/components/shared/assistant/AssistantSupportChannel';
 import {
   GUIDE_REGISTRY_MAP,
   buildGuideArticleHref,
@@ -804,6 +820,17 @@ export function AssistantWidget() {
 
   const mounted = useHydrated();
   const [isOpen, setIsOpen] = useState(false);
+  const [activeChannel, setActiveChannel] = useState<AssistantChannel>('guides');
+  const [attachedEnquiryContext, setAttachedEnquiryContext] =
+    useState<AssistantItemContext | null>(null);
+  const [focusEnquiryId, setFocusEnquiryId] = useState<string | null>(null);
+  const [supportInitialMode, setSupportInitialMode] = useState<'support' | 'suggestion'>('support');
+  const [channelBadges, setChannelBadges] = useState<{
+    enquiries: number;
+    visits: number;
+    support: number;
+    total: number;
+  }>({ enquiries: 0, visits: 0, support: 0, total: 0 });
   const [isOverlayOpen, setIsOverlayOpen] = useState(false);
   const [isPndDrawerOpen, setIsPndDrawerOpen] = useState(false);
   const [inputValue, setInputValue] = useState('');
@@ -1122,6 +1149,104 @@ export function AssistantWidget() {
     handleOpenPanel();
   };
 
+  // Phase I-3: Fetch live actionable badge counts across Enquiries, Visits, and Support
+  const refreshChannelBadges = useCallback(async () => {
+    if (!user?.id || !isSupabaseConfigured()) {
+      setChannelBadges({ enquiries: 0, visits: 0, support: 0, total: 0 });
+      return;
+    }
+    try {
+      const { data, error } = await supabase.rpc('get_assistant_channel_badges');
+      if (!error && data && typeof data === 'object') {
+        const d = data as {
+          enquiries?: number;
+          visits?: number;
+          support?: number;
+          total?: number;
+        };
+        const enquiries = Math.max(0, Number(d.enquiries || 0));
+        const visits = Math.max(0, Number(d.visits || 0));
+        const support = Math.max(0, Number(d.support || 0));
+        setChannelBadges({
+          enquiries,
+          visits,
+          support,
+          total: enquiries + visits + support,
+        });
+      }
+    } catch {
+      // Non-fatal if migration hasn't been applied yet
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void refreshChannelBadges();
+    const offBus = onBadgesRefresh(() => {
+      void refreshChannelBadges();
+    });
+    if (!user?.id || !isSupabaseConfigured()) {
+      return () => offBus();
+    }
+    const channel = supabase
+      .channel(`assistant-badges-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'enquiries' },
+        () => void refreshChannelBadges()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'property_visit_requests' },
+        () => void refreshChannelBadges()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'contact_messages' },
+        () => void refreshChannelBadges()
+      )
+      .subscribe();
+
+    return () => {
+      offBus();
+      void supabase.removeChannel(channel);
+    };
+  }, [user?.id, refreshChannelBadges]);
+
+  // Listen to dd:assistant:open custom events so listings/products/properties or /messages & /contact jump straight to the right channel
+  useEffect(() => {
+    return onAssistantOpen((detail) => {
+      if (detail.channel) {
+        setActiveChannel(detail.channel);
+      }
+      if (detail.itemContext !== undefined) {
+        setAttachedEnquiryContext(detail.itemContext || null);
+      }
+      if (detail.enquiryId !== undefined) {
+        setFocusEnquiryId(detail.enquiryId || null);
+      }
+      if (detail.supportMode) {
+        setSupportInitialMode(detail.supportMode);
+      }
+      handleOpenPanel();
+    });
+  }, [handleOpenPanel]);
+
+  // Honor ?assistant=enquiries|visits|support|guides query param if navigated from a notification link
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get('assistant');
+    if (
+      requested === 'guides' ||
+      requested === 'enquiries' ||
+      requested === 'visits' ||
+      requested === 'support'
+    ) {
+      setActiveChannel(requested);
+      handleOpenPanel();
+    }
+  }, [pathname, handleOpenPanel]);
+
   const activeTopics = useMemo(
     () =>
       buildQuickTopicsFromRegistry(
@@ -1133,17 +1258,40 @@ export function AssistantWidget() {
     [helpbotFaqs, visibleRoles, primaryRoleId, pathname]
   );
 
+  const isEverydayVisitor = useMemo(
+    () =>
+      !userContext.hasOwnerHat &&
+      !userContext.hasStaffHat &&
+      !userContext.hasDriverHat &&
+      !userContext.hasMediatorHat &&
+      !userContext.hasHubManagerHat &&
+      authRole !== 'super_admin' &&
+      authRole !== 'admin',
+    [userContext, authRole]
+  );
+
+  const guidesQuickJumpPills = useMemo(() => {
+    const base = [
+      { id: 'saved', label: 'Open Saved', href: '/saved', icon: Bookmark },
+      { id: 'orders', label: 'My Orders', href: '/activity', icon: Package },
+      { id: 'plans', label: 'View Plans', href: '/pricing', icon: CreditCard },
+    ];
+    return base;
+  }, []);
+
   const welcomeMessage = useMemo<AssistantMessage>(
     () => ({
       id: 'welcome-0',
       sender: 'assistant',
       topicLabel: `${shortName} Help • ${activeRoleGuide.shortTitle}`,
-      text: `Hi! Ask how anything works on ${shortName}—from Shop & Food, Pick N Drop, Printouts, and Bus Seats to POS Counter, Sangam Land Plots, or Driver Handovers—or tap a quick guide below.`,
+      text: isEverydayVisitor
+        ? `Hi! Ask how anything works on ${shortName}—finding places on the map, ordering local food & shops, Pick N Drop deliveries, printouts, or bus seats—or tap a quick jump below.`
+        : `Hi! Ask how anything works on ${shortName}—from Shop & Food, Pick N Drop, and Printouts to managing listings, staff, or bookings—or tap a quick guide below.`,
       deepLinkUrl: buildGuideArticleHref(activeRoleGuide.id),
-      deepLinkLabel: 'Open All 8 Role Guides',
+      deepLinkLabel: isEverydayVisitor ? 'Open Visitor Guide' : 'Open Role Guides',
       timestamp: 'Just now',
     }),
-    [shortName, activeRoleGuide.id, activeRoleGuide.shortTitle]
+    [shortName, activeRoleGuide.id, activeRoleGuide.shortTitle, isEverydayVisitor]
   );
 
   const messages = useMemo(
@@ -1294,16 +1442,24 @@ export function AssistantWidget() {
               <button
                 type="button"
                 onClick={handleLauncherClick}
-                aria-label={`Open ${shortName} Help Assistant (drag to move)`}
-                title={`Open ${shortName} Help · drag to snap left or right edge`}
+                aria-label={
+                  channelBadges.total > 0
+                    ? `Open ${shortName} Pocket Hub (${channelBadges.total} updates)`
+                    : `Open ${shortName} Help Assistant (drag to move)`
+                }
+                title={`Open ${shortName} Pocket Hub · drag to snap left or right edge`}
                 data-testid="assistant-docked-tab"
                 className="relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md select-none transition-transform hover:scale-105 active:scale-95"
               >
                 <BotMessageSquare className="h-5 w-5 text-theme-primary-foreground drop-shadow-sm pointer-events-none" />
-                <span className="pointer-events-none absolute top-1.5 right-1.5 flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 ring-1 ring-white/60 dark:ring-slate-900" />
-                </span>
+                {formatAssistantBadgeCount(channelBadges.total) && (
+                  <span
+                    data-testid="assistant-fab-unread-badge"
+                    className="pointer-events-none absolute -top-1.5 -right-1.5 inline-flex min-w-[20px] h-5 px-1 items-center justify-center rounded-full bg-rose-600 text-[10px] font-extrabold text-white shadow-sm ring-2 ring-white dark:ring-slate-900 tabular-nums"
+                  >
+                    {formatAssistantBadgeCount(channelBadges.total)}
+                  </span>
+                )}
               </button>
             </motion.div>
           )
@@ -1396,30 +1552,32 @@ export function AssistantWidget() {
                     </div>
                     <div className="min-w-0">
                       <span className="text-xs font-bold tracking-tight truncate block leading-tight">
-                        {shortName} Help &amp; Guides
+                        {shortName} Pocket Hub
                       </span>
                       <span className="text-[10px] opacity-85 block leading-none">
-                        Step-by-step guides &amp; Lamka support
+                        Guides · Enquiries · Visits · Support
                       </span>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleResetChat}
-                      title="Reset conversation"
-                      aria-label="Reset conversation"
-                      data-testid="assistant-widget-reset-btn"
-                      className="inline-flex min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                    </button>
+                    {activeChannel === 'guides' && (
+                      <button
+                        type="button"
+                        onClick={handleResetChat}
+                        title="Reset conversation"
+                        aria-label="Reset conversation"
+                        data-testid="assistant-widget-reset-btn"
+                        className="inline-flex min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setIsOpen(false)}
-                      title={`Close ${shortName} Help`}
-                      aria-label={`Close ${shortName} Help`}
+                      title={`Close ${shortName} Pocket Hub`}
+                      aria-label={`Close ${shortName} Pocket Hub`}
                       data-testid="assistant-widget-close-btn"
                       className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1.5 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
                     >
@@ -1429,12 +1587,132 @@ export function AssistantWidget() {
                 </div>
               </div>
 
-              {/* Quick Info Strip */}
-              <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span className="truncate">
-                  Instant plain-English guides — works even on slow network.
-                </span>
+              {/* 4-Channel Pocket Hub Tab Strip with Self-Clearing Per-Channel Badges */}
+              <div
+                role="tablist"
+                aria-label="Assistant channels"
+                data-testid="assistant-channel-tabs"
+                className="grid grid-cols-4 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] shrink-0"
+              >
+                {(
+                  [
+                    { id: 'guides', label: 'Guides', icon: BookOpen, badge: 0 },
+                    {
+                      id: 'enquiries',
+                      label: 'Enquiries',
+                      icon: MessageSquare,
+                      badge: channelBadges.enquiries,
+                    },
+                    {
+                      id: 'visits',
+                      label: 'Visits',
+                      icon: Home,
+                      badge: channelBadges.visits,
+                    },
+                    {
+                      id: 'support',
+                      label: 'Support',
+                      icon: LifeBuoy,
+                      badge: channelBadges.support,
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeChannel === tab.id;
+                  const badgeText = formatAssistantBadgeCount(tab.badge);
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      data-testid={`assistant-channel-tab-${tab.id}`}
+                      onClick={() => setActiveChannel(tab.id)}
+                      className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                        isActive
+                          ? 'text-[var(--ps-accent)] bg-[var(--ps-accent)]/6'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      <span className="relative inline-flex items-center justify-center">
+                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        {badgeText && (
+                          <span
+                            data-testid={`assistant-channel-badge-${tab.id}`}
+                            className="absolute -top-1.5 -right-3 inline-flex min-w-[16px] h-4 px-1 items-center justify-center rounded-full bg-rose-600 text-[9px] font-extrabold text-white tabular-nums"
+                          >
+                            {badgeText}
+                          </span>
+                        )}
+                      </span>
+                      <span className="truncate max-w-full">{tab.label}</span>
+                      {isActive && (
+                        <span className="absolute bottom-0 inset-x-2 h-0.5 rounded-full bg-[var(--ps-accent)]" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeChannel === 'enquiries' ? (
+                <AssistantEnquiriesChannel
+                  userId={user?.id || null}
+                  userDisplayName={fullName || user?.email?.split('@')[0] || ''}
+                  userPhone={(user?.user_metadata?.phone as string | undefined) || null}
+                  userEmail={user?.email || null}
+                  activeHubName={activeHub?.name || 'Lamka Hub'}
+                  attachedContext={attachedEnquiryContext}
+                  onClearAttachedContext={() => setAttachedEnquiryContext(null)}
+                  focusEnquiryId={focusEnquiryId}
+                  onBadgesChanged={() => void refreshChannelBadges()}
+                  onCloseAssistant={() => setIsOpen(false)}
+                />
+              ) : activeChannel === 'visits' ? (
+                <AssistantVisitsChannel
+                  userId={user?.id || null}
+                  activeHubName={activeHub?.name || 'Lamka Hub'}
+                  onBadgesChanged={() => void refreshChannelBadges()}
+                  onCloseAssistant={() => setIsOpen(false)}
+                />
+              ) : activeChannel === 'support' ? (
+                <AssistantSupportChannel
+                  userId={user?.id || null}
+                  userDisplayName={fullName || user?.email?.split('@')[0] || ''}
+                  userEmail={user?.email || null}
+                  activeHubId={activeHub?.id || null}
+                  activeHubName={activeHub?.name || 'Lamka Hub'}
+                  currentPath={pathname || '/'}
+                  initialMode={supportInitialMode}
+                  onBadgesChanged={() => void refreshChannelBadges()}
+                  onCloseAssistant={() => setIsOpen(false)}
+                />
+              ) : (
+                <>
+              {/* Quick Info Strip + Role-Aware Quick Action Jump Pills */}
+              <div className="flex flex-col gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span className="truncate">
+                    Plain-English guides &amp; quick jumps for {activeHub?.name || 'your hub'}.
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {guidesQuickJumpPills.map((pill) => {
+                    const PillIcon = pill.icon;
+                    return (
+                      <Link
+                        key={pill.id}
+                        href={pill.href}
+                        onClick={() => setIsOpen(false)}
+                        data-testid={`assistant-guide-jump-${pill.id}`}
+                        className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors whitespace-nowrap"
+                      >
+                        <PillIcon className="h-3 w-3 text-[var(--ps-accent)] shrink-0" />
+                        <span>{pill.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Chat Message History + Empty-State Topic Discovery */}
@@ -1733,6 +2011,8 @@ export function AssistantWidget() {
                   <Send className="h-4 w-4" />
                 </button>
               </form>
+                </>
+              )}
             </motion.div>
           </>
         )}

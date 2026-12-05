@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useMemo } from 'react';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
@@ -14,6 +14,7 @@ import {
   Car,
   Clock,
   Crosshair,
+  Flag,
   Home,
   IndianRupee,
   Landmark,
@@ -56,8 +57,11 @@ import type { Listing } from '@/lib/types';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { buildListingSharePayload, type SharePayload } from '@/lib/utils/share';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
+import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
+import { ReportListingIssueModal } from '@/components/discovery/ReportListingIssueModal';
 
 const SECONDARY_ACTION_ICONS: Record<ListingActionIconKey, LucideIcon> = {
   printer: Printer,
@@ -279,6 +283,8 @@ export function ListingSummarySheetShell({
     useAppStore();
   const { isSaved: isUnifiedSaved, toggleSave: toggleUnifiedSave } =
     useSavedInterests();
+  const [reportIssueOpen, setReportIssueOpen] = useState(false);
+  const isCivicListing = listing.listing_vertical === 'public_civic';
 
   const liveCaps = useMemo(
     () => resolveListingLiveCapabilities(listing),
@@ -605,6 +611,15 @@ export function ListingSummarySheetShell({
                       <span>Verified</span>
                     </span>
                   )}
+                  {resolveListingLogoDisplay(listing).isOfficial && (
+                    <span
+                      data-testid="summary-sheet-official-badge"
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]"
+                    >
+                      <DDoodleLogo variant="icon" size={12} />
+                      <span>Official DD oodle</span>
+                    </span>
+                  )}
                   {isSample && (
                     <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
                       Sample
@@ -623,12 +638,43 @@ export function ListingSummarySheetShell({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[var(--ps-text)] leading-snug">
-                  {cleanTitle}
-                </h2>
-                {priceHighlight}
-              </div>
+              {(() => {
+                const logoDisplay = resolveListingLogoDisplay(listing);
+                const showLogoSlot =
+                  logoDisplay.useOfficialDDoodleLogo || Boolean(logoDisplay.customLogoUrl);
+                return (
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {showLogoSlot && (
+                        <div
+                          data-testid={
+                            logoDisplay.useOfficialDDoodleLogo
+                              ? 'summary-sheet-official-logo'
+                              : 'summary-sheet-custom-logo'
+                          }
+                          className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]"
+                        >
+                          {logoDisplay.useOfficialDDoodleLogo || !logoDisplay.customLogoUrl ? (
+                            <DDoodleLogo variant="icon" size={26} />
+                          ) : (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={logoDisplay.customLogoUrl}
+                              alt={`${cleanTitle} logo`}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                        </div>
+                      )}
+                      <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[var(--ps-text)] leading-snug min-w-0">
+                        {cleanTitle}
+                      </h2>
+                    </div>
+                    {priceHighlight}
+                  </div>
+                );
+              })()}
 
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--ps-text-muted)]">
                 <span className="inline-flex items-center gap-1 min-w-0">
@@ -734,6 +780,20 @@ export function ListingSummarySheetShell({
 
             {/* Main Vertical Body (no embedded map — the Explore map is already behind) */}
             {children}
+
+            {!isCivicListing && !isEmbeddedPreview && (
+              <div className="pt-2 border-t border-[var(--ps-border)]/70 flex justify-end">
+                <button
+                  type="button"
+                  data-testid="summary-sheet-report-issue-btn"
+                  onClick={() => setReportIssueOpen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                >
+                  <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Report an Issue</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -787,6 +847,14 @@ export function ListingSummarySheetShell({
       >
         {sheetCardInner}
       </motion.div>
+      {!isCivicListing && (
+        <ReportListingIssueModal
+          open={reportIssueOpen}
+          onClose={() => setReportIssueOpen(false)}
+          listingId={listing.id}
+          listingTitle={cleanTitle}
+        />
+      )}
     </motion.div>,
     portalTarget
   );

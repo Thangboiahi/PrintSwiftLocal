@@ -1,456 +1,963 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+} from 'react';
+import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useAuth } from '@/lib/store';
-import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { emitBookmarkChange } from '@/lib/events';
-import { guardWrite } from '@/lib/supabase/write-guard';
 
-export type SavedItemType = 'listing' | 'product' | 'bulletin' | 'vehicle';
+export type SavedItemType =
+  | 'listing'
+  | 'property'
+  | 'product'
+  | 'dish'
+  | 'bulletin'
+  | 'vehicle';
+export type CanonicalSavedItemType =
+  | 'listing'
+  | 'product'
+  | 'bulletin'
+  | 'vehicle';
 export type FollowTargetType = 'shop_listing' | 'author';
-export type InterestType = 'category' | 'locality' | 'bulletin_tag';
+export type InterestType = 'category' | 'locality' | 'tag';
+
+export const MAX_FAVORITE_LOCALITIES = 3;
 
 export interface SavedItemRecord {
-  id?: string;
+  id: string;
+  user_id?: string;
   item_type: SavedItemType;
   item_id: string;
-  created_at?: string;
+  created_at: string;
 }
 
-export interface FollowRecord {
-  id?: string;
+export interface UserFollowRecord {
+  id: string;
+  follower_id?: string;
   target_type: FollowTargetType;
   target_id: string;
-  created_at?: string;
+  created_at: string;
 }
 
-export interface InterestRecord {
-  id?: string;
+export interface UserInterestRecord {
+  id: string;
+  user_id?: string;
   interest_type: InterestType;
   interest_value: string;
-  hub_id?: string | null;
-  locality_id?: string | null;
-  category_id?: string | null;
-  created_at?: string;
+  created_at: string;
 }
 
-export interface ToggleInterestMeta {
-  hubId?: string | null;
-  localityId?: string | null;
-  categoryId?: string | null;
-}
+export const DEFAULT_CHURACHANDPUR_INTEREST_SUGGESTIONS: Array<{
+  type: InterestType;
+  value: string;
+  label: string;
+}> = [
+  { type: 'category', value: 'Printing & Signage', label: 'Printing & Signage' },
+  { type: 'category', value: 'Bakery & Food', label: 'Bakery & Food' },
+  { type: 'category', value: 'Real Estate', label: 'Real Estate' },
+  {
+    type: 'category',
+    value: 'Hardware & Construction',
+    label: 'Hardware & Construction',
+  },
+  { type: 'category', value: 'Handloom & Apparel', label: 'Handloom & Apparel' },
+  {
+    type: 'category',
+    value: 'Electronics & Solar',
+    label: 'Electronics & Solar',
+  },
+  {
+    type: 'category',
+    value: 'Sports & Recreation',
+    label: 'Sports & Recreation',
+  },
+  {
+    type: 'category',
+    value: 'Jobs & Announcements',
+    label: 'Jobs & Announcements',
+  },
+  { type: 'locality', value: 'New Lamka', label: 'New Lamka' },
+  { type: 'locality', value: 'Rengkai', label: 'Rengkai' },
+  { type: 'locality', value: 'Hiangtam Lamka', label: 'Hiangtam Lamka' },
+  { type: 'locality', value: 'Tuibong', label: 'Tuibong' },
+  { type: 'locality', value: 'Zoveng', label: 'Zoveng' },
+  { type: 'locality', value: 'Bungmual', label: 'Bungmual' },
+  { type: 'tag', value: 'Fast Delivery', label: 'Fast Delivery' },
+  { type: 'tag', value: 'Urgent Print', label: 'Urgent Print' },
+];
 
-interface SavedInterestsStoreSnapshot {
-  savedItems: SavedItemRecord[];
-  follows: FollowRecord[];
-  interests: InterestRecord[];
-  loading: boolean;
-  loadedScopeKey: string | null;
-}
+const STORAGE_KEY_SAVED_INTERESTS = 'printswift_saved_interests_v1';
+const STORAGE_KEY_GUEST_QUEUE = 'printswift_guest_saved_queue_v1';
 
-interface PersistedGuestPayload {
-  savedItems: SavedItemRecord[];
-  follows: FollowRecord[];
-  interests: InterestRecord[];
-}
-
-export const STORAGE_KEY_SAVED_INTERESTS = 'printswift_saved_interests_v1';
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const INITIAL_SERVER_SNAPSHOT: SavedInterestsStoreSnapshot = Object.freeze({
-  savedItems: [],
-  follows: [],
-  interests: [],
-  loading: false,
-  loadedScopeKey: null,
-});
-
-const listeners = new Set<() => void>();
-let currentState: SavedInterestsStoreSnapshot = INITIAL_SERVER_SNAPSHOT;
-let activeLoadScope: string | null = null;
-
-function notify() {
-  listeners.forEach((listener) => listener());
+function isUuid(val: string): boolean {
+  return UUID_REGEX.test(val.trim());
 }
 
-function setState(next: SavedInterestsStoreSnapshot) {
-  currentState = next;
-  notify();
+/**
+ * Normalizes 'property' -> 'listing' and 'dish' -> 'product' so rows satisfy
+ * both legacy ('listing','product','bulletin','vehicle') and widened DB constraints.
+ */
+export function normalizeSavedItemType(
+  itemType: SavedItemType
+): CanonicalSavedItemType {
+  if (itemType === 'property') return 'listing';
+  if (itemType === 'dish') return 'product';
+  return itemType;
 }
 
-function readLocalPayload(): PersistedGuestPayload {
+export function isMatchingSavedItemType(
+  recordType: SavedItemType,
+  queryType: SavedItemType
+): boolean {
+  return (
+    normalizeSavedItemType(recordType) === normalizeSavedItemType(queryType)
+  );
+}
+
+interface LocalPersistedPayload {
+  savedItems: SavedItemRecord[];
+  follows: UserFollowRecord[];
+  interests: UserInterestRecord[];
+}
+
+function readJsonPayload(storageKey: string): LocalPersistedPayload {
   if (typeof window === 'undefined') {
     return { savedItems: [], follows: [], interests: [] };
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_SAVED_INTERESTS);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return { savedItems: [], follows: [], interests: [] };
-    const parsed = JSON.parse(raw) as Partial<PersistedGuestPayload>;
-    const savedItems = Array.isArray(parsed.savedItems)
-      ? parsed.savedItems.filter(
-          (row): row is SavedItemRecord =>
-            Boolean(row) &&
-            (row.item_type === 'listing' ||
-              row.item_type === 'product' ||
-              row.item_type === 'bulletin' ||
-              row.item_type === 'vehicle') &&
-            typeof row.item_id === 'string' &&
-            row.item_id.trim().length > 0
-        )
-      : [];
-    const follows = Array.isArray(parsed.follows)
-      ? parsed.follows.filter(
-          (row): row is FollowRecord =>
-            Boolean(row) &&
-            (row.target_type === 'shop_listing' ||
-              row.target_type === 'author') &&
-            typeof row.target_id === 'string' &&
-            row.target_id.trim().length > 0
-        )
-      : [];
-    const interests = Array.isArray(parsed.interests)
-      ? parsed.interests.filter(
-          (row): row is InterestRecord =>
-            Boolean(row) &&
-            (row.interest_type === 'category' ||
-              row.interest_type === 'locality' ||
-              row.interest_type === 'bulletin_tag') &&
-            typeof row.interest_value === 'string' &&
-            row.interest_value.trim().length > 0
-        )
-      : [];
-    return { savedItems, follows, interests };
+    const parsed = JSON.parse(raw) as Partial<LocalPersistedPayload>;
+    return {
+      savedItems: Array.isArray(parsed.savedItems) ? parsed.savedItems : [],
+      follows: Array.isArray(parsed.follows) ? parsed.follows : [],
+      interests: Array.isArray(parsed.interests) ? parsed.interests : [],
+    };
   } catch {
     return { savedItems: [], follows: [], interests: [] };
   }
 }
 
-function writeLocalPayload(payload: PersistedGuestPayload) {
+function writeJsonPayload(
+  storageKey: string,
+  payload: LocalPersistedPayload
+): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(
-      STORAGE_KEY_SAVED_INTERESTS,
-      JSON.stringify(payload)
-    );
+    window.localStorage.setItem(storageKey, JSON.stringify(payload));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-function subscribe(callback: () => void): () => void {
-  listeners.add(callback);
+function readLocalPayload(): LocalPersistedPayload {
+  return readJsonPayload(STORAGE_KEY_SAVED_INTERESTS);
+}
+
+function writeLocalPayload(payload: LocalPersistedPayload): void {
+  writeJsonPayload(STORAGE_KEY_SAVED_INTERESTS, payload);
+}
+
+function readGuestQueuePayload(): LocalPersistedPayload {
+  return readJsonPayload(STORAGE_KEY_GUEST_QUEUE);
+}
+
+function writeGuestQueuePayload(payload: LocalPersistedPayload): void {
+  writeJsonPayload(STORAGE_KEY_GUEST_QUEUE, payload);
+}
+
+function clearGuestQueuePayload(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_KEY_GUEST_QUEUE);
+  } catch {
+    // Ignore
+  }
+}
+
+interface SavedInterestsStoreSnapshot {
+  hydratedScope: string | null;
+  isLoading: boolean;
+  savedItems: SavedItemRecord[];
+  follows: UserFollowRecord[];
+  interests: UserInterestRecord[];
+}
+
+const INITIAL_STORE_SNAPSHOT: SavedInterestsStoreSnapshot = Object.freeze({
+  hydratedScope: null,
+  isLoading: false,
+  savedItems: [],
+  follows: [],
+  interests: [],
+});
+
+let storeSnapshot: SavedInterestsStoreSnapshot = INITIAL_STORE_SNAPSHOT;
+const storeListeners = new Set<() => void>();
+
+function subscribeToStore(listener: () => void): () => void {
+  storeListeners.add(listener);
   return () => {
-    listeners.delete(callback);
+    storeListeners.delete(listener);
   };
 }
 
-function getSnapshot(): SavedInterestsStoreSnapshot {
-  return currentState;
+function getStoreSnapshot(): SavedInterestsStoreSnapshot {
+  return storeSnapshot;
 }
 
-function getServerSnapshot(): SavedInterestsStoreSnapshot {
-  return INITIAL_SERVER_SNAPSHOT;
+function getServerStoreSnapshot(): SavedInterestsStoreSnapshot {
+  return INITIAL_STORE_SNAPSHOT;
+}
+
+function setStoreState(partial: Partial<SavedInterestsStoreSnapshot>): void {
+  storeSnapshot = {
+    ...storeSnapshot,
+    ...partial,
+  };
+  storeListeners.forEach((listener) => listener());
+}
+
+function notifyBookmarkBus(): void {
+  emitBookmarkChange();
+  emitBadgesRefresh('saved_items_updated');
 }
 
 async function hydrateForScope(
-  authUserId: string,
+  authUserId: string | null,
   force = false
 ): Promise<void> {
-  const scopeKey =
-    authUserId && isSupabaseConfigured() ? `user:${authUserId}` : 'guest';
-
-  if (!force && (currentState.loadedScopeKey === scopeKey || activeLoadScope === scopeKey)) {
+  const scopeKey = authUserId ? `user:${authUserId}` : 'guest';
+  const prevScope = storeSnapshot.hydratedScope;
+  if (!force && prevScope === scopeKey) {
     return;
   }
 
-  activeLoadScope = scopeKey;
+  setStoreState({ isLoading: true, hydratedScope: scopeKey });
 
-  if (scopeKey === 'guest') {
-    const local = readLocalPayload();
-    activeLoadScope = null;
-    setState({
-      savedItems: local.savedItems,
-      follows: local.follows,
-      interests: local.interests,
-      loading: false,
-      loadedScopeKey: scopeKey,
+  const local = readLocalPayload();
+  const guestQueue = readGuestQueuePayload();
+
+  if (!authUserId || !isSupabaseConfigured()) {
+    const combinedSavedMap = new Map<string, SavedItemRecord>();
+    for (const item of [...local.savedItems, ...guestQueue.savedItems]) {
+      const canonical = normalizeSavedItemType(item.item_type);
+      combinedSavedMap.set(`${canonical}:${item.item_id}`, {
+        ...item,
+        item_type: canonical,
+      });
+    }
+    const combinedFollowsMap = new Map<string, UserFollowRecord>();
+    for (const f of [...local.follows, ...guestQueue.follows]) {
+      combinedFollowsMap.set(`${f.target_type}:${f.target_id}`, f);
+    }
+    const combinedInterestsMap = new Map<string, UserInterestRecord>();
+    for (const i of [...local.interests, ...guestQueue.interests]) {
+      combinedInterestsMap.set(
+        `${i.interest_type}:${i.interest_value.toLowerCase()}`,
+        i
+      );
+    }
+
+    const nextSaved = Array.from(combinedSavedMap.values());
+    const nextFollows = Array.from(combinedFollowsMap.values());
+    const nextInterests = Array.from(combinedInterestsMap.values());
+
+    writeLocalPayload({
+      savedItems: nextSaved,
+      follows: nextFollows,
+      interests: nextInterests,
+    });
+    writeGuestQueuePayload({
+      savedItems: nextSaved,
+      follows: nextFollows,
+      interests: nextInterests,
+    });
+    notifyBookmarkBus();
+    setStoreState({
+      savedItems: nextSaved,
+      follows: nextFollows,
+      interests: nextInterests,
+      isLoading: false,
     });
     return;
   }
 
-  setState({
-    ...currentState,
-    loading: true,
-  });
-
   try {
+    // Phase I-1: Check for pending guest items to auto-merge into authUserId's account
+    const wasGuestScope = prevScope === 'guest' || prevScope === null;
+    const pendingGuestSavedMap = new Map<string, SavedItemRecord>();
+    for (const item of [
+      ...guestQueue.savedItems,
+      ...(wasGuestScope
+        ? local.savedItems.filter(
+            (s) => !s.user_id || s.id.startsWith('local:')
+          )
+        : []),
+    ]) {
+      const canonical = normalizeSavedItemType(item.item_type);
+      if (item.item_id && isUuid(item.item_id)) {
+        pendingGuestSavedMap.set(`${canonical}:${item.item_id}`, {
+          ...item,
+          item_type: canonical,
+        });
+      }
+    }
+
+    const pendingGuestFollowsMap = new Map<string, UserFollowRecord>();
+    for (const f of [
+      ...guestQueue.follows,
+      ...(wasGuestScope
+        ? local.follows.filter(
+            (fl) => !fl.follower_id || fl.id.startsWith('local:')
+          )
+        : []),
+    ]) {
+      if (f.target_id && isUuid(f.target_id)) {
+        pendingGuestFollowsMap.set(`${f.target_type}:${f.target_id}`, f);
+      }
+    }
+
+    const pendingGuestInterestsMap = new Map<string, UserInterestRecord>();
+    for (const i of [
+      ...guestQueue.interests,
+      ...(wasGuestScope
+        ? local.interests.filter(
+            (it) => !it.user_id || it.id.startsWith('local:')
+          )
+        : []),
+    ]) {
+      if (i.interest_value?.trim()) {
+        pendingGuestInterestsMap.set(
+          `${i.interest_type}:${i.interest_value.trim().toLowerCase()}`,
+          i
+        );
+      }
+    }
+
     const [savedRes, followsRes, interestsRes] = await Promise.all([
       supabase
         .from('user_saved_items')
-        .select('id, item_type, item_id, created_at')
+        .select('id, user_id, item_type, item_id, created_at')
         .eq('user_id', authUserId)
         .order('created_at', { ascending: false }),
       supabase
         .from('user_follows')
-        .select('id, target_type, target_id, created_at')
+        .select('id, follower_id, target_type, target_id, created_at')
         .eq('follower_id', authUserId)
         .order('created_at', { ascending: false }),
       supabase
         .from('user_interests')
-        .select('id, interest_type, interest_value, hub_id, locality_id, category_id, created_at')
+        .select('id, user_id, interest_type, interest_value, created_at')
         .eq('user_id', authUserId)
         .order('created_at', { ascending: false }),
     ]);
 
-    let finalInterestsData: unknown[] | null = interestsRes.data;
-    if (interestsRes.error) {
-      const fallbackRes = await supabase
-        .from('user_interests')
-        .select('id, interest_type, interest_value, created_at')
-        .eq('user_id', authUserId)
-        .order('created_at', { ascending: false });
-      finalInterestsData = fallbackRes.data;
+    let savedItems: SavedItemRecord[] = !savedRes.error
+      ? ((savedRes.data || []) as SavedItemRecord[]).map((r) => ({
+          ...r,
+          item_type: normalizeSavedItemType(r.item_type),
+        }))
+      : local.savedItems;
+    let follows: UserFollowRecord[] = !followsRes.error
+      ? ((followsRes.data || []) as UserFollowRecord[])
+      : local.follows;
+    let interests: UserInterestRecord[] = !interestsRes.error
+      ? ((interestsRes.data || []) as UserInterestRecord[])
+      : local.interests;
+
+    // Auto-merge pending guest saves/follows/interests into Supabase for signed-in user
+    let newlyMergedSavedCount = 0;
+    const existingSavedKeys = new Set(
+      savedItems.map(
+        (s) => `${normalizeSavedItemType(s.item_type)}:${s.item_id}`
+      )
+    );
+    const guestSavesToUpsert = Array.from(
+      pendingGuestSavedMap.values()
+    ).filter(
+      (g) =>
+        !existingSavedKeys.has(
+          `${normalizeSavedItemType(g.item_type)}:${g.item_id}`
+        )
+    );
+
+    if (guestSavesToUpsert.length > 0 && !savedRes.error) {
+      const rowsToUpsert = guestSavesToUpsert.map((g) => ({
+        user_id: authUserId,
+        item_type: normalizeSavedItemType(g.item_type),
+        item_id: g.item_id,
+      }));
+      const { data: upsertedSaved, error: upsertSavedErr } = await supabase
+        .from('user_saved_items')
+        .upsert(rowsToUpsert, {
+          onConflict: 'user_id,item_type,item_id',
+        })
+        .select('id, user_id, item_type, item_id, created_at');
+
+      if (!upsertSavedErr && Array.isArray(upsertedSaved)) {
+        newlyMergedSavedCount = upsertedSaved.length;
+        const mergedMap = new Map<string, SavedItemRecord>();
+        for (const row of [
+          ...(upsertedSaved as SavedItemRecord[]),
+          ...savedItems,
+        ]) {
+          const canonical = normalizeSavedItemType(row.item_type);
+          const k = `${canonical}:${row.item_id}`;
+          if (!mergedMap.has(k)) {
+            mergedMap.set(k, { ...row, item_type: canonical });
+          }
+        }
+        savedItems = Array.from(mergedMap.values());
+      }
     }
 
-    // Guard against stale async responses if user signed out/switched mid-flight
-    if (activeLoadScope !== scopeKey) return;
+    const existingFollowKeys = new Set(
+      follows.map((f) => `${f.target_type}:${f.target_id}`)
+    );
+    const guestFollowsToUpsert = Array.from(
+      pendingGuestFollowsMap.values()
+    ).filter(
+      (f) => !existingFollowKeys.has(`${f.target_type}:${f.target_id}`)
+    );
 
-    const savedItems = (savedRes.data || []) as SavedItemRecord[];
-    const follows = (followsRes.data || []) as FollowRecord[];
-    const interests = (finalInterestsData || []) as InterestRecord[];
+    if (guestFollowsToUpsert.length > 0 && !followsRes.error) {
+      const followRows = guestFollowsToUpsert.map((f) => ({
+        follower_id: authUserId,
+        target_type: f.target_type,
+        target_id: f.target_id,
+      }));
+      const { data: upsertedFollows, error: upsertFollowErr } = await supabase
+        .from('user_follows')
+        .upsert(followRows, {
+          onConflict: 'follower_id,target_type,target_id',
+        })
+        .select('id, follower_id, target_type, target_id, created_at');
+
+      if (!upsertFollowErr && Array.isArray(upsertedFollows)) {
+        const mergedFollowMap = new Map<string, UserFollowRecord>();
+        for (const row of [
+          ...(upsertedFollows as UserFollowRecord[]),
+          ...follows,
+        ]) {
+          const k = `${row.target_type}:${row.target_id}`;
+          if (!mergedFollowMap.has(k)) {
+            mergedFollowMap.set(k, row);
+          }
+        }
+        follows = Array.from(mergedFollowMap.values());
+      }
+    }
+
+    const existingInterestKeys = new Set(
+      interests.map(
+        (i) => `${i.interest_type}:${i.interest_value.toLowerCase()}`
+      )
+    );
+    const currentLocalityCount = interests.filter(
+      (i) => i.interest_type === 'locality'
+    ).length;
+    let localityRoom = Math.max(
+      0,
+      MAX_FAVORITE_LOCALITIES - currentLocalityCount
+    );
+    const guestInterestsToUpsert = Array.from(
+      pendingGuestInterestsMap.values()
+    ).filter((i) => {
+      const k = `${i.interest_type}:${i.interest_value.toLowerCase()}`;
+      if (existingInterestKeys.has(k)) return false;
+      if (i.interest_type === 'locality') {
+        if (localityRoom <= 0) return false;
+        localityRoom -= 1;
+      }
+      return true;
+    });
+
+    if (guestInterestsToUpsert.length > 0 && !interestsRes.error) {
+      const interestRows = guestInterestsToUpsert.map((i) => ({
+        user_id: authUserId,
+        interest_type: i.interest_type,
+        interest_value: i.interest_value.trim(),
+      }));
+      const { data: upsertedInterests, error: upsertInterestErr } =
+        await supabase
+          .from('user_interests')
+          .upsert(interestRows, {
+            onConflict: 'user_id,interest_type,interest_value',
+          })
+          .select('id, user_id, interest_type, interest_value, created_at');
+
+      if (!upsertInterestErr && Array.isArray(upsertedInterests)) {
+        const mergedInterestMap = new Map<string, UserInterestRecord>();
+        for (const row of [
+          ...(upsertedInterests as UserInterestRecord[]),
+          ...interests,
+        ]) {
+          const k = `${row.interest_type}:${row.interest_value.toLowerCase()}`;
+          if (!mergedInterestMap.has(k)) {
+            mergedInterestMap.set(k, row);
+          }
+        }
+        interests = Array.from(mergedInterestMap.values());
+      }
+    }
+
+    // Clear guest queue after merge and emit subtle confirmation toast
+    if (
+      guestQueue.savedItems.length > 0 ||
+      guestQueue.follows.length > 0 ||
+      guestQueue.interests.length > 0 ||
+      newlyMergedSavedCount > 0
+    ) {
+      clearGuestQueuePayload();
+      if (newlyMergedSavedCount > 0) {
+        setAppStatus(
+          'success',
+          `Synced ${newlyMergedSavedCount} saved item${newlyMergedSavedCount === 1 ? '' : 's'} to your account`
+        );
+      }
+    }
 
     writeLocalPayload({ savedItems, follows, interests });
-    setState({
+    notifyBookmarkBus();
+    setStoreState({
       savedItems,
       follows,
       interests,
-      loading: false,
-      loadedScopeKey: scopeKey,
+      isLoading: false,
     });
   } catch {
-    if (activeLoadScope !== scopeKey) return;
-    const fallback = readLocalPayload();
-    setState({
-      savedItems: fallback.savedItems,
-      follows: fallback.follows,
-      interests: fallback.interests,
-      loading: false,
-      loadedScopeKey: scopeKey,
+    notifyBookmarkBus();
+    setStoreState({
+      savedItems: local.savedItems,
+      follows: local.follows,
+      interests: local.interests,
+      isLoading: false,
     });
-  } finally {
-    if (activeLoadScope === scopeKey) {
-      activeLoadScope = null;
-    }
   }
 }
 
-export interface UseSavedInterestsResult {
-  savedItems: SavedItemRecord[];
-  follows: FollowRecord[];
-  interests: InterestRecord[];
-  loading: boolean;
-  isGuest: boolean;
-  savedCounts: {
-    total: number;
-    listing: number;
-    product: number;
-    bulletin: number;
-    vehicle: number;
+async function toggleSaveItem(
+  authUserId: string | null,
+  itemType: SavedItemType,
+  itemId: string
+): Promise<boolean> {
+  const cleanId = itemId.trim();
+  if (!cleanId) return false;
+  const canonicalType = normalizeSavedItemType(itemType);
+
+  const current = storeSnapshot.savedItems;
+  const existing = current.find(
+    (s) =>
+      isMatchingSavedItemType(s.item_type, canonicalType) &&
+      s.item_id === cleanId
+  );
+  const isRemoving = Boolean(existing);
+
+  const optimisticNext = isRemoving
+    ? current.filter(
+        (s) =>
+          !(
+            isMatchingSavedItemType(s.item_type, canonicalType) &&
+            s.item_id === cleanId
+          )
+      )
+    : [
+        {
+          id: `local:${canonicalType}:${cleanId}`,
+          user_id: authUserId || undefined,
+          item_type: canonicalType,
+          item_id: cleanId,
+          created_at: new Date().toISOString(),
+        },
+        ...current,
+      ];
+
+  setStoreState({ savedItems: optimisticNext });
+  const nextPayload = {
+    savedItems: optimisticNext,
+    follows: storeSnapshot.follows,
+    interests: storeSnapshot.interests,
   };
-  isSaved: (type: SavedItemType, id: string) => boolean;
-  toggleSave: (type: SavedItemType, id: string) => Promise<boolean>;
-  isFollowing: (targetType: FollowTargetType, targetId: string) => boolean;
-  toggleFollow: (
-    targetType: FollowTargetType,
-    targetId: string
-  ) => Promise<boolean>;
-  hasInterest: (interestType: InterestType, interestValue: string) => boolean;
-  toggleInterest: (
-    interestType: InterestType,
-    interestValue: string,
-    meta?: ToggleInterestMeta
-  ) => Promise<boolean>;
-  refresh: () => Promise<void>;
+  writeLocalPayload(nextPayload);
+  if (!authUserId) {
+    writeGuestQueuePayload(nextPayload);
+  }
+  notifyBookmarkBus();
+
+  if (!authUserId || !isSupabaseConfigured() || !isUuid(cleanId)) {
+    return !isRemoving;
+  }
+
+  try {
+    if (isRemoving) {
+      const typesToDelete =
+        canonicalType === 'listing'
+          ? ['listing', 'property']
+          : canonicalType === 'product'
+            ? ['product', 'dish']
+            : [canonicalType];
+      const { error } = await supabase
+        .from('user_saved_items')
+        .delete()
+        .eq('user_id', authUserId)
+        .in('item_type', typesToDelete)
+        .eq('item_id', cleanId);
+      if (error) throw error;
+    } else {
+      const { data, error } = await supabase
+        .from('user_saved_items')
+        .upsert(
+          {
+            user_id: authUserId,
+            item_type: canonicalType,
+            item_id: cleanId,
+          },
+          { onConflict: 'user_id,item_type,item_id' }
+        )
+        .select('id, user_id, item_type, item_id, created_at')
+        .single();
+      if (error) throw error;
+      if (data) {
+        const replaced = storeSnapshot.savedItems.map((s) =>
+          isMatchingSavedItemType(s.item_type, canonicalType) &&
+          s.item_id === cleanId
+            ? {
+                ...(data as SavedItemRecord),
+                item_type: canonicalType,
+              }
+            : s
+        );
+        setStoreState({ savedItems: replaced });
+        writeLocalPayload({
+          savedItems: replaced,
+          follows: storeSnapshot.follows,
+          interests: storeSnapshot.interests,
+        });
+      }
+    }
+    return !isRemoving;
+  } catch {
+    setStoreState({ savedItems: current });
+    writeLocalPayload({
+      savedItems: current,
+      follows: storeSnapshot.follows,
+      interests: storeSnapshot.interests,
+    });
+    notifyBookmarkBus();
+    return isRemoving;
+  }
 }
 
-/**
- * Phase 62-A: Unified Saved, Follows & Interests Client Hook
- * - Shares a deduplicated reactive store across all mounted components.
- * - Uses Supabase (`user_saved_items`, `user_follows`, `user_interests`) when signed in,
- *   with optimistic UI updates + rollback on error.
- * - Automatically falls back to `localStorage` for unauthenticated guests.
- * - Triggers `useAppStatus('saving')` -> `'success'` (or `'error'`) on every mutation.
- */
-export function useSavedInterests(): UseSavedInterestsResult {
+async function toggleFollowTarget(
+  authUserId: string | null,
+  targetType: FollowTargetType,
+  targetId: string
+): Promise<boolean> {
+  const cleanId = targetId.trim();
+  if (!cleanId) return false;
+
+  const current = storeSnapshot.follows;
+  const existing = current.find(
+    (f) => f.target_type === targetType && f.target_id === cleanId
+  );
+  const isRemoving = Boolean(existing);
+
+  const optimisticNext = isRemoving
+    ? current.filter(
+        (f) => !(f.target_type === targetType && f.target_id === cleanId)
+      )
+    : [
+        {
+          id: `local:follow:${targetType}:${cleanId}`,
+          follower_id: authUserId || undefined,
+          target_type: targetType,
+          target_id: cleanId,
+          created_at: new Date().toISOString(),
+        },
+        ...current,
+      ];
+
+  setStoreState({ follows: optimisticNext });
+  const nextPayload = {
+    savedItems: storeSnapshot.savedItems,
+    follows: optimisticNext,
+    interests: storeSnapshot.interests,
+  };
+  writeLocalPayload(nextPayload);
+  if (!authUserId) {
+    writeGuestQueuePayload(nextPayload);
+  }
+
+  if (!authUserId || !isSupabaseConfigured() || !isUuid(cleanId)) {
+    return !isRemoving;
+  }
+
+  try {
+    if (isRemoving) {
+      const { error } = await supabase
+        .from('user_follows')
+        .delete()
+        .eq('follower_id', authUserId)
+        .eq('target_type', targetType)
+        .eq('target_id', cleanId);
+      if (error) throw error;
+    } else {
+      const { data, error } = await supabase
+        .from('user_follows')
+        .upsert(
+          {
+            follower_id: authUserId,
+            target_type: targetType,
+            target_id: cleanId,
+          },
+          { onConflict: 'follower_id,target_type,target_id' }
+        )
+        .select('id, follower_id, target_type, target_id, created_at')
+        .single();
+      if (error) throw error;
+      if (data) {
+        const replaced = storeSnapshot.follows.map((f) =>
+          f.target_type === targetType && f.target_id === cleanId
+            ? (data as UserFollowRecord)
+            : f
+        );
+        setStoreState({ follows: replaced });
+        writeLocalPayload({
+          savedItems: storeSnapshot.savedItems,
+          follows: replaced,
+          interests: storeSnapshot.interests,
+        });
+      }
+    }
+    return !isRemoving;
+  } catch {
+    setStoreState({ follows: current });
+    writeLocalPayload({
+      savedItems: storeSnapshot.savedItems,
+      follows: current,
+      interests: storeSnapshot.interests,
+    });
+    return isRemoving;
+  }
+}
+
+async function toggleInterestTag(
+  authUserId: string | null,
+  interestType: InterestType,
+  interestValue: string
+): Promise<boolean> {
+  const cleanVal = interestValue.trim();
+  if (!cleanVal) return false;
+
+  const current = storeSnapshot.interests;
+  const existing = current.find(
+    (i) =>
+      i.interest_type === interestType &&
+      i.interest_value.toLowerCase() === cleanVal.toLowerCase()
+  );
+  const isRemoving = Boolean(existing);
+
+  // Phase I-1: Enforce max 3 favorite localities ("My Area")
+  if (!isRemoving && interestType === 'locality') {
+    const currentLocalities = current.filter(
+      (i) => i.interest_type === 'locality'
+    );
+    if (currentLocalities.length >= MAX_FAVORITE_LOCALITIES) {
+      setAppStatus(
+        'error',
+        `You can select up to ${MAX_FAVORITE_LOCALITIES} favorite localities for My Area`
+      );
+      return false;
+    }
+  }
+
+  const optimisticNext = isRemoving
+    ? current.filter(
+        (i) =>
+          !(
+            i.interest_type === interestType &&
+            i.interest_value.toLowerCase() === cleanVal.toLowerCase()
+          )
+      )
+    : [
+        {
+          id: `local:interest:${interestType}:${cleanVal}`,
+          user_id: authUserId || undefined,
+          interest_type: interestType,
+          interest_value: cleanVal,
+          created_at: new Date().toISOString(),
+        },
+        ...current,
+      ];
+
+  setStoreState({ interests: optimisticNext });
+  const nextPayload = {
+    savedItems: storeSnapshot.savedItems,
+    follows: storeSnapshot.follows,
+    interests: optimisticNext,
+  };
+  writeLocalPayload(nextPayload);
+  if (!authUserId) {
+    writeGuestQueuePayload(nextPayload);
+  }
+
+  if (!authUserId || !isSupabaseConfigured()) {
+    return !isRemoving;
+  }
+
+  try {
+    if (isRemoving) {
+      const { error } = await supabase
+        .from('user_interests')
+        .delete()
+        .eq('user_id', authUserId)
+        .eq('interest_type', interestType)
+        .ilike('interest_value', cleanVal);
+      if (error) throw error;
+    } else {
+      const { data, error } = await supabase
+        .from('user_interests')
+        .upsert(
+          {
+            user_id: authUserId,
+            interest_type: interestType,
+            interest_value: cleanVal,
+          },
+          { onConflict: 'user_id,interest_type,interest_value' }
+        )
+        .select('id, user_id, interest_type, interest_value, created_at')
+        .single();
+      if (error) throw error;
+      if (data) {
+        const replaced = storeSnapshot.interests.map((i) =>
+          i.interest_type === interestType &&
+          i.interest_value.toLowerCase() === cleanVal.toLowerCase()
+            ? (data as UserInterestRecord)
+            : i
+        );
+        setStoreState({ interests: replaced });
+        writeLocalPayload({
+          savedItems: storeSnapshot.savedItems,
+          follows: storeSnapshot.follows,
+          interests: replaced,
+        });
+      }
+    }
+    return !isRemoving;
+  } catch {
+    setStoreState({ interests: current });
+    writeLocalPayload({
+      savedItems: storeSnapshot.savedItems,
+      follows: storeSnapshot.follows,
+      interests: current,
+    });
+    return isRemoving;
+  }
+}
+
+export function useSavedInterests() {
   const { user: authUser } = useAuth();
-  const authUserId = authUser?.id || '';
-  const { setStatus } = useAppStatus();
+  const authUserId = authUser?.id || null;
 
   const snapshot = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    getServerSnapshot
+    subscribeToStore,
+    getStoreSnapshot,
+    getServerStoreSnapshot
   );
 
+  const { isLoading, savedItems, follows, interests } = snapshot;
+
   useEffect(() => {
-    void hydrateForScope(authUserId, false);
+    void hydrateForScope(authUserId);
   }, [authUserId]);
 
-  const savedKeySet = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of snapshot.savedItems) {
-      set.add(`${item.item_type}:${item.item_id}`);
-    }
-    return set;
-  }, [snapshot.savedItems]);
+  const savedSet = useMemo(
+    () =>
+      new Set(
+        savedItems.map(
+          (s) => `${normalizeSavedItemType(s.item_type)}:${s.item_id}`
+        )
+      ),
+    [savedItems]
+  );
 
-  const followKeySet = useMemo(() => {
-    const set = new Set<string>();
-    for (const row of snapshot.follows) {
-      set.add(`${row.target_type}:${row.target_id}`);
-    }
-    return set;
-  }, [snapshot.follows]);
+  const followSet = useMemo(
+    () => new Set(follows.map((f) => `${f.target_type}:${f.target_id}`)),
+    [follows]
+  );
 
-  const interestKeySet = useMemo(() => {
-    const set = new Set<string>();
-    for (const row of snapshot.interests) {
-      set.add(`${row.interest_type}:${row.interest_value.trim().toLowerCase()}`);
-    }
-    return set;
-  }, [snapshot.interests]);
+  const interestSet = useMemo(
+    () =>
+      new Set(
+        interests.map(
+          (i) => `${i.interest_type}:${i.interest_value.toLowerCase()}`
+        )
+      ),
+    [interests]
+  );
 
-  const savedCounts = useMemo(() => {
-    let listing = 0;
-    let product = 0;
-    let bulletin = 0;
-    let vehicle = 0;
-    for (const item of snapshot.savedItems) {
-      if (item.item_type === 'listing') listing += 1;
-      else if (item.item_type === 'product') product += 1;
-      else if (item.item_type === 'bulletin') bulletin += 1;
-      else if (item.item_type === 'vehicle') vehicle += 1;
+  const favoriteLocalities = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of interests) {
+      if (item.interest_type !== 'locality') continue;
+      const val = item.interest_value.trim();
+      if (!val) continue;
+      const lower = val.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      list.push(val);
+      if (list.length >= MAX_FAVORITE_LOCALITIES) break;
     }
-    return {
-      total: snapshot.savedItems.length,
-      listing,
-      product,
-      bulletin,
-      vehicle,
-    };
-  }, [snapshot.savedItems]);
+    return list;
+  }, [interests]);
 
   const isSaved = useCallback(
-    (type: SavedItemType, id: string): boolean => {
-      if (!id) return false;
-      return savedKeySet.has(`${type}:${id}`);
+    (itemType: SavedItemType, itemId?: string | null): boolean => {
+      if (!itemId) return false;
+      const canonical = normalizeSavedItemType(itemType);
+      return savedSet.has(`${canonical}:${itemId.trim()}`);
     },
-    [savedKeySet]
+    [savedSet]
   );
 
   const isFollowing = useCallback(
-    (targetType: FollowTargetType, targetId: string): boolean => {
+    (targetType: FollowTargetType, targetId?: string | null): boolean => {
       if (!targetId) return false;
-      return followKeySet.has(`${targetType}:${targetId}`);
+      return followSet.has(`${targetType}:${targetId.trim()}`);
     },
-    [followKeySet]
+    [followSet]
   );
 
   const hasInterest = useCallback(
-    (interestType: InterestType, interestValue: string): boolean => {
-      const normalized = interestValue.trim().toLowerCase();
-      if (!normalized) return false;
-      return interestKeySet.has(`${interestType}:${normalized}`);
+    (interestType: InterestType, interestValue?: string | null): boolean => {
+      if (!interestValue) return false;
+      return interestSet.has(
+        `${interestType}:${interestValue.trim().toLowerCase()}`
+      );
     },
-    [interestKeySet]
+    [interestSet]
   );
 
   const toggleSave = useCallback(
-    async (type: SavedItemType, id: string): Promise<boolean> => {
-      const cleanId = id.trim();
-      if (!cleanId) return false;
-
-      const prevState = currentState;
-      const alreadySaved = prevState.savedItems.some(
-        (item) => item.item_type === type && item.item_id === cleanId
+    async (itemType: SavedItemType, itemId: string): Promise<boolean> => {
+      const nowSaved = await toggleSaveItem(authUserId, itemType, itemId);
+      setAppStatus(
+        'success',
+        nowSaved ? 'Saved to bookmarks' : 'Removed from saved'
       );
-      const nextSaved = !alreadySaved;
-
-      const nextSavedItems: SavedItemRecord[] = alreadySaved
-        ? prevState.savedItems.filter(
-            (item) => !(item.item_type === type && item.item_id === cleanId)
-          )
-        : [
-            {
-              item_type: type,
-              item_id: cleanId,
-              created_at: new Date().toISOString(),
-            },
-            ...prevState.savedItems,
-          ];
-
-      // Optimistic update
-      setState({
-        ...prevState,
-        savedItems: nextSavedItems,
-      });
-      writeLocalPayload({
-        savedItems: nextSavedItems,
-        follows: prevState.follows,
-        interests: prevState.interests,
-      });
-      setStatus('saving');
-
-      const canPersistRemote =
-        Boolean(authUserId) &&
-        isSupabaseConfigured() &&
-        UUID_REGEX.test(cleanId);
-
-      if (!canPersistRemote) {
-        if (type === 'listing') emitBookmarkChange();
-        setStatus('success', nextSaved ? 'Saved' : 'Removed');
-        return nextSaved;
-      }
-
-      try {
-        if (nextSaved) {
-          const { error } = await guardWrite(supabase.from('user_saved_items').upsert(
-            {
-              user_id: authUserId,
-              item_type: type,
-              item_id: cleanId,
-            },
-            { onConflict: 'user_id,item_type,item_id' }
-          ).select(), 'User saved items');
-          if (error) throw error;
-        } else {
-          const { error } = await supabase
-            .from('user_saved_items')
-            .delete()
-            .eq('user_id', authUserId)
-            .eq('item_type', type)
-            .eq('item_id', cleanId);
-          if (error) throw error;
-        }
-
-        if (type === 'listing') emitBookmarkChange();
-        setStatus('success', nextSaved ? 'Saved' : 'Removed');
-        return nextSaved;
-      } catch {
-        // Roll back optimistic state on database failure
-        setState(prevState);
-        writeLocalPayload({
-          savedItems: prevState.savedItems,
-          follows: prevState.follows,
-          interests: prevState.interests,
-        });
-        setStatus('error', 'Could not save');
-        return alreadySaved;
-      }
+      return nowSaved;
     },
-    [authUserId, setStatus]
+    [authUserId]
   );
 
   const toggleFollow = useCallback(
@@ -458,227 +965,82 @@ export function useSavedInterests(): UseSavedInterestsResult {
       targetType: FollowTargetType,
       targetId: string
     ): Promise<boolean> => {
-      const cleanId = targetId.trim();
-      if (!cleanId) return false;
-
-      const prevState = currentState;
-      const alreadyFollowing = prevState.follows.some(
-        (row) => row.target_type === targetType && row.target_id === cleanId
+      const nowFollowing = await toggleFollowTarget(
+        authUserId,
+        targetType,
+        targetId
       );
-      const nextFollowing = !alreadyFollowing;
-
-      const nextFollows: FollowRecord[] = alreadyFollowing
-        ? prevState.follows.filter(
-            (row) =>
-              !(row.target_type === targetType && row.target_id === cleanId)
-          )
-        : [
-            {
-              target_type: targetType,
-              target_id: cleanId,
-              created_at: new Date().toISOString(),
-            },
-            ...prevState.follows,
-          ];
-
-      setState({
-        ...prevState,
-        follows: nextFollows,
-      });
-      writeLocalPayload({
-        savedItems: prevState.savedItems,
-        follows: nextFollows,
-        interests: prevState.interests,
-      });
-      setStatus('saving');
-
-      const canPersistRemote =
-        Boolean(authUserId) &&
-        isSupabaseConfigured() &&
-        UUID_REGEX.test(cleanId);
-
-      if (!canPersistRemote) {
-        setStatus('success', nextFollowing ? 'Following' : 'Unfollowed');
-        return nextFollowing;
-      }
-
-      try {
-        if (nextFollowing) {
-          const { error } = await guardWrite(supabase.from('user_follows').upsert(
-            {
-              follower_id: authUserId,
-              target_type: targetType,
-              target_id: cleanId,
-            },
-            { onConflict: 'follower_id,target_type,target_id' }
-          ).select(), 'User follows');
-          if (error) throw error;
-        } else {
-          const { error } = await supabase
-            .from('user_follows')
-            .delete()
-            .eq('follower_id', authUserId)
-            .eq('target_type', targetType)
-            .eq('target_id', cleanId);
-          if (error) throw error;
-        }
-
-        setStatus('success', nextFollowing ? 'Following' : 'Unfollowed');
-        return nextFollowing;
-      } catch {
-        setState(prevState);
-        writeLocalPayload({
-          savedItems: prevState.savedItems,
-          follows: prevState.follows,
-          interests: prevState.interests,
-        });
-        setStatus('error', 'Follow failed');
-        return alreadyFollowing;
-      }
+      setAppStatus(
+        'success',
+        nowFollowing ? 'Following updates' : 'Unfollowed'
+      );
+      return nowFollowing;
     },
-    [authUserId, setStatus]
+    [authUserId]
   );
 
   const toggleInterest = useCallback(
     async (
       interestType: InterestType,
-      interestValue: string,
-      meta?: ToggleInterestMeta
+      interestValue: string
     ): Promise<boolean> => {
-      const cleanValue = interestValue.trim();
-      if (!cleanValue) return false;
-      const lowerValue = cleanValue.toLowerCase();
-
-      const validHubId =
-        meta?.hubId && UUID_REGEX.test(meta.hubId) ? meta.hubId : null;
-      const validLocalityId =
-        meta?.localityId && UUID_REGEX.test(meta.localityId)
-          ? meta.localityId
-          : null;
-      const validCategoryId =
-        meta?.categoryId && UUID_REGEX.test(meta.categoryId)
-          ? meta.categoryId
-          : null;
-
-      const prevState = currentState;
-      const existingRow = prevState.interests.find(
-        (row) =>
-          row.interest_type === interestType &&
-          row.interest_value.trim().toLowerCase() === lowerValue
+      const nowSelected = await toggleInterestTag(
+        authUserId,
+        interestType,
+        interestValue
       );
-      const nextActive = !existingRow;
-
-      const nextInterests: InterestRecord[] = existingRow
-        ? prevState.interests.filter(
-            (row) =>
-              !(
-                row.interest_type === interestType &&
-                row.interest_value.trim().toLowerCase() === lowerValue
-              )
-          )
-        : [
-            {
-              interest_type: interestType,
-              interest_value: cleanValue,
-              hub_id: validHubId,
-              locality_id: validLocalityId,
-              category_id: validCategoryId,
-              created_at: new Date().toISOString(),
-            },
-            ...prevState.interests,
-          ];
-
-      setState({
-        ...prevState,
-        interests: nextInterests,
-      });
-      writeLocalPayload({
-        savedItems: prevState.savedItems,
-        follows: prevState.follows,
-        interests: nextInterests,
-      });
-      setStatus('saving');
-
-      const canPersistRemote = Boolean(authUserId) && isSupabaseConfigured();
-
-      if (!canPersistRemote) {
-        setStatus('success', nextActive ? 'Tracked' : 'Removed');
-        return nextActive;
-      }
-
-      try {
-        if (nextActive) {
-          const payloadWithMeta: Record<string, unknown> = {
-            user_id: authUserId,
-            interest_type: interestType,
-            interest_value: cleanValue,
-            ...(validHubId ? { hub_id: validHubId } : {}),
-            ...(validLocalityId ? { locality_id: validLocalityId } : {}),
-            ...(validCategoryId ? { category_id: validCategoryId } : {}),
-          };
-          const { error } = await guardWrite(supabase
-            .from('user_interests')
-            .upsert(payloadWithMeta, {
-              onConflict: 'user_id,interest_type,interest_value',
-            }).select(), 'User interests');
-          if (error) {
-            const { error: fallbackError } = await guardWrite(supabase
-              .from('user_interests')
-              .upsert(
-                {
-                  user_id: authUserId,
-                  interest_type: interestType,
-                  interest_value: cleanValue,
-                },
-                { onConflict: 'user_id,interest_type,interest_value' }
-              ).select(), 'User interests');
-            if (fallbackError) throw fallbackError;
-          }
-        } else {
-          const { error } = await supabase
-            .from('user_interests')
-            .delete()
-            .eq('user_id', authUserId)
-            .eq('interest_type', interestType)
-            .eq('interest_value', existingRow.interest_value);
-          if (error) throw error;
-        }
-
-        setStatus('success', nextActive ? 'Tracked' : 'Removed');
-        return nextActive;
-      } catch {
-        setState(prevState);
-        writeLocalPayload({
-          savedItems: prevState.savedItems,
-          follows: prevState.follows,
-          interests: prevState.interests,
-        });
-        setStatus('error', 'Update failed');
-        return Boolean(existingRow);
-      }
+      return nowSelected;
     },
-    [authUserId, setStatus]
+    [authUserId]
   );
 
-  const refresh = useCallback(async () => {
+  const toggleFavoriteLocality = useCallback(
+    async (
+      localityValue: string
+    ): Promise<{ selected: boolean; limitReached: boolean }> => {
+      const cleanVal = localityValue.trim();
+      if (!cleanVal) return { selected: false, limitReached: false };
+      const alreadyHas = hasInterest('locality', cleanVal);
+      if (!alreadyHas && favoriteLocalities.length >= MAX_FAVORITE_LOCALITIES) {
+        setAppStatus(
+          'error',
+          `You can select up to ${MAX_FAVORITE_LOCALITIES} favorite localities for My Area`
+        );
+        return { selected: false, limitReached: true };
+      }
+      const nextSelected = await toggleInterestTag(
+        authUserId,
+        'locality',
+        cleanVal
+      );
+      setAppStatus(
+        'success',
+        nextSelected
+          ? `Added ${cleanVal} to My Area`
+          : `Removed ${cleanVal} from My Area`
+      );
+      return { selected: nextSelected, limitReached: false };
+    },
+    [authUserId, favoriteLocalities.length, hasInterest]
+  );
+
+  const refreshSavedInterests = useCallback(async () => {
     await hydrateForScope(authUserId, true);
   }, [authUserId]);
 
   return {
-    savedItems: snapshot.savedItems,
-    follows: snapshot.follows,
-    interests: snapshot.interests,
-    loading: snapshot.loading,
-    isGuest: !authUserId,
-    savedCounts,
+    isLoading,
+    savedItems,
+    follows,
+    interests,
+    favoriteLocalities,
     isSaved,
-    toggleSave,
     isFollowing,
-    toggleFollow,
     hasInterest,
+    toggleSave,
+    toggleFollow,
     toggleInterest,
-    refresh,
+    toggleFavoriteLocality,
+    refreshSavedInterests,
   };
 }
-
-export default useSavedInterests;

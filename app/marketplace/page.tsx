@@ -13,7 +13,6 @@ import {
   Loader2,
   MapPin,
   MessageCircle,
-  Package,
   Printer,
   RefreshCw,
   Search,
@@ -44,6 +43,7 @@ import {
 } from '@/lib/supabase/platform-settings';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import { ModulePausedGuard } from '@/components/shared/ModulePausedGuard';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { MarketplaceGridSkeleton } from '@/components/shared/Skeletons';
 import { ShareButton } from '@/components/ui/ShareButton';
@@ -259,9 +259,12 @@ function ProductThumbnail({
 
   if (!src || failed) {
     return (
-      <div className="aspect-[4/3] w-full bg-[var(--ps-surface-alt)] flex flex-col items-center justify-center gap-2 px-4 text-center border-b border-[var(--ps-border)]/70">
-        <div className="w-10 h-10 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] flex items-center justify-center text-[var(--ps-text-muted)]">
-          <Package className="w-5 h-5" aria-hidden="true" />
+      <div
+        data-testid="marketplace-thumb-ddoodle-fallback"
+        className="aspect-[4/3] w-full bg-[var(--ps-surface-alt)] flex flex-col items-center justify-center gap-2 px-4 text-center border-b border-[var(--ps-border)]/70"
+      >
+        <div className="w-11 h-11 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] flex items-center justify-center text-[var(--ps-text-muted)]">
+          <DDoodleLogo variant="icon" size={28} />
         </div>
         <span className="text-[11px] font-medium text-[var(--ps-text-muted)] truncate max-w-full">
           {category}
@@ -323,6 +326,7 @@ export default function MarketplacePage() {
 
   // Pass R2: 3-Tab Cohesive Shop & Food Marketplace
   const [activeTopTab, setActiveTopTab] = useState<MarketplaceTopTab>('shops');
+  const [followingOnly, setFollowingOnly] = useState<boolean>(false);
   const [foodDietaryFilter, setFoodDietaryFilter] =
     useState<FoodDietaryFilter>('all');
   const [foodDishes, setFoodDishes] = useState<MarketplaceDishItem[]>([]);
@@ -543,6 +547,9 @@ export default function MarketplacePage() {
   const filteredFoodDishes = useMemo(() => {
     const q = debouncedSearch.toLowerCase();
     return foodDishes.filter((dish) => {
+      if (followingOnly && !isFollowing('shop_listing', dish.listingId)) {
+        return false;
+      }
       if (foodDietaryFilter !== 'all' && dish.dietaryType !== foodDietaryFilter) {
         return false;
       }
@@ -558,7 +565,19 @@ export default function MarketplacePage() {
       }
       return true;
     });
-  }, [foodDishes, foodDietaryFilter, debouncedSearch, hubLocalities]);
+  }, [
+    foodDishes,
+    followingOnly,
+    isFollowing,
+    foodDietaryFilter,
+    debouncedSearch,
+    hubLocalities,
+  ]);
+
+  const displayedProducts = useMemo(() => {
+    if (!followingOnly) return products;
+    return products.filter((p) => isFollowing('shop_listing', p.listingId));
+  }, [products, followingOnly, isFollowing]);
 
   const filteredPrintShops = useMemo(() => {
     const q = debouncedSearch.toLowerCase();
@@ -1146,6 +1165,20 @@ export default function MarketplacePage() {
               </button>
             );
           })}
+          <button
+            type="button"
+            aria-pressed={followingOnly}
+            data-testid="marketplace-filter-following"
+            onClick={() => setFollowingOnly((prev) => !prev)}
+            className={`h-8 px-3 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              followingOnly
+                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Following</span>
+          </button>
         </div>
         )}
 
@@ -1176,6 +1209,20 @@ export default function MarketplacePage() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              aria-pressed={followingOnly}
+              data-testid="marketplace-food-filter-following"
+              onClick={() => setFollowingOnly((prev) => !prev)}
+              className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                followingOnly
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                  : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Following</span>
+            </button>
           </div>
         )}
 
@@ -1239,6 +1286,7 @@ export default function MarketplacePage() {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {filteredFoodDishes.map((dish) => {
+                const dishSaved = isSaved('dish', dish.id);
                 const dietDotClass =
                   dish.dietaryType === 'veg'
                     ? 'border-emerald-600 text-emerald-600'
@@ -1258,11 +1306,32 @@ export default function MarketplacePage() {
                     className="group rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden flex flex-col justify-between hover:border-[var(--ps-accent)]/60 transition-colors"
                   >
                     <div>
-                      <ProductThumbnail
-                        src={dish.imageUrl}
-                        alt={dish.name}
-                        category={dish.category}
-                      />
+                      <div className="relative">
+                        <ProductThumbnail
+                          src={dish.imageUrl}
+                          alt={dish.name}
+                          category={dish.category}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void toggleSave('dish', dish.id)}
+                          aria-label={
+                            dishSaved ? 'Remove dish from saved' : 'Save dish'
+                          }
+                          title={dishSaved ? 'Saved' : 'Save dish'}
+                          data-testid={`marketplace-save-dish-${dish.id}`}
+                          className={`absolute top-2 right-2 w-8 h-8 rounded-lg border backdrop-blur-md inline-flex items-center justify-center transition-colors shadow-xs cursor-pointer ${
+                            dishSaved
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
+                              : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]'
+                          }`}
+                        >
+                          <Bookmark
+                            className={`w-3.5 h-3.5 ${dishSaved ? 'fill-current' : ''}`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </div>
                       <div className="p-3.5 space-y-2">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text-muted)]">
@@ -1276,9 +1345,27 @@ export default function MarketplacePage() {
                             </span>
                             <span className="truncate">{dish.category}</span>
                           </span>
-                          <span className="font-bold text-sm text-[var(--ps-text)] tabular-nums">
-                            {formatInrPrice(dish.priceInr)}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-sm text-[var(--ps-text)] tabular-nums">
+                              {formatInrPrice(dish.priceInr)}
+                            </span>
+                            {dish.listingId && (
+                              <ShareButton
+                                compact
+                                title={dish.name}
+                                subtitle={dish.restaurantName}
+                                text={`${dish.name} (${formatInrPrice(dish.priceInr)}) at ${dish.restaurantName} on DD oodle`}
+                                url={`/listing/${encodeURIComponent(dish.listingId)}?tab=menu&dish=${encodeURIComponent(dish.id)}&item=${encodeURIComponent(dish.id)}#dish-${encodeURIComponent(dish.id)}`}
+                                imageUrl={dish.imageUrl || null}
+                                categoryLabel={dish.category}
+                                verticalBadge="Food & Dining"
+                                locality={dish.restaurantLocality}
+                                priceLabel={formatInrPrice(dish.priceInr)}
+                                label={`Share ${dish.name}`}
+                                testId={`share-marketplace-dish-${dish.id}`}
+                              />
+                            )}
+                          </div>
                         </div>
                         <h2 className="text-sm font-bold text-[var(--ps-text)] line-clamp-2">
                           {dish.name}
@@ -1305,7 +1392,7 @@ export default function MarketplacePage() {
                     </div>
                     <div className="px-3.5 pb-3.5">
                       <Link
-                        href={`/listing/${encodeURIComponent(dish.listingId)}`}
+                        href={`/listing/${encodeURIComponent(dish.listingId)}?tab=menu&dish=${encodeURIComponent(dish.id)}&item=${encodeURIComponent(dish.id)}#dish-${encodeURIComponent(dish.id)}`}
                         className="min-h-[44px] h-11 w-full rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity"
                       >
                         <span>Order from Kitchen</span>
@@ -1441,7 +1528,7 @@ export default function MarketplacePage() {
       {/* Initial Loading Skeleton Grid */}
       {isInitialLoading ? (
         <MarketplaceGridSkeleton count={6} />
-      ) : products.length === 0 ? (
+      ) : displayedProducts.length === 0 ? (
         /* Empty State */
         <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
           <div className="w-11 h-11 mx-auto rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] flex items-center justify-center text-[var(--ps-text-muted)]">
@@ -1449,17 +1536,29 @@ export default function MarketplacePage() {
           </div>
           <div className="space-y-1">
             <h2 className="text-base font-bold text-[var(--ps-text)]">
-              {selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput
+              {selectedCategory !== 'All' ||
+              selectedSubcategoryId !== 'all' ||
+              searchInput ||
+              followingOnly
                 ? `No matching products found in ${activeHubName}`
                 : `Shop & Food in ${activeHubName} is just getting started`}
             </h2>
             <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
-              {selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput
-                ? 'Try adjusting your search keywords or switching to another product category.'
-                : 'No shop has published products yet. Open your shop and be the first to sell locally.'}
+              {followingOnly
+                ? 'Follow local shops to filter their products here in one tap.'
+                : selectedCategory !== 'All' ||
+                    selectedSubcategoryId !== 'all' ||
+                    searchInput
+                  ? 'Try adjusting your search keywords or switching to another product category.'
+                  : 'No shop has published products yet. Open your shop and be the first to sell locally.'}
             </p>
           </div>
-          {!(selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput) && (
+          {!(
+            selectedCategory !== 'All' ||
+            selectedSubcategoryId !== 'all' ||
+            searchInput ||
+            followingOnly
+          ) && (
             <Link
               href="/onboarding?track=business"
               data-testid="marketplace-zero-data-cta"
@@ -1468,13 +1567,17 @@ export default function MarketplacePage() {
               Open your shop
             </Link>
           )}
-          {(selectedCategory !== 'All' || selectedSubcategoryId !== 'all' || searchInput) && (
+          {(selectedCategory !== 'All' ||
+            selectedSubcategoryId !== 'all' ||
+            searchInput ||
+            followingOnly) && (
             <button
               type="button"
               onClick={() => {
                 setSelectedCategory('All');
                 setSelectedSubcategoryId('all');
                 setSearchInput('');
+                setFollowingOnly(false);
               }}
               className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
             >
@@ -1487,9 +1590,14 @@ export default function MarketplacePage() {
           {/* Results Summary Bar */}
           <div className="flex items-center justify-between text-xs text-[var(--ps-text-muted)]">
             <span className="tabular-nums">
-              Showing <strong className="text-[var(--ps-text)]">{products.length}</strong>{' '}
-              {products.length === 1 ? 'product' : 'products'} in {activeHubName}
+              Showing{' '}
+              <strong className="text-[var(--ps-text)]">
+                {displayedProducts.length}
+              </strong>{' '}
+              {displayedProducts.length === 1 ? 'product' : 'products'} in{' '}
+              {activeHubName}
               {selectedCategory !== 'All' ? ` • ${selectedCategory}` : ''}
+              {followingOnly ? ' • Following' : ''}
             </span>
           </div>
 
@@ -1498,7 +1606,7 @@ export default function MarketplacePage() {
             data-testid="marketplace-product-grid"
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
           >
-            {products.map((product) => {
+            {displayedProducts.map((product) => {
               const whatsappHref = buildWhatsAppEnquiryHref(
                 product,
                 office.whatsapp_enquiry_template,
@@ -1602,7 +1710,7 @@ export default function MarketplacePage() {
                             title={splitSamplePrefix(product.title).title}
                             subtitle={splitSamplePrefix(product.shopName).title}
                             text={`${splitSamplePrefix(product.title).title} (${formatInrPrice(product.price)}/${product.unit}) at ${splitSamplePrefix(product.shopName).title} on DD oodle`}
-                            url={`/listing/${encodeURIComponent(product.listingId)}?item=${encodeURIComponent(product.id)}`}
+                            url={`/listing/${encodeURIComponent(product.listingId)}?tab=catalogue&product=${encodeURIComponent(product.id)}&item=${encodeURIComponent(product.id)}#product-${encodeURIComponent(product.id)}`}
                             imageUrl={product.thumbnailUrl || null}
                             categoryLabel={product.category}
                             verticalBadge="Local Shop"

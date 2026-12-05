@@ -155,11 +155,6 @@ export function ShareSheetModal({
   const hasValidImage = Boolean(
     normalizedImg && failedImageUrl !== normalizedImg
   );
-  const titleInitials = (payload?.monogram?.trim() || payload?.title || 'DD')
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w.charAt(0).toUpperCase())
-    .join('');
 
   return createPortal(
     <AnimatePresence>
@@ -244,13 +239,11 @@ export function ShareSheetModal({
                         className="object-cover"
                       />
                     ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[var(--ps-accent)]/15 to-[var(--ps-accent)]/5 text-[var(--ps-accent)]">
-                        <span className="text-base font-black tracking-tight">
-                          {titleInitials || 'DD'}
-                        </span>
-                        <span className="mt-0.5 text-[9px] font-bold uppercase tracking-wider opacity-75">
-                          DD oodle
-                        </span>
+                      <div
+                        data-testid="share-card-brand-logo-fallback"
+                        className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[var(--ps-accent)]/15 to-[var(--ps-accent)]/5 text-[var(--ps-accent)]"
+                      >
+                        <DDoodleLogo variant="icon" size={38} />
                       </div>
                     )}
                     {payload.isVerified && (

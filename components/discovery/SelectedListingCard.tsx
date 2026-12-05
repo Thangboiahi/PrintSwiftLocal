@@ -5,28 +5,19 @@ import Image from 'next/image';
 import {
   ArrowLeft,
   BadgeCheck,
-  BedDouble,
-  Briefcase,
-  Building2,
-  Calendar,
   Compass,
-  Home,
-  Landmark,
   Loader2,
   MapPin,
   Navigation,
   PanelRightOpen,
-  Printer,
   Star,
-  Store,
-  Trophy,
-  UtensilsCrossed,
   X,
-  type LucideIcon,
 } from 'lucide-react';
 import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { resolveListingPrimaryAction } from '@/lib/discovery/listing-actions';
+import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
 import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import { useAppStore } from '@/lib/store';
@@ -70,52 +61,14 @@ function computeSelectedDistancePill(
   return `${km.toFixed(1)} km`;
 }
 
-/** Text-free vertical icon map for `ListingVerticalConfig.iconKey`. */
-const VERTICAL_ICON_COMPONENTS: Record<ListingVerticalIconKey, LucideIcon> = {
-  printer: Printer,
-  calendar: Calendar,
-  bed: BedDouble,
-  store: Store,
-  utensils: UtensilsCrossed,
-  home: Home,
-  landmark: Landmark,
-  briefcase: Briefcase,
-};
-
-function CategoryFallbackIcon({
-  category,
-  iconKey,
-  className = 'w-5 h-5',
-}: {
-  category: ListingCategory;
-  iconKey?: ListingVerticalIconKey | null;
-  className?: string;
-}) {
-  if (iconKey) {
-    const Icon = VERTICAL_ICON_COMPONENTS[iconKey];
-    return <Icon className={className} aria-hidden="true" />;
-  }
-  switch (category) {
-    case 'real_estate':
-      return <Building2 className={className} aria-hidden="true" />;
-    case 'business':
-      return <Store className={className} aria-hidden="true" />;
-    case 'service':
-      return <Briefcase className={className} aria-hidden="true" />;
-    case 'sports':
-      return <Trophy className={className} aria-hidden="true" />;
-    case 'public_place':
-    default:
-      return <Landmark className={className} aria-hidden="true" />;
-  }
-}
-
 export interface ListingThumbnailProps {
   src?: string;
   alt: string;
   category: ListingCategory;
   /** Optional vertical icon (from `getListingVerticalConfig().iconKey`) for the no-image fallback. */
   iconKey?: ListingVerticalIconKey | null;
+  /** Forces the Official DD oodle brand emblem in the logo/thumbnail slot (never falls back to cover/stock photos). */
+  forceOfficialLogo?: boolean;
   show360Badge?: boolean;
   priority?: boolean;
   className?: string;
@@ -126,8 +79,7 @@ export interface ListingThumbnailProps {
 export function ListingThumbnail({
   src,
   alt,
-  category,
-  iconKey,
+  forceOfficialLogo = false,
   show360Badge = false,
   priority = false,
   className = 'w-24 h-24 sm:w-[100px] sm:h-[100px]',
@@ -136,12 +88,13 @@ export function ListingThumbnail({
 }: ListingThumbnailProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const trimmedSrc = src?.trim() || null;
-  const showFallback = !trimmedSrc || failedSrc === trimmedSrc;
+  const showFallback = forceOfficialLogo || !trimmedSrc || failedSrc === trimmedSrc;
 
   return (
     <div
       data-testid={testId}
       data-image-fallback={showFallback ? 'true' : 'false'}
+      data-official-logo={forceOfficialLogo ? 'true' : undefined}
       className={`relative rounded-xl overflow-hidden bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] shrink-0 select-none ${className}`}
     >
       {!showFallback && trimmedSrc ? (
@@ -161,14 +114,11 @@ export function ListingThumbnail({
       ) : (
         <div
           role="img"
-          aria-label={alt}
-          className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[var(--ps-surface-alt)] to-[var(--ps-bg)] text-[var(--ps-text-muted)]"
+          aria-label={forceOfficialLogo ? `${alt} — Official DD oodle` : alt}
+          data-testid={forceOfficialLogo ? 'ddoodle-official-logo' : 'ddoodle-logo-fallback'}
+          className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[var(--ps-surface)] via-[var(--ps-surface-alt)] to-[var(--ps-bg)] text-[var(--ps-text-muted)]"
         >
-          <CategoryFallbackIcon
-            category={category}
-            iconKey={iconKey}
-            className="w-6 h-6 text-[var(--ps-accent)]/80 shrink-0"
-          />
+          <DDoodleLogo variant="icon" size={forceOfficialLogo ? 32 : 28} />
         </div>
       )}
 
@@ -295,14 +245,20 @@ export function SelectedListingCard({
         className="flex items-center gap-2.5 rounded-xl -m-1 p-1 cursor-pointer hover:bg-[var(--ps-surface-alt)]/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
       >
         <div className="relative shrink-0">
-          <ListingThumbnail
-            src={listing.coverImage}
-            alt={cleanTitle}
-            category={listing.category}
-            iconKey={config.iconKey}
-            show360Badge={has360}
-            className="w-14 h-14 sm:w-16 sm:h-16 shrink-0"
-          />
+          {(() => {
+            const logoDisplay = resolveListingLogoDisplay(listing, printProfile);
+            return (
+              <ListingThumbnail
+                src={logoDisplay.thumbnailUrl ?? undefined}
+                forceOfficialLogo={logoDisplay.useOfficialDDoodleLogo}
+                alt={cleanTitle}
+                category={listing.category}
+                iconKey={config.iconKey}
+                show360Badge={has360}
+                className="w-14 h-14 sm:w-16 sm:h-16 shrink-0"
+              />
+            );
+          })()}
           {isVerified && (
             <span
               title="Verified on DD oodle"

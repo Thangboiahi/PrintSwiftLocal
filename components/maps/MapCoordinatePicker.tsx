@@ -878,13 +878,14 @@ export function MapCoordinatePicker({
     >
       {apiKeyAvailable && !useVectorStylePreview ? (
         <GoogleMap
-          key={`${mapInstanceId}-${resolvedCloudConfig.mapId}-${resolvedCloudConfig.colorScheme}`}
+          key={`${mapInstanceId}-${resolvedCloudConfig.useClientStyles ? 'dd-styled' : resolvedCloudConfig.mapId}-${resolvedCloudConfig.variant}`}
           id={mapInstanceId}
-          mapId={resolvedCloudConfig.mapId}
+          mapId={resolvedCloudConfig.useClientStyles ? undefined : resolvedCloudConfig.mapId}
+          styles={resolvedCloudConfig.useClientStyles ? resolvedCloudConfig.clientStyles : undefined}
           defaultCenter={safeCoords}
           defaultZoom={cameraZoom}
           mapTypeId={pickerMapType}
-          colorScheme={resolvedCloudConfig.colorScheme}
+          colorScheme={resolvedCloudConfig.useClientStyles ? undefined : resolvedCloudConfig.colorScheme}
           backgroundColor={resolvedCloudConfig.backgroundColor}
           gestureHandling="greedy"
           disableDefaultUI={true}

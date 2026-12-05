@@ -191,6 +191,8 @@ export interface RestaurantMenuItem {
   in_stock: boolean;
   image_url: string | null;
   sort_order: number;
+  payment_refund_policy?: string | null;
+  use_custom_refund_policy?: boolean | null;
   created_at?: string;
   updated_at?: string;
 }

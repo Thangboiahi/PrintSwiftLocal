@@ -41,6 +41,8 @@ interface DriverKycRow {
   kyc_verified: boolean;
   kyc_status: string;
   is_online: boolean;
+  avg_rating: number;
+  rating_count: number;
 }
 
 // `super_admin` is strictly immutable via UI/API (DB trigger enforced)
@@ -86,7 +88,7 @@ export function UsersDriversManagersTab() {
           .limit(100),
         supabase
           .from('drivers')
-          .select('id, profile_id, full_name, kyc_verified, kyc_status, is_online')
+          .select('id, profile_id, full_name, kyc_verified, kyc_status, is_online, avg_rating, rating_count')
           .order('created_at', { ascending: false })
           .limit(80),
         supabase
@@ -126,6 +128,8 @@ export function UsersDriversManagersTab() {
             kyc_verified: Boolean(r.kyc_verified || r.kyc_status === 'verified'),
             kyc_status: String(r.kyc_status || (r.kyc_verified ? 'verified' : 'pending')),
             is_online: Boolean(r.is_online),
+            avg_rating: Number(r.avg_rating || 0),
+            rating_count: Number(r.rating_count || 0),
           }))
         );
       }
@@ -568,7 +572,14 @@ export function UsersDriversManagersTab() {
                   drivers.map((d) => (
                     <tr key={d.id}>
                       <td className="py-2.5 px-3 font-semibold text-[var(--ps-text)]">
-                        {d.full_name}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{d.full_name}</span>
+                          {d.rating_count > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                              ★ {d.avg_rating.toFixed(1)} ({d.rating_count})
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-[var(--ps-text-muted)]">
                         {d.is_online ? 'Online' : 'Offline'}

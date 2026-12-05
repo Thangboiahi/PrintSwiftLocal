@@ -16,6 +16,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Star,
   X,
 } from 'lucide-react';
 import {
@@ -122,7 +123,7 @@ export function DriverWorkspace() {
           supabase
             .from('drivers')
             .select(
-              'id, profile_id, hub_id, full_name, phone, license_no, vehicle_type, vehicle_reg_no, kyc_status, kyc_verified, is_online, is_active'
+              'id, profile_id, hub_id, full_name, phone, license_no, vehicle_type, vehicle_reg_no, kyc_status, kyc_verified, is_online, is_active, avg_rating, rating_count'
             )
             .eq('profile_id', authUserId)
             .maybeSingle(),
@@ -591,9 +592,20 @@ export function DriverWorkspace() {
           </p>
         </div>
         {driver && (
-          <span className="shrink-0 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
-            {formatDriverFleetLabel(driver.vehicle_type)}
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {Number(driver.rating_count || 0) > 0 && (
+              <span
+                data-testid="driver-avg-rating-pill"
+                className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 tabular-nums"
+              >
+                <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                {Number(driver.avg_rating || 0).toFixed(1)} ({Number(driver.rating_count || 0)})
+              </span>
+            )}
+            <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+              {formatDriverFleetLabel(driver.vehicle_type)}
+            </span>
+          </div>
         )}
       </div>
 

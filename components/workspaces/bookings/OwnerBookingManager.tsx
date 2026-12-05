@@ -39,6 +39,7 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { FormModal } from '@/components/ui/FormModal';
+import { ItemRefundPolicyField } from '@/components/commerce/ItemRefundPolicyField';
 import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
@@ -444,6 +445,8 @@ export function OwnerBookingManager({
     cover_photo_url: string;
     is_active: boolean;
     addons: ResourceAddon[];
+    use_custom_refund_policy: boolean;
+    payment_refund_policy: string;
   }>({
     name: '',
     description: '',
@@ -465,6 +468,8 @@ export function OwnerBookingManager({
     cover_photo_url: '',
     is_active: true,
     addons: [],
+    use_custom_refund_policy: false,
+    payment_refund_policy: '',
   });
   const [isSavingResource, setIsSavingResource] = useState(false);
   const [resourceStagedFile, setResourceStagedFile] = useState<File | null>(null);
@@ -1147,6 +1152,17 @@ export function OwnerBookingManager({
           Array.isArray(res.photos) && res.photos[0] ? res.photos[0] : '',
         is_active: res.is_active !== false,
         addons: Array.isArray(res.addons) ? [...res.addons] : [],
+        use_custom_refund_policy: Boolean(
+          (res as unknown as Record<string, unknown>).use_custom_refund_policy
+        ),
+        payment_refund_policy:
+          typeof (res as unknown as Record<string, unknown>)
+            .payment_refund_policy === 'string'
+            ? String(
+                (res as unknown as Record<string, unknown>)
+                  .payment_refund_policy
+              )
+            : '',
       });
     } else {
       if (staffQuotaState !== 'ready') {
@@ -1193,6 +1209,8 @@ export function OwnerBookingManager({
         cover_photo_url: '',
         is_active: true,
         addons: [],
+        use_custom_refund_policy: false,
+        payment_refund_policy: '',
       });
     }
     setIsResourceModalOpen(true);
@@ -1293,20 +1311,59 @@ export function OwnerBookingManager({
             price_inr: Math.max(0, Number(a.price_inr || 0)),
             per_unit: Boolean(a.per_unit),
           })),
+        use_custom_refund_policy: resForm.use_custom_refund_policy,
+        payment_refund_policy: resForm.use_custom_refund_policy
+          ? resForm.payment_refund_policy.trim() || null
+          : null,
+      };
+
+      const stripRefundPolicy = () => {
+        const {
+          use_custom_refund_policy: _ucrp,
+          payment_refund_policy: _prp,
+          ...rest
+        } = payload;
+        return rest;
       };
 
       if (editingResourceId) {
-        const { error } = await guardWrite(supabase
+        let { error } = await guardWrite(supabase
           .from('listing_booking_resources')
           .update(payload)
           .eq('id', editingResourceId).select(), 'Listing booking resources');
+        if (
+          error &&
+          /payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
+            error.message || ''
+          )
+        ) {
+          const retry = await guardWrite(supabase
+            .from('listing_booking_resources')
+            .update(stripRefundPolicy())
+            .eq('id', editingResourceId).select(), 'Listing booking resources');
+          error = retry.error;
+        }
         if (error) throw error;
       } else {
-        const { data: inserted, error } = await supabase
+        let { data: inserted, error } = await supabase
           .from('listing_booking_resources')
           .insert(payload)
           .select('id')
           .single();
+        if (
+          error &&
+          /payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
+            error.message || ''
+          )
+        ) {
+          const retry = await supabase
+            .from('listing_booking_resources')
+            .insert(stripRefundPolicy())
+            .select('id')
+            .single();
+          inserted = retry.data;
+          error = retry.error;
+        }
         if (error) throw error;
         savedResourceId = (inserted as { id?: string } | null)?.id ?? null;
       }
@@ -3312,6 +3369,18 @@ export function OwnerBookingManager({
                 />
                 <span>Active &amp; Bookable Online</span>
               </label>
+
+              <ItemRefundPolicyField
+                useCustomPolicy={resForm.use_custom_refund_policy}
+                onUseCustomPolicyChange={(next) =>
+                  setResForm((p) => ({ ...p, use_custom_refund_policy: next }))
+                }
+                customPolicyHtml={resForm.payment_refund_policy}
+                onCustomPolicyChange={(html) =>
+                  setResForm((p) => ({ ...p, payment_refund_policy: html }))
+                }
+                itemLabel={isHotel ? 'this room type' : 'this bookable space'}
+              />
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]">
                 <button

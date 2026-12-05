@@ -420,13 +420,14 @@ export function PropertyBoundaryMap({
       >
         {apiKeyAvailable && !useVectorStylePreview ? (
           <GoogleMap
-            key={`prop-gmap-${resolvedCloudConfig.mapId}-${resolvedCloudConfig.colorScheme}`}
+            key={`prop-gmap-${resolvedCloudConfig.useClientStyles ? 'dd-styled' : resolvedCloudConfig.mapId}-${resolvedCloudConfig.variant}`}
             id="property-detail-map"
-            mapId={resolvedCloudConfig.mapId}
+            mapId={resolvedCloudConfig.useClientStyles ? undefined : resolvedCloudConfig.mapId}
+            styles={resolvedCloudConfig.useClientStyles ? resolvedCloudConfig.clientStyles : undefined}
             defaultCenter={cameraCenter}
             defaultZoom={cameraZoom}
             mapTypeId={resolvedCloudConfig.mapTypeId}
-            colorScheme={resolvedCloudConfig.colorScheme}
+            colorScheme={resolvedCloudConfig.useClientStyles ? undefined : resolvedCloudConfig.colorScheme}
             backgroundColor={resolvedCloudConfig.backgroundColor}
             gestureHandling="cooperative"
             disableDefaultUI={true}

@@ -30,6 +30,9 @@ export type WhatsAppMessageContext =
       hub?: string | null;
       url?: string | null;
       customNote?: string | null;
+      itemName?: string | null;
+      itemType?: 'listing' | 'product' | 'dish' | 'property' | 'service' | null;
+      priceLabel?: string | null;
     }
   | {
       type: 'order_support';
@@ -152,11 +155,18 @@ export function buildContextualWhatsAppMessage(
       const title = cleanSingleLine(context.listingTitle, 'your listing');
       const locality = cleanSingleLine(context.locality);
       const hub = cleanSingleLine(context.hub);
+      const itemName = cleanSingleLine(context.itemName);
+      const priceLabel = cleanSingleLine(context.priceLabel);
       const locParts = [locality, hub].filter(Boolean).join(', ');
       const locLabel = locParts ? ` (${locParts})` : '';
       const url = sanitizePublicUrl(context.url);
       const note = cleanSingleLine(context.customNote);
-      const base = `[DD oodle] Hi ${title}${locLabel}, I found you on DD oodle and would like to enquire${url ? `: ${url}` : '.'}`;
+      const itemSegment = itemName
+        ? ` about "${itemName}"${priceLabel ? ` (${priceLabel})` : ''}`
+        : priceLabel
+          ? ` (${priceLabel})`
+          : '';
+      const base = `[DD oodle] Hi ${title}${locLabel}, I found you on DD oodle and would like to enquire${itemSegment}${url ? `: ${url}` : '.'}`;
       return note ? `${base}\nNote: ${note}` : base;
     }
 

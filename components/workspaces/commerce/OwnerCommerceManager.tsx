@@ -50,6 +50,7 @@ import {
   discardUploadedTempPaths,
   uploadQuickImageFile,
 } from '@/components/workspaces/shared/QuickImageUploadField';
+import { ItemRefundPolicyField } from '@/components/commerce/ItemRefundPolicyField';
 import { useAuth } from '@/lib/store';
 import type {
   ListingRestaurantProfile,
@@ -119,6 +120,8 @@ interface MarketplaceStockRow {
   supports_pick_n_drop?: boolean | null;
   in_stock: boolean;
   is_active: boolean;
+  payment_refund_policy?: string | null;
+  use_custom_refund_policy?: boolean | null;
 }
 
 interface ShopProductDraft {
@@ -135,6 +138,8 @@ interface ShopProductDraft {
   supports_pick_n_drop: boolean;
   in_stock: boolean;
   thumbnail_url: string;
+  use_custom_refund_policy: boolean;
+  payment_refund_policy: string;
 }
 
 const EMPTY_SHOP_PRODUCT_DRAFT: ShopProductDraft = {
@@ -150,6 +155,8 @@ const EMPTY_SHOP_PRODUCT_DRAFT: ShopProductDraft = {
   supports_pick_n_drop: true,
   in_stock: true,
   thumbnail_url: '',
+  use_custom_refund_policy: false,
+  payment_refund_policy: '',
 };
 
 const DISH_CATEGORY_OPTIONS = [
@@ -218,6 +225,8 @@ interface DishDraft {
   in_stock: boolean;
   variants: MenuVariantOption[];
   addons: MenuAddonOption[];
+  use_custom_refund_policy: boolean;
+  payment_refund_policy: string;
 }
 
 const EMPTY_DISH_DRAFT: DishDraft = {
@@ -236,6 +245,8 @@ const EMPTY_DISH_DRAFT: DishDraft = {
   in_stock: true,
   variants: [],
   addons: [],
+  use_custom_refund_policy: false,
+  payment_refund_policy: '',
 };
 
 function formatInr(amount: number): string {
@@ -259,6 +270,7 @@ export function OwnerCommerceManager({
       locality: string;
       hub_id: string | null;
       listing_vertical: string;
+      payment_refund_policy: string | null;
     }>
   >([]);
   const [selectedListingId, setSelectedListingId] = useState<string>(
@@ -393,22 +405,39 @@ export function OwnerCommerceManager({
       }
 
       const ids = listings.map((l) => l.id).filter(Boolean);
-      let verticalById = new Map<
+      const verticalById = new Map<
         string,
-        { listing_vertical: string; hub_id: string | null; locality: string }
+        {
+          listing_vertical: string;
+          hub_id: string | null;
+          locality: string;
+          payment_refund_policy: string | null;
+        }
       >();
 
       if (isSupabaseConfigured() && ids.length > 0) {
-        const { data } = await supabase
+        let { data, error } = await supabase
           .from('listings')
-          .select('id, listing_vertical, hub_id, locality')
+          .select('id, listing_vertical, hub_id, locality, payment_refund_policy')
           .in('id', ids);
+        if (error) {
+          const fallback = await supabase
+            .from('listings')
+            .select('id, listing_vertical, hub_id, locality')
+            .in('id', ids);
+          data = fallback.data as typeof data;
+          error = fallback.error;
+        }
         if (Array.isArray(data)) {
           for (const r of data as Array<Record<string, unknown>>) {
             verticalById.set(String(r.id), {
               listing_vertical: String(r.listing_vertical || 'standard'),
               hub_id: r.hub_id ? String(r.hub_id) : null,
               locality: String(r.locality || ''),
+              payment_refund_policy:
+                typeof r.payment_refund_policy === 'string'
+                  ? r.payment_refund_policy
+                  : null,
             });
           }
         }
@@ -423,6 +452,7 @@ export function OwnerCommerceManager({
           hub_id: dbMeta?.hub_id || l.hub_id || l.hubId || null,
           listing_vertical:
             dbMeta?.listing_vertical || l.listing_vertical || 'standard',
+          payment_refund_policy: dbMeta?.payment_refund_policy ?? null,
         };
       });
 
@@ -1132,6 +1162,10 @@ export function OwnerCommerceManager({
         spice_level: dishDraft.spice_level || 'mild',
         prep_time_mins: Math.max(1, Number(dishDraft.prep_time_mins) || 15),
         portion_note: dishDraft.portion_note.trim() || null,
+        use_custom_refund_policy: dishDraft.use_custom_refund_policy,
+        payment_refund_policy: dishDraft.use_custom_refund_policy
+          ? dishDraft.payment_refund_policy.trim() || null
+          : null,
       };
 
       const isMissingCol = (msg?: string) =>
@@ -1384,6 +1418,10 @@ export function OwnerCommerceManager({
             : null,
         sku_variant_note: productDraft.sku_variant_note.trim() || null,
         supports_pick_n_drop: productDraft.supports_pick_n_drop,
+        use_custom_refund_policy: productDraft.use_custom_refund_policy,
+        payment_refund_policy: productDraft.use_custom_refund_policy
+          ? productDraft.payment_refund_policy.trim() || null
+          : null,
       };
 
       const isMissingCol = (msg?: string) =>
@@ -2501,6 +2539,11 @@ export function OwnerCommerceManager({
                                       in_stock: item.in_stock,
                                       variants: item.variants || [],
                                       addons: item.addons || [],
+                                      use_custom_refund_policy: Boolean(
+                                        item.use_custom_refund_policy
+                                      ),
+                                      payment_refund_policy:
+                                        item.payment_refund_policy || '',
                                     });
                                     setIsDishModalOpen(true);
                                   }}
@@ -3480,6 +3523,11 @@ export function OwnerCommerceManager({
                                           in_stock: prod.in_stock !== false,
                                           thumbnail_url:
                                             prod.thumbnail_url || '',
+                                          use_custom_refund_policy: Boolean(
+                                            prod.use_custom_refund_policy
+                                          ),
+                                          payment_refund_policy:
+                                            prod.payment_refund_policy || '',
                                         });
                                         setIsProductModalOpen(true);
                                       }}
@@ -4181,6 +4229,27 @@ export function OwnerCommerceManager({
                 ))}
               </div>
 
+              <ItemRefundPolicyField
+                useCustomPolicy={dishDraft.use_custom_refund_policy}
+                onUseCustomPolicyChange={(next) =>
+                  setDishDraft((p) => ({
+                    ...p,
+                    use_custom_refund_policy: next,
+                  }))
+                }
+                customPolicyHtml={dishDraft.payment_refund_policy}
+                onCustomPolicyChange={(html) =>
+                  setDishDraft((p) => ({
+                    ...p,
+                    payment_refund_policy: html,
+                  }))
+                }
+                parentListingPolicyHtml={
+                  selectedListing?.payment_refund_policy ?? null
+                }
+                itemLabel="this menu item"
+              />
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button
                   type="button"
@@ -4466,6 +4535,27 @@ export function OwnerCommerceManager({
                   <span>Supports Pick N Drop Delivery</span>
                 </label>
               </div>
+
+              <ItemRefundPolicyField
+                useCustomPolicy={productDraft.use_custom_refund_policy}
+                onUseCustomPolicyChange={(next) =>
+                  setProductDraft((p) => ({
+                    ...p,
+                    use_custom_refund_policy: next,
+                  }))
+                }
+                customPolicyHtml={productDraft.payment_refund_policy}
+                onCustomPolicyChange={(html) =>
+                  setProductDraft((p) => ({
+                    ...p,
+                    payment_refund_policy: html,
+                  }))
+                }
+                parentListingPolicyHtml={
+                  selectedListing?.payment_refund_policy ?? null
+                }
+                itemLabel="this product"
+              />
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button

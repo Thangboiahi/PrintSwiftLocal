@@ -18,6 +18,7 @@ import Link from 'next/link';
 import {
   AlertCircle,
   ArrowRight,
+  Bookmark,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -38,7 +39,9 @@ import {
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { DietIndicatorSquare } from '@/components/verticals/restaurants/RestaurantSummaryModal';
 import { estimateLocalDeliveryFee } from '@/lib/commerce/pricing-engine';
 import type {
@@ -52,11 +55,39 @@ import type {
   RestaurantTableReservation,
 } from '@/lib/commerce/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
 import { emitBadgesRefresh, setCartCount } from '@/lib/badges/badge-bus';
 import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
+
+function MenuDishThumb({ src, name }: { src: string | null | undefined; name: string }) {
+  const [failed, setFailed] = useState(false);
+  const url = src?.trim() || '';
+  if (!url || failed) {
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="menu-dish-thumb-ddoodle-fallback"
+        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]"
+      >
+        <DDoodleLogo variant="icon" size={24} />
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt={name}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="h-12 w-12 shrink-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] object-cover"
+    />
+  );
+}
 
 export interface RestaurantMenuClientProps {
   listingId: string;
@@ -74,6 +105,7 @@ export interface RestaurantMenuClientProps {
   canDispatchPnd?: boolean;
   canBookTable?: boolean;
   escrowRequired?: boolean;
+  listingRefundPolicy?: string | null;
   /** UniversalActionHost entry view: 'reserve' auto-opens the table reservation modal. */
   initialView?: 'menu' | 'reserve' | null;
   /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
@@ -107,12 +139,14 @@ export function RestaurantMenuClient({
   canDispatchPnd = true,
   canBookTable = true,
   escrowRequired = false,
+  listingRefundPolicy = null,
   initialView = null,
   embedded = false,
 }: RestaurantMenuClientProps) {
   const { user, fullName, phone: authPhone } = useAuth();
   const { setStatus } = useAppStatus();
   const { setActionDirty } = useUniversalAction();
+  const { isSaved, toggleSave } = useSavedInterests();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [dietFilter, setDietFilter] = useState<'all' | MenuDietType>('all');
@@ -145,7 +179,31 @@ export function RestaurantMenuClient({
     lng: number;
   } | null>(null);
   const [cookingInstructions, setCookingInstructions] = useState('');
+  const [fetchedListingPolicy, setFetchedListingPolicy] = useState<string | null>(
+    null
+  );
+  const [policyAccepted, setPolicyAccepted] = useState(false);
+  const effectiveListingPolicy = listingRefundPolicy || fetchedListingPolicy;
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (listingRefundPolicy) return;
+    let active = true;
+    void supabase
+      .from('listings')
+      .select('payment_refund_policy')
+      .eq('id', listingId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        const val = (data as { payment_refund_policy?: string | null })
+          .payment_refund_policy;
+        if (typeof val === 'string') setFetchedListingPolicy(val);
+      });
+    return () => {
+      active = false;
+    };
+  }, [listingId, listingRefundPolicy]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [activeIntent, setActiveIntent] = useState<PaymentIntentRecord | null>(
@@ -188,26 +246,33 @@ export function RestaurantMenuClient({
     });
   }, []);
 
-  // Pass V9-B: Deep-link ?item=<dishId> smooth scroll + 2.5s accent highlight ring
+  // Pass V9-B & Phase I-1: Deep-link ?item=<dishId> / ?dish=<dishId> / #dish-<dishId> smooth scroll + highlight
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const itemParam = new URLSearchParams(window.location.search)
-      .get('item')
-      ?.trim();
+    const params = new URLSearchParams(window.location.search);
+    const hashId = window.location.hash.startsWith('#dish-')
+      ? decodeURIComponent(window.location.hash.slice('#dish-'.length)).trim()
+      : '';
+    const itemParam =
+      params.get('dish')?.trim() ||
+      params.get('item')?.trim() ||
+      hashId;
     if (!itemParam) return;
     let active = true;
     queueMicrotask(() => {
       if (active) setHighlightedItemId(itemParam);
     });
-    const el = document.querySelector<HTMLElement>(
-      `[data-item-id="${CSS.escape(itemParam)}"]`
-    );
+    const el =
+      document.getElementById(`dish-${itemParam}`) ||
+      document.querySelector<HTMLElement>(
+        `[data-item-id="${CSS.escape(itemParam)}"]`
+      );
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     const timer = window.setTimeout(() => {
       if (active) setHighlightedItemId(null);
-    }, 2500);
+    }, 2800);
     return () => {
       active = false;
       window.clearTimeout(timer);
@@ -493,6 +558,12 @@ export function RestaurantMenuClient({
     }
     if (effectiveFulfillmentMode === 'pick_n_drop' && !dropoffAddress.trim()) {
       setErrorMsg('Please enter your delivery address.');
+      return;
+    }
+    if (effectiveRail !== 'platform_escrow' && !policyAccepted) {
+      setErrorMsg(
+        'Please read and accept the payment, cancellation & refund terms before confirming.'
+      );
       return;
     }
 
@@ -844,10 +915,12 @@ export function RestaurantMenuClient({
           const itemCartQty = cartLines
             .filter((l) => l.menuItem.id === item.id)
             .reduce((s, l) => s + l.qty, 0);
+          const dishSaved = isSaved('dish', item.id);
 
           return (
             <div
               key={item.id}
+              id={`dish-${item.id}`}
               data-item-id={item.id}
               className={`rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 flex items-start justify-between gap-3 transition-all duration-300 ${
                 !item.in_stock ? 'opacity-60' : ''
@@ -857,6 +930,7 @@ export function RestaurantMenuClient({
                   : ''
               }`}
             >
+              <MenuDishThumb src={item.image_url} name={item.name} />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <DietIndicatorSquare diet={item.diet_type} />
@@ -872,6 +946,27 @@ export function RestaurantMenuClient({
                     <Flame className="h-3 w-3 text-rose-500" />
                   )}
                   <div className="ml-auto flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void toggleSave('dish', item.id)}
+                      aria-label={
+                        dishSaved
+                          ? `Remove ${item.name} from saved`
+                          : `Save ${item.name}`
+                      }
+                      title={dishSaved ? 'Saved' : 'Save dish'}
+                      data-testid={`save-menu-item-${item.id}`}
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors cursor-pointer ${
+                        dishSaved
+                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)]'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`h-3 w-3 ${dishSaved ? 'fill-current' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
                     {canDispatchPnd && (
                       <Link
                         href={`/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listingId)}&itemId=${encodeURIComponent(item.id)}&itemTitle=${encodeURIComponent(item.name)}&serviceType=parcel`}
@@ -886,8 +981,14 @@ export function RestaurantMenuClient({
                     <ShareButton
                       compact
                       title={item.name}
+                      subtitle={listingTitle}
                       text={`${item.name}${Number(item.base_price_inr) > 0 ? ` (${formatPriceOrRequest(item.base_price_inr)})` : ''} at ${listingTitle} on DD oodle`}
-                      url={`/listing/${encodeURIComponent(listingId)}?item=${encodeURIComponent(item.id)}`}
+                      url={`/listing/${encodeURIComponent(listingId)}?tab=menu&dish=${encodeURIComponent(item.id)}&item=${encodeURIComponent(item.id)}#dish-${encodeURIComponent(item.id)}`}
+                      imageUrl={item.image_url || null}
+                      categoryLabel={item.category_name || 'Dish'}
+                      verticalBadge="Food & Dining"
+                      locality={listingLocality}
+                      priceLabel={formatPriceOrRequest(item.base_price_inr)}
                       label={`Share ${item.name}`}
                       testId={`share-menu-item-${item.id}`}
                       className="h-6 w-6"
@@ -1311,6 +1412,19 @@ export function RestaurantMenuClient({
                 </div>
               </div>
 
+              <CheckoutPolicyAcceptance
+                listingTitle={listingTitle}
+                listingPolicy={effectiveListingPolicy}
+                items={cartLines.map((l) => ({
+                  name: l.menuItem.name,
+                  payment_refund_policy: l.menuItem.payment_refund_policy,
+                  use_custom_refund_policy: l.menuItem.use_custom_refund_policy,
+                }))}
+                isNonEscrow={effectiveRail !== 'platform_escrow'}
+                accepted={policyAccepted}
+                onAcceptedChange={setPolicyAccepted}
+              />
+
               {errorMsg && (
                 <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 p-2.5 text-rose-700 dark:text-rose-300">
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -1336,7 +1450,12 @@ export function RestaurantMenuClient({
               ) : (
                 <button
                   type="submit"
-                  disabled={isSubmitting || !meetsMinOrder || cartLines.length === 0}
+                  disabled={
+                    isSubmitting ||
+                    !meetsMinOrder ||
+                    cartLines.length === 0 ||
+                    (effectiveRail !== 'platform_escrow' && !policyAccepted)
+                  }
                   className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? (

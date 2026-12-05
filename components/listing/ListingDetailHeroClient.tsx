@@ -4,13 +4,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   BadgeCheck,
-  Bed,
   Bookmark,
-  Briefcase,
   CalendarDays,
   Clock,
+  Flag,
   Home,
-  Landmark,
   Mail,
   MapPin,
   Megaphone,
@@ -22,14 +20,17 @@ import {
   Share2,
   ShoppingBag,
   Star,
-  Store,
   Truck,
+  UserCheck,
+  UserPlus,
+  Users,
   UtensilsCrossed,
 } from 'lucide-react';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import type { ListingSecondaryAction } from '@/lib/discovery/listing-actions';
 import { ListingMediaGallery } from '@/components/discovery/ListingMediaGallery';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import type { PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
@@ -37,8 +38,11 @@ import { requestListingDetailTab } from '@/components/listing/ListingDetailTabs'
 import type { ListingPrimaryCtaKind } from '@/lib/verticals/listing-vertical-config';
 import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { stripRawCoordinates } from '@/lib/utils/location-text';
-import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { openAssistantChannel } from '@/lib/assistant/assistant-bus';
+import { ReportListingIssueModal } from '@/components/discovery/ReportListingIssueModal';
 
 export interface ListingHeroGalleryItem {
   id: string;
@@ -80,6 +84,10 @@ export interface ListingDetailHeroClientProps {
   rating?: number;
   reviewCount?: number;
   isVerified?: boolean;
+  /** Explicit custom logo_url set on the listing, if any. */
+  logoUrl?: string | null;
+  /** True when the listing is an Official DD oodle entity / first-party hub service. */
+  isOfficial?: boolean;
   ownerName?: string | null;
   ownerAvatar?: string | null;
   galleryItems: ListingHeroGalleryItem[];
@@ -116,17 +124,6 @@ const PRIMARY_CTA_ICONS: Record<ListingPrimaryCtaKind, React.ElementType> = {
   catalogue: ShoppingBag,
   menu: UtensilsCrossed,
   enquire: MessageSquare,
-};
-
-const FALLBACK_VERTICAL_ICONS: Record<string, React.ElementType> = {
-  shop_catalogue: Store,
-  restaurant_food: UtensilsCrossed,
-  booking_venue: CalendarDays,
-  hotel_stay: Bed,
-  print_digital: Printer,
-  real_estate: Home,
-  public_civic: Landmark,
-  general: Briefcase,
 };
 
 const VERTICAL_BADGE_LABELS: Record<string, string> = {
@@ -174,6 +171,8 @@ export function ListingDetailHeroClient({
   rating = 0,
   reviewCount = 0,
   isVerified = false,
+  logoUrl = null,
+  isOfficial = false,
   ownerName,
   ownerAvatar,
   galleryItems,
@@ -194,14 +193,52 @@ export function ListingDetailHeroClient({
 }: ListingDetailHeroClientProps) {
   const { startAction } = useUniversalAction();
   const { openShareSheet, openShareToBulletin } = useShare();
-  const { isSaved, toggleSave } = useSavedInterests();
+  const { isSaved, toggleSave, isFollowing, toggleFollow } = useSavedInterests();
   const { hubLocalities } = useAppConfig();
-  const saved = isSaved('listing', listingId);
+  const saveItemType =
+    verticalRootKey === 'real_estate' ? 'property' : 'listing';
+  const saved = isSaved(saveItemType, listingId);
+  const canFollowBusiness =
+    verticalRootKey !== 'real_estate' && verticalRootKey !== 'public_civic';
+  const followed = canFollowBusiness && isFollowing('shop_listing', listingId);
 
   const [bookingModalOpen, setBookingModalOpen] = useState<boolean>(
     Boolean(autoOpenBookingModal)
   );
+  const [reportModalOpen, setReportModalOpen] = useState<boolean>(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+  const [followerCount, setFollowerCount] = useState<number>(0);
+
+  const normalizedLogoUrl = useMemo(() => {
+    const trimmed = typeof logoUrl === 'string' ? logoUrl.trim() : '';
+    return trimmed.length > 0 ? trimmed : null;
+  }, [logoUrl]);
+  const showCustomLogoImg =
+    Boolean(normalizedLogoUrl) && failedLogoUrl !== normalizedLogoUrl;
+  const showOfficialDefaultLogo = isOfficial && !showCustomLogoImg;
+
+  useEffect(() => {
+    if (!canFollowBusiness || !listingId || !isSupabaseConfigured()) return;
+    let active = true;
+    supabase
+      .rpc('get_listing_follower_count', { p_listing_id: listingId })
+      .then(({ data, error }) => {
+        if (!active || error || typeof data !== 'number') return;
+        setFollowerCount(Math.max(0, data));
+      });
+    return () => {
+      active = false;
+    };
+  }, [canFollowBusiness, listingId]);
+
+  const handleToggleFollowBusiness = async () => {
+    if (!canFollowBusiness) return;
+    const nowFollowed = await toggleFollow('shop_listing', listingId);
+    setFollowerCount((prev) =>
+      nowFollowed ? prev + 1 : Math.max(0, prev - 1)
+    );
+  };
 
   useEffect(() => {
     if (autoOpenBookingModal) {
@@ -290,10 +327,24 @@ export function ListingDetailHeroClient({
   const sanitizedTel = contactPhone ? contactPhone.replace(/[^+\d]/g, '') : '';
   const waSource = (whatsappPhone || contactPhone || '').trim();
   const whatsappUrl = waSource
-    ? buildWhatsAppUrl(
-        waSource,
-        `Hi! I found ${title} on DD oodle and would like to know more.`
-      )
+    ? buildContextualWhatsAppUrl(waSource, {
+        type: 'listing_enquiry',
+        listingTitle: title,
+        locality: cleanLocality || null,
+        priceLabel: showPrice ? priceLabel : null,
+        itemType:
+          verticalRootKey === 'real_estate'
+            ? 'property'
+            : verticalRootKey === 'restaurant_food'
+              ? 'dish'
+              : verticalRootKey === 'shop_catalogue'
+                ? 'product'
+                : 'listing',
+        url:
+          typeof window !== 'undefined'
+            ? `${window.location.origin}/listing/${encodeURIComponent(listingId)}`
+            : null,
+      })
     : null;
   const hasCoords =
     coordinates &&
@@ -321,8 +372,6 @@ export function ListingDetailHeroClient({
     : `/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listingId)}`;
 
   const hasNoMedia = validGallery.length === 0 && validPanoramas.length === 0;
-  const FallbackIcon =
-    FALLBACK_VERTICAL_ICONS[verticalRootKey] || FALLBACK_VERTICAL_ICONS.general;
 
   // v38d+: Book Slot / Book Room / Book Seat primary CTA opens UnifiedBookingModal in-place.
   const PrimaryCtaIcon = primaryCta ? PRIMARY_CTA_ICONS[primaryCta.kind] : null;
@@ -339,6 +388,26 @@ export function ListingDetailHeroClient({
     if (isPrimaryCtaModalBooking) {
       e.preventDefault();
       setBookingModalOpen(true);
+      return;
+    }
+    if (primaryCta.kind === 'enquire') {
+      e.preventDefault();
+      openAssistantChannel({
+        channel: 'enquiries',
+        itemContext: {
+          listingId,
+          listingTitle: title,
+          locality: cleanLocality || null,
+          whatsappPhone: whatsappPhone || null,
+          contactPhone: contactPhone || null,
+          itemType: verticalRootKey === 'real_estate' ? 'property' : 'listing',
+          priceLabel: showPrice ? priceLabel : null,
+          url:
+            typeof window !== 'undefined'
+              ? `${window.location.origin}/listing/${encodeURIComponent(listingId)}`
+              : null,
+        },
+      });
       return;
     }
     if (primaryCta.tabKey || primaryCta.targetId) {
@@ -376,9 +445,10 @@ export function ListingDetailHeroClient({
             role="img"
             aria-label={VERTICAL_BADGE_LABELS[verticalRootKey] || 'Local Listing'}
             title={VERTICAL_BADGE_LABELS[verticalRootKey] || 'Local Listing'}
-            className="relative flex h-12 w-12 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-white shadow-xs"
+            data-testid="listing-hero-ddoodle-logo-fallback"
+            className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-white shadow-xs"
           >
-            <FallbackIcon className="h-6 w-6" aria-hidden="true" />
+            <DDoodleLogo variant="icon" size={34} />
           </div>
           <div className="relative max-w-[min(90%,420px)] space-y-1">
             <p className="line-clamp-2 text-base sm:text-lg font-extrabold leading-tight text-white">
@@ -436,6 +506,15 @@ export function ListingDetailHeroClient({
               <span>Verified</span>
             </span>
           )}
+          {isOfficial && (
+            <span
+              data-testid="listing-detail-official-badge"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent)]"
+            >
+              <DDoodleLogo variant="icon" size={14} />
+              <span>Official DD oodle</span>
+            </span>
+          )}
           {rating > 0 && (
             <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
               <Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" />
@@ -459,12 +538,51 @@ export function ListingDetailHeroClient({
               )}
             </span>
           )}
+          {canFollowBusiness && (followerCount > 0 || followed) && (
+            <span
+              data-testid="listing-detail-follower-count"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)] tabular-nums"
+            >
+              <Users className="h-3 w-3 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+              <span>
+                {Math.max(followerCount, followed ? 1 : 0)}{' '}
+                {Math.max(followerCount, followed ? 1 : 0) === 1
+                  ? 'follower'
+                  : 'followers'}
+              </span>
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-          <h1 className="min-w-0 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[var(--ps-text)] leading-tight">
-            {title}
-          </h1>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex items-center gap-3 min-w-0">
+            {(showCustomLogoImg || showOfficialDefaultLogo) && (
+              <div
+                data-testid={
+                  showOfficialDefaultLogo
+                    ? 'listing-detail-official-logo'
+                    : 'listing-detail-custom-logo'
+                }
+                className="flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] shadow-2xs"
+              >
+                {showCustomLogoImg && normalizedLogoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={normalizedLogoUrl}
+                    alt={`${title} logo`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedLogoUrl(normalizedLogoUrl)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <DDoodleLogo variant="icon" size={28} />
+                )}
+              </div>
+            )}
+            <h1 className="min-w-0 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[var(--ps-text)] leading-tight">
+              {title}
+            </h1>
+          </div>
           {showPrice && (
             <span
               data-testid="listing-detail-price"
@@ -692,8 +810,9 @@ export function ListingDetailHeroClient({
 
         <button
           type="button"
-          onClick={() => void toggleSave('listing', listingId)}
+          onClick={() => void toggleSave(saveItemType, listingId)}
           aria-pressed={saved}
+          data-testid="listing-detail-save-btn"
           className={`inline-flex shrink-0 min-h-[44px] h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
             saved
               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
@@ -703,6 +822,32 @@ export function ListingDetailHeroClient({
           <Bookmark className={`h-4 w-4 ${saved ? 'fill-current' : ''}`} aria-hidden="true" />
           <span>{saved ? 'Saved' : 'Save'}</span>
         </button>
+
+        {canFollowBusiness && (
+          <button
+            type="button"
+            onClick={() => void handleToggleFollowBusiness()}
+            aria-pressed={followed}
+            data-testid="listing-detail-follow-btn"
+            className={`inline-flex shrink-0 min-h-[44px] h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
+              followed
+                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+            }`}
+          >
+            {followed ? (
+              <UserCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <UserPlus className="h-4 w-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+            )}
+            <span>{followed ? 'Following' : 'Follow'}</span>
+            {followerCount > 0 && (
+              <span className="ml-0.5 rounded-full bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums">
+                {followerCount}
+              </span>
+            )}
+          </button>
+        )}
 
         <button
           type="button"
@@ -741,6 +886,18 @@ export function ListingDetailHeroClient({
           <Megaphone className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
           <span>Post to Bulletin</span>
         </button>
+
+        {verticalRootKey !== 'public_civic' && (
+          <button
+            type="button"
+            data-testid="listing-hero-report-issue-btn"
+            onClick={() => setReportModalOpen(true)}
+            className={`${ACTION_BTN} shrink-0 hover:border-rose-500/60 hover:text-rose-600 dark:hover:text-rose-400`}
+          >
+            <Flag className="h-4 w-4 text-rose-500" aria-hidden="true" />
+            <span>Report an Issue</span>
+          </button>
+        )}
       </div>
 
       {ownerName && (
@@ -780,6 +937,15 @@ export function ListingDetailHeroClient({
           initialCheckOut={initialBookingCheckOut}
           initialResourceId={initialBookingResourceId}
           initialScheduleId={initialBookingScheduleId}
+        />
+      )}
+
+      {verticalRootKey !== 'public_civic' && (
+        <ReportListingIssueModal
+          open={reportModalOpen}
+          onClose={() => setReportModalOpen(false)}
+          listingId={listingId}
+          listingTitle={title}
         />
       )}
     </section>

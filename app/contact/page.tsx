@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  LifeBuoy,
+  Lightbulb,
   Mail,
   MapPin,
   MessageCircle,
@@ -20,6 +22,9 @@ import {
   buildContextualWhatsAppUrl,
   normalizeWhatsAppPhone,
 } from '@/lib/utils/whatsapp';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { openAssistantChannel } from '@/lib/assistant/assistant-bus';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 
 export default function ContactPage() {
   const { identity, office, activeHub, supportWhatsApp } = useAppConfig();
@@ -27,10 +32,13 @@ export default function ContactPage() {
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [submissionType, setSubmissionType] = useState<'support' | 'suggestion'>('support');
   const [topic, setTopic] = useState('Listing Verification & Support');
   const [message, setMessage] = useState('');
+  const [attachContext, setAttachContext] = useState(true);
   const [submitted, setSubmitted] = useState(false);
-  // v21a (P0-24): real persistence via POST /api/contact (public.contact_messages)
+  const [ticketCode, setTicketCode] = useState<string | null>(null);
+  // v21a (P0-24) + Phase I-3: real persistence via POST /api/contact (public.contact_messages)
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [isSending, setIsSending] = useState(false);
@@ -81,25 +89,41 @@ export default function ContactPage() {
     if (Object.keys(fieldErrors).length > 0) return;
     setIsSending(true);
     try {
+      let authHeader: Record<string, string> = {};
+      if (isSupabaseConfigured()) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        if (token) {
+          authHeader = { Authorization: `Bearer ${token}` };
+        }
+      }
       const res = await fetch('/api/contact', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeader },
         body: JSON.stringify({
           name: name.trim(),
           email: email.trim(),
           topic,
           message: message.trim(),
           hubId: activeHub?.id || null,
+          submissionType,
+          hubContext: attachContext ? activeHub?.name || 'Lamka Hub' : null,
+          pagePath: attachContext ? '/contact' : null,
           website: honeypot,
         }),
       });
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        ticketCode?: string;
+      };
       if (!res.ok) {
         throw new Error(json.error || 'Unable to send your message right now.');
       }
+      setTicketCode(json.ticketCode || null);
       setSubmitted(true);
       setSubmitAttempted(false);
       setTouched({});
+      emitBadgesRefresh('contact_created');
     } catch (err) {
       setSendError(
         err instanceof Error ? err.message : 'Unable to send your message right now.'
@@ -261,37 +285,106 @@ export default function ContactPage() {
           </div>
 
           {/* Inquiry Form */}
-          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 lg:col-span-3">
-            <h2 className="text-base font-bold text-[var(--ps-text)] mb-4">
-              Send a District Support Inquiry
-            </h2>
+          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 lg:col-span-3 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[var(--ps-text)]">
+                Support Ticket or Product Suggestion
+              </h2>
+              <button
+                type="button"
+                onClick={() =>
+                  openAssistantChannel({
+                    channel: 'support',
+                    supportMode: submissionType,
+                  })
+                }
+                data-testid="contact-open-pocket-hub-btn"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15 cursor-pointer"
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>Track in Pocket Hub</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmissionType('support');
+                  setTopic('Listing Verification & Support');
+                }}
+                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                  submissionType === 'support'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <LifeBuoy className="h-3.5 w-3.5" />
+                <span>Report a Problem</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmissionType('suggestion');
+                  setTopic('Feature Idea or Suggestion');
+                }}
+                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                  submissionType === 'suggestion'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <Lightbulb className="h-3.5 w-3.5" />
+                <span>Share a Suggestion</span>
+              </button>
+            </div>
 
             {submitted ? (
               <div
                 role="status"
                 aria-live="polite"
-                className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-center space-y-2"
+                className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-center space-y-2.5"
               >
                 <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-500" />
                 <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                  Inquiry Received
+                  {submissionType === 'suggestion'
+                    ? 'Suggestion Received'
+                    : ticketCode
+                      ? `Support Ticket ${ticketCode} Created`
+                      : 'Inquiry Received'}
                 </h3>
                 <p className="text-xs text-[var(--ps-text-muted)]">
-                  Thank you, {name}. Our {appName} support team will respond to{' '}
-                  {email} shortly.
+                  Thank you, {name}.{' '}
+                  {submissionType === 'suggestion'
+                    ? 'Our product team reviews suggestions regularly.'
+                    : `Our ${appName} support team will respond to ${email} and inside your Pocket Hub Support channel.`}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSubmitted(false);
-                    setName('');
-                    setEmail('');
-                    setMessage('');
-                  }}
-                  className="mt-2 inline-flex items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ps-text)]"
-                >
-                  Send Another Message
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAssistantChannel({
+                        channel: 'support',
+                        supportMode: submissionType,
+                      })
+                    }
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    <span>View in Pocket Hub</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmitted(false);
+                      setTicketCode(null);
+                      setMessage('');
+                    }}
+                    className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
+                  >
+                    Send Another
+                  </button>
+                </div>
               </div>
             ) : (
               <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -378,35 +471,60 @@ export default function ContactPage() {
                   <CustomSelectModal
                     id="contact-topic"
                     testId="contact-topic-select"
-                    label="Inquiry Topic"
+                    label={submissionType === 'suggestion' ? 'Suggestion Category' : 'Support Topic'}
                     value={topic}
                     onChange={(val) => setTopic(val)}
-                    options={[
-                      {
-                        value: 'Listing Verification & Support',
-                        label: 'Listing Verification & Support',
-                      },
-                      {
-                        value: 'Payments, UPI & Refunds',
-                        label: 'Payments, UPI & Refunds',
-                      },
-                      {
-                        value: 'Pick N Drop & Vehicle Bookings',
-                        label: 'Pick N Drop & Vehicle Bookings',
-                      },
-                      {
-                        value: '360° Real-Estate Panorama Capture',
-                        label: '360° Real-Estate Panorama Capture',
-                      },
-                      {
-                        value: 'Business Catalogue Onboarding',
-                        label: 'Business Catalogue Onboarding',
-                      },
-                      {
-                        value: 'Report Map Coordinate or Boundary Issue',
-                        label: 'Report Map Coordinate or Boundary Issue',
-                      },
-                    ]}
+                    options={
+                      submissionType === 'suggestion'
+                        ? [
+                            {
+                              value: 'Feature Idea or Suggestion',
+                              label: 'Feature Idea or Suggestion',
+                            },
+                            {
+                              value: 'New Locality or Category Request',
+                              label: 'New Locality or Category Request',
+                            },
+                            {
+                              value: 'Design & Experience Feedback',
+                              label: 'Design & Experience Feedback',
+                            },
+                          ]
+                        : [
+                            {
+                              value: 'Listing Verification & Support',
+                              label: 'Listing Verification & Support',
+                            },
+                            {
+                              value: 'Payments, UPI & Refunds',
+                              label: 'Payments, UPI & Refunds',
+                            },
+                            {
+                              value: 'App Bug or Technical Issue',
+                              label: 'App Bug or Technical Issue',
+                            },
+                            {
+                              value: 'Account & Login Help',
+                              label: 'Account & Login Help',
+                            },
+                            {
+                              value: 'Pick N Drop & Vehicle Bookings',
+                              label: 'Pick N Drop & Vehicle Bookings',
+                            },
+                            {
+                              value: '360° Real-Estate Panorama Capture',
+                              label: '360° Real-Estate Panorama Capture',
+                            },
+                            {
+                              value: 'Business Catalogue Onboarding',
+                              label: 'Business Catalogue Onboarding',
+                            },
+                            {
+                              value: 'Report Map Coordinate or Boundary Issue',
+                              label: 'Report Map Coordinate or Boundary Issue',
+                            },
+                          ]
+                    }
                   />
                 </div>
 
@@ -436,12 +554,47 @@ export default function ContactPage() {
                 </div>
 
                 <button
+                  type="button"
+                  role="switch"
+                  aria-checked={attachContext}
+                  onClick={() => setAttachContext((prev) => !prev)}
+                  className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-1.5 text-left cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5 text-xs text-[var(--ps-text-muted)]">
+                    <MapPin className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                    <span>
+                      Auto-attach hub context:{' '}
+                      <strong className="text-[var(--ps-text)]">
+                        {activeHub?.name || 'Lamka Hub'} · /contact
+                      </strong>
+                    </span>
+                  </span>
+                  <span
+                    className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                      attachContext ? 'bg-[var(--ps-accent)]' : 'bg-[var(--ps-border)]'
+                    }`}
+                  >
+                    <span
+                      className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                        attachContext ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
                   type="submit"
                   disabled={isSending}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 disabled:opacity-60"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)] shadow-xs transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  <span>{isSending ? 'Sending…' : 'Submit Inquiry'}</span>
+                  <span>
+                    {isSending
+                      ? 'Sending…'
+                      : submissionType === 'suggestion'
+                        ? 'Submit Suggestion'
+                        : 'Create Support Ticket'}
+                  </span>
                 </button>
               </form>
             )}

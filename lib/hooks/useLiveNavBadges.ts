@@ -541,6 +541,16 @@ export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
               'postgres_changes',
               { event: '*', schema: 'public', table: 'bulletin_reports' },
               scheduleRefresh
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'listing_issue_reports' },
+              scheduleRefresh
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'review_reports' },
+              scheduleRefresh
             );
         }
 

@@ -54,6 +54,7 @@ import {
 } from '@/components/ui/LocalityCombobox';
 import { setAuthStoreState } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { useSettings } from '@/lib/hooks/useSettings';
 import {
   EXPLORE_MAP_PRESETS,
@@ -145,6 +146,7 @@ function SettingsContent() {
   } = useAppConfig();
   const { hubs, activeHub, switchHub } = useHub();
   const { setStatus } = useAppStatus();
+  const { favoriteLocalities, toggleFavoriteLocality } = useSavedInterests();
   const { session: storeSession, user: storeUser } = useAuth();
   const {
     isAuthenticated,
@@ -789,10 +791,11 @@ function SettingsContent() {
           </p>
         </section>
 
-        {/* Phase 68-A: Service Hub & Locality Card */}
+        {/* Phase 68-A & Phase I-1: Service Hub, Default Locality & My Area (1-3 Favorite Localities) */}
         <section
+          id="my-area"
           data-testid="settings-service-hub-locality-section"
-          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-6 space-y-4"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-6 space-y-4 scroll-mt-20"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -853,6 +856,95 @@ function SettingsContent() {
             </div>
           </div>
 
+          {/* Phase I-1: My Area — 1 to 3 Favorite Localities */}
+          <div
+            data-testid="settings-my-area-favorite-localities"
+            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h3 className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
+                  <Bookmark className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>My Area — Favorite Localities (1 to 3)</span>
+                </h3>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Pick up to 3 favorite neighborhoods in {activeHub.name} for the 1-tap &ldquo;My Area&rdquo; filter on Explore and Community Bulletin.
+                </p>
+              </div>
+              <span
+                data-testid="settings-my-area-count-badge"
+                className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text)] tabular-nums"
+              >
+                {favoriteLocalities.length} / 3 selected
+              </span>
+            </div>
+
+            {/* Selected Favorite Localities */}
+            {favoriteLocalities.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {favoriteLocalities.map((locName) => (
+                  <button
+                    key={locName}
+                    type="button"
+                    onClick={() => void toggleFavoriteLocality(locName)}
+                    data-testid={`settings-my-area-selected-${locName}`}
+                    className="min-h-[44px] px-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-2 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                  >
+                    <MapPin className="h-3.5 w-3.5 shrink-0" />
+                    <span>{locName}</span>
+                    <span className="text-[10px] opacity-80">✕</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] italic text-[var(--ps-text-muted)]">
+                No favorite localities selected yet. Tap up to 3 neighborhoods below.
+              </p>
+            )}
+
+            {/* Quick-Tap Locality Chips from active hub */}
+            {hubLocalities.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  Tap to add or remove from My Area:
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hubLocalities.slice(0, 14).map((loc) => {
+                    const isFav = favoriteLocalities.some(
+                      (f) => f.toLowerCase() === loc.display_name.toLowerCase()
+                    );
+                    const atCap = !isFav && favoriteLocalities.length >= 3;
+                    return (
+                      <button
+                        key={loc.id || loc.display_name}
+                        type="button"
+                        disabled={atCap}
+                        aria-pressed={isFav}
+                        data-testid={`settings-my-area-chip-${loc.slug || loc.display_name}`}
+                        onClick={() =>
+                          void toggleFavoriteLocality(loc.display_name)
+                        }
+                        className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                          isFav
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs cursor-pointer'
+                            : atCap
+                              ? 'border-[var(--ps-border)]/50 bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]/50 cursor-not-allowed'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer'
+                        }`}
+                      >
+                        {isFav ? (
+                          <Check className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)]" />
+                        )}
+                        <span>{loc.display_name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         </section>
 
         {/* Language & Localization Selector (CustomSelectModal) */}

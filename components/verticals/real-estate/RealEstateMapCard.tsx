@@ -30,6 +30,8 @@ import type {
 } from '@/lib/real-estate/types';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
+import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface RealEstateMapCardProps {
@@ -189,7 +191,8 @@ export function RealEstateMapCard({
       compact: true,
     }
   );
-  const coverUrl = item.coverImage?.trim() || '';
+  const logoDisplay = resolveListingLogoDisplay(item);
+  const coverUrl = logoDisplay.thumbnailUrl || '';
   const cleanTitle = item.title.replace(/^\[SAMPLE\]\s*/i, '');
 
   return (
@@ -216,7 +219,16 @@ export function RealEstateMapCard({
       {/* Top Row: Thumbnail + Verified Dot, Title, Locality & Distance, Compact Price/Status/Trust Pills */}
       <div className="flex items-start gap-2.5">
         <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-violet-500/25 bg-violet-500/10">
-          {coverUrl ? (
+          {logoDisplay.useOfficialDDoodleLogo ? (
+            <div
+              role="img"
+              aria-label={`${cleanTitle} — Official DD oodle`}
+              data-testid="ddoodle-official-logo"
+              className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--ps-surface)] to-[var(--ps-surface-alt)]"
+            >
+              <DDoodleLogo variant="icon" size={30} />
+            </div>
+          ) : coverUrl ? (
             <Image
               loader={supabaseMediaImageLoader}
               src={coverUrl}

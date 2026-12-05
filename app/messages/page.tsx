@@ -18,6 +18,8 @@ import { Breadcrumbs, triggerUnmountOverlaysToMap } from '@/components/navigatio
 import { useAppStore } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { EnquiryRecord } from '@/lib/types';
+import { openAssistantChannel } from '@/lib/assistant/assistant-bus';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 
 export default function MessagesPage() {
   const router = useRouter();
@@ -136,23 +138,31 @@ export default function MessagesPage() {
 
     if (isSupabaseConfigured()) {
       try {
-        const { error: rpcError } = await supabase.rpc('reply_to_enquiry', {
+        const { error: threadErr } = await supabase.rpc('append_enquiry_reply', {
           p_enquiry_id: enq.id,
-          p_owner_reply: replyText,
-          p_status: nextStatus,
+          p_message: draft || (nextStatus === 'resolved' ? '' : replyText),
+          p_mark_resolved: nextStatus === 'resolved',
         });
-        if (rpcError) {
-          const { data: updatedRows, error: fbErr } = await supabase
-            .from('enquiries')
-            .update({ status: nextStatus, owner_reply: replyText })
-            .eq('id', enq.id)
-            .select('id');
-          if (fbErr || !updatedRows?.length) {
-            throw new Error(
-              fbErr?.message || 'Unable to save reply to this enquiry.'
-            );
+        if (threadErr) {
+          const { error: rpcError } = await supabase.rpc('reply_to_enquiry', {
+            p_enquiry_id: enq.id,
+            p_reply_text: replyText,
+            p_status: nextStatus,
+          });
+          if (rpcError) {
+            const { data: updatedRows, error: fbErr } = await supabase
+              .from('enquiries')
+              .update({ status: nextStatus, owner_reply: replyText })
+              .eq('id', enq.id)
+              .select('id');
+            if (fbErr || !updatedRows?.length) {
+              throw new Error(
+                fbErr?.message || 'Unable to save reply to this enquiry.'
+              );
+            }
           }
         }
+        emitBadgesRefresh('messages_reply');
       } catch {
         // Non-blocking fallback
       }
@@ -185,7 +195,17 @@ export default function MessagesPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ps-border)] pb-4">
           <Breadcrumbs items={[{ label: 'Owner Messaging Center' }]} />
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openAssistantChannel({ channel: 'enquiries' })}
+              data-testid="messages-open-pocket-hub-btn"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 py-2 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15 cursor-pointer"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>Open in Pocket Hub</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -196,7 +216,7 @@ export default function MessagesPage() {
                 }
                 router.push('/');
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
               <Building2 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
               <span>Open Full Owner Workspace</span>
@@ -209,7 +229,7 @@ export default function MessagesPage() {
                 router.push('/');
               }}
               data-testid="messages-back-to-map-btn"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Return to Map</span>

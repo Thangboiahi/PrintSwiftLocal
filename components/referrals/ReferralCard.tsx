@@ -9,6 +9,7 @@ import {
   Copy,
   Gift,
   Loader2,
+  MessageCircle,
   Share2,
   Sparkles,
   Users,
@@ -31,6 +32,10 @@ interface ReferralLedgerRow {
   referral_type: string;
   status: string;
   reward_amount_inr: number;
+  reward_note: string | null;
+  invitee_label: string | null;
+  has_paid_order: boolean;
+  is_verified_partner: boolean;
   created_at: string;
   qualified_at: string | null;
   rewarded_at: string | null;
@@ -96,21 +101,14 @@ export function ReferralCard() {
 
     setIsLoading(true);
     try {
-      const [codeRpcRes, profileRes, ledgerRes] = await Promise.all([
+      const [codeRpcRes, profileRes, milestoneRpcRes] = await Promise.all([
         supabase.rpc('ensure_user_referral_code'),
         supabase
           .from('profiles')
           .select('referral_code, referred_by_user_id')
           .eq('id', userId)
           .maybeSingle(),
-        supabase
-          .from('referrals')
-          .select(
-            'id, referral_type, status, reward_credit_inr, created_at, qualified_at, rewarded_at'
-          )
-          .eq('referrer_id', userId)
-          .order('created_at', { ascending: false })
-          .limit(20),
+        supabase.rpc('get_my_referral_milestones'),
       ]);
 
       const resolvedCode =
@@ -125,13 +123,19 @@ export function ReferralCard() {
           : null
       );
 
-      if (Array.isArray(ledgerRes.data)) {
+      if (!milestoneRpcRes.error && Array.isArray(milestoneRpcRes.data)) {
         setReferrals(
-          ledgerRes.data.map((row) => ({
+          (milestoneRpcRes.data as Array<Record<string, unknown>>).map((row) => ({
             id: String(row.id),
             referral_type: String(row.referral_type || 'user_signup'),
             status: String(row.status || 'pending'),
             reward_amount_inr: Number(row.reward_credit_inr || 0),
+            reward_note:
+              typeof row.reward_note === 'string' ? row.reward_note : null,
+            invitee_label:
+              typeof row.invitee_label === 'string' ? row.invitee_label : null,
+            has_paid_order: Boolean(row.has_paid_order),
+            is_verified_partner: Boolean(row.is_verified_partner),
             created_at: String(row.created_at || ''),
             qualified_at:
               typeof row.qualified_at === 'string' ? row.qualified_at : null,
@@ -139,6 +143,39 @@ export function ReferralCard() {
               typeof row.rewarded_at === 'string' ? row.rewarded_at : null,
           }))
         );
+      } else {
+        const ledgerRes = await supabase
+          .from('referrals')
+          .select(
+            'id, referral_type, status, reward_credit_inr, reward_note, created_at, qualified_at, rewarded_at'
+          )
+          .eq('referrer_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(20);
+
+        if (Array.isArray(ledgerRes.data)) {
+          setReferrals(
+            ledgerRes.data.map((row) => ({
+              id: String(row.id),
+              referral_type: String(row.referral_type || 'user_signup'),
+              status: String(row.status || 'pending'),
+              reward_amount_inr: Number(row.reward_credit_inr || 0),
+              reward_note:
+                typeof row.reward_note === 'string' ? row.reward_note : null,
+              invitee_label: null,
+              has_paid_order:
+                row.status === 'qualified' || row.status === 'rewarded',
+              is_verified_partner:
+                (row.status === 'qualified' || row.status === 'rewarded') &&
+                String(row.referral_type || '').includes('partner'),
+              created_at: String(row.created_at || ''),
+              qualified_at:
+                typeof row.qualified_at === 'string' ? row.qualified_at : null,
+              rewarded_at:
+                typeof row.rewarded_at === 'string' ? row.rewarded_at : null,
+            }))
+          );
+        }
       }
     } catch {
       // Non-fatal fallback
@@ -180,16 +217,40 @@ export function ReferralCard() {
       : `/?ref=${encodeURIComponent(myCode)}`;
   }, [myCode, isHydrated]);
 
+  const whatsappShareUrl = useMemo(() => {
+    if (!myCode) return '';
+    const hubName = activeHub?.name || 'your city';
+    const message = buildContextualWhatsAppMessage({
+      type: 'referral_invite',
+      hub: hubName,
+      code: myCode,
+      url: inviteUrl,
+    });
+    return `https://wa.me/?text=${encodeURIComponent(message)}`;
+  }, [myCode, activeHub?.name, inviteUrl]);
+
   const counts = useMemo(() => {
-    let pending = 0;
-    let qualified = 0;
+    let joined = 0;
+    let milestoneComplete = 0;
     let rewarded = 0;
     for (const row of referrals) {
-      if (row.status === 'pending') pending++;
-      else if (row.status === 'qualified') qualified++;
-      else if (row.status === 'rewarded') rewarded++;
+      if (row.status !== 'rejected') joined++;
+      if (
+        row.has_paid_order ||
+        row.is_verified_partner ||
+        row.status === 'qualified' ||
+        row.status === 'rewarded'
+      ) {
+        milestoneComplete++;
+      }
+      if (row.status === 'rewarded') rewarded++;
     }
-    return { pending, qualified, rewarded };
+    return {
+      invited: referrals.length,
+      joined,
+      milestoneComplete,
+      rewarded,
+    };
   }, [referrals]);
 
   const handleCopyCode = async () => {
@@ -347,7 +408,7 @@ export function ReferralCard() {
             disabled={!myCode || isLoading}
             onClick={() => void handleCopyCode()}
             data-testid="copy-referral-code-btn"
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-theme-primary hover:text-theme-primary transition-colors disabled:opacity-50 cursor-pointer"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-theme-primary hover:text-theme-primary transition-colors disabled:opacity-50 cursor-pointer"
           >
             {copied ? (
               <>
@@ -362,15 +423,28 @@ export function ReferralCard() {
             )}
           </button>
 
+          {whatsappShareUrl && !isLoading && (
+            <a
+              href={whatsappShareUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="share-referral-whatsapp-btn"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white shadow-xs transition-colors"
+            >
+              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Share on WhatsApp</span>
+            </a>
+          )}
+
           <button
             type="button"
             disabled={!myCode || isLoading}
             onClick={handleShareInvite}
             data-testid="share-referral-invite-btn"
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-theme-primary-foreground shadow-xs hover:opacity-95 transition-opacity disabled:opacity-50 cursor-pointer"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-theme-primary-foreground shadow-xs hover:opacity-95 transition-opacity disabled:opacity-50 cursor-pointer"
           >
             <Share2 className="h-3.5 w-3.5" />
-            <span>Share Invite</span>
+            <span>Share Link</span>
           </button>
         </div>
       </div>
@@ -425,95 +499,154 @@ export function ReferralCard() {
         </div>
       )}
 
-      {/* My Referrals Tracker */}
-      <div className="space-y-2.5 pt-1 border-t border-[var(--ps-border)]">
-        <div className="flex items-center justify-between">
+      {/* My Referrals Milestone Tracker */}
+      <div
+        data-testid="referral-milestone-tracker"
+        className="space-y-3 pt-1 border-t border-[var(--ps-border)]"
+      >
+        <div className="flex items-center justify-between gap-2">
           <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
             <Users className="h-3.5 w-3.5 text-theme-primary" />
-            <span>My Referrals Tracker</span>
+            <span>Invite &amp; Track Milestones</span>
           </h3>
           <span className="font-mono text-[11px] font-semibold text-[var(--ps-text-muted)]">
-            {referrals.length} total
+            {referrals.length} tracked · {counts.rewarded} rewarded
           </span>
         </div>
 
+        {/* 3-Stage Aggregate Milestone Pipeline */}
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/70 p-2.5 text-center">
-            <div className="font-mono text-base font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
-              {counts.pending}
-            </div>
             <div className="text-[10px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
-              Pending
+              1. Invited
+            </div>
+            <div className="mt-0.5 font-mono text-base font-extrabold text-[var(--ps-text)] tabular-nums">
+              {counts.invited}
             </div>
           </div>
           <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/70 p-2.5 text-center">
-            <div className="font-mono text-base font-extrabold text-sky-600 dark:text-sky-400 tabular-nums">
-              {counts.qualified}
-            </div>
             <div className="text-[10px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
-              Qualified
+              2. Joined
+            </div>
+            <div className="mt-0.5 font-mono text-base font-extrabold text-sky-600 dark:text-sky-400 tabular-nums">
+              {counts.joined}
             </div>
           </div>
           <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/70 p-2.5 text-center">
-            <div className="font-mono text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
-              {counts.rewarded}
+            <div className="text-[10px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)] leading-tight">
+              3. Verified / Paid
             </div>
-            <div className="text-[10px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
-              Rewarded
+            <div className="mt-0.5 font-mono text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {counts.milestoneComplete}
             </div>
           </div>
         </div>
 
         {referrals.length > 0 ? (
           <div className="divide-y divide-[var(--ps-border)] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/40 overflow-hidden">
-            {referrals.slice(0, 6).map((item) => {
+            {referrals.slice(0, 8).map((item) => {
               const badge =
                 REFERRAL_STATUS_META[item.status] ||
                 REFERRAL_STATUS_META.pending;
-              const typeLabel =
-                item.referral_type === 'partner_application'
-                  ? 'Partner Referral'
-                  : 'Friend Signup';
+              const isPartnerInvite = item.referral_type.includes('partner') ||
+                item.referral_type.includes('driver') ||
+                item.referral_type.includes('advertiser');
+              const typeLabel = isPartnerInvite
+                ? 'Partner Referral'
+                : 'Friend Signup';
+              const step2Done = item.status !== 'rejected';
+              const step3Done =
+                item.has_paid_order ||
+                item.is_verified_partner ||
+                item.status === 'qualified' ||
+                item.status === 'rewarded';
+              const step3Label = isPartnerInvite
+                ? 'Verified Partner'
+                : 'First Paid Order';
+
               return (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                  data-testid={`referral-milestone-row-${item.id}`}
+                  className="px-3 py-2.5 space-y-2 text-xs"
                 >
-                  <div className="min-w-0">
-                    <span className="font-semibold text-[var(--ps-text)] block truncate">
-                      {typeLabel}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] text-[var(--ps-text-muted)]">
-                      <Clock className="h-2.5 w-2.5" />
-                      {item.created_at
-                        ? new Date(item.created_at).toLocaleDateString('en-IN', {
-                            day: '2-digit',
-                            month: 'short',
-                            year: 'numeric',
-                            timeZone: 'Asia/Kolkata',
-                          })
-                        : 'Recent'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {item.reward_amount_inr > 0 && (
-                      <span className="font-mono text-[11px] font-bold text-[var(--ps-text)] tabular-nums">
-                        ₹{item.reward_amount_inr.toLocaleString('en-IN')}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-bold text-[var(--ps-text)] block truncate">
+                        {item.invitee_label
+                          ? `${item.invitee_label} · ${typeLabel}`
+                          : typeLabel}
                       </span>
-                    )}
+                      <span className="inline-flex items-center gap-1 text-[10px] text-[var(--ps-text-muted)]">
+                        <Clock className="h-2.5 w-2.5" />
+                        {item.created_at
+                          ? new Date(item.created_at).toLocaleDateString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              timeZone: 'Asia/Kolkata',
+                            })
+                          : 'Recent'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {item.reward_amount_inr > 0 && (
+                        <span className="font-mono text-[11px] font-bold text-[var(--ps-text)] tabular-nums">
+                          ₹{item.reward_amount_inr.toLocaleString('en-IN')}
+                        </span>
+                      )}
+                      <span
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${badge.badgeClass}`}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Per-invite 3-stage milestone pills */}
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px] font-semibold">
+                    <span className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-1 text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3 shrink-0" />
+                      <span className="truncate">Invited</span>
+                    </span>
                     <span
-                      className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${badge.badgeClass}`}
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 ${
+                        step2Done
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                      }`}
                     >
-                      {badge.label}
+                      <CheckCircle2 className="h-3 w-3 shrink-0" />
+                      <span className="truncate">Joined</span>
+                    </span>
+                    <span
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 ${
+                        step3Done
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                      }`}
+                    >
+                      {step3Done ? (
+                        <CheckCircle2 className="h-3 w-3 shrink-0" />
+                      ) : (
+                        <Clock className="h-3 w-3 shrink-0" />
+                      )}
+                      <span className="truncate">{step3Label}</span>
                     </span>
                   </div>
+
+                  {item.reward_note && item.status === 'rewarded' && (
+                    <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                      {item.reward_note}
+                    </p>
+                  )}
                 </div>
               );
             })}
           </div>
         ) : (
           <p className="rounded-xl border border-dashed border-[var(--ps-border)] px-3 py-2.5 text-center text-[11px] text-[var(--ps-text-muted)]">
-            No invites tracked yet. Tap <strong>Share Invite</strong> above to send your personal link!
+            No invites tracked yet. Tap <strong>Share on WhatsApp</strong> above to send your personal link!
           </p>
         )}
       </div>

@@ -1,1176 +1,937 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowLeft,
+  Activity,
+  AlertCircle,
   ArrowRight,
   Bookmark,
+  BookmarkCheck,
+  Building2,
   Car,
   Compass,
   ExternalLink,
-  Heart,
-  Mail,
+  Home,
+  Layers,
   MapPin,
   Megaphone,
   MessageCircle,
-  Package,
   Phone,
-  Printer,
   RefreshCw,
+  Share2,
   ShoppingBag,
-  Sparkles,
+  Star,
   Store,
   Trash2,
   Truck,
-  User,
-  UserMinus,
-  X,
+  UserCheck,
+  Users,
+  UtensilsCrossed,
 } from 'lucide-react';
-import {
-  Breadcrumbs,
-  triggerUnmountOverlaysToMap,
-} from '@/components/navigation/Breadcrumbs';
-import {
-  BulletinContentRenderer,
-  YouTubeEmbedPlayer,
-  sanitizeBulletinHref,
-  type TiptapDoc,
-} from '@/components/bulletin/BulletinContentRenderer';
-import { OrderTrackerModal } from '@/components/pickndrop/OrderTrackerModal';
+import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
-import { AppBrandLoader } from '@/components/ui/AppBrandLoader';
-import { emitBookmarkChange } from '@/lib/events';
-import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
-import type { VehicleBookingRecord } from '@/lib/payments/types';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
+import { ShareButton } from '@/components/ui/ShareButton';
+import { useShare } from '@/components/ui/ShareSheetModal';
+import { SkeletonCardList } from '@/components/shared/SkeletonCard';
 import {
-  DELIVERY_STATUS_META,
-  SERVICE_MODE_META,
-  type DeliveryOrderRecord,
-  type DeliveryServiceMode,
-} from '@/lib/pick-n-drop/types';
+  resolveListingPrimaryAction,
+  type ListingPrimaryAction,
+} from '@/lib/discovery/listing-actions';
+import { formatLocalityBreadcrumb } from '@/lib/geography/localityTree';
+import {
+  isMatchingSavedItemType,
+  useSavedInterests,
+} from '@/lib/hooks/useSavedInterests';
 import {
   isPrintProfileBusyPaused,
   normalizeClientPrintProfile,
+  type PrintProfileBadgeSummary,
 } from '@/lib/print-orders/client-helpers';
 import { CATEGORY_LABELS } from '@/lib/rules';
 import { useAppStore, useAuth } from '@/lib/store';
-import { formatHumanStatus } from '@/lib/utils/human-status';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  mapRowToListing,
+  type SupabaseListingRow,
+} from '@/lib/supabase/listings';
+import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
+import { Listing } from '@/lib/types';
+import { splitSamplePrefix } from '@/lib/utils/display-title';
 import {
   buildContextualWhatsAppMessage,
-  buildContextualWhatsAppUrl,
   buildWhatsAppUrl,
   normalizeWhatsAppPhone,
 } from '@/lib/utils/whatsapp';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
-import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
-import type { ListingCategory } from '@/lib/types';
-import { attachPublicAuthorProfiles } from '@/lib/supabase/public-profiles';
-import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
+import {
+  formatListingPrice,
+  getListingNumericPriceInr,
+  getListingVerticalConfig,
+  isListingPriceOnRequest,
+} from '@/lib/verticals/listing-vertical-config';
 
 type SavedHubTab =
+  | 'all'
   | 'places'
-  | 'products'
+  | 'properties'
+  | 'shop_food'
   | 'bulletins'
   | 'vehicles'
-  | 'following'
-  | 'trips'
-  | 'interests';
+  | 'following';
 
-const VALID_SAVED_TABS: readonly SavedHubTab[] = [
-  'places',
-  'products',
-  'bulletins',
-  'vehicles',
-  'following',
-  'trips',
-  'interests',
-];
+export type SavedItemLiveStatus =
+  | 'Sold / Rented'
+  | 'Out of Stock'
+  | 'Paused'
+  | 'Unavailable'
+  | 'Expired'
+  | null;
 
-interface HydratedVehicleCard {
+interface HydratedSavedShopFoodItem {
   id: string;
-  hubId: string | null;
+  itemKind: 'product' | 'dish';
   title: string;
-  standLocality: string;
-  totalSeats: number;
-  withDriver: boolean;
-  bookingMode: string;
-  rateDailyInr: number | null;
-  rateHourlyInr: number | null;
-  ratePerKmInr: number | null;
-  firstFixedRouteFare: number | null;
-  thumbnailUrl: string;
-  features: string[];
-}
-
-interface HydratedVehicleBooking extends VehicleBookingRecord {
-  vehicleTitle: string;
-  standLocality: string;
-}
-
-interface HydratedPlaceCard {
-  id: string;
-  hubId: string | null;
-  title: string;
-  category: string;
-  locality: string;
-  lat: number | null;
-  lng: number | null;
-  rating: number | null;
-  shortDescription: string;
-  coverImage: string;
-  ownerId: string;
-  ownerName: string;
-}
-
-interface HydratedProductCard {
-  id: string;
-  hubId: string | null;
-  listingId: string;
-  title: string;
-  description: string;
-  priceInr: number;
+  price: number;
   unit: string;
-  imageUrl: string;
+  category: string;
   inStock: boolean;
+  thumbnailUrl: string;
+  listingId: string;
   shopName: string;
   shopLocality: string;
   shopPhone: string;
-  shopLat: number | null;
-  shopLng: number | null;
+  liveStatus: SavedItemLiveStatus;
 }
 
-interface HydratedBulletinCard {
+interface HydratedSavedBulletin {
   id: string;
-  hubId: string | null;
-  authorId: string;
-  linkedListingId: string | null;
-  category: string;
   title: string;
+  category: string;
   excerpt: string;
-  contentJson: TiptapDoc | null;
-  imageUrls: string[];
-  youtubeVideoId: string | null;
-  contactChannels: {
-    phone?: string;
-    whatsapp?: string;
-    email?: string;
-    website?: string;
-  };
-  expiresAt: string | null;
   createdAt: string;
+  expiresAt: string | null;
+  authorId: string;
   authorName: string;
+  linkedListingId: string | null;
+  linkedListingName: string | null;
+  thumbnailUrl: string | null;
+  liveStatus: SavedItemLiveStatus;
 }
 
-interface HydratedFollowCard {
-  targetType: 'shop_listing' | 'author';
-  targetId: string;
-  hubId: string | null;
+interface HydratedFollowedShop {
+  id: string;
+  title: string;
+  locality: string;
+  category: string;
+  coverImage: string;
+}
+
+interface HydratedFollowedAuthor {
+  id: string;
   name: string;
-  subtitle: string;
-  avatarOrCover: string;
-  href: string;
-  actionLabel: string;
+  role: string;
+}
+
+interface HydratedSavedVehicle {
+  id: string;
+  title: string;
+  vehicleType: string;
+  routeLabel: string;
+  standLocality: string;
+  priceInr: number;
+  rateLabel: string;
+  bookingModes: string[];
+  driverName: string;
+  contactPhone: string;
+  photoUrl: string;
+  liveStatus: SavedItemLiveStatus;
 }
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const TRACKABLE_LOCALITIES = [
-  { value: 'New Lamka', href: '/explore?q=New%20Lamka' },
-  { value: 'Tuibong', href: '/explore?q=Tuibong' },
-  { value: 'Rengkai', href: '/explore?q=Rengkai' },
-  { value: 'Zenhang Lamka', href: '/explore?q=Zenhang%20Lamka' },
-  { value: 'Central Lamka', href: '/explore?q=Central%20Lamka' },
-] as const;
-
-const TRACKABLE_CATEGORIES = [
-  { value: 'Jobs', kind: 'bulletin_job' as const, href: '/bulletin?category=job' },
-  { value: 'Real Estate', kind: 'listing_real_estate' as const, href: '/explore?q=Real%20Estate' },
-  { value: 'Services', kind: 'listing_service' as const, href: '/explore?q=Service' },
-  { value: 'Retail', kind: 'listing_retail' as const, href: '/marketplace' },
-  { value: 'Events', kind: 'bulletin_event' as const, href: '/bulletin?category=event' },
-] as const;
-
-function formatCategoryLabel(raw: string): string {
-  const key = raw as ListingCategory;
-  if (CATEGORY_LABELS[key]) return CATEGORY_LABELS[key];
-  return raw
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (m) => m.toUpperCase());
+function isUuid(val: string): boolean {
+  return UUID_REGEX.test(val.trim());
 }
 
-function formatExpiryShort(iso: string | null, nowMs: number): string {
-  if (!iso) return 'Active';
-  const diffDays = Math.ceil((new Date(iso).getTime() - nowMs) / 86400000);
-  if (diffDays <= 0) return 'Expired';
-  if (diffDays === 1) return 'Ends tomorrow';
-  return `${diffDays}d left`;
+function isPastTimestamp(iso: string | null | undefined): boolean {
+  if (!iso || typeof iso !== 'string') return false;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) && ms <= Date.now();
 }
 
-function buildPickNDropHref(params: {
+function getStatusPillStyle(status: SavedItemLiveStatus): {
   label: string;
-  lat?: number | null;
-  lng?: number | null;
-  hubSlug?: string | null;
-}): string {
-  const qs = new URLSearchParams();
-  if (params.hubSlug) qs.set('hub', params.hubSlug);
-  qs.set('mode', 'pick_n_drop');
-  if (params.label.trim()) qs.set('pickupLabel', params.label.trim());
-  if (
-    typeof params.lat === 'number' &&
-    Number.isFinite(params.lat) &&
-    typeof params.lng === 'number' &&
-    Number.isFinite(params.lng)
-  ) {
-    qs.set('pickupLat', String(params.lat));
-    qs.set('pickupLng', String(params.lng));
+  className: string;
+} | null {
+  if (!status) return null;
+  switch (status) {
+    case 'Sold / Rented':
+      return {
+        label: 'Sold / Rented',
+        className:
+          'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300',
+      };
+    case 'Out of Stock':
+      return {
+        label: 'Out of Stock',
+        className:
+          'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300',
+      };
+    case 'Paused':
+      return {
+        label: 'Paused',
+        className:
+          'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200',
+      };
+    case 'Expired':
+      return {
+        label: 'Expired',
+        className:
+          'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300',
+      };
+    case 'Unavailable':
+    default:
+      return {
+        label: 'Unavailable',
+        className:
+          'border-slate-500/40 bg-slate-500/15 text-slate-700 dark:text-slate-300',
+      };
   }
-  return `/explore?${qs.toString()}`;
 }
 
-export default function SavedHubPage() {
+function SavedStatusPill({ status }: { status: SavedItemLiveStatus }) {
+  const pill = getStatusPillStyle(status);
+  if (!pill) return null;
+  return (
+    <span
+      data-testid="saved-item-status-pill"
+      data-status={pill.label}
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${pill.className}`}
+    >
+      <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>{pill.label}</span>
+    </span>
+  );
+}
+
+/**
+ * Thumbnail component that gracefully falls back to the DD oodle brand mark
+ * whenever an image URL is missing or fails to load (`onError`).
+ */
+function SavedThumbWithBrandFallback({
+  src,
+  alt,
+  className = 'w-16 h-16',
+  logoSize = 28,
+}: {
+  src?: string | null;
+  alt: string;
+  className?: string;
+  logoSize?: number;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const cleanSrc = src?.trim() || '';
+  const showFallback = !cleanSrc || failedSrc === cleanSrc;
+
+  return (
+    <div
+      data-image-fallback={showFallback ? 'true' : 'false'}
+      className={`relative rounded-xl overflow-hidden border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] shrink-0 flex items-center justify-center ${className}`}
+    >
+      {!showFallback ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={cleanSrc}
+          alt={alt}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(cleanSrc)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div
+          role="img"
+          aria-label={alt}
+          data-testid="ddoodle-logo-fallback"
+          className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--ps-surface-alt)] to-[var(--ps-bg)] p-2"
+        >
+          <DDoodleLogo variant="icon" size={logoSize} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function isRealEstateListing(listing: Listing): boolean {
+  const vertical = String(listing.listing_vertical || '').toLowerCase();
+  const rootKey = String(listing.root_key || '').toLowerCase();
+  return (
+    listing.category === 'real_estate' ||
+    vertical === 'real_estate' ||
+    rootKey === 'real_estate'
+  );
+}
+
+function SavedHubContent() {
   const router = useRouter();
-  const {
-    activeHub,
-    hubs,
-    office,
-    hubLocalities,
-    categoriesByEntity,
-    localities: configLocalities,
-    categories: configCategories,
-  } = useAppConfig();
-  const activeHubId = activeHub?.id || '';
+  const searchParams = useSearchParams();
+  const { listings: storeListings } = useAppStore();
+  const { user: authUser } = useAuth();
+  const { activeHub, hubLocalities, office } = useAppConfig();
+  const { openShareSheet } = useShare();
   const activeHubName = activeHub?.name || 'Churachandpur';
   const activeHubSlug = activeHub?.slug || 'churachandpur';
 
-  const { listings, savedListingIds, toggleSavedListing } = useAppStore();
-  const { user: authUser, session: activeSession } = useAuth();
-  const activeUserId = authUser?.id || activeSession?.user?.id || '';
-
   const {
+    isLoading: isStoreHydrating,
     savedItems,
     follows,
-    interests,
-    loading: hookLoading,
-    isGuest,
+    favoriteLocalities,
     toggleSave,
     toggleFollow,
-    hasInterest,
-    toggleInterest,
-    refresh: refreshSavedHook,
+    refreshSavedInterests,
   } = useSavedInterests();
 
-  const [activeTab, setActiveTab] = useState<SavedHubTab>('places');
-  const [hubFilterMode, setHubFilterMode] = useState<'all' | 'active'>('all');
-  const [isHydrating, setIsHydrating] = useState(false);
-  const [nowMs, setNowMs] = useState<number>(0);
+  const [activeTab, setActiveTab] = useState<SavedHubTab>('all');
 
-  // Hydrated datasets
-  const [remotePlacesMap, setRemotePlacesMap] = useState<
-    Record<string, HydratedPlaceCard>
+  useEffect(() => {
+    const requestedTab = (searchParams.get('tab') || '').toLowerCase().trim();
+    if (!requestedTab) return;
+    if (requestedTab === 'products' || requestedTab === 'shop_food') {
+      setActiveTab('shop_food');
+      return;
+    }
+    const validTabs: SavedHubTab[] = [
+      'all',
+      'places',
+      'properties',
+      'shop_food',
+      'bulletins',
+      'vehicles',
+      'following',
+    ];
+    if (validTabs.includes(requestedTab as SavedHubTab)) {
+      setActiveTab(requestedTab as SavedHubTab);
+    }
+  }, [searchParams]);
+
+  const [remoteListings, setRemoteListings] = useState<Listing[]>([]);
+  const [listingStatusMap, setListingStatusMap] = useState<
+    Record<string, SavedItemLiveStatus>
   >({});
-  const [products, setProducts] = useState<HydratedProductCard[]>([]);
-  const [bulletins, setBulletins] = useState<HydratedBulletinCard[]>([]);
-  const [vehicles, setVehicles] = useState<HydratedVehicleCard[]>([]);
-  const [followCards, setFollowCards] = useState<HydratedFollowCard[]>([]);
-  const [orders, setOrders] = useState<DeliveryOrderRecord[]>([]);
-  const [vehicleBookings, setVehicleBookings] = useState<
-    HydratedVehicleBooking[]
+  const [savedShopFoodItems, setSavedShopFoodItems] = useState<
+    HydratedSavedShopFoodItem[]
   >([]);
-  const [interestCounts, setInterestCounts] = useState<Record<string, number>>(
-    {}
+  const [savedBulletins, setSavedBulletins] = useState<HydratedSavedBulletin[]>(
+    []
   );
-
-  // Interactive modals
-  const [selectedBulletin, setSelectedBulletin] =
-    useState<HydratedBulletinCard | null>(null);
-  const [trackerOrderId, setTrackerOrderId] = useState<string | null>(null);
-  const [isTrackerOpen, setIsTrackerOpen] = useState(false);
-
-  // Hydrate ?tab= query param on mount
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const param = new URLSearchParams(window.location.search)
-      .get('tab')
-      ?.trim()
-      .toLowerCase();
-    if (param && (VALID_SAVED_TABS as readonly string[]).includes(param)) {
-      queueMicrotask(() => {
-        setActiveTab(param as SavedHubTab);
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    queueMicrotask(() => setNowMs(Date.now()));
-    const id = window.setInterval(() => setNowMs(Date.now()), 60000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const hubNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const h of hubs) {
-      map.set(h.id, h.name);
-    }
-    return map;
-  }, [hubs]);
-
-  const resolveCrossHubLabel = useCallback(
-    (itemHubId?: string | null): string | null => {
-      if (!itemHubId || !activeHubId || itemHubId === activeHubId) return null;
-      return hubNameById.get(itemHubId) || null;
-    },
-    [activeHubId, hubNameById]
+  const [savedVehicles, setSavedVehicles] = useState<HydratedSavedVehicle[]>(
+    []
   );
+  const [followedShops, setFollowedShops] = useState<HydratedFollowedShop[]>(
+    []
+  );
+  const [followedAuthors, setFollowedAuthors] = useState<
+    HydratedFollowedAuthor[]
+  >([]);
+  const [printProfilesByListingId, setPrintProfilesByListingId] = useState<
+    Record<string, PrintProfileBadgeSummary>
+  >({});
+  const [isHydratingEntities, setIsHydratingEntities] = useState(false);
 
-  const dynamicLocalities = useMemo(() => {
-    const verifiedPool = (hubLocalities || []).filter(
-      (l) => l.is_active !== false && l.status === 'verified'
-    );
-    if (verifiedPool.length > 0) {
-      return verifiedPool.map((loc) => ({
-        id: loc.id || null,
-        value: loc.display_name,
-        slug: loc.slug,
-        href: `/explore?hub=${encodeURIComponent(activeHubSlug)}&locality=${encodeURIComponent(loc.slug)}`,
-      }));
-    }
-    const active = configLocalities.filter((l) => l.is_active);
-    if (active.length > 0) {
-      return active.map((loc) => ({
-        id: loc.id || null,
-        value: loc.display_name,
-        slug: loc.slug,
-        href: `/explore?hub=${encodeURIComponent(activeHubSlug)}&locality=${encodeURIComponent(loc.slug)}`,
-      }));
-    }
-    return TRACKABLE_LOCALITIES.map((l) => ({
-      id: null as string | null,
-      value: l.value,
-      slug: l.value.toLowerCase().replace(/\s+/g, '_'),
-      href: l.href,
-    }));
-  }, [hubLocalities, configLocalities, activeHubSlug]);
-
-  const dynamicCategories = useMemo(() => {
-    const listingTree = categoriesByEntity?.listing || [];
-    if (listingTree.length > 0) {
-      const flattened: Array<{
-        id: string | null;
-        value: string;
-        slug: string;
-        module: 'explore' | 'marketplace' | 'bulletin';
-        href: string;
-      }> = [];
-      for (const root of listingTree) {
-        if (!root.is_active) continue;
-        flattened.push({
-          id: root.id,
-          value: root.display_name,
-          slug: root.slug,
-          module: 'explore',
-          href: `/explore?hub=${encodeURIComponent(activeHubSlug)}&category=${encodeURIComponent(root.slug)}`,
-        });
-        for (const child of root.children || []) {
-          if (!child.is_active) continue;
-          flattened.push({
-            id: child.id,
-            value: child.display_name,
-            slug: child.slug,
-            module: 'explore',
-            href: `/explore?hub=${encodeURIComponent(activeHubSlug)}&category=${encodeURIComponent(child.slug)}`,
-          });
-        }
-      }
-      if (flattened.length > 0) {
-        return flattened;
-      }
-    }
-
-    const active = configCategories.filter((c) => c.is_active);
-    if (active.length > 0) {
-      return active.map((cat) => ({
-        id: cat.id || null,
-        value: cat.display_name,
-        slug: cat.slug,
-        module: cat.module,
-        href:
-          cat.module === 'bulletin'
-            ? `/bulletin?category=${encodeURIComponent(cat.slug)}`
-            : cat.module === 'marketplace'
-              ? `/marketplace?category=${encodeURIComponent(cat.display_name)}`
-              : `/explore?hub=${encodeURIComponent(activeHubSlug)}&category=${encodeURIComponent(cat.slug)}`,
-      }));
-    }
-    return TRACKABLE_CATEGORIES.map((c) => ({
-      id: null as string | null,
-      value: c.value,
-      slug: c.value.toLowerCase().replace(/\s+/g, '_'),
-      module: c.kind.startsWith('bulletin') ? ('bulletin' as const) : ('explore' as const),
-      href: c.href,
-    }));
-  }, [categoriesByEntity, configCategories, activeHubSlug]);
-
-  // Combine unified saved listing IDs with legacy store savedListingIds
-  const savedListingIdList = useMemo(() => {
-    const ordered: string[] = [];
-    const seen = new Set<string>();
-    for (const item of savedItems) {
-      if (item.item_type === 'listing' && !seen.has(item.item_id)) {
-        seen.add(item.item_id);
-        ordered.push(item.item_id);
-      }
-    }
-    for (const id of savedListingIds) {
-      if (id && !seen.has(id)) {
-        seen.add(id);
-        ordered.push(id);
-      }
-    }
-    return ordered;
-  }, [savedItems, savedListingIds]);
-
-  const savedProductIds = useMemo(
+  const savedListingIds = useMemo(
     () =>
-      savedItems
-        .filter((item) => item.item_type === 'product')
-        .map((item) => item.item_id),
+      Array.from(
+        new Set(
+          savedItems
+            .filter((s) => isMatchingSavedItemType(s.item_type, 'listing'))
+            .map((s) => s.item_id)
+        )
+      ),
+    [savedItems]
+  );
+
+  const savedShopFoodIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          savedItems
+            .filter((s) => isMatchingSavedItemType(s.item_type, 'product'))
+            .map((s) => s.item_id)
+        )
+      ),
     [savedItems]
   );
 
   const savedBulletinIds = useMemo(
     () =>
-      savedItems
-        .filter((item) => item.item_type === 'bulletin')
-        .map((item) => item.item_id),
+      Array.from(
+        new Set(
+          savedItems
+            .filter((s) => s.item_type === 'bulletin')
+            .map((s) => s.item_id)
+        )
+      ),
     [savedItems]
   );
 
   const savedVehicleIds = useMemo(
     () =>
-      savedItems
-        .filter((item) => item.item_type === 'vehicle')
-        .map((item) => item.item_id),
+      Array.from(
+        new Set(
+          savedItems
+            .filter((s) => s.item_type === 'vehicle')
+            .map((s) => s.item_id)
+        )
+      ),
     [savedItems]
   );
 
-  // Stable serialized keys for hydration effect
-  const listingIdsKey = savedListingIdList.join(',');
-  const productIdsKey = savedProductIds.join(',');
-  const bulletinIdsKey = savedBulletinIds.join(',');
-  const vehicleIdsKey = savedVehicleIds.join(',');
-  const followsKey = follows
-    .map((f) => `${f.target_type}:${f.target_id}`)
-    .join(',');
-
-  const [activePrintPlaceMap, setActivePrintPlaceMap] = useState<
-    Record<string, boolean>
-  >({});
-
-  // Phase 71-D: Hydrate active Print Pro / PrintSwift status for saved Places
-  useEffect(() => {
-    if (!isSupabaseConfigured() || !listingIdsKey) return;
-    const placeUuids = listingIdsKey
-      .split(',')
-      .filter((id) => UUID_REGEX.test(id));
-    if (placeUuids.length === 0) return;
-
-    let active = true;
-    const loadSavedPrintProfiles = async () => {
-      try {
-        const { data, error } = await supabase
-          .from('listing_print_profiles')
-          .select(
-            'listing_id, is_first_party_printswift, is_accepting_orders, busy_until'
-          )
-          .in('listing_id', placeUuids);
-
-        if (!active || error || !Array.isArray(data) || data.length === 0) {
-          return;
-        }
-        const nowMs = Date.now();
-        const checks = await Promise.allSettled(
-          (data as Array<Record<string, unknown>>).map(async (row) => {
-            const prof = normalizeClientPrintProfile(row);
-            if (!prof) return null;
-            const liveAccepting =
-              prof.is_accepting_orders &&
-              !isPrintProfileBusyPaused(prof.busy_until, nowMs);
-            if (!liveAccepting) return null;
-            if (prof.is_first_party_printswift) {
-              return prof.listing_id;
-            }
-            const rpcRes = await supabase.rpc('has_active_print_entitlement', {
-              p_listing_id: prof.listing_id,
-            });
-            const entitled =
-              typeof rpcRes.data === 'boolean' ? rpcRes.data : true;
-            return entitled ? prof.listing_id : null;
-          })
-        );
-        if (!active) return;
-        const nextMap: Record<string, boolean> = {};
-        for (const res of checks) {
-          if (res.status === 'fulfilled' && res.value) {
-            nextMap[res.value] = true;
-          }
-        }
-        setActivePrintPlaceMap(nextMap);
-      } catch {
-        // Non-blocking
-      }
-    };
-    void loadSavedPrintProfiles();
-    return () => {
-      active = false;
-    };
-  }, [listingIdsKey]);
-
-  const hydrateHubData = useCallback(async () => {
-    setIsHydrating(true);
-    try {
-      const storeById = new Map(listings.map((l) => [l.id, l]));
-
-      // 1. Missing UUID places from Supabase
-      const missingPlaceUuids = savedListingIdList.filter(
-        (id) => !storeById.has(id) && UUID_REGEX.test(id)
-      );
-
-      // 2. Saved Products
-      const productUuids = savedProductIds.filter((id) => UUID_REGEX.test(id));
-
-      // 3. Saved Bulletins & Vehicles
-      const bulletinUuids = savedBulletinIds.filter((id) => UUID_REGEX.test(id));
-      const vehicleUuids = savedVehicleIds.filter((id) => UUID_REGEX.test(id));
-
-      // 4. Followed shop_listing & author UUIDs
-      const followedShopIds = follows
+  const followedShopIds = useMemo(
+    () =>
+      follows
         .filter((f) => f.target_type === 'shop_listing')
-        .map((f) => f.target_id);
-      const followedAuthorIds = follows
-        .filter((f) => f.target_type === 'author')
-        .map((f) => f.target_id);
+        .map((f) => f.target_id),
+    [follows]
+  );
 
-      const missingShopUuids = followedShopIds.filter(
-        (id) => !storeById.has(id) && UUID_REGEX.test(id)
-      );
-      const authorUuids = followedAuthorIds.filter((id) => UUID_REGEX.test(id));
+  const followedAuthorIds = useMemo(
+    () =>
+      follows.filter((f) => f.target_type === 'author').map((f) => f.target_id),
+    [follows]
+  );
 
-      const canQueryDb = isSupabaseConfigured();
+  const hydrateRelatedRecords = useCallback(async () => {
+    if (!isSupabaseConfigured()) return;
+    setIsHydratingEntities(true);
+
+    try {
+      const uuidListingIds = savedListingIds.filter(isUuid);
+      const uuidShopFoodIds = savedShopFoodIds.filter(isUuid);
+      const uuidBulletinIds = savedBulletinIds.filter(isUuid);
+      const uuidVehicleIds = savedVehicleIds.filter(isUuid);
+      const uuidShopFollowIds = followedShopIds.filter(isUuid);
+      const uuidAuthorFollowIds = followedAuthorIds.filter(isUuid);
 
       const [
-        placesRes,
+        listingsRes,
+        reProfilesRes,
         productsRes,
+        dishesRes,
         bulletinsRes,
         vehiclesRes,
-        followedShopsRes,
-        followedAuthorsRes,
-        ordersRes,
-        vehicleBookingsRes,
+        shopsRes,
+        authorsRes,
       ] = await Promise.all([
-        canQueryDb && missingPlaceUuids.length > 0
+        uuidListingIds.length > 0
           ? supabase
               .from('listings')
-              .select('*')
-              .in('id', missingPlaceUuids)
-          : Promise.resolve({ data: null }),
-        canQueryDb && productUuids.length > 0
+              .select('*, categories(id, name, slug, type, parent_id)')
+              .in('id', uuidListingIds)
+          : Promise.resolve({ data: [], error: null }),
+        uuidListingIds.length > 0
+          ? supabase
+              .from('listing_real_estate_profiles')
+              .select('listing_id, availability_status')
+              .in('listing_id', uuidListingIds)
+          : Promise.resolve({ data: [], error: null }),
+        uuidShopFoodIds.length > 0
           ? supabase
               .from('marketplace_products')
               .select(
-                '*, listings(id, title, locality, phone, contact_phone, lat, lng)'
+                'id, title, price, unit, category, in_stock, is_active, is_published, paid_until, thumbnail_url, image_urls, listing_id, listings(id, title, locality, phone, contact_phone, status, lifecycle_status, paid_until)'
               )
-              .in('id', productUuids)
-          : Promise.resolve({ data: null }),
-        canQueryDb && bulletinUuids.length > 0
+              .in('id', uuidShopFoodIds)
+          : Promise.resolve({ data: [], error: null }),
+        uuidShopFoodIds.length > 0
+          ? supabase
+              .from('restaurant_menu_items')
+              .select(
+                'id, listing_id, name, category_name, base_price_inr, in_stock, image_url, listings(id, title, locality, phone, contact_phone, status, lifecycle_status, paid_until)'
+              )
+              .in('id', uuidShopFoodIds)
+          : Promise.resolve({ data: [], error: null }),
+        uuidBulletinIds.length > 0
           ? supabase
               .from('bulletins')
-              // v21a (P0-16): bylines are attached from public_profiles below
-              .select('*')
-              .in('id', bulletinUuids)
-          : Promise.resolve({ data: null }),
-        canQueryDb && vehicleUuids.length > 0
+              .select(
+                'id, title, category, content_plain, image_urls, created_at, expires_at, paid_until, status, author_id, linked_listing_id, profiles:author_id(full_name), listings:linked_listing_id(title)'
+              )
+              .in('id', uuidBulletinIds)
+          : Promise.resolve({ data: [], error: null }),
+        uuidVehicleIds.length > 0
           ? supabase
               .from('vehicle_listings')
               .select('*')
-              .in('id', vehicleUuids)
-          : Promise.resolve({ data: null }),
-        canQueryDb && missingShopUuids.length > 0
+              .in('id', uuidVehicleIds)
+          : Promise.resolve({ data: [], error: null }),
+        uuidShopFollowIds.length > 0
           ? supabase
               .from('listings')
-              .select('*')
-              .in('id', missingShopUuids)
-          : Promise.resolve({ data: null }),
-        canQueryDb && authorUuids.length > 0
+              .select(
+                'id, title, locality, category, cover_image, status, lifecycle_status'
+              )
+              .in('id', uuidShopFollowIds)
+          : Promise.resolve({ data: [], error: null }),
+        uuidAuthorFollowIds.length > 0
           ? supabase
-              .from('public_profiles')
-              .select('id, full_name, name, role, avatar_url')
-              .in('id', authorUuids)
-          : Promise.resolve({ data: null }),
-        canQueryDb && activeUserId
-          ? supabase
-              .from('delivery_orders')
-              .select('*')
-              .eq('customer_id', activeUserId)
-              .order('created_at', { ascending: false })
-              .limit(20)
-          : Promise.resolve({ data: null }),
-        canQueryDb && activeUserId
-          ? supabase
-              .from('vehicle_bookings')
-              .select('*, vehicle_listings(id, title, stand_locality), vehicle_booking_otps(pickup_otp, dropoff_otp, return_otp)')
-              .eq('customer_id', activeUserId)
-              .order('created_at', { ascending: false })
-              .limit(20)
-          : Promise.resolve({ data: null }),
+              .from('profiles')
+              .select('id, full_name, role')
+              .in('id', uuidAuthorFollowIds)
+          : Promise.resolve({ data: [], error: null }),
       ]);
 
-      // Map remote places
-      const nextPlacesMap: Record<string, HydratedPlaceCard> = {};
-      if (Array.isArray(placesRes.data)) {
-        for (const row of placesRes.data as Array<Record<string, unknown>>) {
-          const id = String(row.id || '');
-          if (!id) continue;
-          nextPlacesMap[id] = {
-            id,
-            hubId: typeof row.hub_id === 'string' ? row.hub_id : null,
-            title: String(row.title || 'Saved Place'),
-            category: String(row.category || 'business'),
-            locality: String(row.locality || 'Churachandpur'),
-            lat: typeof row.lat === 'number' ? row.lat : null,
-            lng: typeof row.lng === 'number' ? row.lng : null,
-            rating:
-              typeof row.rating === 'number' ? Number(row.rating) : null,
-            shortDescription: String(
-              row.short_description || row.description || ''
-            ),
-            coverImage: resolveRemoteMediaUrl(
-              typeof row.cover_image === 'string' ? row.cover_image : ''
-            ),
-            ownerId: String(row.owner_id || ''),
-            ownerName: String(row.owner_name || 'Local Owner'),
-          };
-        }
-      }
-      setRemotePlacesMap(nextPlacesMap);
-
-      // Map products (Supabase + fallback to store shop catalogues)
-      const hydratedProducts: HydratedProductCard[] = [];
-      const seenProductIds = new Set<string>();
-      if (Array.isArray(productsRes.data)) {
-        for (const row of productsRes.data as Array<Record<string, unknown>>) {
-          const id = String(row.id || '');
-          if (!id || seenProductIds.has(id)) continue;
-          if (row.is_published === false) continue; // v28b: unpublished items disappear from Saved
-          seenProductIds.add(id);
-          const shopRaw = Array.isArray(row.listings)
-            ? (row.listings[0] as Record<string, unknown> | undefined)
-            : (row.listings as Record<string, unknown> | undefined);
-          hydratedProducts.push({
-            id,
-            hubId:
-              typeof row.hub_id === 'string'
-                ? row.hub_id
-                : typeof shopRaw?.hub_id === 'string'
-                  ? shopRaw.hub_id
-                  : null,
-            listingId: String(row.listing_id || shopRaw?.id || ''),
-            title: String(row.title || 'Saved Product'),
-            description: String(row.description || ''),
-            priceInr: Number(row.price ?? row.price_inr ?? 0),
-            unit: String(row.unit || 'item'),
-            imageUrl: resolveRemoteMediaUrl(
-              typeof row.thumbnail_url === 'string'
-                ? row.thumbnail_url
-                : typeof row.image_url === 'string'
-                  ? row.image_url
-                  : ''
-            ),
-            inStock: row.in_stock !== false,
-            shopName: String(shopRaw?.title || 'Local Shop'),
-            shopLocality: String(shopRaw?.locality || 'Churachandpur'),
-            shopPhone: String(
-              shopRaw?.contact_phone || shopRaw?.phone || ''
-            ),
-            shopLat: typeof shopRaw?.lat === 'number' ? shopRaw.lat : null,
-            shopLng: typeof shopRaw?.lng === 'number' ? shopRaw.lng : null,
-          });
-        }
-      }
-      // Fallback for non-UUID local catalogue items
-      for (const prodId of savedProductIds) {
-        if (seenProductIds.has(prodId)) continue;
-        for (const l of listings) {
-          const match = l.businessDetails?.catalogue?.find(
-            (m) => m.id === prodId
-          );
-          if (match) {
-            seenProductIds.add(prodId);
-            hydratedProducts.push({
-              id: match.id,
-              hubId: l.hub_id || null,
-              listingId: l.id,
-              title: match.name,
-              description: match.description || '',
-              priceInr: Number(match.price || 0),
-              unit: 'item',
-              imageUrl: resolveRemoteMediaUrl(match.imageUrl || l.coverImage || ''),
-              inStock: match.availability !== 'out_of_stock',
-              shopName: l.title,
-              shopLocality: l.locality,
-              shopPhone: l.contactPhone || '',
-              shopLat: l.coordinates?.lat ?? null,
-              shopLng: l.coordinates?.lng ?? null,
-            });
-            break;
+      // Build Real Estate availability map
+      const reAvailMap: Record<string, string> = {};
+      if (!reProfilesRes.error && Array.isArray(reProfilesRes.data)) {
+        for (const r of reProfilesRes.data as Array<Record<string, unknown>>) {
+          if (typeof r.listing_id === 'string' && typeof r.availability_status === 'string') {
+            reAvailMap[r.listing_id] = r.availability_status.toLowerCase();
           }
         }
       }
-      setProducts(hydratedProducts);
 
-      // Map bulletins
-      const hydratedBulletins: HydratedBulletinCard[] = [];
-      const bulletinRowsWithAuthors = await attachPublicAuthorProfiles(
-        supabase,
-        (bulletinsRes.data as Array<Record<string, unknown>> | null) || []
-      );
-      if (bulletinRowsWithAuthors.length > 0) {
-        for (const row of bulletinRowsWithAuthors) {
-          const id = String(row.id || '');
-          if (!id) continue;
-          const profileRaw = Array.isArray(row.profiles)
-            ? (row.profiles[0] as Record<string, unknown> | undefined)
-            : (row.profiles as Record<string, unknown> | undefined);
-          const rawImages = Array.isArray(row.image_urls)
-            ? (row.image_urls as unknown[])
-                .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
-                .map((u) => resolveRemoteMediaUrl(u))
-            : [];
-          const channels =
-            row.contact_channels && typeof row.contact_channels === 'object'
-              ? (row.contact_channels as HydratedBulletinCard['contactChannels'])
-              : {};
-          hydratedBulletins.push({
-            id,
-            hubId: typeof row.hub_id === 'string' ? row.hub_id : null,
-            authorId: String(row.author_id || ''),
-            linkedListingId: row.linked_listing_id
-              ? String(row.linked_listing_id)
-              : null,
-            category: String(row.category || 'announcement'),
-            title: String(row.title || 'Community Bulletin'),
-            excerpt: String(row.excerpt || ''),
-            contentJson: (row.content_json as TiptapDoc | null) || null,
-            imageUrls: rawImages,
-            youtubeVideoId: row.youtube_video_id
-              ? String(row.youtube_video_id)
-              : null,
-            contactChannels: channels,
-            expiresAt: row.expires_at ? String(row.expires_at) : null,
-            createdAt: String(row.created_at || new Date().toISOString()),
-            authorName: String(
-              profileRaw?.full_name || profileRaw?.name || 'Verified Publisher'
-            ),
-          });
-        }
-      }
-      setBulletins(hydratedBulletins);
+      // 1. Saved Places & Properties + Status calculation
+      if (!listingsRes.error && Array.isArray(listingsRes.data)) {
+        const mappedListings: Listing[] = [];
+        const nextStatusMap: Record<string, SavedItemLiveStatus> = {};
 
-      // Map Following cards
-      const remoteShopsById = new Map<string, Record<string, unknown>>();
-      if (Array.isArray(followedShopsRes.data)) {
-        for (const row of followedShopsRes.data as Array<Record<string, unknown>>) {
-          remoteShopsById.set(String(row.id || ''), row);
-        }
-      }
-      const remoteAuthorsById = new Map<string, Record<string, unknown>>();
-      if (Array.isArray(followedAuthorsRes.data)) {
-        for (const row of followedAuthorsRes.data as Array<Record<string, unknown>>) {
-          remoteAuthorsById.set(String(row.id || ''), row);
-        }
-      }
-
-      const nextFollows: HydratedFollowCard[] = [];
-      for (const f of follows) {
-        if (f.target_type === 'shop_listing') {
-          const fromStore = storeById.get(f.target_id);
-          const fromRemote = remoteShopsById.get(f.target_id);
-          if (fromStore) {
-            nextFollows.push({
-              targetType: 'shop_listing',
-              targetId: f.target_id,
-              hubId: fromStore.hub_id || null,
-              name: fromStore.title,
-              subtitle: `${formatCategoryLabel(fromStore.category)} · ${fromStore.locality}`,
-              avatarOrCover: resolveRemoteMediaUrl(fromStore.coverImage || ''),
-              href: `/listing/${encodeURIComponent(fromStore.id)}`,
-              actionLabel: 'Open Shop',
-            });
-          } else if (fromRemote) {
-            nextFollows.push({
-              targetType: 'shop_listing',
-              targetId: f.target_id,
-              hubId: typeof fromRemote.hub_id === 'string' ? fromRemote.hub_id : null,
-              name: String(fromRemote.title || 'Followed Shop'),
-              subtitle: `${formatCategoryLabel(String(fromRemote.category || 'business'))} · ${String(fromRemote.locality || 'Churachandpur')}`,
-              avatarOrCover: resolveRemoteMediaUrl(
-                typeof fromRemote.cover_image === 'string'
-                  ? fromRemote.cover_image
-                  : ''
-              ),
-              href: `/listing/${encodeURIComponent(f.target_id)}`,
-              actionLabel: 'Open Shop',
-            });
-          } else {
-            nextFollows.push({
-              targetType: 'shop_listing',
-              targetId: f.target_id,
-              hubId: null,
-              name: 'Followed Business',
-              subtitle: 'Local Shop',
-              avatarOrCover: '',
-              href: `/listing/${encodeURIComponent(f.target_id)}`,
-              actionLabel: 'Open Shop',
-            });
+        for (const rawRow of listingsRes.data as unknown as Array<
+          SupabaseListingRow & {
+            lifecycle_status?: string | null;
+            paid_until?: string | null;
           }
-        } else {
-          const authorRow = remoteAuthorsById.get(f.target_id);
-          const authorName = String(
-            authorRow?.full_name || authorRow?.name || 'Community Publisher'
-          );
-          const authorRole = String(authorRow?.role || 'Publisher');
-          nextFollows.push({
-            targetType: 'author',
-            targetId: f.target_id,
-            hubId: null,
-            name: authorName,
-            subtitle: `Publisher · ${formatCategoryLabel(authorRole)}`,
-            avatarOrCover: resolveRemoteMediaUrl(
-              typeof authorRow?.avatar_url === 'string'
-                ? authorRow.avatar_url
-                : ''
-            ),
-            href: `/user/${encodeURIComponent(f.target_id)}`,
-            actionLabel: 'View Profile',
-          });
+        >) {
+          const mapped = mapRowToListing(rawRow);
+          mappedListings.push(mapped);
+
+          const rawStatus = String(rawRow.status || 'published').toLowerCase();
+          const rawLifecycle = String(
+            rawRow.lifecycle_status || 'active'
+          ).toLowerCase();
+          const reAvail = reAvailMap[mapped.id] || '';
+          const isExpired =
+            rawStatus === 'expired' || isPastTimestamp(rawRow.paid_until);
+
+          let liveStatus: SavedItemLiveStatus = null;
+          if (
+            reAvail === 'sold_rented' ||
+            reAvail === 'sold' ||
+            reAvail === 'rented' ||
+            rawStatus === 'sold' ||
+            rawStatus === 'rented'
+          ) {
+            liveStatus = 'Sold / Rented';
+          } else if (isExpired) {
+            liveStatus = 'Expired';
+          } else if (
+            rawLifecycle === 'plan_paused' ||
+            reAvail === 'paused' ||
+            rawStatus === 'paused' ||
+            rawStatus === 'suspended'
+          ) {
+            liveStatus = 'Paused';
+          } else if (
+            rawStatus === 'archived' ||
+            rawStatus === 'rejected' ||
+            rawStatus === 'draft' ||
+            rawLifecycle === 'archived'
+          ) {
+            liveStatus = 'Unavailable';
+          }
+          nextStatusMap[mapped.id] = liveStatus;
         }
-      }
-      setFollowCards(nextFollows);
 
-      // Map Vehicles
-      const hydratedVehicles: HydratedVehicleCard[] = [];
-      if (Array.isArray(vehiclesRes.data)) {
-        for (const row of vehiclesRes.data as Array<Record<string, unknown>>) {
-          const id = String(row.id || '');
-          if (!id) continue;
-          const routes = Array.isArray(row.fixed_routes)
-            ? (row.fixed_routes as Array<{ fare_inr?: number }>)
-            : [];
-          const firstFare =
-            routes.length > 0 && Number(routes[0]?.fare_inr) > 0
-              ? Number(routes[0].fare_inr)
-              : null;
-          hydratedVehicles.push({
-            id,
-            hubId:
-              typeof row.origin_hub_id === 'string'
-                ? row.origin_hub_id
-                : typeof row.hub_id === 'string'
-                  ? row.hub_id
-                  : null,
-            title: String(row.title || 'Saved Vehicle').replace(/^\[SAMPLE\]\s*/i, ''),
-            standLocality: String(row.stand_locality || 'Central Lamka'),
-            totalSeats: Number(row.total_seats || 4),
-            withDriver: row.with_driver !== false,
-            bookingMode: String(row.booking_mode || 'full_vehicle'),
-            rateDailyInr:
-              row.rate_daily_inr != null ? Number(row.rate_daily_inr) : null,
-            rateHourlyInr:
-              row.rate_hourly_inr != null ? Number(row.rate_hourly_inr) : null,
-            ratePerKmInr:
-              row.rate_per_km_inr != null ? Number(row.rate_per_km_inr) : null,
-            firstFixedRouteFare: firstFare,
-            thumbnailUrl: resolveRemoteMediaUrl(
-              typeof row.thumbnail_url === 'string' ? row.thumbnail_url : ''
-            ),
-            features: Array.isArray(row.features)
-              ? (row.features as unknown[]).filter(
-                  (f): f is string => typeof f === 'string'
-                )
-              : [],
-          });
-        }
-      }
-      setVehicles(hydratedVehicles);
+        setRemoteListings(mappedListings);
+        setListingStatusMap(nextStatusMap);
 
-      // Map Orders
-      if (Array.isArray(ordersRes.data)) {
-        setOrders(ordersRes.data as DeliveryOrderRecord[]);
-      } else {
-        setOrders([]);
-      }
-
-      // Map Scheduled Vehicle Bookings
-      if (Array.isArray(vehicleBookingsRes.data)) {
-        const mappedBookings: HydratedVehicleBooking[] = (
-          vehicleBookingsRes.data as Array<
-            VehicleBookingRecord & {
-              vehicle_listings?:
-                | { id?: string; title?: string; stand_locality?: string }
-                | Array<{ id?: string; title?: string; stand_locality?: string }>
-                | null;
-              vehicle_booking_otps?:
-                | { pickup_otp?: string | null; dropoff_otp?: string | null; return_otp?: string | null }
-                | Array<{ pickup_otp?: string | null; dropoff_otp?: string | null; return_otp?: string | null }>
-                | null;
+        const loadedIds = mappedListings.map((l) => l.id).filter(isUuid);
+        if (loadedIds.length > 0) {
+          const { data: printRows } = await supabase
+            .from('listing_print_profiles')
+            .select('*')
+            .in('listing_id', loadedIds);
+          if (Array.isArray(printRows)) {
+            const nextMap: Record<string, PrintProfileBadgeSummary> = {};
+            const nowMs = Date.now();
+            for (const row of printRows as Array<Record<string, unknown>>) {
+              const prof = normalizeClientPrintProfile(row);
+              if (prof) {
+                nextMap[prof.listing_id] = {
+                  listingId: prof.listing_id,
+                  isFirstParty: prof.is_first_party_printswift,
+                  isAcceptingOrders: prof.is_accepting_orders,
+                  hasActiveEntitlement: prof.is_accepting_orders,
+                  isBusyPaused: isPrintProfileBusyPaused(prof.busy_until, nowMs),
+                  turnaroundBadge: prof.turnaround_badge,
+                  capabilities: prof.capabilities,
+                  verifiedCapabilities: prof.verified_capabilities,
+                  rateCard: prof.rate_card,
+                  directPayMaxInr: prof.payment_policy.direct_pay_max_inr,
+                  shopUpiVerified: prof.payment_policy.shop_upi_verified,
+                  allowEscrow: prof.payment_policy.allow_escrow,
+                };
+              }
             }
-          >
-        ).map((bk) => {
-          const vl = Array.isArray(bk.vehicle_listings)
-            ? bk.vehicle_listings[0]
-            : bk.vehicle_listings;
-          const otpRow = Array.isArray(bk.vehicle_booking_otps)
-            ? bk.vehicle_booking_otps[0]
-            : bk.vehicle_booking_otps;
-          return {
-            ...bk,
-            start_otp: otpRow?.pickup_otp ?? bk.start_otp ?? null,
-            end_otp: otpRow?.dropoff_otp ?? bk.end_otp ?? null,
-            total_fare_inr: Number(bk.total_fare_inr || 0),
-            advance_amount_inr: Number(bk.advance_amount_inr || 0),
-            balance_due_inr: Number(bk.balance_due_inr || 0),
-            vehicleTitle: String(vl?.title || 'Scheduled Vehicle').replace(
+            setPrintProfilesByListingId(nextMap);
+          }
+        }
+      }
+
+      // 2. Saved Shop Products + Restaurant Dishes ("Shop & Food")
+      const combinedShopFood: HydratedSavedShopFoodItem[] = [];
+
+      let prodRows: unknown = productsRes.data;
+      if (productsRes.error) {
+        const retry = await supabase
+          .from('marketplace_products')
+          .select(
+            'id, title, price, unit, category, in_stock, thumbnail_url, listing_id, listings(id, title, locality, contact_phone, status, lifecycle_status)'
+          )
+          .in('id', uuidShopFoodIds);
+        prodRows = retry.data;
+      }
+
+      if (Array.isArray(prodRows)) {
+        for (const r of prodRows as Array<Record<string, unknown>>) {
+          const joined = Array.isArray(r.listings)
+            ? (r.listings[0] as Record<string, unknown> | undefined)
+            : (r.listings as Record<string, unknown> | null);
+
+          const inStock = r.in_stock !== false;
+          const isActive = r.is_active !== false;
+          const isPublished = r.is_published !== false;
+          const itemExpired = isPastTimestamp(
+            typeof r.paid_until === 'string' ? r.paid_until : null
+          );
+          const parentLifecycle = String(
+            joined?.lifecycle_status || 'active'
+          ).toLowerCase();
+          const parentStatus = String(
+            joined?.status || 'published'
+          ).toLowerCase();
+          const parentExpired = isPastTimestamp(
+            typeof joined?.paid_until === 'string' ? joined.paid_until : null
+          );
+
+          let liveStatus: SavedItemLiveStatus = null;
+          if (!inStock) {
+            liveStatus = 'Out of Stock';
+          } else if (itemExpired || parentExpired) {
+            liveStatus = 'Expired';
+          } else if (parentLifecycle === 'plan_paused') {
+            liveStatus = 'Paused';
+          } else if (
+            !isActive ||
+            !isPublished ||
+            parentStatus === 'archived' ||
+            parentStatus === 'rejected'
+          ) {
+            liveStatus = 'Unavailable';
+          }
+
+          const imageUrls = Array.isArray(r.image_urls)
+            ? (r.image_urls as string[])
+            : [];
+          const rawThumb =
+            (typeof r.thumbnail_url === 'string' && r.thumbnail_url) ||
+            imageUrls[0] ||
+            '';
+
+          combinedShopFood.push({
+            id: String(r.id || ''),
+            itemKind: 'product',
+            title: String(r.title || 'Saved Product'),
+            price: Number(r.price ?? 0),
+            unit: String(r.unit || 'piece'),
+            category: String(r.category || 'Shop Product'),
+            inStock,
+            thumbnailUrl: rawThumb ? resolveRemoteMediaUrl(rawThumb) : '',
+            listingId: String(r.listing_id || ''),
+            shopName: String(
+              joined?.title || `Verified ${activeHubName} Shop`
+            ).replace(/^\[SAMPLE\]\s*/i, ''),
+            shopLocality: String(joined?.locality || activeHubName),
+            shopPhone: String(
+              joined?.phone || joined?.contact_phone || ''
+            ).trim(),
+            liveStatus,
+          });
+        }
+      }
+
+      if (!dishesRes.error && Array.isArray(dishesRes.data)) {
+        for (const d of dishesRes.data as Array<Record<string, unknown>>) {
+          const joined = Array.isArray(d.listings)
+            ? (d.listings[0] as Record<string, unknown> | undefined)
+            : (d.listings as Record<string, unknown> | null);
+
+          const inStock = d.in_stock !== false;
+          const parentLifecycle = String(
+            joined?.lifecycle_status || 'active'
+          ).toLowerCase();
+          const parentStatus = String(
+            joined?.status || 'published'
+          ).toLowerCase();
+          const parentExpired = isPastTimestamp(
+            typeof joined?.paid_until === 'string' ? joined.paid_until : null
+          );
+
+          let liveStatus: SavedItemLiveStatus = null;
+          if (!inStock) {
+            liveStatus = 'Out of Stock';
+          } else if (parentExpired) {
+            liveStatus = 'Expired';
+          } else if (parentLifecycle === 'plan_paused') {
+            liveStatus = 'Paused';
+          } else if (
+            parentStatus === 'archived' ||
+            parentStatus === 'rejected'
+          ) {
+            liveStatus = 'Unavailable';
+          }
+
+          const rawThumb =
+            typeof d.image_url === 'string' && d.image_url ? d.image_url : '';
+
+          combinedShopFood.push({
+            id: String(d.id || ''),
+            itemKind: 'dish',
+            title: String(d.name || 'Saved Dish'),
+            price: Number(d.base_price_inr ?? 0),
+            unit: 'portion',
+            category: String(d.category_name || 'Food & Dining'),
+            inStock,
+            thumbnailUrl: rawThumb ? resolveRemoteMediaUrl(rawThumb) : '',
+            listingId: String(d.listing_id || ''),
+            shopName: String(
+              joined?.title || `Verified ${activeHubName} Kitchen`
+            ).replace(/^\[SAMPLE\]\s*/i, ''),
+            shopLocality: String(joined?.locality || activeHubName),
+            shopPhone: String(
+              joined?.phone || joined?.contact_phone || ''
+            ).trim(),
+            liveStatus,
+          });
+        }
+      }
+
+      setSavedShopFoodItems(combinedShopFood);
+
+      // 3. Saved Bulletins
+      if (!bulletinsRes.error && Array.isArray(bulletinsRes.data)) {
+        const mappedBuls: HydratedSavedBulletin[] = [];
+        for (const r of bulletinsRes.data as Array<Record<string, unknown>>) {
+          const status = String(r.status || 'published').toLowerCase();
+          const expIso =
+            typeof r.expires_at === 'string' ? r.expires_at : null;
+          const paidIso =
+            typeof r.paid_until === 'string' ? r.paid_until : null;
+          const isExpired =
+            status === 'expired' ||
+            isPastTimestamp(expIso) ||
+            isPastTimestamp(paidIso);
+
+          let liveStatus: SavedItemLiveStatus = null;
+          if (isExpired) {
+            liveStatus = 'Expired';
+          } else if (status === 'paused' || status === 'suspended') {
+            liveStatus = 'Paused';
+          } else if (status !== 'published' && status !== 'active') {
+            liveStatus = 'Unavailable';
+          }
+
+          const prof = Array.isArray(r.profiles)
+            ? (r.profiles[0] as Record<string, unknown> | undefined)
+            : (r.profiles as Record<string, unknown> | null);
+          const list = Array.isArray(r.listings)
+            ? (r.listings[0] as Record<string, unknown> | undefined)
+            : (r.listings as Record<string, unknown> | null);
+          const imgList = Array.isArray(r.image_urls)
+            ? (r.image_urls as string[])
+            : [];
+          const thumb = imgList[0] ? resolveRemoteMediaUrl(imgList[0]) : null;
+
+          mappedBuls.push({
+            id: String(r.id || ''),
+            title: String(r.title || 'Community Bulletin'),
+            category: String(r.category || 'announcement'),
+            excerpt: String(r.content_plain || '').slice(0, 180),
+            createdAt: String(r.created_at || new Date().toISOString()),
+            expiresAt: expIso,
+            authorId: String(r.author_id || ''),
+            authorName: String(prof?.full_name || 'Verified Advertiser'),
+            linkedListingId: r.linked_listing_id
+              ? String(r.linked_listing_id)
+              : null,
+            linkedListingName: list?.title ? String(list.title) : null,
+            thumbnailUrl: thumb,
+            liveStatus,
+          });
+        }
+        setSavedBulletins(mappedBuls);
+      } else {
+        setSavedBulletins([]);
+      }
+
+      // 4. Saved Vehicles
+      if (!vehiclesRes.error && Array.isArray(vehiclesRes.data)) {
+        const mappedVehicles: HydratedSavedVehicle[] = [];
+        for (const r of vehiclesRes.data as Array<Record<string, unknown>>) {
+          const isActive = r.is_active !== false;
+          const status = String(r.status || 'published').toLowerCase();
+          const paidIso =
+            typeof r.paid_until === 'string' ? r.paid_until : null;
+
+          let liveStatus: SavedItemLiveStatus = null;
+          if (isPastTimestamp(paidIso) || status === 'expired') {
+            liveStatus = 'Expired';
+          } else if (!isActive || status === 'paused') {
+            liveStatus = 'Paused';
+          } else if (status === 'archived' || status === 'rejected') {
+            liveStatus = 'Unavailable';
+          }
+
+          const rawModes = Array.isArray(r.booking_modes)
+            ? (r.booking_modes as string[])
+            : [];
+          const perSeat = Number(r.price_per_seat_inr ?? 0);
+          const fullReserve = Number(r.full_reserve_price_inr ?? 0);
+          const baseRate = Number(r.base_rate_inr ?? 0);
+          const displayPrice =
+            perSeat > 0 ? perSeat : fullReserve > 0 ? fullReserve : baseRate;
+          const rateLabel =
+            perSeat > 0
+              ? 'per seat'
+              : fullReserve > 0
+                ? 'full reserve'
+                : 'starting fare';
+          const photos = Array.isArray(r.photo_urls)
+            ? (r.photo_urls as string[])
+            : [];
+
+          mappedVehicles.push({
+            id: String(r.id || ''),
+            title: String(r.title || r.vehicle_name || 'Saved Vehicle'),
+            vehicleType: String(
+              r.vehicle_type || 'passenger_service'
+            ).replace(/_/g, ' '),
+            routeLabel: String(
+              r.route_summary || r.route_name || `${activeHubName} Route`
+            ),
+            standLocality: String(
+              r.stand_locality || r.locality || activeHubName
+            ),
+            priceInr: displayPrice,
+            rateLabel,
+            bookingModes: rawModes,
+            driverName: String(
+              r.driver_name || r.operator_name || 'Verified Operator'
+            ),
+            contactPhone: String(r.contact_phone || r.phone || '').trim(),
+            photoUrl: photos[0] ? resolveRemoteMediaUrl(photos[0]) : '',
+            liveStatus,
+          });
+        }
+        setSavedVehicles(mappedVehicles);
+      } else {
+        setSavedVehicles([]);
+      }
+
+      // 5. Followed Businesses
+      if (!shopsRes.error && Array.isArray(shopsRes.data)) {
+        const mappedShops = (shopsRes.data as Array<Record<string, unknown>>)
+          .filter(
+            (r) =>
+              String(r.category || '') !== 'real_estate' &&
+              (!r.lifecycle_status || r.lifecycle_status === 'active')
+          )
+          .map((r) => ({
+            id: String(r.id || ''),
+            title: String(r.title || 'Local Shop').replace(
               /^\[SAMPLE\]\s*/i,
               ''
             ),
-            standLocality: String(vl?.stand_locality || 'Churachandpur'),
-          };
-        });
-        setVehicleBookings(mappedBookings);
+            locality: String(r.locality || activeHubName),
+            category: String(r.category || 'business'),
+            coverImage: r.cover_image
+              ? resolveRemoteMediaUrl(String(r.cover_image))
+              : '',
+          }));
+        setFollowedShops(mappedShops);
       } else {
-        setVehicleBookings([]);
+        setFollowedShops([]);
+      }
+
+      // 6. Followed Bulletin Publishers
+      if (!authorsRes.error && Array.isArray(authorsRes.data)) {
+        const mappedAuthors = (
+          authorsRes.data as Array<Record<string, unknown>>
+        ).map((r) => ({
+          id: String(r.id || ''),
+          name: String(r.full_name || 'Community Publisher'),
+          role: String(r.role || 'owner'),
+        }));
+        setFollowedAuthors(mappedAuthors);
+      } else {
+        setFollowedAuthors([]);
       }
     } finally {
-      setIsHydrating(false);
+      setIsHydratingEntities(false);
     }
   }, [
-    listings,
-    savedListingIdList,
-    savedProductIds,
+    savedListingIds,
+    savedShopFoodIds,
     savedBulletinIds,
     savedVehicleIds,
-    follows,
-    activeUserId,
+    followedShopIds,
+    followedAuthorIds,
+    activeHubName,
   ]);
 
   useEffect(() => {
-    let active = true;
-    queueMicrotask(() => {
-      if (active) void hydrateHubData();
-    });
-    return () => {
-      active = false;
-    };
-  }, [
-    listingIdsKey,
-    productIdsKey,
-    bulletinIdsKey,
-    vehicleIdsKey,
-    followsKey,
-    activeUserId,
-    hydrateHubData,
-  ]);
+    void hydrateRelatedRecords();
+  }, [hydrateRelatedRecords]);
 
-  // Compute live matching counts for Interests (localities & categories)
-  useEffect(() => {
-    let active = true;
-
-    async function loadInterestCounts() {
-      const counts: Record<string, number> = {};
-
-      // Local baseline from store listings across dynamic localities & categories
-      for (const loc of dynamicLocalities) {
-        const needle = loc.value.toLowerCase();
-        counts[`locality:${loc.value}`] = listings.filter(
-          (l) =>
-            l.locality?.toLowerCase().includes(needle) ||
-            l.address?.toLowerCase().includes(needle)
-        ).length;
-      }
-
-      for (const cat of dynamicCategories) {
-        const needle = cat.slug.toLowerCase();
-        counts[`category:${cat.value}`] = listings.filter(
-          (l) =>
-            l.category?.toLowerCase() === needle ||
-            l.category?.toLowerCase().includes(needle) ||
-            formatCategoryLabel(l.category).toLowerCase() ===
-              cat.value.toLowerCase()
-        ).length;
-      }
-
-      if (isSupabaseConfigured()) {
-        try {
-          const [jobsRes, eventsRes, realEstateRes, servicesRes, productsRes] =
-            await Promise.all([
-              supabase
-                .from('bulletins')
-                .select('id', { count: 'exact', head: true })
-                .eq('category', 'job')
-                .in('status', ['published', 'active']),
-              supabase
-                .from('bulletins')
-                .select('id', { count: 'exact', head: true })
-                .eq('category', 'event')
-                .in('status', ['published', 'active']),
-              supabase
-                .from('listings')
-                .select('id', { count: 'exact', head: true })
-                .eq('category', 'real_estate')
-                .eq('status', 'published'),
-              supabase
-                .from('listings')
-                .select('id', { count: 'exact', head: true })
-                .eq('category', 'service')
-                .eq('status', 'published'),
-              supabase
-                .from('marketplace_products')
-                .select('id', { count: 'exact', head: true })
-                .eq('in_stock', true),
-            ]);
-
-          if (typeof jobsRes.count === 'number') {
-            counts['category:Jobs'] = jobsRes.count;
-            counts['category:Jobs & Careers'] = jobsRes.count;
-          }
-          if (typeof eventsRes.count === 'number') {
-            counts['category:Events'] = eventsRes.count;
-            counts['category:Events & Gatherings'] = eventsRes.count;
-          }
-          if (typeof realEstateRes.count === 'number' && realEstateRes.count > 0) {
-            counts['category:Real Estate'] = realEstateRes.count;
-          }
-          if (typeof servicesRes.count === 'number' && servicesRes.count > 0) {
-            counts['category:Services'] = servicesRes.count;
-          }
-          if (typeof productsRes.count === 'number' && productsRes.count > 0) {
-            counts['category:Retail'] = productsRes.count;
-          }
-        } catch {
-          // Keep store baseline
-        }
-      }
-
-      if (active) {
-        setInterestCounts(counts);
-      }
+  // Combine in-memory listings + remote listings for savedListingIds
+  const allSavedListings = useMemo(() => {
+    const byId = new Map<string, Listing>();
+    for (const l of storeListings) {
+      byId.set(l.id, l);
     }
-
-    queueMicrotask(() => {
-      if (active) void loadInterestCounts();
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [listings, dynamicLocalities, dynamicCategories]);
-
-  // Resolved Places list combining store + remote hydrated cards
-  const resolvedPlaces = useMemo<HydratedPlaceCard[]>(() => {
-    const storeById = new Map(listings.map((l) => [l.id, l]));
-    const cards: HydratedPlaceCard[] = [];
-    for (const id of savedListingIdList) {
-      const storeItem = storeById.get(id);
-      if (storeItem) {
-        cards.push({
-          id: storeItem.id,
-          hubId: storeItem.hub_id || null,
-          title: storeItem.title,
-          category: storeItem.category,
-          locality: storeItem.locality,
-          lat: storeItem.coordinates?.lat ?? null,
-          lng: storeItem.coordinates?.lng ?? null,
-          rating: storeItem.rating ?? null,
-          shortDescription: storeItem.shortDescription,
-          coverImage: resolveRemoteMediaUrl(storeItem.coverImage || ''),
-          ownerId: storeItem.ownerId || 'owner-1',
-          ownerName: storeItem.ownerName || 'Listing Owner',
-        });
-      } else if (remotePlacesMap[id]) {
-        cards.push(remotePlacesMap[id]);
-      }
+    for (const l of remoteListings) {
+      byId.set(l.id, l);
     }
-    return cards;
-  }, [listings, savedListingIdList, remotePlacesMap]);
+    return savedListingIds
+      .map((id) => byId.get(id))
+      .filter((l): l is Listing => Boolean(l));
+  }, [storeListings, remoteListings, savedListingIds]);
 
-  // Filtered views based on All Hubs vs Active Hub Only
-  const matchesHubFilter = useCallback(
-    (itemHubId?: string | null) => {
-      if (hubFilterMode === 'all' || !activeHubId) return true;
-      return !itemHubId || itemHubId === activeHubId;
-    },
-    [hubFilterMode, activeHubId]
+  const savedPlaces = useMemo(
+    () => allSavedListings.filter((l) => !isRealEstateListing(l)),
+    [allSavedListings]
   );
 
-  const visiblePlaces = useMemo(
-    () => resolvedPlaces.filter((p) => matchesHubFilter(p.hubId)),
-    [resolvedPlaces, matchesHubFilter]
-  );
-  const visibleProducts = useMemo(
-    () => products.filter((p) => matchesHubFilter(p.hubId)),
-    [products, matchesHubFilter]
-  );
-  const visibleBulletins = useMemo(
-    () => bulletins.filter((b) => matchesHubFilter(b.hubId)),
-    [bulletins, matchesHubFilter]
-  );
-  const visibleVehicles = useMemo(
-    () => vehicles.filter((v) => matchesHubFilter(v.hubId)),
-    [vehicles, matchesHubFilter]
-  );
-  const visibleFollowCards = useMemo(
-    () => followCards.filter((f) => matchesHubFilter(f.hubId)),
-    [followCards, matchesHubFilter]
-  );
-  const visibleOrders = useMemo(
-    () => orders.filter((o) => matchesHubFilter(o.hub_id)),
-    [orders, matchesHubFilter]
-  );
-  const visibleVehicleBookings = useMemo(
-    () => vehicleBookings.filter((bk) => matchesHubFilter(bk.hub_id)),
-    [vehicleBookings, matchesHubFilter]
+  const savedProperties = useMemo(
+    () => allSavedListings.filter((l) => isRealEstateListing(l)),
+    [allSavedListings]
   );
 
-  const handleRemovePlace = async (listingId: string) => {
-    if (savedListingIds.includes(listingId)) {
-      toggleSavedListing(listingId);
-    }
-    await toggleSave('listing', listingId);
-    emitBookmarkChange();
-  };
-
-  const handleLocateOnMap = (place: HydratedPlaceCard) => {
-    triggerUnmountOverlaysToMap();
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('printswift:focus-map-listing', {
-          detail: { listingId: place.id },
-        })
-      );
-    }
-    router.push(`/explore?q=${encodeURIComponent(place.title)}`);
-  };
-
-  const handleRefreshAll = async () => {
-    await refreshSavedHook();
-    await hydrateHubData();
-  };
-
-  const totalTripsCount = visibleOrders.length + visibleVehicleBookings.length;
+  const totalSavedBookmarksCount =
+    savedPlaces.length +
+    savedProperties.length +
+    savedShopFoodItems.length +
+    savedBulletins.length +
+    savedVehicles.length;
 
   const tabs: Array<{
     id: SavedHubTab;
@@ -1178,1293 +939,1087 @@ export default function SavedHubPage() {
     count: number;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'places', label: 'Places', count: visiblePlaces.length, icon: MapPin },
-    { id: 'products', label: 'Products', count: visibleProducts.length, icon: ShoppingBag },
-    { id: 'vehicles', label: 'Vehicles', count: visibleVehicles.length, icon: Car },
-    { id: 'bulletins', label: 'Bulletins', count: visibleBulletins.length, icon: Megaphone },
-    { id: 'following', label: 'Following', count: visibleFollowCards.length, icon: Heart },
-    { id: 'trips', label: 'Tracked Trips', count: totalTripsCount, icon: Truck },
-    { id: 'interests', label: 'Interests', count: interests.length, icon: Sparkles },
+    {
+      id: 'all',
+      label: 'All',
+      count: totalSavedBookmarksCount,
+      icon: Layers,
+    },
+    {
+      id: 'places',
+      label: 'Places',
+      count: savedPlaces.length,
+      icon: MapPin,
+    },
+    {
+      id: 'properties',
+      label: 'Properties',
+      count: savedProperties.length,
+      icon: Home,
+    },
+    {
+      id: 'shop_food',
+      label: 'Shop & Food',
+      count: savedShopFoodItems.length,
+      icon: ShoppingBag,
+    },
+    {
+      id: 'bulletins',
+      label: 'Bulletins',
+      count: savedBulletins.length,
+      icon: Megaphone,
+    },
+    {
+      id: 'vehicles',
+      label: 'Vehicles',
+      count: savedVehicles.length,
+      icon: Car,
+    },
+    {
+      id: 'following',
+      label: 'Following',
+      count: followedShops.length + followedAuthors.length,
+      icon: Users,
+    },
   ];
 
-  const totalSavedItems =
-    visiblePlaces.length + visibleProducts.length + visibleBulletins.length + visibleVehicles.length;
+  const renderListingOrPropertyCard = (listing: Listing, isProperty: boolean) => {
+    const { title: cleanTitle, isSample } = splitSamplePrefix(listing.title);
+    const printProf = printProfilesByListingId[listing.id] ?? null;
+    const config = getListingVerticalConfig(listing, {
+      printProfile: printProf,
+    });
+    const primaryAction: ListingPrimaryAction = resolveListingPrimaryAction(
+      listing,
+      {
+        printProfile: printProf,
+      }
+    );
+    const showPrice =
+      isProperty ||
+      config.vertical === 'real_estate' ||
+      isListingPriceOnRequest(listing) ||
+      getListingNumericPriceInr(listing, config.vertical) !== null;
+    const priceLabel = showPrice
+      ? formatListingPrice(listing, { compact: isProperty })
+      : null;
+    const localityText =
+      formatLocalityBreadcrumb(
+        listing.locality_id || listing.locality,
+        hubLocalities
+      ) || listing.locality;
+    const liveStatus = listingStatusMap[listing.id] ?? null;
 
-  return (
-    <div
-      data-testid="saved-hub-page"
-      className="mx-auto w-full max-w-6xl space-y-5 px-4 sm:px-6 lg:px-8 pt-3 pb-20 landscape:pb-8 lg:pb-10 bg-[var(--ps-bg)] text-[var(--ps-text)]"
-    >
-      {/* Header */}
-      <div className="pb-3 border-b border-[var(--ps-border)]/70 flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1 min-w-0">
-          <Breadcrumbs items={[{ label: 'Saved Places & Notices' }]} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Bookmark className="h-5 w-5 text-[var(--ps-accent)] shrink-0" />
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ps-text)]">
-              Saved Places &amp; Notices
-            </h1>
-            <span className="text-xs font-semibold tabular-nums text-[var(--ps-text-muted)]">
-              {totalSavedItems} saved · {visibleFollowCards.length} following · {interests.length} tracked
-            </span>
+    return (
+      <article
+        key={listing.id}
+        data-testid={`saved-${isProperty ? 'property' : 'place'}-card-${listing.id}`}
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3 hover:border-[var(--ps-accent)]/60 transition-colors"
+      >
+        <div className="flex items-start gap-3">
+          <SavedThumbWithBrandFallback
+            src={listing.coverImage}
+            alt={cleanTitle}
+            className="w-20 h-20"
+            logoSize={30}
+          />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-accent)]">
+                  {isProperty
+                    ? 'Property'
+                    : CATEGORY_LABELS[listing.category] || 'Place'}
+                </span>
+                {liveStatus && <SavedStatusPill status={liveStatus} />}
+              </div>
+              {listing.rating > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-500">
+                  <Star
+                    className="w-3.5 h-3.5 fill-amber-400"
+                    aria-hidden="true"
+                  />
+                  <span>{listing.rating.toFixed(1)}</span>
+                </span>
+              )}
+            </div>
+            <div className="flex items-start gap-1.5">
+              <h2 className="text-sm font-bold text-[var(--ps-text)] line-clamp-1 min-w-0">
+                {cleanTitle}
+              </h2>
+              {isSample && (
+                <span className="shrink-0 rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
+                  Sample
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[var(--ps-text-muted)] flex items-center gap-1 truncate">
+              <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{localityText}</span>
+            </p>
+            {priceLabel && (
+              <p
+                data-testid="saved-place-price"
+                className="text-xs font-extrabold text-[var(--ps-accent)] tabular-nums"
+              >
+                {priceLabel}
+              </p>
+            )}
           </div>
-          <p className="text-xs text-[var(--ps-text-muted)]">
-            {isGuest
-              ? 'Saved on this device. Sign in to keep your places, Shop & Food items, local notices, and trips synced everywhere.'
-              : 'Your saved places, Shop & Food items, local notices, followed shops, and Pick N Drop trips.'}
-          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {/* Cross-Hub Filter Toggle Pill: All Hubs | Active Hub Only */}
-          <div
-            data-testid="saved-hub-filter-toggle"
-            className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1 text-xs font-semibold"
-          >
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]/70">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            {liveStatus === 'Sold / Rented' ||
+            liveStatus === 'Unavailable' ||
+            liveStatus === 'Expired' ? (
+              <Link
+                href={`/listing/${encodeURIComponent(listing.id)}`}
+                className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)] transition-colors"
+              >
+                <span>View Details</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            ) : (
+              <ListingPrimaryActionButton
+                listing={listing}
+                action={primaryAction}
+                testId={`saved-place-primary-cta-${listing.id}`}
+                className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+              />
+            )}
+
             <button
               type="button"
-              onClick={() => setHubFilterMode('all')}
-              className={`min-h-[36px] rounded-lg px-3 transition-colors cursor-pointer ${
-                hubFilterMode === 'all'
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
+              onClick={() =>
+                openShareSheet({
+                  title: cleanTitle,
+                  subtitle: localityText || activeHubName,
+                  text: `${cleanTitle}${priceLabel ? ` (${priceLabel})` : ''} in ${localityText || activeHubName} on DD oodle`,
+                  url: `/listing/${encodeURIComponent(listing.id)}`,
+                  imageUrl: listing.coverImage || null,
+                  verticalBadge: isProperty ? 'Real Estate' : 'Local Place',
+                  locality: localityText || activeHubName,
+                  priceLabel: priceLabel || null,
+                })
+              }
+              aria-label={`Share ${cleanTitle}`}
+              data-testid={`saved-share-${listing.id}`}
+              className="min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
-              All Hubs
-            </button>
-            <button
-              type="button"
-              onClick={() => setHubFilterMode('active')}
-              className={`min-h-[36px] rounded-lg px-3 transition-colors cursor-pointer ${
-                hubFilterMode === 'active'
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              {activeHubName} Only
+              <Share2 className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
           <button
             type="button"
-            onClick={() => void handleRefreshAll()}
-            disabled={hookLoading || isHydrating}
-            aria-label="Refresh saved items"
-            className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors disabled:opacity-50 cursor-pointer"
+            onClick={() =>
+              void toggleSave(isProperty ? 'property' : 'listing', listing.id)
+            }
+            data-testid={`saved-remove-${listing.id}`}
+            className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
           >
-            <RefreshCw
-              className={`h-4 w-4 ${
-                hookLoading || isHydrating ? 'animate-spin' : ''
-              }`}
-            />
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Remove</span>
           </button>
-          <Link
-            href="/explore"
-            onClick={() => triggerUnmountOverlaysToMap()}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] shadow-2xs transition hover:opacity-95"
+        </div>
+      </article>
+    );
+  };
+
+  const renderShopFoodCard = (item: HydratedSavedShopFoodItem) => {
+    const clean = splitSamplePrefix(item.title);
+    const cleanShop = splitSamplePrefix(item.shopName);
+    const itemAnchorHref =
+      item.itemKind === 'dish'
+        ? `/listing/${encodeURIComponent(item.listingId)}?tab=menu&dish=${encodeURIComponent(item.id)}&item=${encodeURIComponent(item.id)}#dish-${encodeURIComponent(item.id)}`
+        : `/listing/${encodeURIComponent(item.listingId)}?tab=catalogue&product=${encodeURIComponent(item.id)}&item=${encodeURIComponent(item.id)}#product-${encodeURIComponent(item.id)}`;
+
+    const waDigits = normalizeWhatsAppPhone(item.shopPhone);
+    const waHref = waDigits
+      ? buildWhatsAppUrl(
+          waDigits,
+          buildContextualWhatsAppMessage({
+            type: 'listing_enquiry',
+            listingTitle: cleanShop.title,
+            locality: item.shopLocality,
+            customNote: `Saw saved ${item.itemKind === 'dish' ? 'dish' : 'product'} "${clean.title}" (₹${item.price.toLocaleString('en-IN')}/${item.unit}) on DD oodle.`,
+          })
+        )
+      : null;
+
+    return (
+      <article
+        key={`${item.itemKind}:${item.id}`}
+        data-testid={`saved-product-card-${item.id}`}
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3 hover:border-[var(--ps-accent)]/60 transition-colors"
+      >
+        <div className="flex items-start gap-3">
+          <SavedThumbWithBrandFallback
+            src={item.thumbnailUrl}
+            alt={clean.title}
+            className="w-16 h-16"
+            logoSize={26}
+          />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--ps-accent)]">
+                  {item.itemKind === 'dish' ? (
+                    <UtensilsCrossed className="w-3 h-3" aria-hidden="true" />
+                  ) : (
+                    <ShoppingBag className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  <span>{item.category}</span>
+                </span>
+                {item.liveStatus ? (
+                  <SavedStatusPill status={item.liveStatus} />
+                ) : (
+                  <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    In Stock
+                  </span>
+                )}
+              </div>
+            </div>
+            <h2 className="text-sm font-bold text-[var(--ps-text)] line-clamp-1">
+              {clean.title}
+            </h2>
+            <p className="text-sm font-extrabold text-[var(--ps-text)] tabular-nums">
+              ₹{item.price.toLocaleString('en-IN')}{' '}
+              <span className="text-xs font-normal text-[var(--ps-text-muted)]">
+                / {item.unit}
+              </span>
+            </p>
+            <p className="text-xs text-[var(--ps-text-muted)] truncate">
+              {cleanShop.title} ·{' '}
+              {formatLocalityBreadcrumb(item.shopLocality, hubLocalities) ||
+                item.shopLocality}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]/70">
+          <div className="flex items-center gap-1.5">
+            {item.listingId && (
+              <Link
+                href={itemAnchorHref}
+                className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95"
+              >
+                <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {item.itemKind === 'dish' ? 'View in Menu' : 'View in Shop'}
+                </span>
+              </Link>
+            )}
+            {waHref && (
+              <a
+                href={waHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] inline-flex items-center gap-1"
+              >
+                <MessageCircle
+                  className="w-3.5 h-3.5 text-emerald-600"
+                  aria-hidden="true"
+                />
+                <span>WhatsApp</span>
+              </a>
+            )}
+            <ShareButton
+              compact
+              title={clean.title}
+              subtitle={cleanShop.title}
+              text={`${clean.title} (₹${item.price.toLocaleString('en-IN')}/${item.unit}) at ${cleanShop.title} on DD oodle`}
+              url={itemAnchorHref}
+              imageUrl={item.thumbnailUrl || null}
+              categoryLabel={item.category}
+              verticalBadge={
+                item.itemKind === 'dish' ? 'Food & Dining' : 'Local Shop'
+              }
+              locality={item.shopLocality}
+              priceLabel={`₹${item.price.toLocaleString('en-IN')} / ${item.unit}`}
+              label={`Share ${clean.title}`}
+              testId={`saved-share-product-${item.id}`}
+              className="min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void toggleSave(item.itemKind, item.id)}
+            data-testid={`saved-remove-product-${item.id}`}
+            className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Explore Map</span>
-          </Link>
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Remove</span>
+          </button>
+        </div>
+      </article>
+    );
+  };
+
+  const renderBulletinCard = (bul: HydratedSavedBulletin) => (
+    <article
+      key={bul.id}
+      data-testid={`saved-bulletin-card-${bul.id}`}
+      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3 hover:border-[var(--ps-accent)]/60 transition-colors"
+    >
+      <div className="flex items-start gap-3">
+        <SavedThumbWithBrandFallback
+          src={bul.thumbnailUrl}
+          alt={bul.title}
+          className="w-16 h-16"
+          logoSize={26}
+        />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] text-[11px] font-bold uppercase tracking-wider">
+                {bul.category}
+              </span>
+              {bul.liveStatus && <SavedStatusPill status={bul.liveStatus} />}
+            </div>
+            <span className="text-[11px] text-[var(--ps-text-muted)]">
+              {new Date(bul.createdAt).toLocaleDateString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+              })}
+            </span>
+          </div>
+          <h2 className="text-sm font-bold text-[var(--ps-text)] line-clamp-1">
+            {bul.title}
+          </h2>
+          {bul.excerpt && (
+            <p className="text-xs text-[var(--ps-text-muted)] line-clamp-2">
+              {bul.excerpt}
+            </p>
+          )}
+          <p className="text-[11px] text-[var(--ps-text-muted)]">
+            Posted by{' '}
+            <strong className="text-[var(--ps-text)]">{bul.authorName}</strong>
+            {bul.linkedListingName ? ` · ${bul.linkedListingName}` : ''}
+          </p>
         </div>
       </div>
 
-      {/* Dense Horizontal Scrollable Tabs */}
-      <div
-        role="tablist"
-        aria-label="Saved Hub sections"
-        className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar"
-      >
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-testid={`saved-tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                isActive
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span>{tab.label}</span>
-              <span
-                className={`ml-0.5 text-[10px] font-bold tabular-nums ${
-                  isActive ? 'opacity-90' : 'text-[var(--ps-text-muted)]'
-                }`}
-              >
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
+      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]/70">
+        <div className="flex items-center gap-1.5">
+          <Link
+            href={`/bulletin?post=${encodeURIComponent(bul.id)}`}
+            className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95"
+          >
+            <span>Open Bulletin</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Link>
+          <ShareButton
+            compact
+            title={bul.title}
+            subtitle={bul.linkedListingName || bul.authorName}
+            text={`${bul.title} — ${bul.category} on DD oodle Bulletin`}
+            url={`/bulletin?post=${encodeURIComponent(bul.id)}`}
+            imageUrl={bul.thumbnailUrl || null}
+            verticalBadge="Community Bulletin"
+            categoryLabel={bul.category}
+            label={`Share ${bul.title}`}
+            testId={`saved-share-bulletin-${bul.id}`}
+            className="min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => void toggleSave('bulletin', bul.id)}
+          data-testid={`saved-remove-bulletin-${bul.id}`}
+          className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Remove</span>
+        </button>
       </div>
+    </article>
+  );
 
-      {/* TAB 1: PLACES */}
-      {activeTab === 'places' && (
-        <section className="space-y-4">
-          {visiblePlaces.length === 0 ? (
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2.5">
-              <MapPin className="h-6 w-6 text-[var(--ps-text-muted)] mx-auto" />
-              <p className="text-sm font-bold text-[var(--ps-text)]">
-                No saved places yet
-              </p>
-              <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Tap the Bookmark button on any shop, clinic, service, or landmark on the Explore map to save it here.
-              </p>
-              <div className="pt-1">
-                <Link
-                  href="/explore"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
-                >
-                  <Compass className="h-3.5 w-3.5" />
-                  <span>Browse {activeHubName} Map</span>
-                </Link>
+  const renderVehicleCard = (vehicle: HydratedSavedVehicle) => {
+    const clean = splitSamplePrefix(vehicle.title);
+    const waDigits = normalizeWhatsAppPhone(vehicle.contactPhone);
+    const waHref = waDigits
+      ? buildWhatsAppUrl(
+          waDigits,
+          buildContextualWhatsAppMessage({
+            type: 'listing_enquiry',
+            listingTitle: clean.title,
+            locality: vehicle.standLocality,
+            customNote: `Inquiring about saved vehicle (${vehicle.routeLabel} • ${vehicle.rateLabel}: ₹${vehicle.priceInr.toLocaleString('en-IN')}).`,
+          })
+        )
+      : null;
+
+    return (
+      <article
+        key={vehicle.id}
+        data-testid={`saved-vehicle-card-${vehicle.id}`}
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3 hover:border-[var(--ps-accent)]/60 transition-colors"
+      >
+        <div className="flex items-start gap-3">
+          <SavedThumbWithBrandFallback
+            src={vehicle.photoUrl}
+            alt={clean.title}
+            className="w-16 h-16"
+            logoSize={26}
+          />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-accent)]">
+                  {vehicle.vehicleType}
+                </span>
+                {vehicle.liveStatus && (
+                  <SavedStatusPill status={vehicle.liveStatus} />
+                )}
               </div>
+              {vehicle.priceInr > 0 && (
+                <span className="text-xs font-extrabold text-[var(--ps-text)] tabular-nums">
+                  ₹{vehicle.priceInr.toLocaleString('en-IN')}{' '}
+                  <span className="font-normal text-[var(--ps-text-muted)]">
+                    / {vehicle.rateLabel}
+                  </span>
+                </span>
+              )}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {visiblePlaces.map((item) => {
-                const crossHubLabel = resolveCrossHubLabel(item.hubId);
-                return (
-                  <article
-                    key={item.id}
-                    data-testid={`saved-place-card-${item.id}`}
-                    className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] transition-colors hover:border-[var(--ps-accent)]/50"
-                  >
-                    <div>
-                      {item.coverImage ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={item.coverImage}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="h-40 w-full object-cover bg-[var(--ps-surface-alt)]"
-                        />
-                      ) : (
-                        <div className="flex h-40 w-full items-center justify-center bg-[var(--ps-surface-alt)] text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                          {formatCategoryLabel(item.category)}
-                        </div>
-                      )}
-                      <div className="p-3.5 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)]">
-                          <span className="font-bold uppercase tracking-wide text-[10px] text-[var(--ps-accent)]">
-                            {formatCategoryLabel(item.category)}
-                          </span>
-                          <span>·</span>
-                          <span className="truncate">{item.locality}</span>
-                          {crossHubLabel && (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                              <MapPin className="h-2.5 w-2.5" />
-                              {crossHubLabel}
-                            </span>
-                          )}
-                          {item.rating !== null && (
-                            <>
-                              <span>·</span>
-                              <span className="font-bold text-amber-500 tabular-nums">
-                                ★ {item.rating.toFixed(1)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                        <h2 className="text-sm font-bold tracking-tight text-[var(--ps-text)] line-clamp-1">
-                          {item.title}
-                        </h2>
-                        {activePrintPlaceMap[item.id] && (
-                          <div
-                            data-testid={`saved-place-print-dot-${item.id}`}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
-                          >
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            <span>Accepting Print Orders</span>
-                          </div>
-                        )}
-                        {item.shortDescription && (
-                          <p className="line-clamp-2 text-xs leading-relaxed text-[var(--ps-text-muted)]">
-                            {item.shortDescription}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 bg-[var(--ps-surface-alt)]/30 px-3.5 py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleRemovePlace(item.id)}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Remove</span>
-                      </button>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {activePrintPlaceMap[item.id] && (
-                          <Link
-                            href={`/listing/${encodeURIComponent(item.id)}?action=print`}
-                            data-testid={`saved-place-order-print-${item.id}`}
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-theme-primary px-3 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] shadow-2xs transition-opacity hover:opacity-90"
-                          >
-                            <Printer className="h-3 w-3" />
-                            <span>Order Print</span>
-                          </Link>
-                        )}
-                        <Link
-                          href={buildPickNDropHref({
-                            label: `${item.title} (${item.locality})`,
-                            lat: item.lat,
-                            lng: item.lng,
-                            hubSlug: activeHubSlug,
-                          })}
-                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
-                        >
-                          <Truck className="h-3 w-3" />
-                          <span>Pick N Drop</span>
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleLocateOnMap(item)}
-                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                        >
-                          <MapPin className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                          <span>Open on Map</span>
-                        </button>
-                        <Link
-                          href={`/listing/${encodeURIComponent(item.id)}`}
-                          className="inline-flex min-h-[44px] items-center rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
-                        >
-                          Details
-                        </Link>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
+            <h2 className="text-sm font-bold text-[var(--ps-text)] line-clamp-1">
+              {clean.title}
+            </h2>
+            <p className="text-xs text-[var(--ps-text-muted)] truncate">
+              {vehicle.routeLabel}
+            </p>
+            <p className="text-[11px] text-[var(--ps-text-muted)] flex items-center gap-1 truncate">
+              <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {formatLocalityBreadcrumb(
+                  vehicle.standLocality,
+                  hubLocalities
+                ) || vehicle.standLocality}{' '}
+                · {vehicle.driverName}
+              </span>
+            </p>
+          </div>
+        </div>
 
-      {/* TAB 2: PRODUCTS */}
-      {activeTab === 'products' && (
-        <section className="space-y-4">
-          {isHydrating && visibleProducts.length === 0 ? (
-            <AppBrandLoader
-              mode="inline"
-              message="Loading saved products…"
-              className="min-h-[260px] py-8"
-            />
-          ) : visibleProducts.length === 0 ? (
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2.5">
-              <ShoppingBag className="h-6 w-6 text-[var(--ps-text-muted)] mx-auto" />
-              <p className="text-sm font-bold text-[var(--ps-text)]">
-                No saved products yet
-              </p>
-              <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Save items from {activeHubName}&apos;s Shop &amp; Food to compare prices and message shop owners directly.
-              </p>
-              <div className="pt-1">
-                <Link
-                  href="/marketplace"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
-                >
-                  <ShoppingBag className="h-3.5 w-3.5" />
-                  <span>Browse Shop &amp; Food</span>
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {visibleProducts.map((prod) => {
-                const crossHubLabel = resolveCrossHubLabel(prod.hubId);
-                const waDigits = normalizeWhatsAppPhone(
-                  prod.shopPhone || office.whatsapp
-                );
-                const templateBase = (office.whatsapp_enquiry_template || '').trim();
-                // Never quote '₹0' for zero / missing product prices.
-                const savedProdHasPrice = Number(prod.priceInr) > 0;
-                const savedProdPriceNote = savedProdHasPrice
-                  ? ` (${formatPriceOrRequest(prod.priceInr)})`
-                  : '';
-                const enquiryMsg = templateBase
-                  ? `${templateBase} — "${prod.title}"${savedProdPriceNote} at ${prod.shopName}`
-                  : buildContextualWhatsAppMessage({
-                      type: 'listing_enquiry',
-                      listingTitle: prod.shopName,
-                      locality: prod.shopLocality,
-                      customNote: `Saw "${prod.title}"${savedProdPriceNote} saved on DD oodle. Is it currently available?`,
-                    });
-                const waHref = waDigits
-                  ? buildWhatsAppUrl(waDigits, enquiryMsg)
-                  : null;
-                return (
-                  <article
-                    key={prod.id}
-                    data-testid={`saved-product-card-${prod.id}`}
-                    className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
-                  >
-                    <div>
-                      <div className="relative h-40 w-full bg-[var(--ps-surface-alt)] overflow-hidden">
-                        {prod.imageUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={prod.imageUrl}
-                            alt={prod.title}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-[var(--ps-text-muted)]">
-                            <Package className="h-6 w-6" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="p-3.5 space-y-1.5">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-base font-extrabold tabular-nums text-[var(--ps-text)]">
-                            {formatPriceOrRequest(prod.priceInr)}
-                            {savedProdHasPrice && prod.unit ? (
-                              <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
-                                {' '}
-                                / {prod.unit}
-                              </span>
-                            ) : null}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {crossHubLabel && (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                                <MapPin className="h-2.5 w-2.5" />
-                                {crossHubLabel}
-                              </span>
-                            )}
-                            <span
-                              className={`text-[10px] font-bold uppercase ${
-                                prod.inStock
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-rose-600 dark:text-rose-400'
-                              }`}
-                            >
-                              {prod.inStock ? 'In Stock' : 'Out of Stock'}
-                            </span>
-                          </div>
-                        </div>
-                        <h2 className="text-sm font-bold text-[var(--ps-text)] line-clamp-1">
-                          {prod.title}
-                        </h2>
-                        <p className="text-[11px] text-[var(--ps-text-muted)] flex items-center gap-1 truncate">
-                          <Store className="h-3 w-3 shrink-0 text-[var(--ps-accent)]" />
-                          <span className="truncate">
-                            {prod.shopName} · {prod.shopLocality}
-                          </span>
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 bg-[var(--ps-surface-alt)]/30 px-3.5 py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void toggleSave('product', prod.id)}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Remove</span>
-                      </button>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Link
-                          href={buildPickNDropHref({
-                            label: `${prod.shopName} — ${prod.title}`,
-                            lat: prod.shopLat,
-                            lng: prod.shopLng,
-                            hubSlug: activeHubSlug,
-                          })}
-                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
-                        >
-                          <Truck className="h-3 w-3" />
-                          <span>Deliver</span>
-                        </Link>
-                        {waHref && (
-                          <a
-                            href={waHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-semibold text-white transition-colors"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            <span>Enquire</span>
-                          </a>
-                        )}
-                        {prod.listingId && (
-                          <Link
-                            href={`/listing/${encodeURIComponent(prod.listingId)}`}
-                            className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-                          >
-                            View Shop
-                          </Link>
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB 3: BULLETINS */}
-      {activeTab === 'bulletins' && (
-        <section className="space-y-4">
-          {isHydrating && visibleBulletins.length === 0 ? (
-            <AppBrandLoader
-              mode="inline"
-              message="Loading saved bulletins…"
-              className="min-h-[260px] py-8"
-            />
-          ) : visibleBulletins.length === 0 ? (
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2.5">
-              <Megaphone className="h-6 w-6 text-[var(--ps-text-muted)] mx-auto" />
-              <p className="text-sm font-bold text-[var(--ps-text)]">
-                No saved bulletins yet
-              </p>
-              <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Save local job openings, civic notices, and upcoming {activeHubName} events to read anytime.
-              </p>
-              <div className="pt-1">
-                <Link
-                  href="/bulletin"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
-                >
-                  <Megaphone className="h-3.5 w-3.5" />
-                  <span>Open Bulletin Board</span>
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {visibleBulletins.map((b) => {
-                const crossHubLabel = resolveCrossHubLabel(b.hubId);
-                return (
-                  <article
-                    key={b.id}
-                    data-testid={`saved-bulletin-card-${b.id}`}
-                    className="flex flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ps-text-muted)]">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold uppercase tracking-wide text-[10px] text-[var(--ps-accent)]">
-                            {formatCategoryLabel(b.category)}
-                          </span>
-                          {crossHubLabel && (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                              <MapPin className="h-2.5 w-2.5" />
-                              {crossHubLabel}
-                            </span>
-                          )}
-                        </div>
-                        <span className="tabular-nums">
-                          {formatExpiryShort(b.expiresAt, nowMs)}
-                        </span>
-                      </div>
-                      <h2 className="text-sm font-bold text-[var(--ps-text)] leading-snug line-clamp-2">
-                        {b.title}
-                      </h2>
-                      <p className="text-xs text-[var(--ps-text-muted)] line-clamp-3 leading-relaxed">
-                        {b.excerpt}
-                      </p>
-                      <p className="text-[11px] text-[var(--ps-text-muted)] pt-1">
-                        By <strong className="text-[var(--ps-text)]">{b.authorName}</strong>
-                      </p>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void toggleSave('bulletin', b.id)}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Remove</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedBulletin(b)}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
-                      >
-                        <span>Read Notice</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB: SAVED VEHICLES */}
-      {activeTab === 'vehicles' && (
-        <section className="space-y-4">
-          {visibleVehicles.length === 0 ? (
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2.5">
-              <Car className="h-6 w-6 text-[var(--ps-text-muted)] mx-auto" />
-              <p className="text-sm font-bold text-[var(--ps-text)]">
-                No saved vehicles yet
-              </p>
-              <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Bookmark SUVs, Boleros, taxis, or shared vans from Explore to schedule and book them anytime.
-              </p>
-              <div className="pt-1">
-                <Link
-                  href="/explore?category=vehicles_rentals"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
-                >
-                  <Car className="h-3.5 w-3.5" />
-                  <span>Browse Vehicles &amp; Rentals</span>
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {visibleVehicles.map((veh) => {
-                const crossHubLabel = resolveCrossHubLabel(veh.hubId);
-                return (
-                  <div
-                    key={veh.id}
-                    data-testid={`saved-vehicle-card-${veh.id}`}
-                    className="overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="relative aspect-[16/10] w-full bg-[var(--ps-bg)]">
-                        {veh.thumbnailUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={veh.thumbnailUrl}
-                            alt={veh.title}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-slate-900 to-slate-800 text-slate-200">
-                            <Car className="h-7 w-7 text-amber-400" />
-                            <span className="text-[11px] font-semibold">
-                              {veh.standLocality}
-                            </span>
-                          </div>
-                        )}
-                        <span className="absolute left-2.5 top-2.5 rounded-md bg-slate-950/80 px-2 py-0.5 text-[10px] font-bold text-white">
-                          {veh.withDriver ? 'With Driver' : 'Self-Drive'}
-                        </span>
-                      </div>
-
-                      <div className="p-3.5 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-sm font-bold text-[var(--ps-text)] line-clamp-1">
-                            {veh.title}
-                          </h3>
-                          {crossHubLabel && (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                              <MapPin className="h-2.5 w-2.5" />
-                              {crossHubLabel}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--ps-text-muted)]">
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
-                            {veh.standLocality}
-                          </span>
-                          <span>{veh.totalSeats} Seats</span>
-                        </div>
-                        <p className="text-xs font-extrabold tabular-nums text-[var(--ps-accent)]">
-                          {veh.rateDailyInr
-                            ? `₹${veh.rateDailyInr.toLocaleString('en-IN')} / day`
-                            : veh.rateHourlyInr
-                              ? `₹${veh.rateHourlyInr.toLocaleString('en-IN')} / hr`
-                              : veh.ratePerKmInr
-                                ? `₹${veh.ratePerKmInr.toLocaleString('en-IN')} / km`
-                                : veh.firstFixedRouteFare
-                                  ? `From ₹${veh.firstFixedRouteFare.toLocaleString('en-IN')} / route`
-                                  : 'Fixed Routes Available'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 border-t border-[var(--ps-border)] px-3.5 py-2.5">
-                      <Link
-                        href={`/vehicles/${encodeURIComponent(veh.id)}`}
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
-                      >
-                        <span>Schedule &amp; Book</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => void toggleSave('vehicle', veh.id)}
-                        aria-label={`Remove ${veh.title}`}
-                        className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB 4: FOLLOWING */}
-      {activeTab === 'following' && (
-        <section className="space-y-4">
-          {visibleFollowCards.length === 0 ? (
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2.5">
-              <Heart className="h-6 w-6 text-[var(--ps-text-muted)] mx-auto" />
-              <p className="text-sm font-bold text-[var(--ps-text)]">
-                Not following any shops or publishers yet
-              </p>
-              <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Tap Follow on local shops in Shop &amp; Food or Bulletin authors to keep them in one quick directory.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {visibleFollowCards.map((fc) => {
-                const crossHubLabel = resolveCrossHubLabel(fc.hubId);
-                return (
-                  <div
-                    key={`${fc.targetType}:${fc.targetId}`}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {fc.avatarOrCover ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={fc.avatarOrCover}
-                          alt={fc.name}
-                          referrerPolicy="no-referrer"
-                          className="h-11 w-11 rounded-xl object-cover shrink-0 border border-[var(--ps-border)]"
-                        />
-                      ) : (
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
-                          {fc.targetType === 'shop_listing' ? (
-                            <Store className="h-5 w-5" />
-                          ) : (
-                            <User className="h-5 w-5" />
-                          )}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-bold text-[var(--ps-text)] truncate">
-                            {fc.name}
-                          </p>
-                          {crossHubLabel && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 dark:text-indigo-300">
-                              <MapPin className="h-2.5 w-2.5" />
-                              {crossHubLabel}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                          {fc.subtitle}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Link
-                        href={fc.href}
-                        className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-                      >
-                        {fc.actionLabel}
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void toggleFollow(fc.targetType, fc.targetId)
-                        }
-                        aria-label={`Unfollow ${fc.name}`}
-                        className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        <UserMinus className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB 6: TRACKED TRIPS (PICK N DROP ORDERS + SCHEDULED VEHICLE BOOKINGS) */}
-      {activeTab === 'trips' && (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3">
-            <div>
-              <h2 className="text-xs font-bold text-[var(--ps-text)] sm:text-sm">
-                Active Trips &amp; Scheduled Bookings ({totalTripsCount})
-              </h2>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Live Pick N Drop orders and Scheduled Vehicle Bookings with Start &amp; End Trip Codes.
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]/70">
+          <div className="flex items-center gap-1.5">
             <Link
-              href="/activity"
-              data-testid="saved-trips-view-full-activity-link"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
+              href={`/vehicles?vehicle=${encodeURIComponent(vehicle.id)}`}
+              className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95"
             >
-              <span>View Full Activity</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <Car className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Book / View</span>
             </Link>
+            {waHref && (
+              <a
+                href={waHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] inline-flex items-center gap-1"
+              >
+                <MessageCircle
+                  className="w-3.5 h-3.5 text-emerald-600"
+                  aria-hidden="true"
+                />
+                <span>WhatsApp</span>
+              </a>
+            )}
+            <ShareButton
+              compact
+              title={clean.title}
+              subtitle={vehicle.routeLabel}
+              text={`${clean.title} (${vehicle.routeLabel}) on DD oodle Vehicles`}
+              url={`/vehicles?vehicle=${encodeURIComponent(vehicle.id)}`}
+              imageUrl={vehicle.photoUrl || null}
+              verticalBadge="Vehicles & Rentals"
+              locality={vehicle.standLocality}
+              priceLabel={
+                vehicle.priceInr > 0
+                  ? `₹${vehicle.priceInr.toLocaleString('en-IN')} / ${vehicle.rateLabel}`
+                  : null
+              }
+              label={`Share ${clean.title}`}
+              testId={`saved-share-vehicle-${vehicle.id}`}
+              className="min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl"
+            />
           </div>
 
-          {!activeUserId ? (
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2.5">
-              <Truck className="h-6 w-6 text-[var(--ps-text-muted)] mx-auto" />
-              <p className="text-sm font-bold text-[var(--ps-text)]">
-                Sign in to view your trips &amp; vehicle bookings
-              </p>
-              <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Your live Pick N Drop orders and Scheduled Vehicle Bookings with trip codes appear here when signed in.
-              </p>
-              <div className="pt-1">
-                <Link
-                  href="/login"
-                  className="inline-flex min-h-[44px] items-center rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
-                >
-                  Sign In
-                </Link>
-              </div>
-            </div>
-          ) : visibleOrders.length === 0 && visibleVehicleBookings.length === 0 ? (
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2.5">
-              <Truck className="h-6 w-6 text-[var(--ps-text-muted)] mx-auto" />
-              <p className="text-sm font-bold text-[var(--ps-text)]">
-                No tracked trips or vehicle bookings yet
-              </p>
-              <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Book a Pick N Drop courier/ride or reserve a local SUV/Bolero from Explore.
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                <Link
-                  href="/explore?mode=pick_n_drop"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
-                >
-                  <Truck className="h-3.5 w-3.5" />
-                  <span>Book Pick N Drop</span>
-                </Link>
-                <Link
-                  href="/explore?category=vehicles_rentals"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)]"
-                >
-                  <Car className="h-3.5 w-3.5" />
-                  <span>Browse Vehicles</span>
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-5">
-              {/* Scheduled Vehicle Bookings */}
-              {visibleVehicleBookings.length > 0 && (
-                <div className="space-y-2.5">
-                  <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                    <Car className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                    <span>Scheduled Vehicle Bookings ({visibleVehicleBookings.length})</span>
-                  </h3>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {visibleVehicleBookings.map((bk) => {
-                      const crossHubLabel = resolveCrossHubLabel(bk.hub_id);
-                      return (
-                        <div
-                          key={bk.id}
-                          data-testid={`saved-vehicle-booking-card-${bk.id}`}
-                          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-2.5"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2 min-w-0">
-                              <span className="font-mono text-xs font-bold text-[var(--ps-text)]">
-                                {bk.booking_code}
-                              </span>
-                              <span className="text-[11px] font-semibold text-[var(--ps-text-muted)] truncate">
-                                · {bk.booking_mode === 'full_vehicle' ? 'Full Vehicle' : `${bk.seats_booked} Seat(s)`}
-                              </span>
-                              {crossHubLabel && (
-                                <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                                  <MapPin className="h-2.5 w-2.5" />
-                                  {crossHubLabel}
-                                </span>
-                              )}
-                            </div>
-                            <span className="rounded-md border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]">
-                              {formatHumanStatus(bk.status)}
-                            </span>
-                          </div>
+          <button
+            type="button"
+            onClick={() => void toggleSave('vehicle', vehicle.id)}
+            data-testid={`saved-remove-vehicle-${vehicle.id}`}
+            className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Remove</span>
+          </button>
+        </div>
+      </article>
+    );
+  };
 
-                          <div className="space-y-0.5 text-xs">
-                            <p className="font-bold text-[var(--ps-text)] truncate">
-                              {bk.vehicleTitle}
-                            </p>
-                            <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                              {bk.pickup_location}
-                              {bk.dropoff_location ? ` → ${bk.dropoff_location}` : ''}
-                            </p>
-                            <p className="font-mono text-[11px] tabular-nums text-[var(--ps-text-muted)]">
-                              {new Date(bk.start_time).toLocaleString('en-IN', {
-                                day: '2-digit',
-                                month: 'short',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                timeZone: 'Asia/Kolkata',
-                              })}
-                            </p>
-                          </div>
+  return (
+    <div
+      data-testid="saved-hub-page"
+      className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-5 sm:py-6 space-y-5 bg-[var(--ps-bg)] text-[var(--ps-text)]"
+    >
+      {/* Header */}
+      <section className="space-y-3 border-b border-[var(--ps-border)] pb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ps-text)] flex items-center gap-2">
+              <BookmarkCheck
+                className="w-5 h-5 text-[var(--ps-accent)] shrink-0"
+                aria-hidden="true"
+              />
+              <span>Saved Bookmarks</span>
+            </h1>
+            <p className="text-xs sm:text-sm text-[var(--ps-text-muted)]">
+              Your bookmarked places, properties, shop products, dishes,
+              bulletins, and vehicles in {activeHubName}.
+              {!authUser && (
+                <span className="ml-1 font-medium text-[var(--ps-accent)]">
+                  (Guest items automatically merge into your account when you
+                  sign in.)
+                </span>
+              )}
+            </p>
+          </div>
 
-                          {(bk.start_otp || bk.end_otp) && (
-                            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 text-[11px]">
-                              {bk.start_otp && (
-                                <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                  Start Code: {bk.start_otp}
-                                </span>
-                              )}
-                              {bk.end_otp && (
-                                <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
-                                  End Code: {bk.end_otp}
-                                </span>
-                              )}
-                            </div>
-                          )}
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {favoriteLocalities.length > 0 && (
+              <Link
+                href="/settings#my-area"
+                data-testid="saved-my-area-badge"
+                className="min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-xs font-bold text-[var(--ps-accent)] inline-flex items-center gap-1.5 hover:bg-[var(--ps-accent)]/15 transition-colors"
+              >
+                <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>My Area: {favoriteLocalities.join(', ')}</span>
+              </Link>
+            )}
+            <Link
+              href="/activity"
+              data-testid="saved-to-activity-link"
+              className="min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center gap-1.5"
+            >
+              <Activity
+                className="w-3.5 h-3.5 text-[var(--ps-accent)]"
+                aria-hidden="true"
+              />
+              <span>Orders &amp; Trips</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshSavedInterests();
+                void hydrateRelatedRecords();
+              }}
+              aria-label="Refresh saved bookmarks"
+              className="min-h-[44px] h-11 px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isHydratingEntities ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
 
-                          <div className="flex items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2.5">
-                            <div className="text-xs font-extrabold tabular-nums text-[var(--ps-text)]">
-                              ₹{bk.total_fare_inr.toLocaleString('en-IN')}
-                              <span className="ml-1.5 text-[11px] font-normal text-[var(--ps-text-muted)]">
-                                Adv ₹{bk.advance_amount_inr.toLocaleString('en-IN')}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <Link
-                                href={`/vehicles/${encodeURIComponent(bk.vehicle_listing_id)}`}
-                                className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)]"
-                              >
-                                Vehicle
-                              </Link>
-                              <Link
-                                href="/activity?tab=vehicles"
-                                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)]"
-                              >
-                                <span>Manage</span>
-                                <ArrowRight className="h-3 w-3" />
-                              </Link>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
+        {/* Category Tabs: All | Places | Properties | Shop & Food | Bulletins | Vehicles | Following */}
+        <div
+          role="tablist"
+          aria-label="Saved bookmark categories"
+          data-testid="saved-category-tabs"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+        >
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                data-testid={`saved-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[44px] h-11 px-3.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[11px] font-bold tabular-nums ${
+                    isActive
+                      ? 'bg-white/20 text-[var(--ps-accent-fg)]'
+                      : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {isStoreHydrating || isHydratingEntities ? (
+        <SkeletonCardList count={4} />
+      ) : (
+        <>
+          {/* TAB 0: ALL SAVED BOOKMARKS */}
+          {activeTab === 'all' && (
+            <section data-testid="saved-all-panel" className="space-y-6">
+              {totalSavedBookmarksCount === 0 ? (
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
+                  <Bookmark className="w-8 h-8 mx-auto text-[var(--ps-text-muted)]" />
+                  <h2 className="text-base font-bold text-[var(--ps-text)]">
+                    No saved bookmarks yet
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+                    Tap the Bookmark icon on any place, property, shop product,
+                    dish, community bulletin, or vehicle to keep it handy here.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <Link
+                      href="/explore"
+                      className="inline-flex min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold items-center gap-1.5"
+                    >
+                      <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Explore Map</span>
+                    </Link>
+                    <Link
+                      href="/marketplace"
+                      className="inline-flex min-h-[44px] h-11 px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] text-xs font-bold items-center gap-1.5"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Browse Shop &amp; Food</span>
+                    </Link>
                   </div>
                 </div>
-              )}
-
-              {/* Pick N Drop Orders */}
-              {visibleOrders.length > 0 && (
-                <div className="space-y-2.5">
-                  <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                    <Truck className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                    <span>Pick N Drop Orders ({visibleOrders.length})</span>
-                  </h3>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {visibleOrders.map((order) => {
-                      const crossHubLabel = resolveCrossHubLabel(order.hub_id);
-                      const statusMeta =
-                        DELIVERY_STATUS_META[order.status] ||
-                        DELIVERY_STATUS_META.awaiting_payment;
-                      const modeKey: DeliveryServiceMode =
-                        order.service_mode || 'parcel';
-                      const modeLabel =
-                        SERVICE_MODE_META[modeKey]?.shortLabel || 'Parcel';
-
-                      return (
-                        <div
-                          key={order.id}
-                          data-testid={`saved-trip-card-${order.id}`}
-                          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-2.5"
+              ) : (
+                <>
+                  {savedPlaces.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Places ({savedPlaces.length})
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('places')}
+                          className="text-xs font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-xs font-bold text-[var(--ps-text)]">
-                                {order.order_code}
-                              </span>
-                              <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                                · {modeLabel} ·{' '}
-                                {order.trip_type === 'two_way'
-                                  ? 'Two-Way'
-                                  : 'One-Way'}
-                              </span>
-                              {crossHubLabel && (
-                                <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                                  <MapPin className="h-2.5 w-2.5" />
-                                  {crossHubLabel}
-                                </span>
-                              )}
+                          View all Places →
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {savedPlaces.map((listing) =>
+                          renderListingOrPropertyCard(listing, false)
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {savedProperties.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Properties ({savedProperties.length})
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('properties')}
+                          className="text-xs font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                        >
+                          View all Properties →
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {savedProperties.map((listing) =>
+                          renderListingOrPropertyCard(listing, true)
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {savedShopFoodItems.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Shop &amp; Food ({savedShopFoodItems.length})
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('shop_food')}
+                          className="text-xs font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                        >
+                          View all Shop &amp; Food →
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {savedShopFoodItems.map(renderShopFoodCard)}
+                      </div>
+                    </div>
+                  )}
+
+                  {savedBulletins.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Bulletins ({savedBulletins.length})
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('bulletins')}
+                          className="text-xs font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                        >
+                          View all Bulletins →
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {savedBulletins.map(renderBulletinCard)}
+                      </div>
+                    </div>
+                  )}
+
+                  {savedVehicles.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Vehicles ({savedVehicles.length})
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('vehicles')}
+                          className="text-xs font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                        >
+                          View all Vehicles →
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {savedVehicles.map(renderVehicleCard)}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {/* TAB 1: SAVED PLACES */}
+          {activeTab === 'places' && (
+            <section data-testid="saved-places-panel" className="space-y-4">
+              {savedPlaces.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
+                  <MapPin className="w-8 h-8 mx-auto text-[var(--ps-text-muted)]" />
+                  <h2 className="text-base font-bold text-[var(--ps-text)]">
+                    No saved places yet
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+                    Tap the Bookmark icon on any shop, café, hotel, print
+                    counter, or venue in {activeHubName} to save it here.
+                  </p>
+                  <Link
+                    href="/explore"
+                    className="inline-flex min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold items-center gap-1.5"
+                  >
+                    <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Explore {activeHubName} Map</span>
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {savedPlaces.map((listing) =>
+                    renderListingOrPropertyCard(listing, false)
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 2: SAVED PROPERTIES */}
+          {activeTab === 'properties' && (
+            <section data-testid="saved-properties-panel" className="space-y-4">
+              {savedProperties.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
+                  <Home className="w-8 h-8 mx-auto text-[var(--ps-text-muted)]" />
+                  <h2 className="text-base font-bold text-[var(--ps-text)]">
+                    No saved properties yet
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+                    Bookmark plots, homes, rentals, or commercial properties on
+                    the Real Estate map to compare them and track their live
+                    availability status.
+                  </p>
+                  <Link
+                    href="/explore?vertical=real_estate"
+                    className="inline-flex min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold items-center gap-1.5"
+                  >
+                    <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Browse Real Estate</span>
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {savedProperties.map((listing) =>
+                    renderListingOrPropertyCard(listing, true)
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 3: SAVED SHOP & FOOD */}
+          {activeTab === 'shop_food' && (
+            <section data-testid="saved-products-panel" className="space-y-4">
+              {savedShopFoodItems.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
+                  <ShoppingBag className="w-8 h-8 mx-auto text-[var(--ps-text-muted)]" />
+                  <h2 className="text-base font-bold text-[var(--ps-text)]">
+                    No saved products or dishes yet
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+                    Save local storefront items or restaurant menu dishes to
+                    compare prices, check stock status, or order later.
+                  </p>
+                  <Link
+                    href="/marketplace"
+                    className="inline-flex min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold items-center gap-1.5"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Browse Shop &amp; Food</span>
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {savedShopFoodItems.map(renderShopFoodCard)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 4: SAVED BULLETINS */}
+          {activeTab === 'bulletins' && (
+            <section data-testid="saved-bulletins-panel" className="space-y-4">
+              {savedBulletins.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
+                  <Megaphone className="w-8 h-8 mx-auto text-[var(--ps-text-muted)]" />
+                  <h2 className="text-base font-bold text-[var(--ps-text)]">
+                    No saved bulletins yet
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+                    Bookmark community announcements, job openings, and local
+                    events on the Bulletin Board so you can find them even after
+                    they expire.
+                  </p>
+                  <Link
+                    href="/bulletin"
+                    className="inline-flex min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold items-center gap-1.5"
+                  >
+                    <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Open Bulletin Board</span>
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {savedBulletins.map(renderBulletinCard)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 5: SAVED VEHICLES */}
+          {activeTab === 'vehicles' && (
+            <section data-testid="saved-vehicles-panel" className="space-y-4">
+              {savedVehicles.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
+                  <Car className="w-8 h-8 mx-auto text-[var(--ps-text-muted)]" />
+                  <h2 className="text-base font-bold text-[var(--ps-text)]">
+                    No saved vehicles yet
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+                    Bookmark scheduled line cruisers, passenger Wingers, or
+                    cargo pickups from Vehicles &amp; Rentals to book seats or
+                    charter trips quickly.
+                  </p>
+                  <Link
+                    href="/vehicles"
+                    className="inline-flex min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold items-center gap-1.5"
+                  >
+                    <Car className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Browse Vehicles &amp; Rentals</span>
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {savedVehicles.map(renderVehicleCard)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 6: FOLLOWING (BUSINESSES & BULLETIN PUBLISHERS) */}
+          {activeTab === 'following' && (
+            <section data-testid="saved-following-panel" className="space-y-4">
+              {followedShops.length === 0 && followedAuthors.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
+                  <Users className="w-8 h-8 mx-auto text-[var(--ps-text-muted)]" />
+                  <h2 className="text-base font-bold text-[var(--ps-text)]">
+                    Not following any businesses or publishers yet
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
+                    Follow local businesses and bulletin publishers to receive
+                    bell notifications whenever they post a new Bulletin, Offer,
+                    or Event, and filter feeds with the &ldquo;Following&rdquo;
+                    chip.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Link
+                      href="/marketplace"
+                      className="inline-flex min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold items-center gap-1.5"
+                    >
+                      <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Explore Businesses</span>
+                    </Link>
+                    <Link
+                      href="/bulletin"
+                      className="inline-flex min-h-[44px] h-11 px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] text-xs font-bold items-center gap-1.5"
+                    >
+                      <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Explore Bulletins</span>
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {followedShops.length > 0 && (
+                    <div className="space-y-2.5">
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Followed Businesses ({followedShops.length})
+                      </h2>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {followedShops.map((shop) => (
+                          <div
+                            key={shop.id}
+                            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <SavedThumbWithBrandFallback
+                                src={shop.coverImage}
+                                alt={shop.title}
+                                className="w-11 h-11"
+                                logoSize={22}
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold text-[var(--ps-text)] truncate">
+                                  {shop.title}
+                                </p>
+                                <p className="text-xs text-[var(--ps-text-muted)] truncate">
+                                  {formatLocalityBreadcrumb(
+                                    shop.locality,
+                                    hubLocalities
+                                  ) || shop.locality}
+                                </p>
+                              </div>
                             </div>
-                            <span
-                              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${statusMeta.badgeClass}`}
-                            >
-                              {statusMeta.label}
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Link
+                                href={`/listing/${encodeURIComponent(shop.id)}`}
+                                className="min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] inline-flex items-center"
+                              >
+                                View
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void toggleFollow('shop_listing', shop.id)
+                                }
+                                className="min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <UserCheck
+                                  className="w-3.5 h-3.5"
+                                  aria-hidden="true"
+                                />
+                                <span>Unfollow</span>
+                              </button>
+                            </div>
                           </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
-                          <div className="space-y-1 text-xs text-[var(--ps-text-muted)]">
-                            <p className="truncate">
-                              <strong className="text-[var(--ps-text)]">
-                                From:
-                              </strong>{' '}
-                              {order.pickup_address}
-                            </p>
-                            <p className="truncate">
-                              <strong className="text-[var(--ps-text)]">
-                                To:
-                              </strong>{' '}
-                              {order.dropoff_address}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 border-t border-[var(--ps-border)]/70 pt-2.5">
-                            <div className="text-xs font-extrabold tabular-nums text-[var(--ps-text)]">
-                              ₹
-                              {Number(order.quoted_fare_inr || 0).toLocaleString(
-                                'en-IN'
-                              )}
-                              <span className="ml-1.5 text-[11px] font-normal text-[var(--ps-text-muted)]">
-                                {Number(order.distance_km || 0).toFixed(1)} km
-                              </span>
+                  {followedAuthors.length > 0 && (
+                    <div className="space-y-2.5">
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Followed Bulletin Publishers ({followedAuthors.length})
+                      </h2>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {followedAuthors.map((author) => (
+                          <div
+                            key={author.id}
+                            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-11 h-11 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] flex items-center justify-center shrink-0">
+                                <DDoodleLogo variant="icon" size={22} />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold text-[var(--ps-text)] truncate">
+                                  {author.name}
+                                </p>
+                                <p className="text-xs text-[var(--ps-text-muted)] capitalize">
+                                  {author.role.replace(/_/g, ' ')}
+                                </p>
+                              </div>
                             </div>
                             <button
                               type="button"
-                              onClick={() => {
-                                setTrackerOrderId(order.id);
-                                setIsTrackerOpen(true);
-                              }}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
+                              onClick={() =>
+                                void toggleFollow('author', author.id)
+                              }
+                              className="min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1 shrink-0 cursor-pointer"
                             >
-                              <Truck className="h-3.5 w-3.5" />
-                              <span>Track &amp; Codes</span>
+                              <UserCheck
+                                className="w-3.5 h-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>Unfollow</span>
                             </button>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
+            </section>
           )}
-        </section>
+        </>
       )}
-
-      {/* TAB 7: INTERESTS */}
-      {activeTab === 'interests' && (
-        <section className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {/* Localities */}
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
-              <div>
-                <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                  {activeHubName} Localities
-                </h2>
-                <p className="text-xs text-[var(--ps-text-muted)]">
-                  Tap neighborhoods you care about for quick one-tap map filtering.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {dynamicLocalities.map((loc) => {
-                  const active = hasInterest('locality', loc.value);
-                  const count = interestCounts[`locality:${loc.value}`] ?? 0;
-                  return (
-                    <button
-                      key={loc.slug}
-                      type="button"
-                      onClick={() =>
-                        void toggleInterest('locality', loc.value, {
-                          hubId: activeHubId,
-                          localityId: loc.id,
-                        })
-                      }
-                      data-testid={`interest-locality-${loc.value}`}
-                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60'
-                      }`}
-                    >
-                      <MapPin className="h-3.5 w-3.5 shrink-0" />
-                      <span>{loc.value}</span>
-                      <span className="text-[10px] font-bold tabular-nums opacity-80">
-                        ({count})
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Categories */}
-            <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
-              <div>
-                <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                  Categories &amp; Feeds
-                </h2>
-                <p className="text-xs text-[var(--ps-text-muted)]">
-                  Track categories across Places, Shop &amp; Food, and Bulletin in {activeHubName}.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {dynamicCategories.map((cat) => {
-                  const active = hasInterest('category', cat.value);
-                  const count = interestCounts[`category:${cat.value}`] ?? 0;
-                  return (
-                    <button
-                      key={`${cat.module}:${cat.slug}`}
-                      type="button"
-                      onClick={() =>
-                        void toggleInterest('category', cat.value, {
-                          hubId: activeHubId,
-                          categoryId: cat.id,
-                        })
-                      }
-                      data-testid={`interest-category-${cat.value}`}
-                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60'
-                      }`}
-                    >
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span>{cat.value}</span>
-                      <span className="text-[10px] font-bold tabular-nums opacity-80">
-                        ({count})
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Active Tracked Interests Deep Links */}
-          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                Your Active Feed Shortcuts ({interests.length})
-              </h3>
-            </div>
-            {interests.length === 0 ? (
-              <p className="text-xs text-[var(--ps-text-muted)]">
-                Toggle any locality or category above to pin instant shortcuts here.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {interests.map((item) => {
-                  const locMeta = dynamicLocalities.find(
-                    (l) =>
-                      l.value.toLowerCase() ===
-                      item.interest_value.trim().toLowerCase()
-                  );
-                  const catMeta = dynamicCategories.find(
-                    (c) =>
-                      c.value.toLowerCase() ===
-                      item.interest_value.trim().toLowerCase()
-                  );
-                  const href =
-                    item.interest_type === 'locality'
-                      ? locMeta?.href ||
-                        `/explore?q=${encodeURIComponent(item.interest_value)}`
-                      : catMeta?.href ||
-                        `/explore?q=${encodeURIComponent(item.interest_value)}`;
-                  const count =
-                    interestCounts[
-                      `${item.interest_type}:${item.interest_value}`
-                    ] ?? 0;
-
-                  return (
-                    <Link
-                      key={`${item.interest_type}:${item.interest_value}`}
-                      href={href}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs hover:border-[var(--ps-accent)] transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-[var(--ps-text)] truncate">
-                          {item.interest_value}
-                        </p>
-                        <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
-                          {item.interest_type === 'locality'
-                            ? 'Locality'
-                            : 'Category'}{' '}
-                          · {count} live matches
-                        </p>
-                      </div>
-                      <ArrowRight className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* Saved Bulletin Detail Reader Modal */}
-      <AnimatePresence>
-        {selectedBulletin && (
-          <motion.div
-            key="saved-bulletin-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSelectedBulletin(null)}
-            className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
-          >
-            <motion.div
-              key="saved-bulletin-modal"
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl max-h-[88dvh] flex flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
-            >
-              <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3">
-                <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-accent)]">
-                    {formatCategoryLabel(selectedBulletin.category)} ·{' '}
-                    {formatExpiryShort(selectedBulletin.expiresAt, nowMs)}
-                  </p>
-                  <h2 className="text-base font-bold text-[var(--ps-text)] leading-snug">
-                    {selectedBulletin.title}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedBulletin(null)}
-                  aria-label="Close bulletin reader"
-                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-4">
-                {selectedBulletin.imageUrls.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {selectedBulletin.imageUrls.map((url, idx) => (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        key={`${url}-${idx}`}
-                        src={url}
-                        alt={`${selectedBulletin.title} image ${idx + 1}`}
-                        referrerPolicy="no-referrer"
-                        className="w-full max-h-60 rounded-xl object-cover border border-[var(--ps-border)]"
-                      />
-                    ))}
-                  </div>
-                )}
-
-                {selectedBulletin.youtubeVideoId && (
-                  <YouTubeEmbedPlayer
-                    videoId={selectedBulletin.youtubeVideoId}
-                    title={selectedBulletin.title}
-                  />
-                )}
-
-                {selectedBulletin.contentJson ? (
-                  <BulletinContentRenderer content={selectedBulletin.contentJson} />
-                ) : (
-                  <p className="text-sm leading-relaxed text-[var(--ps-text)]">
-                    {selectedBulletin.excerpt}
-                  </p>
-                )}
-
-                {/* Response Contacts */}
-                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--ps-border)] pt-3">
-                  {selectedBulletin.contactChannels.phone && (
-                    <a
-                      href={`tel:${selectedBulletin.contactChannels.phone}`}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)]"
-                    >
-                      <Phone className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      <span>{selectedBulletin.contactChannels.phone}</span>
-                    </a>
-                  )}
-                  {selectedBulletin.contactChannels.whatsapp && (
-                    <a
-                      href={buildContextualWhatsAppUrl(
-                        selectedBulletin.contactChannels.whatsapp,
-                        {
-                          type: 'listing_enquiry',
-                          listingTitle: selectedBulletin.title,
-                          customNote:
-                            'Reaching out regarding your community bulletin on DD oodle.',
-                        }
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      <span>WhatsApp</span>
-                    </a>
-                  )}
-                  {selectedBulletin.contactChannels.email && (
-                    <a
-                      href={`mailto:${selectedBulletin.contactChannels.email}`}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)]"
-                    >
-                      <Mail className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      <span>Email</span>
-                    </a>
-                  )}
-                  {selectedBulletin.contactChannels.website &&
-                    sanitizeBulletinHref(selectedBulletin.contactChannels.website) && (
-                      <a
-                        href={
-                          sanitizeBulletinHref(
-                            selectedBulletin.contactChannels.website
-                          ) || '#'
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)]"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                        <span>Website</span>
-                      </a>
-                    )}
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Pick N Drop Live Order Tracker Modal */}
-      <OrderTrackerModal
-        mode="modal"
-        isOpen={isTrackerOpen}
-        initialOrderId={trackerOrderId}
-        onClose={() => {
-          setIsTrackerOpen(false);
-          setTrackerOrderId(null);
-        }}
-        onStartNewDelivery={() => {
-          setIsTrackerOpen(false);
-          router.push('/explore');
-        }}
-      />
     </div>
+  );
+}
+
+export default function SavedHubPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-6">
+          <SkeletonCardList count={4} />
+        </div>
+      }
+    >
+      <SavedHubContent />
+    </Suspense>
   );
 }

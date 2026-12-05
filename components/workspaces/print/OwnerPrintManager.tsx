@@ -43,6 +43,7 @@ import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentMod
 import { CounterQrPosterModal } from '@/components/workspaces/print/CounterQrPosterModal';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
 import { FormModal } from '@/components/ui/FormModal';
+import { ItemRefundPolicyField } from '@/components/commerce/ItemRefundPolicyField';
 import { useModalLock } from '@/hooks/useModalLock';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import {
@@ -381,6 +382,8 @@ export function OwnerPrintManager({
   }>({});
 
   const [nowMs, setNowMs] = useState<number>(0);
+  const [useCustomRefundPolicy, setUseCustomRefundPolicy] = useState(false);
+  const [paymentRefundPolicy, setPaymentRefundPolicy] = useState('');
 
   useEffect(() => {
     queueMicrotask(() => setNowMs(Date.now()));
@@ -481,6 +484,12 @@ export function OwnerPrintManager({
       setAllowEscrow(pp.allow_escrow);
       setShopUpiId(pp.shop_upi_id || '');
       setShopUpiName(pp.shop_upi_name || '');
+      setUseCustomRefundPolicy(Boolean(rawProf.use_custom_refund_policy));
+      setPaymentRefundPolicy(
+        typeof rawProf.payment_refund_policy === 'string'
+          ? rawProf.payment_refund_policy
+          : ''
+      );
     },
     []
   );
@@ -972,6 +981,10 @@ export function OwnerPrintManager({
         supports_pick_n_drop: supportsPickNDrop,
         pickup_instructions: pickupInstructions.trim() || null,
         max_file_size_mb: parsedMaxMb,
+        use_custom_refund_policy: useCustomRefundPolicy,
+        payment_refund_policy: useCustomRefundPolicy
+          ? paymentRefundPolicy.trim() || null
+          : null,
       };
     },
     [
@@ -993,6 +1006,8 @@ export function OwnerPrintManager({
       supportsPickNDrop,
       pickupInstructions,
       maxFileSizeMb,
+      useCustomRefundPolicy,
+      paymentRefundPolicy,
     ]
   );
 
@@ -1122,6 +1137,8 @@ export function OwnerPrintManager({
           pricing_matrix: _pm,
           express_eta_mins: _eta,
           supports_pick_n_drop: _pnd,
+          use_custom_refund_policy: _ucrp,
+          payment_refund_policy: _prp,
           ...basePayload
         } = payload as Record<string, unknown>;
         const retry = await guardWrite(supabase
@@ -2160,6 +2177,14 @@ export function OwnerPrintManager({
                     />
                   </div>
                 </div>
+
+                <ItemRefundPolicyField
+                  useCustomPolicy={useCustomRefundPolicy}
+                  onUseCustomPolicyChange={setUseCustomRefundPolicy}
+                  customPolicyHtml={paymentRefundPolicy}
+                  onCustomPolicyChange={setPaymentRefundPolicy}
+                  itemLabel="print & digital orders"
+                />
 
                 {/* Form Save Footer */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800 pt-3">

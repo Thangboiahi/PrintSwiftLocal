@@ -1,4 +1,20 @@
 import { MapAppearanceVariant, MapStyleOption } from './types';
+import ddOodleMapLightJson from './map/styles/dd-oodle-map-light.json';
+import ddOodleMapDarkJson from './map/styles/dd-oodle-map-dark.json';
+
+export const DD_OODLE_MAP_STYLE_LIGHT: google.maps.MapTypeStyle[] =
+  ddOodleMapLightJson as google.maps.MapTypeStyle[];
+
+export const DD_OODLE_MAP_STYLE_DARK: google.maps.MapTypeStyle[] =
+  ddOodleMapDarkJson as google.maps.MapTypeStyle[];
+
+export function getDDoodleMapStyles(
+  variant: MapAppearanceVariant
+): google.maps.MapTypeStyle[] {
+  return variant === 'dark'
+    ? DD_OODLE_MAP_STYLE_DARK
+    : DD_OODLE_MAP_STYLE_LIGHT;
+}
 
 export interface CloudMapFeatureGeometry {
   fillColor?: string;
@@ -397,6 +413,10 @@ export interface ResolvedCloudMapConfig {
   backgroundColor: string;
   styleSpec: PrintSwiftCloudMapStyleSpec;
   styleName: string;
+  /** Dedicated DD oodle client-side Google Maps styles JSON (Light / Dark) */
+  clientStyles: google.maps.MapTypeStyle[];
+  /** True when custom client-side styles should be applied without a blocking Cloud mapId */
+  useClientStyles: boolean;
 }
 
 /**
@@ -466,6 +486,8 @@ export function resolveCloudMapConfiguration(params: {
       : DEFAULT_FALLBACK_MAP_ID;
 
   const isFallbackDemoMapId = effectiveMapId === DEFAULT_FALLBACK_MAP_ID;
+  const clientStyles = getDDoodleMapStyles(variant);
+  const useClientStyles = isFallbackDemoMapId && mapTypeId === 'roadmap';
 
   return {
     mapId: effectiveMapId,
@@ -476,6 +498,8 @@ export function resolveCloudMapConfiguration(params: {
     backgroundColor: styleSpec.backgroundColor,
     styleSpec,
     styleName: styleSpec.metadata.name,
+    clientStyles,
+    useClientStyles,
   };
 }
 

@@ -33,6 +33,7 @@ import {
 } from '@vis.gl/react-google-maps';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
 import { getPublicGoogleMapsApiKey } from '@/lib/env';
+import { getDDoodleMapStyles } from '@/lib/map-cloud-styles';
 import { formatSangamArea } from '@/lib/real-estate/helpers';
 import { useAppStore } from '@/lib/store';
 
@@ -672,12 +673,14 @@ export function ListingLocationMap({
         {hasMapsKey ? (
           <APIProvider apiKey={mapsApiKey}>
             <Map
+              key={`listing-loc-map-${isDark ? 'dark' : 'light'}`}
               defaultCenter={center}
               defaultZoom={hasPolygon ? 17 : showExactPin ? 16 : 14}
               gestureHandling="cooperative"
               disableDefaultUI
-              colorScheme={isDark ? 'DARK' : 'LIGHT'}
-              mapId="DEMO_MAP_ID"
+              styles={getDDoodleMapStyles(isDark ? 'dark' : 'light')}
+              backgroundColor={isDark ? '#0f172a' : '#f4f5f7'}
+              clickableIcons={false}
               internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
               className="h-full w-full"
             >

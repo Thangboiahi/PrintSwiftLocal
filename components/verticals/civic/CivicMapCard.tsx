@@ -23,6 +23,8 @@ import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { ShareButton } from '@/components/ui/ShareButton';
 import type { Listing } from '@/lib/types';
 import type { CivicDepartmentType } from '@/lib/verticals/types';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
+import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface CivicMapCardProps {
@@ -166,11 +168,41 @@ export function CivicMapCard({
     >
       {/* Top Row: Civic Emblem + Official Badges + Quick Map/Save Icons */}
       <div className="flex items-start gap-2.5">
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${dept.iconTone}`}
-        >
-          <DeptIcon className="h-5 w-5" aria-hidden="true" />
-        </div>
+        {(() => {
+          const logoDisplay = resolveListingLogoDisplay(item);
+          if (logoDisplay.useOfficialDDoodleLogo) {
+            return (
+              <div
+                role="img"
+                aria-label={`${item.title} — Official DD oodle`}
+                data-testid="ddoodle-official-logo"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
+              >
+                <DDoodleLogo variant="icon" size={26} />
+              </div>
+            );
+          }
+          if (logoDisplay.isOfficial && logoDisplay.customLogoUrl) {
+            return (
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={logoDisplay.customLogoUrl}
+                  alt={item.title}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            );
+          }
+          return (
+            <div
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${dept.iconTone}`}
+            >
+              <DeptIcon className="h-5 w-5" aria-hidden="true" />
+            </div>
+          );
+        })()}
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1.5">

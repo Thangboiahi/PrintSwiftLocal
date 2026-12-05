@@ -25,6 +25,7 @@ import {
 import { useAppStore } from '@/lib/store';
 import { AreaUnit, Listing } from '@/lib/types';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
+import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
 import { ListingThumbnail } from './SelectedListingCard';
 
@@ -239,16 +240,22 @@ export function ListingCard({
       {/* Top Body: Thumbnail + Verified Dot + Clean 3-Part Hierarchy */}
       <div className="flex items-start gap-3">
         <div className="relative shrink-0">
-          <ListingThumbnail
-            src={item.coverImage}
-            alt={cleanTitle}
-            category={item.category}
-            iconKey={verticalConfig.iconKey}
-            show360Badge={hasValid360Panorama}
-            priority={false}
-            imgClassName="group-hover:scale-105 transition-transform duration-300"
-            className="h-16 w-16"
-          />
+          {(() => {
+            const logoDisplay = resolveListingLogoDisplay(item, printProfile);
+            return (
+              <ListingThumbnail
+                src={logoDisplay.thumbnailUrl ?? undefined}
+                forceOfficialLogo={logoDisplay.useOfficialDDoodleLogo}
+                alt={cleanTitle}
+                category={item.category}
+                iconKey={verticalConfig.iconKey}
+                show360Badge={hasValid360Panorama}
+                priority={false}
+                imgClassName="group-hover:scale-105 transition-transform duration-300"
+                className="h-16 w-16"
+              />
+            );
+          })()}
           {isVerified && (
             <span
               title="Verified on DD oodle"

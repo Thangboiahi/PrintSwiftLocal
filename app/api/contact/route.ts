@@ -20,7 +20,22 @@ const ALLOWED_TOPICS = new Set([
   '360° Real-Estate Panorama Capture',
   'Business Catalogue Onboarding',
   'Report Map Coordinate or Boundary Issue',
+  'App Bug or Technical Issue',
+  'Account & Login Help',
+  'Feature Idea or Suggestion',
+  'New Locality or Category Request',
+  'Design & Experience Feedback',
 ]);
+
+function generateTicketCode(submissionType: 'support' | 'suggestion'): string {
+  const prefix = submissionType === 'suggestion' ? 'IDEA' : 'SUP';
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i += 1) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `${prefix}-${suffix}`;
+}
 
 const ipHits = new Map<string, number[]>();
 
@@ -65,6 +80,16 @@ export async function POST(req: NextRequest) {
   const rawTopic = String(body.topic ?? '').trim();
   const message = String(body.message ?? '').trim();
   const hubId = isUuid(body.hubId) ? body.hubId : null;
+  const submissionType: 'support' | 'suggestion' =
+    body.submissionType === 'suggestion' ? 'suggestion' : 'support';
+  const hubContext =
+    typeof body.hubContext === 'string' && body.hubContext.trim()
+      ? body.hubContext.trim().slice(0, 120)
+      : null;
+  const pagePath =
+    typeof body.pagePath === 'string' && body.pagePath.trim().startsWith('/')
+      ? body.pagePath.trim().slice(0, 180)
+      : null;
 
   const fieldErrors: Record<string, string> = {};
   if (name.length < 2 || name.length > 120) {
@@ -83,7 +108,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const topic = ALLOWED_TOPICS.has(rawTopic) ? rawTopic : 'general';
+  const topic = ALLOWED_TOPICS.has(rawTopic)
+    ? rawTopic
+    : submissionType === 'suggestion'
+      ? 'Feature Idea or Suggestion'
+      : 'general';
   const ip =
     req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     req.headers.get('x-real-ip')?.trim() ||
@@ -128,18 +157,52 @@ export async function POST(req: NextRequest) {
     userId = data?.user?.id ?? null;
   }
 
-  const { data: inserted, error } = await supabaseAdmin
+  const ticketCode = generateTicketCode(submissionType);
+  const fullPayload = {
+    user_id: userId,
+    hub_id: hubId,
+    name,
+    email,
+    topic,
+    message,
+    submission_type: submissionType,
+    ticket_code: ticketCode,
+    hub_context: hubContext,
+    page_path: pagePath,
+    user_last_read_at: new Date().toISOString(),
+  };
+
+  let inserted: { id: string; created_at: string; ticket_code?: string | null } | null = null;
+  let error: { message?: string; code?: string } | null = null;
+
+  const firstAttempt = await supabaseAdmin
     .from('contact_messages')
-    .insert({
-      user_id: userId,
-      hub_id: hubId,
-      name,
-      email,
-      topic,
-      message,
-    })
-    .select('id, created_at')
+    .insert(fullPayload)
+    .select('id, created_at, ticket_code')
     .single();
+
+  if (firstAttempt.error && firstAttempt.error.code === '42703') {
+    // Graceful fallback if Phase I-3 columns have not yet been applied in Supabase
+    const fallbackAttempt = await supabaseAdmin
+      .from('contact_messages')
+      .insert({
+        user_id: userId,
+        hub_id: hubId,
+        name,
+        email,
+        topic,
+        message: hubContext || pagePath
+          ? `${message}\n\n[Context: ${[hubContext, pagePath].filter(Boolean).join(' · ')}]`
+          : message,
+      })
+      .select('id, created_at')
+      .single();
+    inserted = fallbackAttempt.data;
+    error = fallbackAttempt.error;
+  } else {
+    inserted = firstAttempt.data;
+    error = firstAttempt.error;
+  }
 
   if (error || !inserted) {
     return NextResponse.json(
@@ -148,5 +211,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  return NextResponse.json({ ok: true, id: inserted.id, createdAt: inserted.created_at });
+  return NextResponse.json({
+    ok: true,
+    id: inserted.id,
+    ticketCode: inserted.ticket_code || ticketCode,
+    submissionType,
+    createdAt: inserted.created_at,
+  });
 }

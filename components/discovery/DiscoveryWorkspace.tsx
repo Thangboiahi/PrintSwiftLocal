@@ -33,6 +33,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Coffee,
   Compass,
   Copy,
@@ -63,6 +64,8 @@ import {
   Sparkles,
   Star,
   Trophy,
+  Truck,
+  UserCheck,
   Users,
   UtensilsCrossed,
   Wrench,
@@ -144,6 +147,7 @@ import {
   setMapStatusStore,
 } from '@/lib/store';
 import { clearAppStatus, setAppStatus } from '@/lib/hooks/useAppStatus';
+import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { fetchHideSampleDataFlag } from '@/lib/supabase/platform-settings';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
@@ -623,8 +627,10 @@ interface MapGeometryAndViewportSyncProps {
 
 function ExploreGoogleMapRefBridge({
   mapRef,
+  clientStyles,
 }: {
   mapRef: React.MutableRefObject<google.maps.Map | null>;
+  clientStyles?: google.maps.MapTypeStyle[] | null;
 }) {
   const map = useMap();
   useEffect(() => {
@@ -635,6 +641,10 @@ function ExploreGoogleMapRefBridge({
       }
     };
   }, [map, mapRef]);
+  useEffect(() => {
+    if (!map) return;
+    map.setOptions({ styles: clientStyles ?? null });
+  }, [map, clientStyles]);
   return null;
 }
 
@@ -2465,6 +2475,10 @@ export function DiscoveryWorkspace({
   const [activeSpatialFilterShapeId, setActiveSpatialFilterShapeId] = useState<
     string | null
   >(null);
+  const { favoriteLocalities, isFollowing } = useSavedInterests();
+  const [myAreaOnly, setMyAreaOnly] = useState<boolean>(false);
+  const [pickNDropReadyOnly, setPickNDropReadyOnly] = useState<boolean>(false);
+  const [followingOnly, setFollowingOnly] = useState<boolean>(false);
 
   // Collapsible Discovery Controls & Desktop Contextual Panel Preferences (Hydration-Safe)
   // Pass V7: Default collapsed (true) so mobile starts strictly as ONE compact ~44px pill row
@@ -5084,6 +5098,13 @@ export function DiscoveryWorkspace({
   const filteredVehicleListings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return vehicleListings.filter((v) => {
+      if (myAreaOnly && favoriteLocalities.length > 0) {
+        const standLoc = String(v.stand_locality || '').toLowerCase();
+        const matchesFav = favoriteLocalities.some((fav) =>
+          standLoc.includes(fav.trim().toLowerCase())
+        );
+        if (!matchesFav) return false;
+      }
       if (
         selectedLocality !== 'all' &&
         !String(v.stand_locality || '')
@@ -5101,7 +5122,7 @@ export function DiscoveryWorkspace({
           v.features.some((f) => f.toLowerCase().includes(q)))
       );
     });
-  }, [vehicleListings, searchQuery, selectedLocality]);
+  }, [vehicleListings, searchQuery, selectedLocality, myAreaOnly, favoriteLocalities]);
 
   // Search Suggestions (listings, categories, localities across published directory)
   const searchSuggestions = useMemo(() => {
@@ -5199,6 +5220,23 @@ export function DiscoveryWorkspace({
       const printProf = printProfilesByListingId[l.id] ?? null;
       const vertical = resolveListingVertical(l, Boolean(printProf));
 
+      if (myAreaOnly && favoriteLocalities.length > 0) {
+        const matchesFav = favoriteLocalities.some(
+          (favLoc) =>
+            matchesLocalityFilter(l, favLoc, activeHubLocalityNodes) ||
+            matchesLocalityKeyword(l, favLoc, activeHubLocalityNodes)
+        );
+        if (!matchesFav) return false;
+      }
+      if (
+        pickNDropReadyOnly &&
+        !resolveListingLiveCapabilities(l, printProf).supportsPickNDrop
+      ) {
+        return false;
+      }
+      if (followingOnly && !isFollowing('shop_listing', l.id)) {
+        return false;
+      }
       if (trimmedQuery && !matchesCrossVerticalSearch(l, trimmedQuery)) {
         return false;
       }
@@ -5330,6 +5368,12 @@ export function DiscoveryWorkspace({
     verifiedBoostedOnly,
     openNowOnly,
     selectedListingId,
+    myAreaOnly,
+    pickNDropReadyOnly,
+    followingOnly,
+    isFollowing,
+    favoriteLocalities,
+    activeHubLocalityNodes,
   ]);
 
   // Live area match count preview for the "Search This Area" button when camera has moved
@@ -5428,6 +5472,14 @@ export function DiscoveryWorkspace({
         .filter((l) => {
           const printProf = printProfilesByListingId[l.id] ?? null;
           const vertical = resolveListingVertical(l, Boolean(printProf));
+          if (myAreaOnly && favoriteLocalities.length > 0) {
+            const matchesFav = favoriteLocalities.some(
+              (favLoc) =>
+                matchesLocalityFilter(l, favLoc, activeHubLocalityNodes) ||
+                matchesLocalityKeyword(l, favLoc, activeHubLocalityNodes)
+            );
+            if (!matchesFav) return false;
+          }
           if (trimmedQuery && !matchesCrossVerticalSearch(l, trimmedQuery)) {
             return false;
           }
@@ -5506,6 +5558,9 @@ export function DiscoveryWorkspace({
       selectedPrintCapability,
       openNowOnly,
       activeVerticalAttributes,
+      myAreaOnly,
+      favoriteLocalities,
+      activeHubLocalityNodes,
     ]
   );
 
@@ -6974,6 +7029,9 @@ export function DiscoveryWorkspace({
     setActiveClusterSummary(null);
     // F2/F3: deep-link filters also reset (state + URL)
     setOpenNowOnly(false);
+    setMyAreaOnly(false);
+    setPickNDropReadyOnly(false);
+    setFollowingOnly(false);
     setSelectedVertical('all');
     setActiveVerticalAttributes([]);
     if (typeof window !== 'undefined') {
@@ -7011,9 +7069,15 @@ export function DiscoveryWorkspace({
     if (hasCatalogueOnly) count++;
     if (activeSpatialFilterShapeId) count++;
     if (openNowOnly) count++;
+    if (myAreaOnly) count++;
+    if (pickNDropReadyOnly) count++;
+    if (followingOnly) count++;
     return count;
   }, [
     openNowOnly,
+    myAreaOnly,
+    pickNDropReadyOnly,
+    followingOnly,
     selectedCategory,
     selectedSubcategoryId,
     selectedPrintCapability,
@@ -7487,7 +7551,7 @@ export function DiscoveryWorkspace({
               className="relative flex flex-nowrap lg:flex-row lg:items-center items-center justify-between gap-1.5 sm:gap-2 min-w-0"
             >
               {/* Main Search Group: Location/Cluster Selection + Search Input with Embedded Scope Pill */}
-              <div className="flex flex-1 lg:flex-none items-center gap-1.5 sm:gap-2 min-w-0 w-full lg:w-auto shrink-0 transition-all duration-200">
+              <div className="flex flex-1 items-center gap-1.5 sm:gap-2 min-w-0 w-full transition-all duration-200">
                 {/* Location / Cluster Selector (2-Level L1 Area -> L2 Sub-Locality via LocalityTreeSelect) */}
                 <div
                   ref={localityContainerRef}
@@ -7517,8 +7581,8 @@ export function DiscoveryWorkspace({
                   ref={searchContainerRef}
                   data-testid="main-search-bar-container"
                   data-search-focused={isSearchFocused ? 'true' : 'false'}
-                  className={`relative flex-1 lg:flex-none lg:w-52 xl:w-64 lg:max-w-[260px] shrink-0 min-w-0 flex items-center transition-all duration-200 ${
-                    isMobileLandscape ? 'h-8' : 'h-9'
+                  className={`relative flex-1 lg:max-w-[480px] min-w-0 flex items-center transition-all duration-200 ${
+                    isMobileLandscape ? 'h-8' : 'h-9 lg:h-10'
                   } rounded-xl bg-[var(--ps-bg)] border ${
                     isSearchFocused
                       ? 'border-[var(--ps-accent)] ring-2 ring-[var(--ps-ring)] shadow-sm'
@@ -7751,14 +7815,14 @@ export function DiscoveryWorkspace({
                 </div>
               </div>
 
-              {/* Phase 57: Desktop Merged Active Filters Controls (Map/List, Filters, Relevance) in Row 1 on lg+ (>= 1024px) */}
+              {/* Phase I-3: Desktop Row 1 Primary Toolbar ONLY — [Map|List] · [Sort] · [Filters + Expand Chevron] (ZERO root categories in Row 1) */}
               <div
                 data-testid="desktop-merged-active-filters"
                 className="hidden lg:flex items-center gap-2 shrink-0"
               >
                 {/* Map / List Segmented Toggle */}
                 <div
-                  className="inline-flex items-center p-0.5 rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)]/80 shrink-0"
+                  className="inline-flex items-center p-0.5 rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)]/80 shrink-0"
                   role="group"
                   aria-label="Discovery view mode"
                 >
@@ -7769,13 +7833,13 @@ export function DiscoveryWorkspace({
                     aria-label="Map View"
                     title="Map View"
                     data-testid="desktop-mode-map-btn"
-                    className={`h-8 px-2.5 text-sm leading-tight flex-shrink-0 flex items-center justify-center gap-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                    className={`h-9 px-3 text-xs leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg font-bold transition-colors whitespace-nowrap cursor-pointer ${
                       discoveryMode === 'map'
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                     }`}
                   >
-                    <MapIcon className="w-4 h-4 shrink-0" />
+                    <MapIcon className="w-3.5 h-3.5 shrink-0" />
                     <span>Map</span>
                   </button>
                   <button
@@ -7785,48 +7849,16 @@ export function DiscoveryWorkspace({
                     aria-label="List View"
                     title="List View"
                     data-testid="desktop-mode-list-btn"
-                    className={`h-8 px-2.5 text-sm leading-tight flex-shrink-0 flex items-center justify-center gap-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                    className={`h-9 px-3 text-xs leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg font-bold transition-colors whitespace-nowrap cursor-pointer ${
                       discoveryMode === 'list'
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                     }`}
                   >
-                    <List className="w-4 h-4 shrink-0" />
+                    <List className="w-3.5 h-3.5 shrink-0" />
                     <span>List</span>
                   </button>
                 </div>
-
-                {/* Filters Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsSortPopoverOpen(false);
-                    setIsFilterModalOpen(true);
-                  }}
-                  aria-label={
-                    activeFilterCount > 0
-                      ? `Filters (${activeFilterCount} active)`
-                      : 'Open Filters'
-                  }
-                  title="Open Discovery Filters"
-                  data-testid="desktop-open-filter-modal-btn"
-                  className={`h-9 px-3 text-sm font-medium rounded-xl leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap ${
-                    activeFilterCount > 0
-                      ? 'bg-[var(--ps-surface-alt)] border-[var(--ps-accent)] text-[var(--ps-text)]'
-                      : 'bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                  }`}
-                >
-                  <Filter className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
-                  <span>Filters</span>
-                  {activeFilterCount > 0 && (
-                    <span
-                      data-testid="desktop-active-filter-badge"
-                      className="min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[10px] font-bold inline-flex items-center justify-center tabular-nums"
-                    >
-                      {activeFilterCount}
-                    </span>
-                  )}
-                </button>
 
                 {/* Sort / Relevance Popover Trigger */}
                 <button
@@ -7837,150 +7869,56 @@ export function DiscoveryWorkspace({
                   aria-label={`Sort discovery results (currently ${activeSortOption.label})`}
                   title={`Sort: ${activeSortOption.label}`}
                   data-testid="desktop-explore-sort-trigger"
-                  className={`h-9 px-3 text-sm font-medium rounded-xl leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap ${
+                  className={`h-10 px-3 text-xs font-bold rounded-xl leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
                     isSortPopoverOpen || sortBy !== 'relevance'
                       ? 'bg-[var(--ps-surface-alt)] border-[var(--ps-accent)] text-[var(--ps-text)]'
                       : 'bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                   }`}
                 >
                   <ArrowUpDown className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
-                  <span>{activeSortOption.shortLabel}</span>
-                </button>
-              </div>
-
-              {/* Phase 57-B: Desktop Inline Scrollable Categories Slot + Expand/Collapse Chevron in Unified Row 1 (lg+) */}
-              <div
-                role="tablist"
-                aria-label="Discovery categories"
-                data-testid="desktop-inline-categories-row"
-                data-wrap-expanded={isDesktopCategoriesExpanded ? 'true' : 'false'}
-                className="hidden lg:flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar hide-scrollbar py-0.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedCategory === 'all'}
-                  data-testid="desktop-category-chip-all"
-                  onClick={() => handleSelectDiscoveryCategory('all')}
-                  className={`h-8 px-3 text-sm font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap ${
-                    selectedCategory === 'all'
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                      : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                  }`}
-                >
-                  <span>All</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
-                      selectedCategory === 'all'
-                        ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
-                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-                    }`}
-                  >
-                    ({publishedListings.length})
-                  </span>
+                  <span>Sort: {activeSortOption.shortLabel}</span>
                 </button>
 
-                {isCategoriesLoading ? (
-                  <div
-                    data-testid="desktop-category-chips-loading"
-                    className="h-8 px-3 text-sm font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 bg-[var(--ps-bg)] border border-[var(--ps-border)]/80 text-[var(--ps-text-muted)]"
-                  >
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ps-accent)]" />
-                    <span>Loading...</span>
-                  </div>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedCategory === 'vehicles'}
-                      data-testid="desktop-category-chip-vehicles"
-                      data-category-count={filteredVehicleListings.length}
-                      onClick={() => handleSelectDiscoveryCategory('vehicles')}
-                      className={`h-8 px-3 text-sm font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap ${
-                        selectedCategory === 'vehicles'
-                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                          : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                      }`}
-                    >
-                      <Car className="w-3.5 h-3.5" />
-                      <span>Vehicles &amp; Rentals</span>
-                      <span
-                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
-                          selectedCategory === 'vehicles'
-                            ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
-                            : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-                        }`}
-                      >
-                        ({filteredVehicleListings.length})
-                      </span>
-                    </button>
-                    {desktopSortedCategories.map(({ cat, catKey, catLabel, count }) => {
-                      const isActive =
-                        selectedCategory === catKey || selectedCategory === cat.id;
-                      return (
-                        <button
-                          key={cat.id || catKey}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          data-testid={`desktop-category-chip-${catKey}`}
-                          data-category-count={count}
-                          onClick={() => handleSelectDiscoveryCategory(catKey)}
-                          className={`h-8 px-3 text-sm font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap ${
-                            isActive
-                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                              : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                          }`}
-                        >
-                          <CategoryPillIcon category={catKey} className="w-3.5 h-3.5" />
-                          <span>{catLabel}</span>
-                          <span
-                            className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
-                              isActive
-                                ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
-                                : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-                            }`}
-                          >
-                            ({count})
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
-
-              {/* Phase 57-B: Single Far-Right Expand/Collapse Categories Chevron on Desktop (lg+) */}
-              <div className="hidden lg:flex items-center justify-end shrink-0">
+                {/* Filters Button + Expand/Collapse Chevron (toggles secondary Desktop Filter Tray) */}
                 <button
                   type="button"
-                  onClick={() =>
-                    setIsDesktopCategoriesExpanded((prev) => !prev)
-                  }
+                  onClick={() => {
+                    setIsSortPopoverOpen(false);
+                    setIsDesktopCategoriesExpanded((prev) => !prev);
+                  }}
                   aria-expanded={isDesktopCategoriesExpanded}
                   aria-label={
-                    isDesktopCategoriesExpanded
-                      ? 'Collapse categories to single scrollable line'
-                      : 'Expand categories to full wrap view'
+                    activeFilterCount > 0
+                      ? `Filters (${activeFilterCount} active)`
+                      : 'Toggle Filters'
                   }
-                  title={
-                    isDesktopCategoriesExpanded
-                      ? 'Single-line scroll view'
-                      : 'Wrap all categories'
-                  }
-                  data-testid="desktop-toggle-category-wrap-btn"
-                  className="w-8 h-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] flex items-center justify-center shrink-0 shadow-2xs transition-colors"
+                  title="Toggle secondary filters tray"
+                  data-testid="desktop-open-filter-modal-btn"
+                  className={`h-10 px-3.5 text-xs font-bold rounded-xl leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
+                    isDesktopCategoriesExpanded || activeFilterCount > 0
+                      ? 'bg-[var(--ps-accent)]/10 border-[var(--ps-accent)] text-[var(--ps-text)]'
+                      : 'bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                  }`}
                 >
+                  <Filter className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                  <span>Filters</span>
+                  {activeFilterCount > 0 && (
+                    <span
+                      data-testid="desktop-active-filter-badge"
+                      className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums"
+                    >
+                      {activeFilterCount}
+                    </span>
+                  )}
                   {isDesktopCategoriesExpanded ? (
-                    <ChevronUp className="w-4 h-4" />
+                    <ChevronUp className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
                   ) : (
-                    <ChevronDown className="w-4 h-4" />
+                    <ChevronDown className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
                   )}
                 </button>
               </div>
 
-              {/* Pass V7: Single Unified Expand / Filter Toggle Button on Mobile (<lg) */}
+              {/* Pass V7: Single Unified Expand / Filter Toggle Button on Mobile (<lg) — UNTOUCHED */}
               <div className="flex lg:hidden items-center justify-end shrink-0">
                 {(() => {
                   const mobileUnifiedBadgeCount =
@@ -8034,48 +7972,87 @@ export function DiscoveryWorkspace({
               </div>
             </div>
 
-            {/* Phase 57-B: Expandable Wrapped Categories Drawer directly beneath Unified Row 1 on Desktop (lg+) */}
-            <AnimatePresence initial={false}>
-              {isDesktopCategoriesExpanded && (
-                <motion.div
-                  key="desktop-categories-wrapped-drawer"
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.16, ease: 'easeOut' }}
-                  role="tablist"
-                  aria-label="Expanded discovery categories"
-                  data-testid="desktop-expanded-categories-drawer"
-                  className="hidden lg:flex w-full flex-wrap items-center gap-1.5 pt-2 max-h-[200px] overflow-y-auto custom-scrollbar"
+            {/* Phase I-3: ROW 2 (Desktop lg+ ONLY) — Single Canonical Root Category Strip Rendered ONCE, Never Duplicated */}
+            <div
+              role="tablist"
+              aria-label="Discovery categories"
+              data-testid="desktop-inline-categories-row"
+              className="hidden lg:flex w-full flex-wrap items-center gap-1.5 pt-2 mt-1.5 border-t border-[var(--ps-border)]/60"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedCategory === 'all'}
+                data-testid="desktop-category-chip-all"
+                onClick={() => handleSelectDiscoveryCategory('all')}
+                className={`h-8 px-3 text-xs font-bold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  selectedCategory === 'all'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                }`}
+              >
+                <span>All</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                    selectedCategory === 'all'
+                      ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
+                      : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                  }`}
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedCategory === 'all'}
-                    onClick={() => handleSelectDiscoveryCategory('all')}
-                    className={`h-8 px-3 text-sm font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap ${
-                      selectedCategory === 'all'
-                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                        : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                    }`}
-                  >
-                    <span>All</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
-                        selectedCategory === 'all'
-                          ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
-                          : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-                      }`}
-                    >
-                      ({publishedListings.length})
-                    </span>
-                  </button>
+                  ({publishedListings.length})
+                </span>
+              </button>
+
+              {isCategoriesLoading ? (
+                <div
+                  data-testid="desktop-category-chips-loading"
+                  className="h-8 px-3 text-xs font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 bg-[var(--ps-bg)] border border-[var(--ps-border)]/80 text-[var(--ps-text-muted)]"
+                >
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ps-accent)]" />
+                  <span>Loading...</span>
+                </div>
+              ) : (
+                <>
+                  {desktopSortedCategories.map(({ cat, catKey, catLabel, count }) => {
+                    const isActive =
+                      selectedCategory === catKey || selectedCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id || catKey}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        data-testid={`desktop-category-chip-${catKey}`}
+                        data-category-count={count}
+                        onClick={() => handleSelectDiscoveryCategory(catKey)}
+                        className={`h-8 px-3 text-xs font-bold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                          isActive
+                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                            : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                        }`}
+                      >
+                        <CategoryPillIcon category={catKey} className="w-3.5 h-3.5" />
+                        <span>{catLabel}</span>
+                        <span
+                          className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                            isActive
+                              ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
+                              : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          ({count})
+                        </span>
+                      </button>
+                    );
+                  })}
                   <button
                     type="button"
                     role="tab"
                     aria-selected={selectedCategory === 'vehicles'}
+                    data-testid="desktop-category-chip-vehicles"
+                    data-category-count={filteredVehicleListings.length}
                     onClick={() => handleSelectDiscoveryCategory('vehicles')}
-                    className={`h-8 px-3 text-sm font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap ${
+                    className={`h-8 px-3 text-xs font-bold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                       selectedCategory === 'vehicles'
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                         : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -8093,146 +8070,245 @@ export function DiscoveryWorkspace({
                       ({filteredVehicleListings.length})
                     </span>
                   </button>
-                  {desktopSortedCategories.map(
-                    ({ cat, catKey, catLabel, count }) => {
-                      const isActive =
-                        selectedCategory === catKey ||
-                        selectedCategory === cat.id;
-                      return (
-                        <button
-                          key={`wrapped-${cat.id || catKey}`}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          onClick={() => handleSelectDiscoveryCategory(catKey)}
-                          className={`h-8 px-3 text-sm font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap ${
-                            isActive
-                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                              : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                          }`}
+                </>
+              )}
+            </div>
+
+            {/* Phase I-3: EXPANDED DESKTOP FILTER TRAY (lg+ ONLY) — Strictly Secondary/Advanced Filters (NEVER repeats root categories) */}
+            <AnimatePresence initial={false}>
+              {isDesktopCategoriesExpanded && (
+                <motion.div
+                  key="desktop-secondary-filters-tray"
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  data-testid="desktop-expanded-filters-tray"
+                  className="hidden lg:block overflow-hidden"
+                >
+                  <div className="pt-2.5 mt-2 border-t border-[var(--ps-border)]/70 space-y-2">
+                    {/* Contextual Sub-categories for the selected root category */}
+                    {selectedCategory !== 'all' &&
+                      selectedCategory !== 'vehicles' &&
+                      activeRootCategorySubcategories.length > 0 && (
+                        <div
+                          role="tablist"
+                          aria-label="Desktop subcategory filter"
+                          data-testid="desktop-nested-subcategory-strip"
+                          className="flex flex-wrap items-center gap-1.5"
                         >
-                          <CategoryPillIcon
-                            category={catKey}
-                            className="w-3.5 h-3.5"
-                          />
-                          <span>{catLabel}</span>
-                          <span
-                            className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
-                              isActive
-                                ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
-                                : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] pr-1">
+                            Sub-categories:
+                          </span>
+                          {activeCategoryBreadcrumb.length > 1 && (
+                            <nav
+                              aria-label="Category breadcrumb"
+                              data-testid="desktop-category-breadcrumb"
+                              className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-medium text-[var(--ps-text-muted)] shrink-0 whitespace-nowrap"
+                            >
+                              {activeCategoryBreadcrumb.map((crumb, idx) => {
+                                const isLast =
+                                  idx === activeCategoryBreadcrumb.length - 1;
+                                return (
+                                  <React.Fragment key={crumb.id}>
+                                    {idx > 0 && (
+                                      <span className="opacity-50" aria-hidden="true">
+                                        ›
+                                      </span>
+                                    )}
+                                    {isLast ? (
+                                      <span className="font-semibold text-[var(--ps-text)]">
+                                        {crumb.display_name}
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setSelectedSubcategoryId(
+                                            crumb.depth === 1 ? null : crumb.id
+                                          )
+                                        }
+                                        className="hover:text-[var(--ps-text)] hover:underline cursor-pointer"
+                                      >
+                                        {crumb.display_name}
+                                      </button>
+                                    )}
+                                  </React.Fragment>
+                                );
+                              })}
+                            </nav>
+                          )}
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={!selectedSubcategoryId}
+                            onClick={() => setSelectedSubcategoryId(null)}
+                            className={`h-7 px-2.5 text-xs font-semibold rounded-full flex items-center justify-center shrink-0 transition-colors whitespace-nowrap cursor-pointer ${
+                              !selectedSubcategoryId
+                                ? 'bg-[var(--ps-text)] text-[var(--ps-bg)] shadow-2xs'
+                                : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
                             }`}
                           >
-                            ({count})
-                          </span>
+                            All{' '}
+                            {activeRootCategoryNode?.display_name ||
+                              CATEGORY_LABELS[selectedCategory]}
+                          </button>
+                          {activeRootCategorySubcategories.map((sub) => {
+                            const isSubActive =
+                              selectedSubcategoryId === sub.id ||
+                              selectedSubcategoryId === sub.slug;
+                            const SubIcon = getIconByKey(sub.icon_key || sub.icon);
+                            const subAccent = sub.accent_color || sub.color_hex;
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={isSubActive}
+                                data-testid={`desktop-subcategory-chip-${sub.slug}`}
+                                onClick={() =>
+                                  setSelectedSubcategoryId(
+                                    isSubActive ? null : sub.id
+                                  )
+                                }
+                                className={`h-7 px-2.5 text-xs font-medium rounded-full flex items-center justify-center gap-1.5 shrink-0 transition-colors whitespace-nowrap cursor-pointer ${
+                                  isSubActive
+                                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs font-semibold'
+                                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                                }`}
+                              >
+                                <SubIcon
+                                  className="h-3 w-3 shrink-0"
+                                  style={
+                                    !isSubActive && subAccent
+                                      ? { color: subAccent }
+                                      : undefined
+                                  }
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {sub.depth === 3
+                                    ? `↳ ${sub.display_name}`
+                                    : sub.display_name}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                    {/* Quick Filter Toggles + Reset Filters */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-pressed={myAreaOnly}
+                          data-testid="desktop-filter-my-area"
+                          onClick={() => {
+                            if (!myAreaOnly && favoriteLocalities.length === 0) {
+                              setAppStatus(
+                                'idle',
+                                'Pick 1–3 Favorite Localities in Settings → My Area to filter by your neighborhood'
+                              );
+                            }
+                            setMyAreaOnly((prev) => !prev);
+                          }}
+                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                            myAreaOnly
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                              : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60'
+                          }`}
+                        >
+                          <Compass className="w-3.5 h-3.5 shrink-0" />
+                          <span>My Area</span>
                         </button>
-                      );
-                    }
-                  )}
+
+                        <button
+                          type="button"
+                          aria-pressed={openNowOnly}
+                          data-testid="desktop-filter-open-now"
+                          onClick={() => setOpenNowOnly((prev) => !prev)}
+                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                            openNowOnly
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                              : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-emerald-500/60'
+                          }`}
+                        >
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Open Now</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-pressed={verifiedOnly}
+                          data-testid="desktop-filter-verified"
+                          onClick={() => setVerifiedOnly((prev) => !prev)}
+                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                            verifiedOnly
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                              : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60'
+                          }`}
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span>Verified Only</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-pressed={pickNDropReadyOnly}
+                          data-testid="desktop-filter-pnd-ready"
+                          onClick={() => setPickNDropReadyOnly((prev) => !prev)}
+                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                            pickNDropReadyOnly
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                              : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60'
+                          }`}
+                        >
+                          <Truck className="w-3.5 h-3.5 shrink-0" />
+                          <span>Pick N Drop Ready</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-pressed={followingOnly}
+                          data-testid="desktop-filter-following"
+                          onClick={() => setFollowingOnly((prev) => !prev)}
+                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                            followingOnly
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                              : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60'
+                          }`}
+                        >
+                          <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span>Following</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setIsFilterModalOpen(true)}
+                          className="h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
+                        >
+                          <Sliders className="w-3.5 h-3.5 shrink-0" />
+                          <span>More Filters</span>
+                        </button>
+                      </div>
+
+                      {activeFilterCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={resetAllFilters}
+                          data-testid="desktop-reset-filters-btn"
+                          className="h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                          <span>Reset Filters</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>
-
-            {/* v16b: Desktop L1 › L2 › L3 Breadcrumb & Subcategory Strip (lg+) */}
-            {selectedCategory !== 'vehicles' &&
-              activeRootCategorySubcategories.length > 0 && (
-                <div
-                  role="tablist"
-                  aria-label="Desktop subcategory filter"
-                  data-testid="desktop-nested-subcategory-strip"
-                  className="hidden lg:flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar hide-scrollbar pt-1.5"
-                >
-                  {activeCategoryBreadcrumb.length > 1 && (
-                    <nav
-                      aria-label="Category breadcrumb"
-                      data-testid="desktop-category-breadcrumb"
-                      className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-medium text-[var(--ps-text-muted)] shrink-0 whitespace-nowrap"
-                    >
-                      {activeCategoryBreadcrumb.map((crumb, idx) => {
-                        const isLast = idx === activeCategoryBreadcrumb.length - 1;
-                        return (
-                          <React.Fragment key={crumb.id}>
-                            {idx > 0 && (
-                              <span className="opacity-50" aria-hidden="true">
-                                ›
-                              </span>
-                            )}
-                            {isLast ? (
-                              <span className="font-semibold text-[var(--ps-text)]">
-                                {crumb.display_name}
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setSelectedSubcategoryId(
-                                    crumb.depth === 1 ? null : crumb.id
-                                  )
-                                }
-                                className="hover:text-[var(--ps-text)] hover:underline cursor-pointer"
-                              >
-                                {crumb.display_name}
-                              </button>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
-                    </nav>
-                  )}
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={!selectedSubcategoryId}
-                    onClick={() => setSelectedSubcategoryId(null)}
-                    className={`h-7 px-2.5 text-xs font-semibold rounded-full flex items-center justify-center shrink-0 transition-colors whitespace-nowrap cursor-pointer ${
-                      !selectedSubcategoryId
-                        ? 'bg-[var(--ps-text)] text-[var(--ps-bg)] shadow-2xs'
-                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                    }`}
-                  >
-                    All{' '}
-                    {activeRootCategoryNode?.display_name ||
-                      (selectedCategory !== 'all'
-                        ? CATEGORY_LABELS[selectedCategory]
-                        : 'Categories')}
-                  </button>
-                  {activeRootCategorySubcategories.map((sub) => {
-                    const isSubActive =
-                      selectedSubcategoryId === sub.id ||
-                      selectedSubcategoryId === sub.slug;
-                    const SubIcon = getIconByKey(sub.icon_key || sub.icon);
-                    const subAccent = sub.accent_color || sub.color_hex;
-                    return (
-                      <button
-                        key={sub.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isSubActive}
-                        data-testid={`desktop-subcategory-chip-${sub.slug}`}
-                        onClick={() =>
-                          setSelectedSubcategoryId(isSubActive ? null : sub.id)
-                        }
-                        className={`h-7 px-2.5 text-xs font-medium rounded-full flex items-center justify-center gap-1.5 shrink-0 transition-colors whitespace-nowrap cursor-pointer ${
-                          isSubActive
-                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs font-semibold'
-                            : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                        }`}
-                      >
-                        <SubIcon
-                          className="h-3 w-3 shrink-0"
-                          style={!isSubActive && subAccent ? { color: subAccent } : undefined}
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {sub.depth === 3
-                            ? `↳ ${sub.display_name}`
-                            : sub.display_name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
 
             {/* Phase 71-D: Desktop Verified Print Capability Chip Bar (lg+) when Printing & Digital Services is active */}
             {isPrintingCategoryActive && (
@@ -8380,6 +8456,7 @@ export function DiscoveryWorkspace({
               activeFilterCount={activeFilterCount}
               onResetAllFilters={resetAllFilters}
               hideDesktopPrimaryControls
+              hideDesktopBar
               showPrintCapabilityBar={isPrintingCategoryActive}
               selectedPrintCapability={selectedPrintCapability}
               onSelectPrintCapability={setSelectedPrintCapability}
@@ -8392,6 +8469,17 @@ export function DiscoveryWorkspace({
               onSwitchSearchScope={handleSwitchSearchScope}
               onCollapsePanel={() => updateDiscoveryCollapsed(true)}
               activeHubName={activeHubName}
+              myAreaLocalities={favoriteLocalities}
+              myAreaOnly={myAreaOnly}
+              onToggleMyArea={() => {
+                if (!myAreaOnly && favoriteLocalities.length === 0) {
+                  setAppStatus(
+                    'idle',
+                    'Pick 1–3 Favorite Localities in Settings → My Area to filter by your neighborhood'
+                  );
+                }
+                setMyAreaOnly((prev) => !prev);
+              }}
             />
       </div>
     </div>
@@ -10071,9 +10159,10 @@ export function DiscoveryWorkspace({
               <GoogleMap
                 defaultCenter={effectiveDefaultCenter}
                 defaultZoom={14}
-                mapId={cloudMapConfig.mapId}
+                mapId={cloudMapConfig.useClientStyles ? undefined : cloudMapConfig.mapId}
+                styles={cloudMapConfig.useClientStyles ? cloudMapConfig.clientStyles : undefined}
                 mapTypeId={cloudMapConfig.mapTypeId}
-                colorScheme={cloudMapConfig.colorScheme}
+                colorScheme={cloudMapConfig.useClientStyles ? undefined : cloudMapConfig.colorScheme}
                 backgroundColor={cloudMapConfig.backgroundColor}
                 gestureHandling="greedy"
                 disableDefaultUI={true}
@@ -10109,7 +10198,14 @@ export function DiscoveryWorkspace({
                 }}
                 className="w-full h-full"
               >
-                <ExploreGoogleMapRefBridge mapRef={exploreGoogleMapRef} />
+                <ExploreGoogleMapRefBridge
+                  mapRef={exploreGoogleMapRef}
+                  clientStyles={
+                    cloudMapConfig.useClientStyles
+                      ? cloudMapConfig.clientStyles
+                      : null
+                  }
+                />
                 <MapGeometryAndViewportSync
                   selectedListing={selectedListing}
                   isRealEstateMode={isRealEstateMode}

@@ -76,6 +76,7 @@ import {
   useLiveNavBadges,
   type LiveNavBadges,
 } from '@/lib/hooks/useLiveNavBadges';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { AdminRole, AreaUnit, UserRoleType } from '@/lib/types';
 
 
@@ -1033,10 +1034,7 @@ export function Header({
   const resolvedUnreadNotificationsCount = !isAuthenticated
     ? 0
     : hasLoadedNotifications && isSupabaseConfigured()
-      ? Math.max(
-          liveNotifications.filter((n) => n.is_read === false).length,
-          liveBadges.unreadNotifications
-        )
+      ? liveNotifications.filter((n) => n.is_read === false).length
       : Math.max(unreadNotificationsCount, liveBadges.unreadNotifications);
 
   const handleMarkDropdownNotificationRead = (notificationId: string) => {
@@ -1049,7 +1047,9 @@ export function Header({
     );
     markNotificationRead(notificationId);
     if (isSupabaseConfigured()) {
-      void markNotificationAsRead(notificationId);
+      void markNotificationAsRead(notificationId).finally(() => {
+        emitBadgesRefresh();
+      });
     }
   };
 
@@ -1065,20 +1065,21 @@ export function Header({
       })
     );
     if (isSupabaseConfigured()) {
-      void markAllNotificationsAsRead(activeUserId, category ?? null);
+      void markAllNotificationsAsRead(activeUserId, category ?? null).finally(
+        () => {
+          emitBadgesRefresh();
+        }
+      );
     }
   };
 
   const hasHamburgerIndicator =
     isAuthenticated &&
-    (resolvedUnreadNotificationsCount > 0 ||
+    (liveBadges.activityTotal > 0 ||
       liveBadges.workspacePending > 0 ||
       liveBadges.unreadMessages > 0);
 
-  const drawerActivityBadge = Math.max(
-    liveBadges.activityTotal,
-    resolvedUnreadNotificationsCount
-  );
+  const drawerActivityBadge = liveBadges.activityTotal;
 
   const authMetaName =
     typeof authUser?.user_metadata?.full_name === 'string' &&

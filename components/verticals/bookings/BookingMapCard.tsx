@@ -17,6 +17,8 @@ import {
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
+import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface BookingMapCardProps {
@@ -60,7 +62,8 @@ export function BookingMapCard({
   const isVerified = Boolean(
     item.is_verified || item.verificationStatus === 'verified_demo'
   );
-  const coverUrl = item.coverImage?.trim() || '';
+  const logoDisplay = resolveListingLogoDisplay(item);
+  const coverUrl = logoDisplay.thumbnailUrl || '';
   const { title: cleanTitle } = splitSamplePrefix(item.title);
 
   return (
@@ -85,7 +88,16 @@ export function BookingMapCard({
       {/* Top Row: Thumbnail + Verified Dot, Title, Locality & Distance, Compact Status/Price/Rating Pills */}
       <div className="flex items-start gap-2.5">
         <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-emerald-500/25 bg-emerald-500/10">
-          {coverUrl ? (
+          {logoDisplay.useOfficialDDoodleLogo ? (
+            <div
+              role="img"
+              aria-label={`${cleanTitle} — Official DD oodle`}
+              data-testid="ddoodle-official-logo"
+              className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--ps-surface)] to-[var(--ps-surface-alt)]"
+            >
+              <DDoodleLogo variant="icon" size={30} />
+            </div>
+          ) : coverUrl ? (
             <Image
               loader={supabaseMediaImageLoader}
               unoptimized={false}

@@ -195,6 +195,7 @@ export interface FilterBarProps {
   activeFilterCount: number;
   onResetAllFilters: () => void;
   hideDesktopPrimaryControls?: boolean;
+  hideDesktopBar?: boolean;
   showPrintCapabilityBar?: boolean;
   selectedPrintCapability?: PrintCapabilityFilterKey;
   onSelectPrintCapability?: (key: PrintCapabilityFilterKey) => void;
@@ -209,6 +210,9 @@ export interface FilterBarProps {
   onSwitchSearchScope?: (scope: DiscoverySearchScope) => void;
   onCollapsePanel?: () => void;
   activeHubName?: string;
+  myAreaLocalities?: string[];
+  myAreaOnly?: boolean;
+  onToggleMyArea?: () => void;
 }
 
 
@@ -255,6 +259,7 @@ export function FilterBar({
   activeFilterCount,
   onResetAllFilters,
   hideDesktopPrimaryControls = false,
+  hideDesktopBar = false,
   showPrintCapabilityBar = false,
   selectedPrintCapability = 'all',
   onSelectPrintCapability,
@@ -266,6 +271,9 @@ export function FilterBar({
   searchScope = 'map_area',
   onSwitchSearchScope,
   onCollapsePanel,
+  myAreaLocalities = [],
+  myAreaOnly = false,
+  onToggleMyArea,
 }: FilterBarProps) {
   const isMounted = useHydrated();
   const [isActiveFiltersWrapped, setIsActiveFiltersWrapped] = useState(false);
@@ -307,6 +315,7 @@ export function FilterBar({
 
   const hasActiveFilterChips =
     selectedLocality !== 'all' ||
+    Boolean(myAreaOnly) ||
     selectedPropertyType !== 'all' ||
     minRating > 0 ||
     priceRangeFilter !== 'all' ||
@@ -362,6 +371,28 @@ export function FilterBar({
             ({totalListingsCount})
           </span>
         </button>
+
+        {onToggleMyArea && (
+          <button
+            type="button"
+            aria-pressed={Boolean(myAreaOnly)}
+            data-testid="explore-my-area-filter-pill"
+            onClick={onToggleMyArea}
+            className={`${pillHeight} font-semibold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              myAreaOnly
+                ? 'bg-emerald-600 text-white shadow-2xs'
+                : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              My Area
+              {myAreaLocalities.length > 0
+                ? ` (${myAreaLocalities.length})`
+                : ''}
+            </span>
+          </button>
+        )}
 
         {/* Vertical Quick-Filter Pills in the same horizontal swipeable row */}
         {onSelectVertical &&
@@ -667,6 +698,22 @@ export function FilterBar({
               <X className="w-3 h-3 text-[var(--ps-text-muted)]" />
             </button>
           )}
+          {myAreaOnly && onToggleMyArea && (
+            <button
+              type="button"
+              onClick={onToggleMyArea}
+              data-testid="active-filter-chip-my-area"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/25 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <span>
+                My Area:{' '}
+                {myAreaLocalities.length > 0
+                  ? myAreaLocalities.join(', ')
+                  : 'Saved'}
+              </span>
+              <X className="w-3 h-3" />
+            </button>
+          )}
           {selectedPropertyType !== 'all' && (
             <button
               type="button"
@@ -960,42 +1007,44 @@ export function FilterBar({
           </div>
 
           {/* 2. DESKTOP HORIZONTAL STRIP (lg+) */}
-          <div className="hidden lg:block space-y-1 pt-1">
-            <div
-              role="tablist"
-              aria-label="Discovery filters, sort, and categories"
-              data-testid="desktop-category-chips-row"
-              className="flex items-center gap-2 overflow-x-auto flex-nowrap hide-scrollbar no-scrollbar py-0.5"
-            >
-              {!hideDesktopPrimaryControls && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onCloseSortPopover();
-                      onOpenFilterModal();
-                    }}
-                    className="h-8 px-3 text-sm font-medium rounded-full leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors whitespace-nowrap"
-                  >
-                    <Filter className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
-                    <span>Filters</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onToggleSortPopover}
-                    className="h-8 px-3 text-sm font-medium rounded-full leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors whitespace-nowrap"
-                  >
-                    <ArrowUpDown className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
-                    <span>{activeSortOption.shortLabel}</span>
-                  </button>
-                </>
-              )}
-              {renderCategoryAndVerticalPills(false)}
-            </div>
+          {!hideDesktopBar && (
+            <div className="hidden lg:block space-y-1 pt-1">
+              <div
+                role="tablist"
+                aria-label="Discovery filters, sort, and categories"
+                data-testid="desktop-category-chips-row"
+                className="flex items-center gap-2 overflow-x-auto flex-nowrap hide-scrollbar no-scrollbar py-0.5"
+              >
+                {!hideDesktopPrimaryControls && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCloseSortPopover();
+                        onOpenFilterModal();
+                      }}
+                      className="h-8 px-3 text-sm font-medium rounded-full leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors whitespace-nowrap"
+                    >
+                      <Filter className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                      <span>Filters</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleSortPopover}
+                      className="h-8 px-3 text-sm font-medium rounded-full leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors whitespace-nowrap"
+                    >
+                      <ArrowUpDown className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                      <span>{activeSortOption.shortLabel}</span>
+                    </button>
+                  </>
+                )}
+                {renderCategoryAndVerticalPills(false)}
+              </div>
 
-            {renderContextualSubRow()}
-            {renderActiveFilterChipsRow()}
-          </div>
+              {renderContextualSubRow()}
+              {renderActiveFilterChipsRow()}
+            </div>
+          )}
         </>
       )}
 

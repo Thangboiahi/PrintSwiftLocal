@@ -90,7 +90,13 @@ export function BottomNav({
       icon: ShoppingBag,
       badgeCount: commerceCount,
     },
-    { id: 'bulletin', label: 'Bulletin', href: '/bulletin', icon: Newspaper },
+    {
+      id: 'bulletin',
+      label: 'Bulletin',
+      href: '/bulletin',
+      icon: Newspaper,
+      badgeCount: liveBadges?.newBulletinsCount ?? 0,
+    },
   ];
 
   const isItemActive = (id: GlobalNavDestination) => {

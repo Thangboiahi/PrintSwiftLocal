@@ -253,6 +253,7 @@ export interface Listing {
   is_primary_free_listing?: boolean | null;
   official_asset_type?: string | null;
   attached_hub_ids?: string[] | null;
+  payment_refund_policy?: string | null;
   title: string;
   category: ListingCategory;
   subcategory: string;

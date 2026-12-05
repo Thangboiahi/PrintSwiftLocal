@@ -54,6 +54,8 @@ export interface DriverProfileRow {
   kyc_verified: boolean;
   is_online: boolean;
   is_active: boolean;
+  avg_rating?: number | null;
+  rating_count?: number | null;
 }
 
 export interface DriverActiveOrderRow {

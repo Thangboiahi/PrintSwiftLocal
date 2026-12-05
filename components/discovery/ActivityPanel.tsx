@@ -6,10 +6,8 @@ import {
   Activity,
   ArrowRight,
   BedDouble,
-  Bell,
   CalendarDays,
   Car,
-  CheckCircle2,
   Clock,
   CreditCard,
   ExternalLink,
@@ -74,21 +72,16 @@ import {
 } from '@/lib/utils/whatsapp';
 import {
   isSupabaseConfigured,
-  subscribeWithRealtimeAuth,
   supabase,
 } from '@/lib/supabase/client';
 import { useRealtimeTableRefresh } from '@/lib/hooks/useRealtimeTableRefresh';
 import {
   fetchMyActivityLogs,
-  fetchMyNotifications,
   formatRelativeIstTime,
-  mapNotificationRow,
-  markAllNotificationsAsRead,
-  markNotificationAsRead,
   type LiveActivityLogRecord,
-  type LiveNotificationRecord,
-  type SupabaseNotificationRow,
 } from '@/lib/supabase/notifications';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { ActivityTwoStagePassbook } from '@/components/discovery/ActivityTwoStagePassbook';
 
 export interface ActivityPanelProps {
   onBackToExplore?: () => void;
@@ -491,11 +484,11 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
   const { share } = useShare();
   const activeHubId = activeHub?.id || '';
   const activeHubName = activeHub?.name || 'Churachandpur';
-  const { listings, enquiries: storeEnquiries, markNotificationRead } =
-    useAppStore();
+  const { listings, enquiries: storeEnquiries } = useAppStore();
 
   const activeUserId = authUser?.id || activeSession?.user?.id || '';
 
+  const [viewMode, setViewMode] = useState<'passbook' | 'ledger'>('passbook');
   const [activeTab, setActiveTab] = useState<ActivityTab>('pick_n_drop');
   const [hubFilterMode, setHubFilterMode] = useState<'all' | 'active'>('all');
   const [nowMs, setNowMs] = useState<number>(0);
@@ -536,14 +529,10 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
   const [remoteEnquiries, setRemoteEnquiries] = useState<HydratedEnquiryItem[]>(
     []
   );
-  const [liveNotifications, setLiveNotifications] = useState<
-    LiveNotificationRecord[]
-  >([]);
   const [liveActivityLogs, setLiveActivityLogs] = useState<
     LiveActivityLogRecord[]
   >([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [markingId, setMarkingId] = useState<string | null>(null);
 
   // Payment & Tracker modals
   const [activePaymentIntent, setActivePaymentIntent] =
@@ -574,6 +563,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
     if (param && (VALID_ACTIVITY_TABS as readonly string[]).includes(param)) {
       queueMicrotask(() => {
         setActiveTab(param as ActivityTab);
+        setViewMode('ledger');
       });
     }
   }, []);
@@ -596,7 +586,6 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
       }
 
       const [
-        notifs,
         logs,
         ordersRes,
         printOrdersRes,
@@ -609,7 +598,6 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
         intentsRes,
         enquiriesRes,
       ] = await Promise.all([
-        fetchMyNotifications(uid || undefined),
         fetchMyActivityLogs(uid || undefined),
         canQueryDb && uid
           ? supabase
@@ -737,7 +725,6 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
         }
       }
 
-      setLiveNotifications(notifs);
       setLiveActivityLogs(logs);
 
       if (Array.isArray(printOrdersRes.data)) {
@@ -1089,50 +1076,6 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
     }
   );
 
-  // Real-time notifications listener
-  useEffect(() => {
-    if (!isSupabaseConfigured() || !activeUserId) return;
-    let channel: ReturnType<typeof supabase.channel> | null = null;
-    let active = true;
-    try {
-      const channelName = `activity-panel-notifs-${activeUserId}-${Date.now()}`;
-      channel = supabase
-        .channel(channelName)
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'notifications',
-            filter: `user_id=eq.${activeUserId}`,
-          },
-          (payload) => {
-            const raw = payload.new as SupabaseNotificationRow | undefined;
-            if (raw && raw.id) {
-              const incoming = mapNotificationRow(raw);
-              setLiveNotifications((prev) =>
-                prev.some((item) => item.id === incoming.id)
-                  ? prev
-                  : [incoming, ...prev]
-              );
-            }
-          }
-        );
-      subscribeWithRealtimeAuth(channel, () => active);
-    } catch {
-      channel = null;
-    }
-    return () => {
-      active = false;
-      if (channel) {
-        try {
-          void supabase.removeChannel(channel);
-        } catch {
-          // ignore
-        }
-      }
-    };
-  }, [activeUserId]);
 
   const mergedEnquiries = useMemo<HydratedEnquiryItem[]>(() => {
     const seen = new Set<string>();
@@ -1253,6 +1196,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
           )
         );
         setAppStatus('success', 'Site visit cancelled.');
+        emitBadgesRefresh();
       } else {
         setAppStatus('error', 'Could not cancel site visit.');
       }
@@ -1261,25 +1205,18 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
     }
   };
 
-  const unreadCount = useMemo(
-    () => liveNotifications.filter((n) => !n.is_read).length,
-    [liveNotifications]
-  );
-
-  const handleMarkAsRead = useCallback(
-    async (id: string) => {
-      setMarkingId(id);
-      setLiveNotifications((prev) =>
-        prev.map((item) =>
-          item.id === id ? { ...item, is_read: true, read: true } : item
-        )
-      );
-      markNotificationRead(id);
-      await markNotificationAsRead(id);
-      setMarkingId(null);
-    },
-    [markNotificationRead]
-  );
+  const deliverySecretsByOrderId = useMemo(() => {
+    const map: Record<string, { pickup_otp?: string | null; dropoff_otp?: string | null }> = {};
+    for (const order of visibleOrders) {
+      if (order.secrets) {
+        map[order.id] = {
+          pickup_otp: order.secrets.pickup_otp ?? null,
+          dropoff_otp: order.secrets.dropoff_otp ?? null,
+        };
+      }
+    }
+    return map;
+  }, [visibleOrders]);
 
   const openPaymentForOrder = async (order: DeliveryOrderRecord) => {
     const existing = paymentIntents.find(
@@ -1592,24 +1529,47 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-              My Orders &amp; Activity
-            </span>
-            <span
-              data-testid="activity-unread-badge"
-              className="text-xs font-semibold text-[var(--ps-text-muted)] tabular-nums"
-            >
-              {unreadCount} unread alert{unreadCount === 1 ? '' : 's'}
+              Unified Activity Passbook
             </span>
           </div>
           <h1 className="text-xl font-bold tracking-tight text-[var(--ps-text)] sm:text-2xl">
             My Orders &amp; Activity
           </h1>
           <p className="text-xs text-[var(--ps-text-muted)]">
-            Track Pick N Drop deliveries, print orders, bookings, payment receipts, and enquiries in one place.
+            Track live orders, OTPs, and bookings in Active Now, or reorder and rate completed experiences in Past &amp; Closed.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* View Mode Toggle: Unified Passbook vs Category Ledger */}
+          <div
+            data-testid="activity-view-mode-toggle"
+            className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1 text-xs font-semibold"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('passbook')}
+              className={`min-h-[36px] rounded-lg px-2.5 transition-colors cursor-pointer ${
+                viewMode === 'passbook'
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              Passbook
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('ledger')}
+              className={`min-h-[36px] rounded-lg px-2.5 transition-colors cursor-pointer ${
+                viewMode === 'ledger'
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              By Category
+            </button>
+          </div>
+
           {/* Cross-Hub Filter Toggle Pill: All Hubs | Active Hub Only */}
           <div
             data-testid="activity-hub-filter-toggle"
@@ -1662,58 +1622,20 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
         </div>
       </div>
 
-      {/* 4-Tab Bar */}
-      <nav
-        role="tablist"
-        aria-label="Customer activity sections"
-        data-tour="activity-tabs"
-        className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar"
-      >
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-testid={`activity-tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
-                isActive
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span>{tab.label}</span>
-              <span
-                className={`ml-0.5 text-[10px] font-bold tabular-nums ${
-                  isActive ? 'opacity-90' : 'text-[var(--ps-text-muted)]'
-                }`}
-              >
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </nav>
-
       {/* Sign-in guard notice when unauthenticated */}
       {!activeUserId && !isLoading && (
         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 text-center space-y-2.5">
           <Activity className="mx-auto h-6 w-6 text-[var(--ps-text-muted)]" />
           <p className="text-sm font-bold text-[var(--ps-text)]">
-            Sign in to view your synchronized activity ledger
+            Sign in to view your synchronized activity passbook
           </p>
           <p className="text-xs text-[var(--ps-text-muted)] max-w-md mx-auto">
-            Your Pick N Drop OTPs, Scheduled Vehicle Bookings, UPI/Razorpay payment receipts, and enquiries sync securely to your account.
+            Your Pick N Drop OTPs, Food &amp; Shop orders, Print jobs, Scheduled Vehicle Bookings, and payment receipts sync securely to your account.
           </p>
           <div className="pt-1">
             <Link
               href="/login"
-              className="inline-flex h-8 items-center rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)]"
+              className="inline-flex min-h-[44px] items-center rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-semibold text-[var(--ps-accent-fg)]"
             >
               Sign In
             </Link>
@@ -1721,8 +1643,100 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
         </div>
       )}
 
+      {/* UNIFIED TWO-STAGE ACTIVITY PASSBOOK (Active Now vs Past & Closed + 1-Tap Ratings) */}
+      {viewMode === 'passbook' && activeUserId && (
+        <div className="space-y-4">
+          {isLoading ? (
+            <WorkspaceTableSkeleton rows={4} />
+          ) : (
+            <ActivityTwoStagePassbook
+              userId={activeUserId || null}
+              deliveryOrders={visibleOrders}
+              deliverySecretsByOrderId={deliverySecretsByOrderId}
+              shopOrders={visibleShopOrders}
+              restaurantOrders={visibleRestaurantOrders}
+              printOrders={visiblePrintOrders}
+              resourceBookings={visibleResourceBookings}
+              vehicleBookings={visibleVehicleBookings}
+              tableReservations={visibleTableReservations}
+              onOpenDeliveryTracker={(orderId) => {
+                setTrackerOrderId(orderId);
+                setIsTrackerOpen(true);
+              }}
+              onPayDeliveryOrder={(order) => void openPaymentForOrder(order)}
+              onPayVehicleBooking={(bk) => void openPaymentForBooking(bk)}
+              onPayResourceBooking={(rb) => void openPaymentForResourceBooking(rb)}
+              onPayShopOrder={(so) =>
+                void openPaymentForCommerceOrder({
+                  kind: 'shop',
+                  orderId: so.id,
+                  orderCode: so.order_code,
+                  listingTitle: so.listingTitle,
+                  paymentIntentId: so.payment_intent_id,
+                  purpose: 'shop_order',
+                  amountInr: so.total_amount_inr,
+                  hubId: so.hub_id,
+                })
+              }
+              onPayFoodOrder={(ro) =>
+                void openPaymentForCommerceOrder({
+                  kind: 'food',
+                  orderId: ro.id,
+                  orderCode: ro.order_code,
+                  listingTitle: ro.listingTitle,
+                  paymentIntentId: ro.payment_intent_id,
+                  purpose: 'restaurant_order',
+                  amountInr: ro.total_amount_inr,
+                  hubId: ro.hub_id,
+                })
+              }
+            />
+          )}
+        </div>
+      )}
+
+      {/* Category Ledger Tab Bar (when in By Category mode) */}
+      {viewMode === 'ledger' && (
+        <nav
+          role="tablist"
+          aria-label="Customer activity sections"
+          data-tour="activity-tabs"
+          className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar"
+        >
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                data-testid={`activity-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{tab.label}</span>
+                <span
+                  className={`ml-0.5 text-[10px] font-bold tabular-nums ${
+                    isActive ? 'opacity-90' : 'text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
       {/* TAB: FOOD & SHOP ORDERS */}
-      {activeTab === 'commerce' && (
+      {viewMode === 'ledger' && activeTab === 'commerce' && (
         <section className="space-y-4" data-testid="activity-commerce-section">
           {/* Sub-filter pills */}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -2203,7 +2217,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
       )}
 
       {/* TAB: PRINT & DIGITAL */}
-      {activeTab === 'print' && (
+      {viewMode === 'ledger' && activeTab === 'print' && (
         <section className="space-y-3" data-testid="activity-print-section">
           <ActivityPrintOrdersSection
             orders={visiblePrintOrders}
@@ -2224,7 +2238,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
       )}
 
       {/* TAB 1: PICK N DROP */}
-      {activeTab === 'pick_n_drop' && (
+      {viewMode === 'ledger' && activeTab === 'pick_n_drop' && (
         <section className="space-y-3" data-testid="activity-pick-n-drop-section">
           {isLoading ? (
             <AppBrandLoader
@@ -2486,7 +2500,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
       )}
 
       {/* TAB 2: UNIFIED BOOKINGS (Vehicles + Venues & Stays) */}
-      {activeTab === 'vehicles' && (
+      {viewMode === 'ledger' && activeTab === 'vehicles' && (
         <section className="space-y-3" data-testid="activity-vehicles-section">
           {/* Sub-filter Pill: All | Vehicles | Venues & Stays */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2893,7 +2907,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
       )}
 
       {/* TAB 3: PAYMENTS & RECEIPTS */}
-      {activeTab === 'payments' && (
+      {viewMode === 'ledger' && activeTab === 'payments' && (
         <section className="space-y-3" data-testid="activity-payments-section">
           {isLoading ? (
             <WorkspaceTableSkeleton rows={4} />
@@ -3026,7 +3040,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
       )}
 
       {/* TAB 4: ENQUIRIES, SITE VISITS & LIVE ALERTS */}
-      {activeTab === 'enquiries' && (
+      {viewMode === 'ledger' && activeTab === 'enquiries' && (
         <section className="space-y-5" data-testid="activity-enquiries-section">
           {/* Sub-filter pills */}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -3242,118 +3256,11 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
           </div>
           )}
 
-          {/* Actionable Alerts (Bell Inbox Mirror) vs. Chronological Activity Timeline (get_my_activity_feed) */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div
-              data-testid="live-notifications-panel"
-              className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--ps-text)]">
-                    <Bell className="h-4 w-4 text-[var(--ps-accent)]" />
-                    <span>Actionable Alerts ({liveNotifications.length})</span>
-                  </h2>
-                  <p className="text-[11px] text-[var(--ps-text-muted)]">
-                    Direct role handoffs &amp; status alerts (also accessible from the top Bell inbox).
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {unreadCount > 0 && (
-                    <>
-                      <span
-                        data-testid="panel-unread-count-pill"
-                        className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white tabular-nums"
-                      >
-                        {unreadCount} Unread
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLiveNotifications((prev) =>
-                            prev.map((item) => ({
-                              ...item,
-                              is_read: true,
-                              read: true,
-                            }))
-                          );
-                          void markAllNotificationsAsRead(activeUserId);
-                        }}
-                        className="min-h-[34px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                      >
-                        Mark all read
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {liveNotifications.length === 0 ? (
-                <div
-                  data-testid="notifications-empty-state"
-                  className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-5 text-center text-xs text-[var(--ps-text-muted)]"
-                >
-                  No actionable notifications right now.
-                </div>
-              ) : (
-                <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
-                  {liveNotifications.map((notif) => (
-                    <div
-                      key={notif.id}
-                      data-testid={`notification-item-${notif.id}`}
-                      className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-xs ${
-                        notif.is_read
-                          ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
-                          : 'border-[var(--ps-accent)]/50 bg-[var(--ps-surface-alt)]'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[var(--ps-text-muted)]">
-                            {(notif.category || 'system').replace(/_/g, ' ')}
-                          </span>
-                          {notif.priority === 'urgent' && (
-                            <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-white">
-                              Urgent
-                            </span>
-                          )}
-                          <span className="text-[10px] text-[var(--ps-text-muted)]">
-                            {formatRelativeIstTime(notif.created_at)}
-                          </span>
-                        </div>
-                        <p className="font-bold text-[var(--ps-text)]">
-                          {notif.title}
-                        </p>
-                        <p className="text-[var(--ps-text-muted)]">
-                          {notif.message}
-                        </p>
-                      </div>
-                      {!notif.is_read ? (
-                        <button
-                          type="button"
-                          data-testid={`mark-notification-read-${notif.id}`}
-                          disabled={markingId === notif.id}
-                          onClick={() => void handleMarkAsRead(notif.id)}
-                          className="min-h-[34px] shrink-0 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1 text-[10px] font-semibold text-[var(--ps-text)] cursor-pointer"
-                        >
-                          {markingId === notif.id ? 'Saving…' : 'Mark read'}
-                        </button>
-                      ) : (
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Read
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div
-              data-testid="live-activity-logs-panel"
-              className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4"
-            >
+          {/* Chronological Activity Timeline (notifications stay focused in the Bell drawer) */}
+          <div
+            data-testid="live-activity-logs-panel"
+            className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4"
+          >
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--ps-text)]">
@@ -3404,7 +3311,6 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                 </div>
               )}
             </div>
-          </div>
         </section>
       )}
 
@@ -3434,6 +3340,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             prev.map((item) => (item.id === updated.id ? updated : item))
           );
           setActivePaymentIntent(null);
+          emitBadgesRefresh();
           void fetchAllActivityData();
         }}
         onClose={() => setActivePaymentIntent(null)}

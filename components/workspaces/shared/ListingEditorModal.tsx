@@ -591,6 +591,9 @@ export function ListingEditorModal({
   const [description, setDescription] = useState(
     initialListing?.description || ''
   );
+  const [paymentRefundPolicy, setPaymentRefundPolicy] = useState(
+    initialListing?.payment_refund_policy || ''
+  );
   const [contactPhone, setContactPhone] = useState(
     initialListing?.contactPhone || ''
   );
@@ -996,6 +999,7 @@ export function ListingEditorModal({
       );
       setShortDescription(initialListing?.shortDescription || '');
       setDescription(initialListing?.description || '');
+      setPaymentRefundPolicy(initialListing?.payment_refund_policy || '');
       setContactPhone(initialListing?.contactPhone || '');
       setWhatsapp(initialListing?.whatsapp || '');
       setSameAsPhone(
@@ -1264,6 +1268,7 @@ export function ListingEditorModal({
     setSubcategory(VERTICAL_SUBCATEGORY_CATALOG[initVertical]?.[0] || 'General');
     setShortDescription('');
     setDescription('');
+    setPaymentRefundPolicy('');
     setContactPhone('');
     setWhatsapp('');
     setSameAsPhone(false);
@@ -2288,6 +2293,7 @@ export function ListingEditorModal({
             : desiredStatus,
         short_description: shortDescription.trim(),
         description: description.trim(),
+        payment_refund_policy: paymentRefundPolicy.trim() || null,
         locality: localityName.trim(),
         address: address.trim(),
         contact_phone: contactPhone.trim(),
@@ -2351,6 +2357,7 @@ export function ListingEditorModal({
         delete baseUpdatePayload.booking_enabled;
         delete baseUpdatePayload.booking_mode;
         delete baseUpdatePayload.feature_config;
+        delete baseUpdatePayload.payment_refund_policy;
         const { error: retryErr } = await guardWrite(supabase
           .from('listings')
           .update(baseUpdatePayload)
@@ -3037,6 +3044,24 @@ export function ListingEditorModal({
                     placeholder="Detailed services, landmarks, accepted payment methods, special highlights..."
                     minRows={4}
                     testId="listing-editor-rich-text"
+                  />
+                </div>
+
+                {/* Payment, Cancellation & Refund Policy (inherited by all purchasable items) */}
+                <div>
+                  <RichTextEditor
+                    id="listing-editor-refund-policy"
+                    label="Payment, Cancellation & Refund Policy (Default for All Items)"
+                    value={paymentRefundPolicy}
+                    onChange={(html) => {
+                      setPaymentRefundPolicy(html);
+                      markDirty();
+                    }}
+                    placeholder="Explain advance payment rules, cancellation deadlines, returns, or refund policy. All products, menu dishes, print services, and bookings under this business inherit this policy unless overridden per item."
+                    minRows={3}
+                    maxLength={2500}
+                    helperText="Shown to customers before confirming orders or bookings. Individual items can override this with a custom policy."
+                    testId="listing-editor-refund-policy-editor"
                   />
                 </div>
 

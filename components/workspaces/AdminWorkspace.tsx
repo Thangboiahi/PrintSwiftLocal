@@ -42,6 +42,7 @@ import { ScrollableTabRail } from '@/components/workspaces/superadmin/Scrollable
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import { InspectPinModal } from '@/components/workspaces/shared/InspectPinModal';
+import { ModerationReportsPanel } from '@/components/workspaces/shared/ModerationReportsPanel';
 import { formatDbEnumLabel } from '@/lib/formatters/enum-labels';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
@@ -2625,6 +2626,7 @@ export default function AdminWorkspace({
       {/* OPERATIONS: LISTINGS QUEUE & REVIEWS */}
       {activeTab === 'listings' && (
         <div className="space-y-4">
+          <ModerationReportsPanel />
           {isSuperAdminExclusive && (
             <>
               <div className="md:hidden">

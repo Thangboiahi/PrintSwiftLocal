@@ -9,6 +9,7 @@ import {
   AlertCircle,
   ArrowRight,
   BadgeCheck,
+  Bookmark,
   Check,
   CheckCircle2,
   Clock,
@@ -29,7 +30,10 @@ import {
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
+import { ShareButton } from '@/components/ui/ShareButton';
 import { estimateLocalDeliveryFee } from '@/lib/commerce/pricing-engine';
 import type {
   CommercePaymentRail,
@@ -38,6 +42,7 @@ import type {
   ShopOrder,
 } from '@/lib/commerce/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
@@ -57,6 +62,8 @@ export interface StorefrontProductItem {
   image_url?: string | null;
   /** v38d: tracked stock count (only when `track_inventory`), else null. */
   stock_quantity?: number | null;
+  payment_refund_policy?: string | null;
+  use_custom_refund_policy?: boolean | null;
 }
 
 function formatStockLabel(prod: StorefrontProductItem): string {
@@ -69,7 +76,7 @@ function formatStockLabel(prod: StorefrontProductItem): string {
   return 'In stock';
 }
 
-/** 52×52 product thumbnail with a text-free icon fallback (and broken-image recovery). */
+/** 52×52 product thumbnail with DD oodle brand logo fallback (and broken-image recovery). */
 function StorefrontThumb({ src, title }: { src: string | null | undefined; title: string }) {
   const [failed, setFailed] = useState(false);
   const url = src?.trim() || '';
@@ -77,9 +84,10 @@ function StorefrontThumb({ src, title }: { src: string | null | undefined; title
     return (
       <div
         aria-hidden="true"
+        data-testid="storefront-thumb-ddoodle-fallback"
         className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]"
       >
-        <Package className="h-5 w-5" />
+        <DDoodleLogo variant="icon" size={26} />
       </div>
     );
   }
@@ -111,6 +119,7 @@ export interface ShopStorefrontClientProps {
   canPayManual?: boolean;
   canDispatchPnd?: boolean;
   escrowRequired?: boolean;
+  listingRefundPolicy?: string | null;
   /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
   embedded?: boolean;
 }
@@ -130,11 +139,13 @@ export function ShopStorefrontClient({
   canPayManual = true,
   canDispatchPnd = true,
   escrowRequired = false,
+  listingRefundPolicy = null,
   embedded = false,
 }: ShopStorefrontClientProps) {
   const { user } = useAuth();
   const { setStatus } = useAppStatus();
   const { setActionDirty } = useUniversalAction();
+  const { isSaved, toggleSave } = useSavedInterests();
 
   const isHydrated = useHydrated();
   const [searchQuery, setSearchQuery] = useState('');
@@ -143,9 +154,34 @@ export function ShopStorefrontClient({
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
   const [mountNowMs, setMountNowMs] = useState<number>(0);
 
+  const [fetchedListingPolicy, setFetchedListingPolicy] = useState<string | null>(
+    null
+  );
+  const [policyAccepted, setPolicyAccepted] = useState(false);
+  const effectiveListingPolicy = listingRefundPolicy || fetchedListingPolicy;
+
   useEffect(() => {
     queueMicrotask(() => setMountNowMs(Date.now()));
   }, []);
+
+  useEffect(() => {
+    if (listingRefundPolicy) return;
+    let active = true;
+    void supabase
+      .from('listings')
+      .select('payment_refund_policy')
+      .eq('id', listingId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        const val = (data as { payment_refund_policy?: string | null })
+          .payment_refund_policy;
+        if (typeof val === 'string') setFetchedListingPolicy(val);
+      });
+    return () => {
+      active = false;
+    };
+  }, [listingId, listingRefundPolicy]);
 
   // Basket: productId -> qty
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -218,11 +254,17 @@ export function ShopStorefrontClient({
     profile.is_accepting_orders &&
     !isBusyPaused;
 
-  // Pass V9-B & v21b: Deep-link ?item=<productId> smooth scroll + highlight, plus ?checkout=upi
+  // Pass V9-B & v21b & Phase I-1: Deep-link ?item=<id> / ?product=<id> / #product-<id> smooth scroll + highlight
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    const itemParam = params.get('item')?.trim();
+    const hashId = window.location.hash.startsWith('#product-')
+      ? decodeURIComponent(window.location.hash.slice('#product-'.length)).trim()
+      : '';
+    const itemParam =
+      params.get('product')?.trim() ||
+      params.get('item')?.trim() ||
+      hashId;
     const checkoutParam = params.get('checkout')?.trim().toLowerCase();
     if (!itemParam) return;
     let active = true;
@@ -235,15 +277,17 @@ export function ShopStorefrontClient({
         setIsCheckoutOpen(true);
       }
     });
-    const el = document.querySelector<HTMLElement>(
-      `[data-item-id="${CSS.escape(itemParam)}"]`
-    );
+    const el =
+      document.getElementById(`product-${itemParam}`) ||
+      document.querySelector<HTMLElement>(
+        `[data-item-id="${CSS.escape(itemParam)}"]`
+      );
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     const timer = window.setTimeout(() => {
       if (active) setHighlightedItemId(null);
-    }, 2500);
+    }, 2800);
     return () => {
       active = false;
       window.clearTimeout(timer);
@@ -406,6 +450,12 @@ export function ShopStorefrontClient({
     }
     if (effectiveHandoverMode === 'pick_n_drop' && !dropoffAddress.trim()) {
       setErrorMsg('Please enter your delivery address for Pick N Drop.');
+      return;
+    }
+    if (effectiveRail !== 'platform_escrow' && !policyAccepted) {
+      setErrorMsg(
+        'Please read and accept the payment, cancellation & refund terms before confirming.'
+      );
       return;
     }
 
@@ -684,9 +734,11 @@ export function ShopStorefrontClient({
               const qty = cart[prod.id] || 0;
               const unitText = prod.unit_label || prod.unit || 'Unit';
               const stockText = formatStockLabel(prod);
+              const prodSaved = isSaved('product', prod.id);
               return (
                 <li
                   key={prod.id}
+                  id={`product-${prod.id}`}
                   data-item-id={prod.id}
                   className={`flex items-center gap-3 px-3 py-2 transition-colors duration-300 ${
                     highlightedItemId === prod.id
@@ -723,7 +775,38 @@ export function ShopStorefrontClient({
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center">
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void toggleSave('product', prod.id)}
+                      aria-label={prodSaved ? `Remove ${prod.title} from saved` : `Save ${prod.title}`}
+                      title={prodSaved ? 'Saved' : 'Save item'}
+                      data-testid={`save-shop-item-${prod.id}`}
+                      className={`inline-flex h-11 w-11 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                        prodSaved
+                          ? 'text-[var(--ps-accent)]'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)]'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`h-4 w-4 ${prodSaved ? 'fill-current' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    <ShareButton
+                      compact
+                      title={prod.title}
+                      subtitle={listingTitle}
+                      text={`${prod.title} (${formatPriceOrRequest(prod.price)}) at ${listingTitle} on DD oodle`}
+                      url={`/listing/${encodeURIComponent(listingId)}?tab=catalogue&product=${encodeURIComponent(prod.id)}&item=${encodeURIComponent(prod.id)}#product-${encodeURIComponent(prod.id)}`}
+                      imageUrl={prod.image_url || null}
+                      categoryLabel={prod.shop_category_tag || 'Shop Item'}
+                      verticalBadge="Local Shop"
+                      locality={listingLocality}
+                      priceLabel={formatPriceOrRequest(prod.price)}
+                      label={`Share ${prod.title}`}
+                      testId={`share-shop-item-${prod.id}`}
+                    />
                     {canDispatchPnd && qty === 0 && (
                       <Link
                         href={`/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(listingId)}&itemId=${encodeURIComponent(prod.id)}&itemTitle=${encodeURIComponent(prod.title)}&serviceType=parcel`}
@@ -1085,6 +1168,19 @@ export function ShopStorefrontClient({
                 </div>
               </div>
 
+              <CheckoutPolicyAcceptance
+                listingTitle={listingTitle}
+                listingPolicy={effectiveListingPolicy}
+                items={cartEntries.map((c) => ({
+                  name: c.product.title,
+                  payment_refund_policy: c.product.payment_refund_policy,
+                  use_custom_refund_policy: c.product.use_custom_refund_policy,
+                }))}
+                isNonEscrow={effectiveRail !== 'platform_escrow'}
+                accepted={policyAccepted}
+                onAcceptedChange={setPolicyAccepted}
+              />
+
               {errorMsg && (
                 <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 p-2.5 text-rose-700 dark:text-rose-300">
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -1110,7 +1206,11 @@ export function ShopStorefrontClient({
               ) : (
                 <button
                   type="submit"
-                  disabled={isSubmitting || !meetsMinOrder}
+                  disabled={
+                    isSubmitting ||
+                    !meetsMinOrder ||
+                    (effectiveRail !== 'platform_escrow' && !policyAccepted)
+                  }
                   className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-700 font-bold text-white disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? (

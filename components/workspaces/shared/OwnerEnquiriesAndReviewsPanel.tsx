@@ -19,6 +19,7 @@ import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { FormModal } from '@/components/ui/FormModal';
 import { isUuid } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import type { EnquiryRecord, Listing, ReviewRecord } from '@/lib/types';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
@@ -113,15 +114,24 @@ export function OwnerEnquiriesAndReviewsPanel({
   const [isSavingEnquiry, setIsSavingEnquiry] = useState(false);
 
   // Review filters & modal state
-  const [reviewFilter, setReviewFilter] = useState<'all' | 'unreplied' | 'replied'>(
-    'all'
-  );
+  const [reviewFilter, setReviewFilter] = useState<
+    'all' | 'unreplied' | 'verified' | 'low_rating'
+  >('all');
   const [activeReviewModal, setActiveReviewModal] =
     useState<UnifiedReviewRow | null>(null);
   const [reviewReplyText, setReviewReplyText] = useState('');
   const [reviewTouched, setReviewTouched] = useState(false);
   const [reviewSubmitAttempted, setReviewSubmitAttempted] = useState(false);
   const [isSavingReview, setIsSavingReview] = useState(false);
+
+  // 3-reason Report Review modal state
+  const [reportReviewModal, setReportReviewModal] =
+    useState<UnifiedReviewRow | null>(null);
+  const [reportReason, setReportReason] = useState<
+    'spam_fake' | 'abusive_language' | 'wrong_business'
+  >('spam_fake');
+  const [reportNote, setReportNote] = useState('');
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
 
   const uuidListingIdsKey = useMemo(
     () =>
@@ -213,7 +223,9 @@ export function OwnerEnquiriesAndReviewsPanel({
                 rating: Number(row.rating ?? 5),
                 comment: String(row.comment || row.review_text || ''),
                 ownerReply: String(row.owner_reply || ''),
-                verified: Boolean(row.is_verified ?? row.verified ?? true),
+                verified: Boolean(
+                  row.is_verified_customer ?? row.is_verified ?? row.verified ?? false
+                ),
                 reported: Boolean(
                   row.is_flagged ?? row.is_reported ?? row.reported ?? false
                 ),
@@ -291,8 +303,9 @@ export function OwnerEnquiriesAndReviewsPanel({
   const filteredReviews = useMemo(
     () =>
       mergedReviews.filter((r) => {
-        if (reviewFilter === 'replied') return r.ownerReply.trim().length > 0;
         if (reviewFilter === 'unreplied') return r.ownerReply.trim().length === 0;
+        if (reviewFilter === 'verified') return r.verified;
+        if (reviewFilter === 'low_rating') return r.rating <= 3;
         return true;
       }),
     [mergedReviews, reviewFilter]
@@ -407,16 +420,27 @@ export function OwnerEnquiriesAndReviewsPanel({
     try {
       const trimmed = reviewReplyText.trim();
       if (activeReviewModal.isLiveSupabase && isUuid(activeReviewModal.id)) {
-        const { error } = await guardWrite(supabase
-          .from('reviews')
-          .update({ owner_reply: trimmed })
-          .eq('id', activeReviewModal.id).select(), 'Reviews');
-        if (error) throw new Error(error.message);
+        const { error: rpcErr } = await supabase.rpc('reply_to_review_i4', {
+          p_review_id: activeReviewModal.id,
+          p_reply_text: trimmed,
+        });
+        if (rpcErr) {
+          const { error } = await guardWrite(
+            supabase
+              .from('reviews')
+              .update({ owner_reply: trimmed })
+              .eq('id', activeReviewModal.id)
+              .select(),
+            'Reviews'
+          );
+          if (error) throw new Error(error.message);
+        }
         setLiveReviews((prev) =>
           prev.map((r) =>
             r.id === activeReviewModal.id ? { ...r, ownerReply: trimmed } : r
           )
         );
+        emitBadgesRefresh();
       } else {
         onReplyLocalReview(activeReviewModal.id, trimmed);
       }
@@ -436,45 +460,57 @@ export function OwnerEnquiriesAndReviewsPanel({
     }
   };
 
-  const handleFlagReview = async (rev: UnifiedReviewRow) => {
-    const accepted = await confirm({
-      title: `Flag Review by ${rev.authorName}?`,
-      description:
-        'Send this review to the Admin Moderation Centre for policy verification. Owners and staff cannot directly alter or delete visitor reviews.',
-      caution:
-        'Only flag reviews that contain spam, abusive language, or demonstrably false impersonation.',
-      confirmLabel: 'Flag for Moderation',
-      variant: 'warning',
-    });
-    if (!accepted) return;
+  const handleOpenReportReview = (rev: UnifiedReviewRow) => {
+    setReportReviewModal(rev);
+    setReportReason('spam_fake');
+    setReportNote('');
+  };
 
-    if (!rev.isLiveSupabase) {
-      onReportLocalReview(rev.id, 'Flagged by business owner/staff');
-    } else {
-      try {
-        const { error } = await supabase.rpc('flag_listing_review', {
-          p_review_id: rev.id,
-          p_reason: 'Flagged by business owner/staff',
-        });
-        if (error) throw new Error(error.message);
-        setLiveReviews((prev) =>
-          prev.map((r) => (r.id === rev.id ? { ...r, reported: true } : r))
+  const handleSubmitReviewReport = async () => {
+    if (!reportReviewModal || isSubmittingReport) return;
+    setIsSubmittingReport(true);
+    try {
+      if (!reportReviewModal.isLiveSupabase) {
+        onReportLocalReview(
+          reportReviewModal.id,
+          `${reportReason}${reportNote.trim() ? `: ${reportNote.trim()}` : ''}`
         );
-      } catch (err) {
-        onNotice?.({
-          type: 'error',
-          text:
-            err instanceof Error
-              ? err.message
-              : 'Could not flag review right now.',
+      } else {
+        const { error } = await supabase.rpc('report_review_i4', {
+          p_review_id: reportReviewModal.id,
+          p_reason: reportReason,
+          p_details: reportNote.trim() || null,
         });
-        return;
+        if (error) {
+          const fb = await supabase.rpc('flag_listing_review', {
+            p_review_id: reportReviewModal.id,
+            p_reason: `${reportReason}${reportNote.trim() ? `: ${reportNote.trim()}` : ''}`,
+          });
+          if (fb.error) throw new Error(error.message);
+        }
+        setLiveReviews((prev) =>
+          prev.map((r) =>
+            r.id === reportReviewModal.id ? { ...r, reported: true } : r
+          )
+        );
+        emitBadgesRefresh();
       }
+      onNotice?.({
+        type: 'info',
+        text: `Reported review by ${reportReviewModal.authorName} to Admin Moderation.`,
+      });
+      setReportReviewModal(null);
+    } catch (err) {
+      onNotice?.({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not report review right now.',
+      });
+    } finally {
+      setIsSubmittingReport(false);
     }
-    onNotice?.({
-      type: 'info',
-      text: `Flagged review by ${rev.authorName} for Admin Moderation Centre.`,
-    });
   };
 
   if (view === 'enquiries') {
@@ -798,11 +834,15 @@ export function OwnerEnquiriesAndReviewsPanel({
               { id: 'all', label: `All (${mergedReviews.length})` },
               {
                 id: 'unreplied',
-                label: `Needs Reply (${mergedReviews.filter((r) => !r.ownerReply.trim()).length})`,
+                label: `Unreplied (${mergedReviews.filter((r) => !r.ownerReply.trim()).length})`,
               },
               {
-                id: 'replied',
-                label: `Replied (${mergedReviews.filter((r) => Boolean(r.ownerReply.trim())).length})`,
+                id: 'verified',
+                label: `Verified (${mergedReviews.filter((r) => r.verified).length})`,
+              },
+              {
+                id: 'low_rating',
+                label: `Low Rating (${mergedReviews.filter((r) => r.rating <= 3).length})`,
               },
             ] as const
           ).map((pill) => {
@@ -881,11 +921,11 @@ export function OwnerEnquiriesAndReviewsPanel({
                   <button
                     type="button"
                     disabled={rev.reported}
-                    onClick={() => void handleFlagReview(rev)}
+                    onClick={() => handleOpenReportReview(rev)}
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] disabled:opacity-60 cursor-pointer"
                   >
                     <Flag className="h-3.5 w-3.5" />
-                    <span>{rev.reported ? 'Flagged' : 'Report'}</span>
+                    <span>{rev.reported ? 'Reported' : 'Report Review'}</span>
                   </button>
                   <button
                     type="button"
@@ -1004,6 +1044,69 @@ export function OwnerEnquiriesAndReviewsPanel({
             </div>
           </div>
         )}
+      </FormModal>
+
+      {/* 3-Reason Report Review FormModal */}
+      <FormModal
+        isOpen={Boolean(reportReviewModal)}
+        title="Report Review to Moderation"
+        subtitle={
+          reportReviewModal
+            ? `${reportReviewModal.listingTitle} · Review by ${reportReviewModal.authorName}`
+            : undefined
+        }
+        cautions={[
+          'Owners and staff cannot silently delete negative customer reviews. Reports are reviewed independently by DD oodle Moderation.',
+        ]}
+        isDirty={Boolean(reportNote.trim())}
+        isValid={Boolean(reportReason)}
+        submitLabel="Send to Moderation"
+        isSubmitting={isSubmittingReport}
+        onSubmit={() => void handleSubmitReviewReport()}
+        onClose={() => {
+          if (!isSubmittingReport) setReportReviewModal(null);
+        }}
+      >
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <span className="block text-xs font-bold text-[var(--ps-text)]">
+              Select reason *
+            </span>
+            {(
+              [
+                { value: 'spam_fake', label: 'Spam / Fake' },
+                { value: 'abusive_language', label: 'Abusive Language' },
+                { value: 'wrong_business', label: 'Wrong Business' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setReportReason(opt.value)}
+                className={`min-h-[44px] w-full rounded-xl border px-3.5 py-2.5 text-left text-xs font-bold transition cursor-pointer ${
+                  reportReason === opt.value
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-[var(--ps-text)]">
+              Optional note for moderators
+            </label>
+            <textarea
+              rows={3}
+              maxLength={500}
+              value={reportNote}
+              onChange={(e) => setReportNote(e.target.value)}
+              placeholder="Explain why this review violates policy..."
+              className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+            />
+          </div>
+        </div>
       </FormModal>
 
       {confirmDialogNode}
