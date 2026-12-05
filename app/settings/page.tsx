@@ -856,8 +856,9 @@ function SettingsContent() {
 
           {/* Phase I-1: My Area — 1 to 3 Favorite Localities */}
           <div
+            id="my-area"
             data-testid="settings-my-area-favorite-localities"
-            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3"
+            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3 scroll-mt-24"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">

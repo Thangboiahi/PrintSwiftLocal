@@ -20,7 +20,6 @@ import {
   Lock,
   MapPin,
   Megaphone,
-  Navigation,
   Package,
   Palette,
   Pin,
@@ -48,6 +47,10 @@ import {
   buildBulletinRoute,
   buildVehicleDetailRoute,
 } from '@/lib/routes';
+import {
+  ACTIVE_BULLETIN_STATUSES,
+  buildActiveBulletinOrFilter,
+} from '@/lib/bulletins/active-filter';
 import { useAppConfig, useHub } from '@/components/providers/AppConfigProvider';
 import { isRealHubUuid } from '@/lib/config/types';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
@@ -626,13 +629,13 @@ export default function LandingClient({
           .eq('is_active', true)
           .eq('hub_id', activeHubId)
           .or(`paid_until.is.null,paid_until.gt.${nowIso}`);
-        const bulletinOrFilter = `and(or(paid_until.is.null,paid_until.gt.${nowIso}),or(expires_at.is.null,expires_at.gt.${nowIso}),or(is_global.eq.true,hub_id.eq.${activeHubId},target_hub_ids.cs.{${activeHubId}}))`;
+        const bulletinOrFilter = buildActiveBulletinOrFilter(nowIso, activeHubId);
         const vehicleOrFilter = `and(or(paid_until.is.null,paid_until.gt.${nowIso}),or(origin_hub_id.eq.${activeHubId},destination_hub_ids.cs.{${activeHubId}}))`;
 
         let bulletinsCountQ = supabase
           .from('bulletins')
           .select('id', { count: 'exact', head: true })
-          .in('status', ['published', 'active'])
+          .in('status', [...ACTIVE_BULLETIN_STATUSES])
           .or(bulletinOrFilter);
         let vehiclesCountQ = supabase
           .from('vehicle_listings')
@@ -667,7 +670,7 @@ export default function LandingClient({
             // v21a (P0-16): bylines come from public_profiles (profiles is not public)
             'id, author_id, title, excerpt, category, is_pinned, youtube_video_id, created_at'
           )
-          .in('status', ['published', 'active'])
+          .in('status', [...ACTIVE_BULLETIN_STATUSES])
           .or(bulletinOrFilter)
           .order('is_pinned', { ascending: false })
           .order('created_at', { ascending: false })
@@ -1319,239 +1322,7 @@ export default function LandingClient({
         isPartnerUser={isPartnerRole}
       />
 
-      {/* ================================================================= */}
-      {/* 2. 4-PILLAR ASYMMETRIC BENTO FEATURE GRID (Desktop only)           */}
-      {/* ================================================================= */}
-      <section className="hidden lg:block mx-auto max-w-6xl px-4 py-9 sm:px-6 sm:py-12 lg:px-8">
-        <motion.div
-          initial="hidden"
-          whileInView="visible"
-          viewport={SECTION_VIEWPORT}
-          variants={CONTAINER_VARIANTS}
-        >
-          <motion.div
-            variants={ITEM_VARIANTS}
-            className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between"
-          >
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
-                Core Platform
-              </p>
-              <h2 className="mt-0.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-                Four ways DD oodle helps every day
-              </h2>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Local map, shop &amp; food orders, notices &amp; Pick N Drop delivery
-            </p>
-          </motion.div>
-
-          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-            {/* Pillar 1: Interactive Discovery Map (7 cols) */}
-            <motion.div
-              variants={ITEM_VARIANTS}
-              whileHover={{ y: -3 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              className="lg:col-span-7"
-            >
-              <Link
-                href="/explore"
-                className="group relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm transition-colors hover:border-theme-primary/40"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
-                      <Navigation className="h-4 w-4" />
-                    </div>
-                    <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white sm:text-lg">
-                      Interactive Local Map
-                    </h3>
-                    <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      Find local shops, clinics, turfs, and land plots with turn-by-turn
-                      directions, 360° views, and plot boundaries.
-                    </p>
-                  </div>
-                  <span className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200/80 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">
-                    <MapPin className="h-3 w-3 text-theme-primary" />
-                    {liveSnapshot.counts.listings} places
-                  </span>
-                </div>
-
-                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {[
-                    'Live Map Pins',
-                    '360° Views',
-                    'Plot Boundaries',
-                    'Directions',
-                  ].map((item) => (
-                    <div
-                      key={item}
-                      className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300"
-                    >
-                      {item}
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-theme-primary group-hover:underline">
-                  <span>Open Map</span>
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                </div>
-              </Link>
-            </motion.div>
-
-            {/* Pillar 2: Shop & Food (5 cols) */}
-            <motion.div
-              variants={ITEM_VARIANTS}
-              whileHover={{ y: -3 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              className="lg:col-span-5"
-            >
-              <Link
-                href="/marketplace"
-                className="group relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm transition-colors hover:border-theme-primary/40"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
-                      <ShoppingBag className="h-4 w-4" />
-                    </div>
-                    <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">
-                      {liveSnapshot.counts.marketplaceProducts} items
-                    </span>
-                  </div>
-                  <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white sm:text-lg">
-                    Shop &amp; Food
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    Order from neighborhood shops and kitchens with live stock,
-                    clear prices, and direct WhatsApp enquiry.
-                  </p>
-                </div>
-
-                <div className="mt-4 flex flex-wrap gap-1.5 text-[11px] font-medium">
-                  {['Shop Catalogues', 'Live Menus', 'WhatsApp Direct'].map(
-                    (tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-1 text-slate-700 dark:text-slate-300"
-                      >
-                        {tag}
-                      </span>
-                    )
-                  )}
-                </div>
-
-                <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-theme-primary group-hover:underline">
-                  <span>Browse Shop &amp; Food</span>
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                </div>
-              </Link>
-            </motion.div>
-
-            {/* Pillar 3: Community Bulletin (5 cols) */}
-            <motion.div
-              variants={ITEM_VARIANTS}
-              whileHover={{ y: -3 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              className="lg:col-span-5"
-            >
-              <Link
-                href="/bulletin"
-                className="group relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm transition-colors hover:border-theme-primary/40"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
-                      <Megaphone className="h-4 w-4" />
-                    </div>
-                    <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">
-                      {liveSnapshot.counts.bulletins} active
-                    </span>
-                  </div>
-                  <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white sm:text-lg">
-                    Community Bulletin
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    Local announcements, job boards, event flyers, and YouTube
-                    video updates from verified publishers.
-                  </p>
-                </div>
-
-                <div className="mt-4 flex flex-wrap gap-1.5 text-[11px] font-medium">
-                  {['Job Boards', 'Video Notices', 'Verified Authors'].map(
-                    (tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-1 text-slate-700 dark:text-slate-300"
-                      >
-                        {tag}
-                      </span>
-                    )
-                  )}
-                </div>
-
-                <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-theme-primary group-hover:underline">
-                  <span>Read Community Bulletin</span>
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                </div>
-              </Link>
-            </motion.div>
-
-            {/* Pillar 4: Pick N Drop Delivery & Rides (7 cols) */}
-            <motion.div
-              variants={ITEM_VARIANTS}
-              whileHover={{ y: -3 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              className="lg:col-span-7"
-            >
-              <Link
-                href="/explore?mode=pick_n_drop"
-                className="group relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm transition-colors hover:border-theme-primary/40"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-theme-primary text-[hsl(var(--color-primary-foreground))]">
-                      <Truck className="h-4 w-4" />
-                    </div>
-                    <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white sm:text-lg">
-                      Pick N Drop Deliveries &amp; Rides
-                    </h3>
-                    <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      Pin Pickup &amp; Dropoff on the map for one-way or round-trip
-                      Parcel delivery, Taxi rides, or LPG Gas refills with safe
-                      pickup &amp; drop codes.
-                    </p>
-                  </div>
-                  <span className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-md bg-theme-primary/10 px-2 py-1 text-[10px] font-semibold text-theme-primary">
-                    Protected UPI Payments
-                  </span>
-                </div>
-
-                <div className="mt-4 grid grid-cols-3 gap-2">
-                  <div className="flex items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                    <Package className="h-3.5 w-3.5 text-theme-primary shrink-0" />
-                    <span>Parcel</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                    <Car className="h-3.5 w-3.5 text-theme-primary shrink-0" />
-                    <span>Taxi Ride</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                    <Flame className="h-3.5 w-3.5 text-theme-primary shrink-0" />
-                    <span>LPG Gas</span>
-                  </div>
-                </div>
-
-                <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-theme-primary group-hover:underline">
-                  <span>Book Pick N Drop on Map</span>
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                </div>
-              </Link>
-            </motion.div>
-          </div>
-        </motion.div>
-      </section>
+      {/* Phase C-3: Retired static 4-pillar marketing bento; Service Launcher & Vertical Spotlights lead directly into live hub content */}
 
       {/* ================================================================= */}
       {/* 2B. PRINT & DIGITAL HUB SPOTLIGHT (Auto-hides cleanly when empty or paused in hub) */}
@@ -3046,7 +2817,7 @@ export default function LandingClient({
                   { label: 'Shop & Food', href: '/marketplace' },
                   { label: 'Bookings & Stays', href: '/bookings' },
                   { label: 'Vehicles & Rides', href: '/bookings?tab=vehicles' },
-                  { label: 'Pick N Drop', href: '/pick-n-drop' },
+                  { label: 'Pick N Drop', href: '/explore?mode=pick_n_drop' },
                   { label: 'Community Bulletin', href: '/bulletin' },
                   { label: 'Plans & Pricing', href: '/pricing' },
                   { label: 'Civic & Helplines', href: '/civic' },

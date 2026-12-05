@@ -62,6 +62,11 @@ import {
   matchesLocalityKeyword,
 } from '@/lib/geography/localityTree';
 import { formatIndianPropertyPrice } from '@/lib/real-estate/helpers';
+import { normalizeLocalitySlug } from '@/lib/home/homepage-config';
+import {
+  openAssistantChannel,
+  type AssistantChannel,
+} from '@/lib/assistant/assistant-bus';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
@@ -131,6 +136,8 @@ interface UniversalSearchResultItem {
   keywords: string;
   icon: ResultIconKind;
   requiresAuth?: boolean;
+  assistantChannel?: AssistantChannel;
+  assistantSupportMode?: 'support' | 'suggestion';
 }
 
 interface OperationalHatsPayload {
@@ -190,8 +197,8 @@ const POPULAR_QUICK_JUMPS: Array<{
     icon: 'package',
   },
   { label: 'Print & Digital', href: '/explore?vertical=print_digital', icon: 'printer' },
-  { label: 'Pure Veg Food', href: '/explore?vertical=restaurant_food&attr=pure_veg', icon: 'food' },
   { label: 'Daily Shops', href: '/marketplace?tab=products', icon: 'shop' },
+  { label: 'Saved Items', href: '/saved', icon: 'saved' },
   { label: '24×7 Hospitals', href: '/civic?category=emergency_medical&open247=1', icon: 'hospital' },
   { label: 'Inter-Hub Rides', href: '/bookings?tab=vehicles', icon: 'car' },
   { label: 'Patta Land', href: '/explore?vertical=real_estate&attr=patta_verified', icon: 'home' },
@@ -727,17 +734,76 @@ export function UniversalAppSearch({
         group: 'features',
         sectionLabel: 'Your Account & Shortcuts',
         title: 'Saved & Bookmarks',
-        subtitle: 'Quickly revisit pinned shops, properties & contacts',
+        subtitle: 'Places, dishes, shop items, vehicles, bulletins & followed shops',
         href: '/saved',
-        keywords: 'saved bookmarks favourites pins',
+        badge: 'Saved',
+        keywords: 'saved bookmarks favourites pins places dishes items vehicles bulletins following follow',
         icon: 'saved',
+      },
+      {
+        id: 'feat-my-area',
+        group: 'features',
+        sectionLabel: 'Your Account & Shortcuts',
+        title: 'My Area — Favorite Localities',
+        subtitle: 'Pick 1 to 3 neighborhoods for 1-tap Explore & Bulletin filtering',
+        href: '/settings#my-area',
+        badge: 'My Area',
+        keywords: 'my area favorite localities neighborhoods filter ward veng settings',
+        icon: 'pin',
+      },
+      {
+        id: 'feat-assistant-support',
+        group: 'features',
+        sectionLabel: 'Pocket Hub & Help',
+        title: 'Support & Ideas (Pocket Hub)',
+        subtitle: 'Report a problem, ask for help, or share a feature idea',
+        href: '/?assistant=support',
+        badge: 'Pocket Hub',
+        keywords: 'support ideas feedback help ticket bug suggestion chatbot assistant pocket hub',
+        icon: 'phone',
+        assistantChannel: 'support',
+      },
+      {
+        id: 'feat-assistant-enquiries',
+        group: 'features',
+        sectionLabel: 'Pocket Hub & Help',
+        title: 'Enquiries & Shop Messages',
+        subtitle: 'Read and reply to direct business enquiries in Pocket Hub',
+        href: '/?assistant=enquiries',
+        badge: 'Pocket Hub',
+        keywords: 'enquiries messages chat inbox shop replies chatbot assistant pocket hub',
+        icon: 'messages',
+        assistantChannel: 'enquiries',
+      },
+      {
+        id: 'feat-assistant-visits',
+        group: 'features',
+        sectionLabel: 'Pocket Hub & Help',
+        title: 'Site Visits (Real Estate)',
+        subtitle: 'Track property visit requests and approvals in Pocket Hub',
+        href: '/?assistant=visits',
+        badge: 'Pocket Hub',
+        keywords: 'site visits property visit real estate schedule approval chatbot assistant pocket hub',
+        icon: 'home',
+        assistantChannel: 'visits',
+      },
+      {
+        id: 'feat-guides',
+        group: 'features',
+        sectionLabel: 'Pocket Hub & Help',
+        title: 'Guides & Step-by-Step Help',
+        subtitle: 'Plain-English guides for orders, print, turfs, buses & Pick N Drop',
+        href: '/guides',
+        badge: 'Guides',
+        keywords: 'guides help how to faq manual checklist tutorial walkthrough',
+        icon: 'info',
       },
       {
         id: 'feat-messages',
         group: 'features',
         sectionLabel: 'Your Account & Shortcuts',
-        title: 'Messages & Enquiries',
-        subtitle: 'Direct chats with shop owners, landlords & drivers',
+        title: 'Messages & Enquiries Inbox',
+        subtitle: 'Full-page inbox with shop owners, landlords & drivers',
         href: '/messages',
         keywords: 'messages chat inbox enquiries conversations',
         icon: 'messages',
@@ -757,10 +823,10 @@ export function UniversalAppSearch({
         group: 'features',
         sectionLabel: 'Your Account & Shortcuts',
         title: 'Refer & Earn',
-        subtitle: 'Share your referral link to earn local rewards',
+        subtitle: 'Share your referral link on WhatsApp & track milestone rewards',
         href: '/profile#referrals',
         badge: 'Earn',
-        keywords: 'refer earn referral invite reward points',
+        keywords: 'refer earn referral invite reward milestones whatsapp',
         icon: 'gift',
         requiresAuth: true,
       },
@@ -791,10 +857,10 @@ export function UniversalAppSearch({
         group: 'features',
         sectionLabel: 'Settings & Preferences',
         title: 'Language',
-        subtitle: 'Choose your preferred interface language',
+        subtitle: 'Choose English, Paite, or Mizo interface language',
         href: '/settings#language',
         badge: 'Settings',
-        keywords: 'language translate english mizo paite thadou',
+        keywords: 'language translate english mizo paite lus',
         icon: 'languages',
       },
       {
@@ -851,18 +917,19 @@ export function UniversalAppSearch({
       },
     ];
 
-    // Localities inside active hub (v30c: 2-level L1 Area / L2 Sub-Locality breadcrumbs)
+    // Localities inside active hub (v30c: 2-level L1 Area / L2 Sub-Locality breadcrumbs, hyphenated slugs)
     for (const loc of localities) {
       const breadcrumb = formatLocalityBreadcrumb(loc, hubLocalities) || loc;
+      const locSlug = normalizeLocalitySlug(loc) || loc;
       features.push({
-        id: `loc-${loc.toLowerCase().replace(/\s+/g, '-')}`,
+        id: `loc-${locSlug}`,
         group: 'places',
         sectionLabel: `Localities in ${activeHubName}`,
         title: breadcrumb,
         subtitle: `Filter map pins & shops in ${breadcrumb}`,
-        href: `/explore?locality=${encodeURIComponent(loc)}`,
+        href: `/explore?locality=${encodeURIComponent(locSlug)}`,
         badge: breadcrumb.includes(',') ? 'Sub-Locality' : 'Locality',
-        keywords: `${loc} ${breadcrumb} locality area neighborhood ward veng`,
+        keywords: `${loc} ${locSlug} ${breadcrumb} locality area neighborhood ward veng`,
         icon: 'pin',
       });
     }
@@ -956,6 +1023,39 @@ export function UniversalAppSearch({
           icon: 'user',
         },
         {
+          id: 'ws-owner-reviews',
+          group: 'workspace',
+          sectionLabel: 'Owner Workspace',
+          title: 'Review Manager',
+          subtitle: 'Read verified customer reviews, post replies & flag spam',
+          href: '/workspace/owner?tab=reviews',
+          badge: 'Owner',
+          keywords: 'workspace owner review manager customer reviews reply ratings feedback',
+          icon: 'messages',
+        },
+        {
+          id: 'ws-owner-pos',
+          group: 'workspace',
+          sectionLabel: 'Owner Workspace',
+          title: 'POS Counter',
+          subtitle: 'Walk-in Cash, UPI, Card & Split billing with live stock sync',
+          href: '/workspace/pos',
+          badge: 'POS',
+          keywords: 'workspace owner pos counter billing cashier walk-in sales receipt barcode',
+          icon: 'shop',
+        },
+        {
+          id: 'ws-owner-pause',
+          group: 'workspace',
+          sectionLabel: 'Owner Workspace',
+          title: 'Shop Open / Closed Status',
+          subtitle: '1-tap Master Shop Pause & rush-hour timers for your listings',
+          href: '/workspace/owner?tab=listings',
+          badge: 'Owner',
+          keywords: 'workspace owner shop open closed pause busy status master toggle',
+          icon: 'activity',
+        },
+        {
           id: 'ws-owner-subs',
           group: 'workspace',
           sectionLabel: 'Owner Workspace',
@@ -970,17 +1070,30 @@ export function UniversalAppSearch({
     }
 
     if (hasStaffHat) {
-      list.push({
-        id: 'ws-staff-desk',
-        group: 'workspace',
-        sectionLabel: 'Staff Workspace',
-        title: 'Staff Desk',
-        subtitle: 'Delegated counter, order & slot operations',
-        href: '/workspace/staff',
-        badge: 'Staff',
-        keywords: 'workspace staff desk counter delegated tasks',
-        icon: 'briefcase',
-      });
+      list.push(
+        {
+          id: 'ws-staff-desk',
+          group: 'workspace',
+          sectionLabel: 'Staff Workspace',
+          title: 'Staff Desk',
+          subtitle: 'Delegated counter, order, shop pause & slot operations',
+          href: '/workspace/staff',
+          badge: 'Staff',
+          keywords: 'workspace staff desk counter delegated tasks shop open closed pause',
+          icon: 'briefcase',
+        },
+        {
+          id: 'ws-staff-pos',
+          group: 'workspace',
+          sectionLabel: 'Staff Workspace',
+          title: 'POS Counter',
+          subtitle: 'Ring up walk-in Cash, UPI, Card & Split sales for your assigned shop',
+          href: '/workspace/pos',
+          badge: 'POS',
+          keywords: 'workspace staff pos counter cashier billing walk-in shift sales',
+          icon: 'shop',
+        }
+      );
     }
 
     if (hasDriverHat) {
@@ -1714,6 +1827,13 @@ export function UniversalAppSearch({
       setIsMobileOverlayOpen(false);
       if (item.requiresAuth && !isAuthenticated && onOpenAuthModal) {
         onOpenAuthModal();
+        return;
+      }
+      if (item.assistantChannel) {
+        openAssistantChannel({
+          channel: item.assistantChannel,
+          supportMode: item.assistantSupportMode,
+        });
         return;
       }
       router.push(item.href);

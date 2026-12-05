@@ -1176,7 +1176,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
           } else if (vertical === 'real_estate') {
             const reProfile = reProfileByListingId.get(id);
             const resolvedDealType = String(
-              s.deal_type || s.transaction_type || reProfile?.deal_type || 'sale'
+              reProfile?.deal_type || s.deal_type || 'sale'
             )
               .trim()
               .toLowerCase();

@@ -9,6 +9,29 @@
     "appearanceTitle": "Website Appearance Mode",
     "resetTheme": "Reset Theme",
     "mapPreferences": "Map Preferences",
-    "areaUnitTitle": "Property & Land Area Unit (Default: Square Metres / m²)"
+    "areaUnitTitle": "Property & Land Area Unit (Default: Square Metres / m²)",
+    "myAreaTitle": "My Area — Favorite Localities (1 to 3)",
+    "installAppTitle": "Install DD oodle App",
+    "accountDeactivationTitle": "Deactivate Account"
+  },
+  "Features": {
+    "saved": "Saved & Bookmarks",
+    "following": "Following",
+    "myArea": "My Area",
+    "shareWhatsApp": "Share on WhatsApp",
+    "availableOffers": "Available Offers",
+    "pocketHub": "Pocket Hub",
+    "guidesChannel": "Guides",
+    "enquiriesChannel": "Enquiries",
+    "visitsChannel": "Visits",
+    "supportChannel": "Support & Ideas",
+    "verifiedReviews": "Customer Reviews",
+    "reviewManager": "Review Manager",
+    "reportListing": "Report Issue",
+    "shopOpen": "Open for Orders",
+    "shopPaused": "Temporarily Paused",
+    "claimBusiness": "Claim This Business",
+    "offlinePassbook": "Offline Passbook",
+    "priceOnRequest": "Price on request"
   }
 }

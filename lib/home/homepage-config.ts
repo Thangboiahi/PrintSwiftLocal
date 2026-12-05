@@ -184,8 +184,8 @@ export const HOMEPAGE_ROUTE_OPTIONS: HomepageRouteOption[] = [
   },
   {
     key: 'pickNDrop',
-    label: 'Pick N Drop Direct (/pick-n-drop)',
-    basePath: ROUTES.pickNDrop,
+    label: 'Pick N Drop Map (/explore?mode=pick_n_drop)',
+    basePath: '/explore?mode=pick_n_drop',
     suggestedParams: [
       {
         key: 'serviceType',
@@ -263,8 +263,8 @@ const ALLOWED_ROUTE_MAP: Record<string, string> = {
   home: ROUTES.home,
   explore: ROUTES.explore,
   marketplace: ROUTES.marketplace,
-  pickNDrop: ROUTES.pickNDrop,
-  pick_n_drop: ROUTES.pickNDrop,
+  pickNDrop: ROUTES.explore,
+  pick_n_drop: ROUTES.explore,
   vehicles: ROUTES.vehicles,
   bulletin: ROUTES.bulletin,
   civic: ROUTES.civic,
@@ -337,6 +337,7 @@ export function resolveHomepageItemHref(
   activeHubSlug?: string | null
 ): string {
   const cleanKey = String(routeKey || '').trim();
+  const isPickNDropKey = cleanKey === 'pickNDrop' || cleanKey === 'pick_n_drop';
   const basePath = ALLOWED_ROUTE_MAP[cleanKey] || ROUTES.explore;
   const params = new URLSearchParams();
 
@@ -348,6 +349,10 @@ export function resolveHomepageItemHref(
       basePath === ROUTES.bulletin)
   ) {
     params.set('hub', activeHubSlug.trim());
+  }
+
+  if (isPickNDropKey) {
+    params.set('mode', 'pick_n_drop');
   }
 
   const normalized = normalizeQueryParamsRecord(queryParams);

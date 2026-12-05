@@ -239,7 +239,7 @@ export function HelpbotFaqTab({
               type="text"
               value={newDeepLink}
               onChange={(e) => setNewDeepLink(e.target.value)}
-              placeholder="/pick-n-drop or /explore"
+              placeholder="/explore?mode=pick_n_drop or /explore"
               className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
           </label>

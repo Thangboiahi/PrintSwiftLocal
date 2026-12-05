@@ -316,7 +316,7 @@ export function ActivityTwoStagePassbook({
             : isActive
               ? () => onOpenDeliveryTracker(o.id)
               : undefined,
-        reorderHref: '/pick-n-drop',
+        reorderHref: '/explore?mode=pick_n_drop',
         reorderLabel: 'Book Delivery Again',
         ratingTargetType: 'pnd',
         ratingTargetId: o.id,

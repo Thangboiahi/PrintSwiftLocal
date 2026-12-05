@@ -212,7 +212,13 @@ export async function fetchTranslationsForLocale(
   const locale: SupportedLocale = isSupportedLocale(localeInput)
     ? localeInput
     : 'en';
-  const staticFallback = cloneDictionary(STATIC_MESSAGES_BY_LOCALE[locale]);
+  const staticFallback =
+    locale === 'en'
+      ? cloneDictionary(STATIC_MESSAGES_BY_LOCALE.en)
+      : mergeDictionaries(
+          STATIC_MESSAGES_BY_LOCALE.en,
+          STATIC_MESSAGES_BY_LOCALE[locale]
+        );
   const browserOverrides = readBrowserTranslationOverrides()[locale];
 
   if (!isRemoteTranslationsEnabled()) {

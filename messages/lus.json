@@ -9,6 +9,29 @@
     "appearanceTitle": "Website Lan Dan (Theme Mode)",
     "resetTheme": "Theme Ngai Awhtirna",
     "mapPreferences": "Map Duhdan",
-    "areaUnitTitle": "In leh Ram Zau Zawng Tehna (Default: Square Metres / m²)"
+    "areaUnitTitle": "In leh Ram Zau Zawng Tehna (Default: Square Metres / m²)",
+    "myAreaTitle": "Ka Veng (My Area — Veng Thlan 1–3)",
+    "installAppTitle": "DD oodle App Install Rawh",
+    "accountDeactivationTitle": "Account Tihtawpna"
+  },
+  "Features": {
+    "saved": "Vawn Ṭhat (Saved)",
+    "following": "Zuih Mek (Following)",
+    "myArea": "Ka Veng (My Area)",
+    "shareWhatsApp": "WhatsApp-ah Share Rawh",
+    "availableOffers": "Offer Awmte",
+    "pocketHub": "Pocket Hub",
+    "guidesChannel": "Kaihhruaina",
+    "enquiriesChannel": "Zawhna (Enquiries)",
+    "visitsChannel": "Tlawhna (Visits)",
+    "supportChannel": "Ṭanpuina & Ngaihdan",
+    "verifiedReviews": "Customer Reviews",
+    "reviewManager": "Review Manager",
+    "reportListing": "Harsatna Report Rawh",
+    "shopOpen": "Order Lak Theih",
+    "shopPaused": "Chawlh Lailawk",
+    "claimBusiness": "He Dawr Neitu Ka Ni",
+    "offlinePassbook": "Offline Passbook",
+    "priceOnRequest": "A man zawt rawh"
   }
 }

@@ -316,7 +316,7 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
-  IF public.is_super_admin(v_uid) THEN
+  IF public.is_super_admin() THEN
     v_is_allowed := true;
     v_actor_role := 'super_admin';
   ELSIF public.is_pnd_admin(v_uid) THEN
@@ -363,6 +363,13 @@ BEGIN
        AND id <> p_claim_id
        AND status = 'pending';
 
+    -- Prevent self-delegation conflict when claimant was previously staff on this listing
+    IF to_regclass('public.staff_delegations') IS NOT NULL THEN
+      DELETE FROM public.staff_delegations
+       WHERE listing_id = v_claim.listing_id
+         AND staff_id = v_claim.claimant_id;
+    END IF;
+
     UPDATE public.listings
        SET owner_id = v_claim.claimant_id,
            owner_name = COALESCE(NULLIF(v_claim.claimant_name, ''), owner_name),
@@ -375,12 +382,16 @@ BEGIN
            updated_at = now()
      WHERE id = v_claim.listing_id;
 
-    -- Promote visitor account to owner so /workspace/owner unlocks cleanly
-    UPDATE public.profiles
-       SET role = 'owner',
-           updated_at = now()
-     WHERE id = v_claim.claimant_id
-       AND COALESCE(role, 'visitor') = 'visitor';
+    -- Promote visitor account to owner so /workspace/owner unlocks cleanly (guarded against governance trigger)
+    BEGIN
+      UPDATE public.profiles
+         SET role = 'owner',
+             updated_at = now()
+       WHERE id = v_claim.claimant_id
+         AND COALESCE(role, 'visitor') = 'visitor';
+    EXCEPTION WHEN OTHERS THEN
+      NULL;
+    END;
 
     BEGIN
       INSERT INTO public.notifications (
@@ -525,7 +536,7 @@ DECLARE
   v_old_owner_id uuid;
   v_note text := NULLIF(left(btrim(COALESCE(p_note, '')), 500), '');
 BEGIN
-  IF v_uid IS NULL OR NOT public.is_super_admin(v_uid) THEN
+  IF v_uid IS NULL OR NOT public.is_super_admin() THEN
     RAISE EXCEPTION 'Only a verified Super-Admin can transfer business ownership.'
       USING ERRCODE = '42501';
   END IF;
@@ -563,6 +574,13 @@ BEGIN
 
   v_old_owner_id := v_listing.owner_id;
 
+  -- Prevent self-delegation conflict when new owner was previously staff on this listing
+  IF to_regclass('public.staff_delegations') IS NOT NULL THEN
+    DELETE FROM public.staff_delegations
+     WHERE listing_id = p_listing_id
+       AND staff_id = p_new_owner_id;
+  END IF;
+
   UPDATE public.listings
      SET owner_id = p_new_owner_id,
          owner_name = COALESCE(
@@ -580,11 +598,15 @@ BEGIN
    WHERE id = p_listing_id;
 
   IF COALESCE(v_new_owner.role, 'visitor') = 'visitor' THEN
-    UPDATE public.profiles
-       SET role = 'owner',
-           updated_at = now()
-     WHERE id = p_new_owner_id
-       AND COALESCE(role, 'visitor') = 'visitor';
+    BEGIN
+      UPDATE public.profiles
+         SET role = 'owner',
+             updated_at = now()
+       WHERE id = p_new_owner_id
+         AND COALESCE(role, 'visitor') = 'visitor';
+    EXCEPTION WHEN OTHERS THEN
+      NULL;
+    END;
   END IF;
 
   IF to_regclass('public.staff_delegations') IS NOT NULL THEN
@@ -597,12 +619,14 @@ BEGIN
              END,
              updated_at = now()
        WHERE listing_id = p_listing_id
+         AND staff_id IS DISTINCT FROM p_new_owner_id
          AND status IN ('active', 'suspended_parent_closed', 'frozen_by_transfer');
     ELSE
       UPDATE public.staff_delegations
          SET status = 'frozen_by_transfer',
              updated_at = now()
        WHERE listing_id = p_listing_id
+         AND staff_id IS DISTINCT FROM p_new_owner_id
          AND status = 'active';
     END IF;
   END IF;
@@ -749,6 +773,7 @@ DECLARE
   v_blockers jsonb := '[]'::jsonb;
   v_count integer := 0;
   v_owned_listing_ids uuid[] := ARRAY[]::uuid[];
+  v_driver_id uuid := NULL;
   v_custody_count integer := 0;
   v_suspended_staff_count integer := 0;
 BEGIN
@@ -788,6 +813,18 @@ BEGIN
     FROM public.listings
    WHERE owner_id = v_uid;
 
+  IF to_regclass('public.drivers') IS NOT NULL THEN
+    BEGIN
+      SELECT d.id
+        INTO v_driver_id
+        FROM public.drivers d
+       WHERE d.profile_id = v_uid
+       LIMIT 1;
+    EXCEPTION WHEN OTHERS THEN
+      v_driver_id := NULL;
+    END;
+  END IF;
+
   -- 1. In-flight Shop Orders (as customer or store owner)
   IF to_regclass('public.shop_orders') IS NOT NULL THEN
     BEGIN
@@ -798,7 +835,7 @@ BEGIN
          customer_id = v_uid
          OR (array_length(v_owned_listing_ids, 1) > 0 AND listing_id = ANY(v_owned_listing_ids))
        )
-         AND status NOT IN ('completed', 'delivered', 'cancelled', 'rejected', 'refunded');
+         AND order_status NOT IN ('completed', 'delivered', 'cancelled', 'rejected', 'refunded');
       IF v_count > 0 THEN
         v_blockers := v_blockers || jsonb_build_array(
           jsonb_build_object(
@@ -824,7 +861,7 @@ BEGIN
          customer_id = v_uid
          OR (array_length(v_owned_listing_ids, 1) > 0 AND listing_id = ANY(v_owned_listing_ids))
        )
-         AND status NOT IN ('completed', 'delivered', 'cancelled', 'rejected', 'refunded');
+         AND kitchen_status NOT IN ('completed', 'delivered', 'cancelled', 'rejected', 'refunded');
       IF v_count > 0 THEN
         v_blockers := v_blockers || jsonb_build_array(
           jsonb_build_object(
@@ -850,7 +887,7 @@ BEGIN
          customer_id = v_uid
          OR (array_length(v_owned_listing_ids, 1) > 0 AND listing_id = ANY(v_owned_listing_ids))
        )
-         AND status NOT IN ('draft', 'completed', 'cancelled', 'rejected', 'expired', 'refunded');
+         AND fulfillment_status NOT IN ('draft', 'collected', 'completed', 'delivered', 'cancelled', 'rejected', 'expired', 'refunded');
       IF v_count > 0 THEN
         v_blockers := v_blockers || jsonb_build_array(
           jsonb_build_object(
@@ -872,8 +909,12 @@ BEGIN
       SELECT count(*)::integer
         INTO v_count
         FROM public.delivery_orders
-       WHERE (customer_id = v_uid OR driver_id = v_uid)
-         AND status NOT IN ('delivered', 'completed', 'cancelled', 'expired', 'failed');
+       WHERE (
+         customer_id = v_uid
+         OR driver_id = v_uid
+         OR (v_driver_id IS NOT NULL AND driver_id = v_driver_id)
+       )
+         AND status NOT IN ('delivered', 'delivered_confirmed', 'completed', 'cancelled', 'expired', 'failed');
       IF v_count > 0 THEN
         v_blockers := v_blockers || jsonb_build_array(
           jsonb_build_object(
@@ -916,15 +957,26 @@ BEGIN
     END;
   END IF;
 
-  -- 6. Upcoming Vehicle / Charter Bookings
+  -- 6. Upcoming Vehicle / Charter Bookings (as customer or vehicle owner)
   IF to_regclass('public.vehicle_bookings') IS NOT NULL THEN
     BEGIN
       SELECT count(*)::integer
         INTO v_count
-        FROM public.vehicle_bookings
-       WHERE customer_id = v_uid
-         AND status IN ('soft_hold', 'pending_payment', 'confirmed', 'in_progress')
-         AND end_time >= now() - interval '6 hours';
+        FROM public.vehicle_bookings vb
+       WHERE (
+         vb.customer_id = v_uid
+         OR (
+           to_regclass('public.vehicle_listings') IS NOT NULL
+           AND EXISTS (
+             SELECT 1
+             FROM public.vehicle_listings vl
+             WHERE vl.id = vb.vehicle_listing_id
+               AND vl.owner_id = v_uid
+           )
+         )
+       )
+         AND vb.status IN ('soft_hold', 'pending_payment', 'confirmed', 'in_progress')
+         AND vb.end_time >= now() - interval '6 hours';
       IF v_count > 0 THEN
         v_blockers := v_blockers || jsonb_build_array(
           jsonb_build_object(
@@ -940,13 +992,16 @@ BEGIN
     END;
   END IF;
 
-  -- 7. Upcoming Bus Ticket Bookings
+  -- 7. Upcoming Bus Ticket Bookings (as passenger or bus operator)
   IF to_regclass('public.bus_ticket_bookings') IS NOT NULL THEN
     BEGIN
       SELECT count(*)::integer
         INTO v_count
         FROM public.bus_ticket_bookings
-       WHERE customer_id = v_uid
+       WHERE (
+         user_id = v_uid
+         OR (array_length(v_owned_listing_ids, 1) > 0 AND listing_id = ANY(v_owned_listing_ids))
+       )
          AND status IN ('pending_payment', 'confirmed');
       IF v_count > 0 THEN
         v_blockers := v_blockers || jsonb_build_array(
@@ -963,14 +1018,14 @@ BEGIN
     END;
   END IF;
 
-  -- 8. Open Escrow / Pending Payment Reviews
+  -- 8. Open Escrow / Pending Payment Reviews (including Manual UPI intents)
   IF to_regclass('public.payment_intents') IS NOT NULL THEN
     BEGIN
       SELECT count(*)::integer
         INTO v_count
         FROM public.payment_intents
        WHERE user_id = v_uid
-         AND status IN ('manual_review', 'pending_review', 'disputed', 'escrow_held');
+         AND status IN ('pending_manual', 'manual_review', 'pending_review', 'disputed', 'escrow_held');
       IF v_count > 0 THEN
         v_blockers := v_blockers || jsonb_build_array(
           jsonb_build_object(
@@ -1059,7 +1114,10 @@ BEGIN
       SELECT count(*)::integer
         INTO v_count
         FROM public.driver_payouts
-       WHERE driver_id = v_uid
+       WHERE (
+         driver_id = v_uid
+         OR (v_driver_id IS NOT NULL AND driver_id = v_driver_id)
+       )
          AND status IN ('pending', 'processing', 'locked', 'eligible');
       IF v_count > 0 THEN
         v_blockers := v_blockers || jsonb_build_array(

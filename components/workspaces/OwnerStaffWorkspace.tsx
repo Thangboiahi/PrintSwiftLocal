@@ -3264,7 +3264,7 @@ export default function OwnerStaffWorkspace({
           <MediatorDeskRedirectCard
             title="Pick N Drop dispatch runs on the Mediator Desk"
             description="Book deliveries from the Pick N Drop page; escrow, driver dispatch and handover verification are handled by the hub's Dispatch Mediator team."
-            href="/pick-n-drop"
+            href="/explore?mode=pick_n_drop"
             ctaLabel="Book a Pick N Drop delivery"
           />
         ) : (
