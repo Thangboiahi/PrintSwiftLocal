@@ -307,27 +307,5 @@
       { "color": "#f4f5f7" },
       { "weight": 2.5 }
     ]
-  },
-  {
-    "featureType": "administrative.sublocality",
-    "elementType": "labels.text",
-    "stylers": [
-      { "visibility": "on" }
-    ]
-  },
-  {
-    "featureType": "administrative.sublocality",
-    "elementType": "labels.text.fill",
-    "stylers": [
-      { "color": "#64748b" }
-    ]
-  },
-  {
-    "featureType": "administrative.sublocality",
-    "elementType": "labels.text.stroke",
-    "stylers": [
-      { "color": "#f4f5f7" },
-      { "weight": 2.5 }
-    ]
   }
 ]

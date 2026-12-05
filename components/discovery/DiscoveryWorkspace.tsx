@@ -15,6 +15,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Map as GoogleMap,
   AdvancedMarker,
+  Marker as LegacyMarker,
   useMap,
 } from '@vis.gl/react-google-maps';
 import { MarkerClusterer, type Marker } from '@googlemaps/markerclusterer';
@@ -134,9 +135,11 @@ import {
 } from '@/lib/rules';
 import { generateCoverImageDataUri } from '@/lib/media-generator';
 import {
+  DEFAULT_FALLBACK_MAP_ID,
   PRINTSWIFT_MIDNIGHT_DISCOVERY_STYLE,
   PRINTSWIFT_NEUTRAL_DISCOVERY_STYLE,
   resolveCloudMapConfiguration,
+  sanitizeMapId,
 } from '@/lib/map-cloud-styles';
 import { CHURACHANDPUR_LOCALITIES, CHURACHANDPUR_SAMPLE_CENTER } from '@/lib/seed-data';
 import {
@@ -642,8 +645,8 @@ function ExploreGoogleMapRefBridge({
     };
   }, [map, mapRef]);
   useEffect(() => {
-    if (!map) return;
-    map.setOptions({ styles: clientStyles ?? null });
+    if (!map || !clientStyles || clientStyles.length === 0) return;
+    map.setOptions({ styles: clientStyles });
   }, [map, clientStyles]);
   return null;
 }
@@ -1199,6 +1202,7 @@ interface ClusteredMarkerItemProps {
     clientY: number
   ) => void;
   setMarkerRef: (marker: Marker | null, key: string) => void;
+  hasValidMapId?: boolean;
 }
 
 const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
@@ -1211,6 +1215,7 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
   onHoverListing,
   onLongPressListing,
   setMarkerRef,
+  hasValidMapId = false,
 }: ClusteredMarkerItemProps) {
   const handleMarkerRef = useCallback(
     (marker: Marker | null) => {
@@ -1304,6 +1309,18 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
   const safePosition = isApproxRealEstatePin
     ? getApproximatePinCoords(listing.id, rawPosition.lat, rawPosition.lng, false)
     : rawPosition;
+
+  if (!hasValidMapId) {
+    return (
+      <LegacyMarker
+        ref={isSelected ? undefined : handleMarkerRef}
+        position={safePosition}
+        onClick={handlePinClick}
+        title={listing.title.replace(/^\[SAMPLE\]\s*/i, '')}
+        zIndex={isSelected ? 1100 : isHovered ? 950 : 400}
+      />
+    );
+  }
 
   // 1. Real Estate & Properties (`real_estate`) -> Price ONLY (NEVER listing title!) + gold ring on active verified boost
   if (isRealEstatePin) {
@@ -1710,6 +1727,7 @@ interface ClusteredListingMarkersProps {
   ) => void;
   /** Listing IDs whose duplicate standard point markers are suppressed because an active polygon badge is shown */
   suppressedListingIds?: Set<string>;
+  hasValidMapId?: boolean;
 }
 
 function ClusteredListingMarkers({
@@ -1723,6 +1741,7 @@ function ClusteredListingMarkers({
   onHoverListing,
   onLongPressListing,
   suppressedListingIds,
+  hasValidMapId = false,
 }: ClusteredListingMarkersProps) {
   const map = useMap();
   const markersRef = useRef<Record<string, Marker>>({});
@@ -1771,6 +1790,7 @@ function ClusteredListingMarkers({
           };
 
           if (
+            hasValidMapId &&
             typeof google !== 'undefined' &&
             google.maps?.marker?.AdvancedMarkerElement
           ) {
@@ -1857,7 +1877,7 @@ function ClusteredListingMarkers({
       clusterer.setMap(null);
       clustererRef.current = null;
     };
-  }, [map, themeRevision]);
+  }, [map, themeRevision, hasValidMapId]);
 
   // Synchronize MarkerClusterer whenever selectedListing?.id changes so the active pin is excluded from clustering
   useEffect(() => {
@@ -1935,6 +1955,7 @@ function ClusteredListingMarkers({
           onHoverListing={onHoverListing}
           onLongPressListing={onLongPressListing}
           setMarkerRef={setMarkerRef}
+          hasValidMapId={hasValidMapId}
         />
       ))}
       {selectedListing &&
@@ -1951,6 +1972,7 @@ function ClusteredListingMarkers({
             onHoverListing={onHoverListing}
             onLongPressListing={onLongPressListing}
             setMarkerRef={noopSetMarkerRef}
+            hasValidMapId={hasValidMapId}
           />
         )}
     </>
@@ -2220,6 +2242,14 @@ export function DiscoveryWorkspace({
       configuredDarkMapId,
     ]
   );
+
+  const activeMapId = useMemo(() => {
+    if (cloudMapConfig.useClientStyles) return undefined;
+    const sanitized = sanitizeMapId(cloudMapConfig.mapId);
+    if (!sanitized || sanitized === DEFAULT_FALLBACK_MAP_ID) return undefined;
+    return sanitized;
+  }, [cloudMapConfig.useClientStyles, cloudMapConfig.mapId]);
+  const hasValidMapId = Boolean(activeMapId);
 
   // Cloud Style Spec Modal State
   const [isCloudStyleModalOpen, setIsCloudStyleModalOpen] = useState(false);
@@ -8612,6 +8642,17 @@ export function DiscoveryWorkspace({
         const isSelected = item.id === selectedListingId;
         const isHovered = item.id === hoveredListingId;
         const labelText = getRealEstatePolygonLabel(item, areaUnit);
+        if (!hasValidMapId) {
+          return (
+            <LegacyMarker
+              key={`re-poly-label-${item.id}`}
+              position={centroid}
+              zIndex={isSelected ? 1150 : isHovered ? 1050 : 650}
+              title={`${item.title}: ${labelText}`}
+              onClick={() => handleSelectListing(item.id)}
+            />
+          );
+        }
         return (
           <AdvancedMarker
             key={`re-poly-label-${item.id}`}
@@ -8651,6 +8692,7 @@ export function DiscoveryWorkspace({
     hoveredListingId,
     areaUnit,
     handleSelectListing,
+    hasValidMapId,
   ]);
 
   const vehicleStandMarkers = useMemo(() => {
@@ -8667,6 +8709,16 @@ export function DiscoveryWorkspace({
         : veh.rate_hourly_inr
           ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/h`
           : 'Hire';
+      if (!hasValidMapId) {
+        return (
+          <LegacyMarker
+            key={`vehicle-stand-pin-${veh.id}`}
+            position={{ lat: veh.lat, lng: veh.lng }}
+            zIndex={selectedCategory === 'vehicles' ? 920 : 620}
+            title={`${cleanTitle} — ${veh.stand_locality} (${shortRate})`}
+          />
+        );
+      }
       return (
         <AdvancedMarker
           key={`vehicle-stand-pin-${veh.id}`}
@@ -8686,19 +8738,28 @@ export function DiscoveryWorkspace({
         </AdvancedMarker>
       );
     });
-  }, [isPickNDropOpen, selectedCategory, filteredVehicleListings]);
+  }, [
+    isPickNDropOpen,
+    selectedCategory,
+    filteredVehicleListings,
+    hasValidMapId,
+  ]);
 
   const draftVertexMarkers = useMemo(
     () =>
-      inProgressPoints.map((pt, idx) => (
-        <AdvancedMarker key={`draft-pt-${idx}`} position={pt} zIndex={960}>
-          <div
-            data-testid={`draft-vertex-marker-${idx}`}
-            className="w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-950 shadow-md"
-          />
-        </AdvancedMarker>
-      )),
-    [inProgressPoints]
+      inProgressPoints.map((pt, idx) =>
+        hasValidMapId ? (
+          <AdvancedMarker key={`draft-pt-${idx}`} position={pt} zIndex={960}>
+            <div
+              data-testid={`draft-vertex-marker-${idx}`}
+              className="w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-950 shadow-md"
+            />
+          </AdvancedMarker>
+        ) : (
+          <LegacyMarker key={`draft-pt-${idx}`} position={pt} zIndex={960} />
+        )
+      ),
+    [inProgressPoints, hasValidMapId]
   );
 
   const customPointMarkers = useMemo(
@@ -8709,6 +8770,34 @@ export function DiscoveryWorkspace({
         )
         .map((shape) => {
           const isSel = shape.id === selectedShapeId;
+          if (!hasValidMapId) {
+            return (
+              <LegacyMarker
+                key={shape.id}
+                position={shape.coordinates[0]}
+                draggable={true}
+                zIndex={isSel ? 950 : 600}
+                title={shape.label}
+                onClick={() => {
+                  setSelectedShapeId(shape.id);
+                  setIsDrawToolboxOpen(true);
+                }}
+                onDragEnd={(ev) => {
+                  if (ev.latLng) {
+                    const nextPt = {
+                      lat: Number(ev.latLng.lat().toFixed(6)),
+                      lng: Number(ev.latLng.lng().toFixed(6)),
+                    };
+                    handleUpdateShape({
+                      ...shape,
+                      coordinates: [nextPt],
+                      center: nextPt,
+                    });
+                  }
+                }}
+              />
+            );
+          }
           return (
             <AdvancedMarker
               key={shape.id}
@@ -8747,7 +8836,13 @@ export function DiscoveryWorkspace({
             </AdvancedMarker>
           );
         }),
-    [drawnShapes, selectedShapeId, handleUpdateShape, setIsDrawToolboxOpen]
+    [
+      drawnShapes,
+      selectedShapeId,
+      handleUpdateShape,
+      setIsDrawToolboxOpen,
+      hasValidMapId,
+    ]
   );
 
   const selectedClusterMarkerListing = useMemo(
@@ -10159,10 +10254,10 @@ export function DiscoveryWorkspace({
               <GoogleMap
                 defaultCenter={effectiveDefaultCenter}
                 defaultZoom={14}
-                mapId={cloudMapConfig.useClientStyles ? undefined : cloudMapConfig.mapId}
-                styles={cloudMapConfig.useClientStyles ? cloudMapConfig.clientStyles : undefined}
+                mapId={activeMapId}
+                styles={activeMapId ? undefined : cloudMapConfig.clientStyles}
                 mapTypeId={cloudMapConfig.mapTypeId}
-                colorScheme={cloudMapConfig.useClientStyles ? undefined : cloudMapConfig.colorScheme}
+                colorScheme={activeMapId ? cloudMapConfig.colorScheme : undefined}
                 backgroundColor={cloudMapConfig.backgroundColor}
                 gestureHandling="greedy"
                 disableDefaultUI={true}
@@ -10253,10 +10348,16 @@ export function DiscoveryWorkspace({
                   onHoverListing={setHoveredListingId}
                   onLongPressListing={handleLongPressListing}
                   suppressedListingIds={suppressedPointMarkerIds}
+                  hasValidMapId={hasValidMapId}
                 />
 
                 {/* Phase 17 & 25-B: Pulsing "You Are Here" User Location Marker & Directions Route Renderer (with Center-Pin Fallback) */}
-                {userLocation && <YouAreHereMarker position={userLocation} />}
+                {userLocation && (
+                  <YouAreHereMarker
+                    position={userLocation}
+                    hasValidMapId={hasValidMapId}
+                  />
+                )}
                 {activeRouteTarget && (
                   <RouteRenderer
                     origin={userLocation}
@@ -10293,12 +10394,14 @@ export function DiscoveryWorkspace({
                   onSelectListing={handleSelectListing}
                   onHoverListing={setHoveredListingId}
                   onVisiblePolygonIdsChange={handleVisibleZoomPolygonIdsChange}
+                  hasValidMapId={hasValidMapId}
                 />
 
                 {(((isPickNDropOpen || isJourneyStudioOpen) &&
                   (pndPickup || pndDropoff)) ||
                   (showCustomUserMarkers && customMapMarkers.length > 0)) && (
                   <PickNDropRouteLayer
+                    hasValidMapId={hasValidMapId}
                     pickup={
                       isPickNDropOpen || isJourneyStudioOpen ? pndPickup : null
                     }

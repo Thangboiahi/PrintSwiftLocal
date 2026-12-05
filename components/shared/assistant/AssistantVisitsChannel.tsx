@@ -140,17 +140,22 @@ export function AssistantVisitsChannel({
       if (listingIds.length > 0) {
         const { data: listingsData } = await supabase
           .from('listings')
-          .select('id, title, locality, owner_id, contact_phone, whatsapp_number, coordinates')
+          .select('id, title, locality, owner_id, contact_phone, phone, coordinates')
           .in('id', listingIds);
         if (Array.isArray(listingsData)) {
           for (const l of listingsData) {
             const coords = l.coordinates as { lat?: number; lng?: number } | null;
+            const resolvedPhone = l.contact_phone
+              ? String(l.contact_phone)
+              : l.phone
+                ? String(l.phone)
+                : null;
             listingMap.set(String(l.id), {
               title: String(l.title || 'Property Listing'),
               locality: l.locality ? String(l.locality) : null,
               owner_id: l.owner_id ? String(l.owner_id) : null,
-              phone: l.contact_phone ? String(l.contact_phone) : null,
-              whatsapp: l.whatsapp_number ? String(l.whatsapp_number) : null,
+              phone: resolvedPhone,
+              whatsapp: resolvedPhone,
               lat: typeof coords?.lat === 'number' ? coords.lat : null,
               lng: typeof coords?.lng === 'number' ? coords.lng : null,
             });

@@ -126,7 +126,10 @@ function toPreviewListing(item: ReviewQueueItem): Listing {
     lifecycle_status: item.lifecycle_status ?? null,
     listing_vertical: (item.listing_vertical || 'general') as Listing['listing_vertical'],
     vertical_summary: item.vertical_summary ?? undefined,
-    boundary_geojson: item.boundary_geojson ?? undefined,
+    boundary_geojson:
+      item.boundary_geojson ??
+      item.vertical_summary?.boundary_geojson ??
+      undefined,
     ownerId: item.owner_id || '',
     ownerName: item.owner_name || 'Partner',
     logo_url: logo || undefined,
@@ -199,7 +202,7 @@ export function ListingReviewsPanel({
       let query = supabase
         .from('listings')
         .select(
-          'id, title, hub_id, owner_id, owner_name, listing_vertical, category, subcategory, locality, address, short_description, description, contact_phone, whatsapp, opening_hours, status, lifecycle_status, is_verified, logo_url, cover_image, gallery_images, lat, lng, coordinates, boundary_geojson, vertical_summary, change_request_note, updated_at'
+          'id, title, hub_id, owner_id, owner_name, listing_vertical, category, subcategory, locality, address, short_description, description, contact_phone, whatsapp, opening_hours, status, lifecycle_status, is_verified, logo_url, cover_image, gallery_images, lat, lng, coordinates, vertical_summary, change_request_note, updated_at'
         )
         .order('updated_at', { ascending: false })
         .limit(60);
@@ -459,7 +462,9 @@ export function ListingReviewsPanel({
                                   locality: item.locality,
                                   address: item.address,
                                   coordinates: extractItemCoordinates(item),
-                                  boundaryGeoJson: item.boundary_geojson,
+                                  boundaryGeoJson:
+                                    item.boundary_geojson ??
+                                    item.vertical_summary?.boundary_geojson,
                                   listingVertical: item.listing_vertical,
                                   status: item.status,
                                   lifecycleStatus: item.lifecycle_status,

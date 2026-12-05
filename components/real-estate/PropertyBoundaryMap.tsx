@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdvancedMarker,
   Map as GoogleMap,
+  Marker,
   Pin,
   useMap,
 } from '@vis.gl/react-google-maps';
@@ -18,7 +19,11 @@ import {
 } from 'lucide-react';
 import { InteractiveVectorMap } from '@/components/shared/InteractiveVectorMap';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
-import { resolveCloudMapConfiguration } from '@/lib/map-cloud-styles';
+import {
+  DEFAULT_FALLBACK_MAP_ID,
+  resolveCloudMapConfiguration,
+  sanitizeMapId,
+} from '@/lib/map-cloud-styles';
 import {
   calculatePolygonMetrics,
   formatArea,
@@ -419,64 +424,87 @@ export function PropertyBoundaryMap({
         style={{ backgroundColor: resolvedCloudConfig.backgroundColor }}
       >
         {apiKeyAvailable && !useVectorStylePreview ? (
-          <GoogleMap
-            key={`prop-gmap-${resolvedCloudConfig.useClientStyles ? 'dd-styled' : resolvedCloudConfig.mapId}-${resolvedCloudConfig.variant}`}
-            id="property-detail-map"
-            mapId={resolvedCloudConfig.useClientStyles ? undefined : resolvedCloudConfig.mapId}
-            styles={resolvedCloudConfig.useClientStyles ? resolvedCloudConfig.clientStyles : undefined}
-            defaultCenter={cameraCenter}
-            defaultZoom={cameraZoom}
-            mapTypeId={resolvedCloudConfig.mapTypeId}
-            colorScheme={resolvedCloudConfig.useClientStyles ? undefined : resolvedCloudConfig.colorScheme}
-            backgroundColor={resolvedCloudConfig.backgroundColor}
-            gestureHandling="cooperative"
-            disableDefaultUI={true}
-            zoomControl={true}
-            clickableIcons={false}
-            keyboardShortcuts={true}
-            controlSize={28}
-            internalUsageAttributionIds={[
-              'gmp_mcp_codeassist_v1_aistudio',
-              'gmp_git_agentskills_v1',
-            ]}
-            onCameraChanged={(ev) => {
-              if (ev.detail.center) {
-                setCameraCenter({
-                  lat: ev.detail.center.lat,
-                  lng: ev.detail.center.lng,
-                });
-              }
-              if (ev.detail.zoom) {
-                setCameraZoom(ev.detail.zoom);
-              }
-            }}
-            className="w-full h-full"
-          >
-            <AdvancedMarker
-              position={coordinates}
-              zIndex={1000}
-              collisionBehavior="REQUIRED_AND_HIDES_OPTIONAL"
-              title={propertyTitle}
-            >
-              <Pin
-                background="#059669"
-                borderColor="#064e3b"
-                glyphColor="#ffffff"
-                scale={1.25}
-              />
-            </AdvancedMarker>
+          (() => {
+            const sanitizedMapId = sanitizeMapId(resolvedCloudConfig.mapId);
+            const activeMapId =
+              resolvedCloudConfig.useClientStyles ||
+              !sanitizedMapId ||
+              sanitizedMapId === DEFAULT_FALLBACK_MAP_ID
+                ? undefined
+                : sanitizedMapId;
+            return (
+              <GoogleMap
+                key={`prop-gmap-${activeMapId || 'dd-styled'}-${resolvedCloudConfig.variant}`}
+                id="property-detail-map"
+                mapId={activeMapId}
+                styles={
+                  activeMapId ? undefined : resolvedCloudConfig.clientStyles
+                }
+                defaultCenter={cameraCenter}
+                defaultZoom={cameraZoom}
+                mapTypeId={resolvedCloudConfig.mapTypeId}
+                colorScheme={
+                  activeMapId ? resolvedCloudConfig.colorScheme : undefined
+                }
+                backgroundColor={resolvedCloudConfig.backgroundColor}
+                gestureHandling="cooperative"
+                disableDefaultUI={true}
+                zoomControl={true}
+                clickableIcons={false}
+                keyboardShortcuts={true}
+                controlSize={28}
+                internalUsageAttributionIds={[
+                  'gmp_mcp_codeassist_v1_aistudio',
+                  'gmp_git_agentskills_v1',
+                ]}
+                onCameraChanged={(ev) => {
+                  if (ev.detail.center) {
+                    setCameraCenter({
+                      lat: ev.detail.center.lat,
+                      lng: ev.detail.center.lng,
+                    });
+                  }
+                  if (ev.detail.zoom) {
+                    setCameraZoom(ev.detail.zoom);
+                  }
+                }}
+                className="w-full h-full"
+              >
+                {activeMapId ? (
+                  <AdvancedMarker
+                    position={coordinates}
+                    zIndex={1000}
+                    collisionBehavior="REQUIRED_AND_HIDES_OPTIONAL"
+                    title={propertyTitle}
+                  >
+                    <Pin
+                      background="#059669"
+                      borderColor="#064e3b"
+                      glyphColor="#ffffff"
+                      scale={1.25}
+                    />
+                  </AdvancedMarker>
+                ) : (
+                  <Marker
+                    position={coordinates}
+                    zIndex={1000}
+                    title={propertyTitle}
+                  />
+                )}
 
-            {showPlotTools && localPoly.length >= 3 && (
-              <PolygonOverlayController
-                polygonPoints={localPoly}
-                showBoundary={showBoundary}
-                highlightBoundary={highlightBoundary}
-                fitTrigger={fitTrigger}
-                center={coordinates}
-                resetTrigger={resetTrigger}
-              />
-            )}
-          </GoogleMap>
+                {showPlotTools && localPoly.length >= 3 && (
+                  <PolygonOverlayController
+                    polygonPoints={localPoly}
+                    showBoundary={showBoundary}
+                    highlightBoundary={highlightBoundary}
+                    fitTrigger={fitTrigger}
+                    center={coordinates}
+                    resetTrigger={resetTrigger}
+                  />
+                )}
+              </GoogleMap>
+            );
+          })()
         ) : (
           <InteractiveVectorMap
             listings={fallbackSingleListing}

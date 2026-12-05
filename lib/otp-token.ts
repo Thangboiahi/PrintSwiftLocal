@@ -1,17 +1,26 @@
-import { createHmac, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+
+const EPHEMERAL_FALLBACK_OTP_SECRET = randomBytes(32).toString('hex');
 
 function getOtpSecret(): string {
   return (
+    process.env.OTP_HMAC_SECRET ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    'printswift-local-otp-secret'
+    process.env.CRON_SECRET ||
+    EPHEMERAL_FALLBACK_OTP_SECRET
   );
 }
 
 interface SignedOtpPayload {
   email: string;
-  otp: string;
+  otpHash: string;
   exp: number;
+}
+
+function computeOtpDigest(email: string, otp: string, exp: number): string {
+  return createHmac('sha256', getOtpSecret())
+    .update(`dd-oodle-otp-v39a:${email}:${otp}:${exp}`)
+    .digest('hex');
 }
 
 export function createSignedOtpToken(
@@ -24,10 +33,11 @@ export function createSignedOtpToken(
     .toLowerCase();
   const cleanOtp = String(otp || '').trim();
   const exp = Date.now() + ttlMs;
+  const otpHash = computeOtpDigest(cleanEmail, cleanOtp, exp);
 
   const payloadJson = JSON.stringify({
     email: cleanEmail,
-    otp: cleanOtp,
+    otpHash,
     exp,
   } satisfies SignedOtpPayload);
 
@@ -95,7 +105,12 @@ export function verifySignedOtpToken(
     };
   }
 
-  if (!payload || payload.email !== cleanEmail) {
+  if (
+    !payload ||
+    payload.email !== cleanEmail ||
+    typeof payload.otpHash !== 'string' ||
+    !payload.otpHash
+  ) {
     return {
       valid: false,
       reason: 'Verification code expired. Please click Resend Code.',
@@ -113,7 +128,14 @@ export function verifySignedOtpToken(
     };
   }
 
-  if (payload.otp !== cleanOtp) {
+  const expectedOtpHash = computeOtpDigest(cleanEmail, cleanOtp, payload.exp);
+  const providedOtpBuffer = Buffer.from(payload.otpHash, 'utf8');
+  const expectedOtpBuffer = Buffer.from(expectedOtpHash, 'utf8');
+
+  if (
+    providedOtpBuffer.length !== expectedOtpBuffer.length ||
+    !timingSafeEqual(providedOtpBuffer, expectedOtpBuffer)
+  ) {
     return {
       valid: false,
       reason: 'Incorrect 6-digit code. Please check your email and try again.',

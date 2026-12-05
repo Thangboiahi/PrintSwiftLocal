@@ -53,7 +53,11 @@ import {
   roundCoord,
   validateLatLngStrings,
 } from '@/lib/maps/coordinates';
-import { resolveCloudMapConfiguration } from '@/lib/map-cloud-styles';
+import {
+  DEFAULT_FALLBACK_MAP_ID,
+  resolveCloudMapConfiguration,
+  sanitizeMapId,
+} from '@/lib/map-cloud-styles';
 import { useMapsAvailability } from '@/lib/maps-context';
 import {
   formatArea,
@@ -877,15 +881,24 @@ export function MapCoordinatePicker({
       style={{ backgroundColor: resolvedCloudConfig.backgroundColor }}
     >
       {apiKeyAvailable && !useVectorStylePreview ? (
+        (() => {
+          const sanitizedMapId = sanitizeMapId(resolvedCloudConfig.mapId);
+          const activeMapId =
+            resolvedCloudConfig.useClientStyles ||
+            !sanitizedMapId ||
+            sanitizedMapId === DEFAULT_FALLBACK_MAP_ID
+              ? undefined
+              : sanitizedMapId;
+          return (
         <GoogleMap
-          key={`${mapInstanceId}-${resolvedCloudConfig.useClientStyles ? 'dd-styled' : resolvedCloudConfig.mapId}-${resolvedCloudConfig.variant}`}
+          key={`${mapInstanceId}-${activeMapId || 'dd-styled'}-${resolvedCloudConfig.variant}`}
           id={mapInstanceId}
-          mapId={resolvedCloudConfig.useClientStyles ? undefined : resolvedCloudConfig.mapId}
-          styles={resolvedCloudConfig.useClientStyles ? resolvedCloudConfig.clientStyles : undefined}
+          mapId={activeMapId}
+          styles={activeMapId ? undefined : resolvedCloudConfig.clientStyles}
           defaultCenter={safeCoords}
           defaultZoom={cameraZoom}
           mapTypeId={pickerMapType}
-          colorScheme={resolvedCloudConfig.useClientStyles ? undefined : resolvedCloudConfig.colorScheme}
+          colorScheme={activeMapId ? resolvedCloudConfig.colorScheme : undefined}
           backgroundColor={resolvedCloudConfig.backgroundColor}
           gestureHandling="greedy"
           disableDefaultUI={true}
@@ -934,6 +947,8 @@ export function MapCoordinatePicker({
             onMapIdleCenter={handleMapIdleCenter}
           />
         </GoogleMap>
+          );
+        })()
       ) : (
         <InteractiveVectorMap
           listings={[]}

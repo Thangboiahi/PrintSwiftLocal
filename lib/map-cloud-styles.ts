@@ -394,11 +394,20 @@ export const PRINTSWIFT_MIDNIGHT_DISCOVERY_STYLE: PrintSwiftCloudMapStyleSpec = 
 export const DEFAULT_FALLBACK_MAP_ID = 'DEMO_MAP_ID';
 
 /**
- * Ensures a candidate Map ID is never an accidentally injected API key (starting with 'AIza').
+ * Ensures a candidate Map ID is never an accidentally injected API key (starting with 'AIza')
+ * or an empty/placeholder token.
  */
 export function sanitizeMapId(candidate?: string | null): string {
-  const trimmed = (candidate || '').trim();
-  if (!trimmed || trimmed.startsWith('AIza')) {
+  const trimmed = (candidate || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('AIza') ||
+    trimmed.includes('AIzaSy') ||
+    /^(undefined|null|none|your_)/i.test(trimmed)
+  ) {
     return '';
   }
   return trimmed;

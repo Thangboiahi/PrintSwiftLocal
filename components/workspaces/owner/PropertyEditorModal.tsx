@@ -752,7 +752,6 @@ export function PropertyEditorModal({
         coordinates,
         lat: coordinates.lat,
         lng: coordinates.lng,
-        boundary_geojson: closedPoly,
         feature_config: {
           enquiries: true,
           shop_catalogue: false,

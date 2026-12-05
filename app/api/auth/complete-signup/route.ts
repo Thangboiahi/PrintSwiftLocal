@@ -132,31 +132,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Create standard Supabase client with NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY
-    const { url: publicUrl, anonKey: publicAnonKey } = getPublicSupabaseConfig();
+    // 2. Create server-only Supabase service_role admin client (never expose RPCs to anon)
+    const { url: publicUrl } = getPublicSupabaseConfig();
     const supabaseUrl = publicUrl || process.env.SUPABASE_URL;
-    const supabaseAnonKey = publicAnonKey || process.env.SUPABASE_ANON_KEY;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-    if (!supabaseUrl || !supabaseAnonKey) {
+    if (!supabaseUrl || !serviceRoleKey) {
       return NextResponse.json(
         {
           success: false,
           error:
-            'Missing Supabase configuration on the server.',
+            'Missing Supabase service-role configuration on the server.',
         },
         { status: 500 }
       );
     }
 
-    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
       },
     });
 
-    // 3. Call SECURITY DEFINER Postgres RPC using the standard anon client (bypasses Supabase signup mailer)
-    const { data: userId, error } = await supabase.rpc(
+    // 3. Call service_role-only SECURITY DEFINER Postgres RPC after server-side OTP verification
+    const { data: userId, error } = await supabaseAdmin.rpc(
       'create_verified_user_and_profile',
       {
         p_email: cleanEmail,
@@ -201,61 +201,51 @@ export async function POST(req: NextRequest) {
     let referralApplied = false;
     if (userId) {
       try {
-        const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-        if (supabaseUrl && serviceRoleKey) {
-          const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
-            auth: {
-              persistSession: false,
-              autoRefreshToken: false,
-            },
-          });
+        if (avatar_url) {
+          await supabaseAdmin
+            .from('media_assets')
+            .update({ entity_id: userId, is_temporary: false })
+            .eq('public_url', avatar_url);
+        }
 
-          if (avatar_url) {
-            await supabaseAdmin
-              .from('media_assets')
-              .update({ entity_id: userId, is_temporary: false })
-              .eq('public_url', avatar_url);
-          }
+        if (referralCode && referralCode.length >= 4 && referralCode.length <= 24) {
+          const { data: referrerRow } = await supabaseAdmin
+            .from('profiles')
+            .select('id')
+            .ilike('referral_code', referralCode)
+            .maybeSingle();
 
-          if (referralCode && referralCode.length >= 4 && referralCode.length <= 24) {
-            const { data: referrerRow } = await supabaseAdmin
-              .from('profiles')
-              .select('id')
-              .ilike('referral_code', referralCode)
+          if (referrerRow?.id && referrerRow.id !== userId) {
+            const { data: cfgRow } = await supabaseAdmin
+              .from('platform_settings')
+              .select('value')
+              .eq('key', 'onboarding_and_referrals')
               .maybeSingle();
+            const cfgVal = (cfgRow?.value || {}) as Record<string, unknown>;
+            const rewardInr = Number(cfgVal.user_referral_reward_inr ?? 50);
 
-            if (referrerRow?.id && referrerRow.id !== userId) {
-              const { data: cfgRow } = await supabaseAdmin
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'onboarding_and_referrals')
-                .maybeSingle();
-              const cfgVal = (cfgRow?.value || {}) as Record<string, unknown>;
-              const rewardInr = Number(cfgVal.user_referral_reward_inr ?? 50);
+            await supabaseAdmin
+              .from('profiles')
+              .update({
+                referred_by_user_id: referrerRow.id,
+                referral_applied_at: new Date().toISOString(),
+              })
+              .eq('id', userId)
+              .is('referred_by_user_id', null);
 
-              await supabaseAdmin
-                .from('profiles')
-                .update({
-                  referred_by_user_id: referrerRow.id,
-                  referral_applied_at: new Date().toISOString(),
-                })
-                .eq('id', userId)
-                .is('referred_by_user_id', null);
+            const { error: refInsertErr } = await supabaseAdmin
+              .from('referrals')
+              .insert({
+                referrer_user_id: referrerRow.id,
+                referred_user_id: userId,
+                hub_id: referralHubId || null,
+                referral_type: 'user_signup',
+                status: 'pending',
+                reward_amount_inr: Number.isFinite(rewardInr) ? rewardInr : 50,
+              });
 
-              const { error: refInsertErr } = await supabaseAdmin
-                .from('referrals')
-                .insert({
-                  referrer_user_id: referrerRow.id,
-                  referred_user_id: userId,
-                  hub_id: referralHubId || null,
-                  referral_type: 'user_signup',
-                  status: 'pending',
-                  reward_amount_inr: Number.isFinite(rewardInr) ? rewardInr : 50,
-                });
-
-              if (!refInsertErr) {
-                referralApplied = true;
-              }
+            if (!refInsertErr) {
+              referralApplied = true;
             }
           }
         }

@@ -193,15 +193,20 @@ export function AssistantEnquiriesChannel({
       if (listingIds.length > 0) {
         const { data: listingsData } = await supabase
           .from('listings')
-          .select('id, title, locality, contact_phone, whatsapp_number, owner_id')
+          .select('id, title, locality, contact_phone, phone, owner_id')
           .in('id', listingIds);
         if (Array.isArray(listingsData)) {
           for (const l of listingsData) {
+            const resolvedPhone = l.contact_phone
+              ? String(l.contact_phone)
+              : l.phone
+                ? String(l.phone)
+                : undefined;
             listingMeta.set(String(l.id), {
               title: l.title ? String(l.title) : undefined,
               locality: l.locality ? String(l.locality) : undefined,
-              phone: l.contact_phone ? String(l.contact_phone) : undefined,
-              whatsapp: l.whatsapp_number ? String(l.whatsapp_number) : undefined,
+              phone: resolvedPhone,
+              whatsapp: resolvedPhone,
               owner_id: l.owner_id ? String(l.owner_id) : undefined,
             });
           }

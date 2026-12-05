@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AdvancedMarker, useMap } from '@vis.gl/react-google-maps';
+import { AdvancedMarker, Marker, useMap } from '@vis.gl/react-google-maps';
 import { Home } from 'lucide-react';
 import * as turf from '@turf/turf';
 import { isRealEstateBoostActive } from '@/lib/verticals/filter-catalog';
@@ -24,6 +24,7 @@ export interface RealEstateZoomPolygonsLayerProps {
   onHoverListing: (listingId: string | null) => void;
   /** Emits listing IDs whose drawn polygon + centroid badge are actively rendered on the map */
   onVisiblePolygonIdsChange?: (listingIds: string[]) => void;
+  hasValidMapId?: boolean;
 }
 
 /**
@@ -284,6 +285,7 @@ export function RealEstateZoomPolygonsLayer({
   onSelectListing,
   onHoverListing,
   onVisiblePolygonIdsChange,
+  hasValidMapId = false,
 }: RealEstateZoomPolygonsLayerProps) {
   const map = useMap();
   const [polygonsVisible, setPolygonsVisible] = useState(false);
@@ -478,6 +480,17 @@ export function RealEstateZoomPolygonsLayer({
       {visibleEntries.map((entry) => {
         const isSelected = entry.listing.id === selectedListingId;
         const isHovered = entry.listing.id === hoveredListingId;
+        if (!hasValidMapId) {
+          return (
+            <Marker
+              key={`re-zoom-plot-pill-${entry.listing.id}`}
+              position={entry.centroid}
+              zIndex={isSelected ? 1160 : isHovered ? 1060 : 660}
+              title={`${entry.listing.title}: ${entry.priceText || PRICE_ON_REQUEST_LABEL} · ${entry.areaText}`}
+              onClick={() => onSelectListing(entry.listing.id)}
+            />
+          );
+        }
         return (
           <AdvancedMarker
             key={`re-zoom-plot-pill-${entry.listing.id}`}

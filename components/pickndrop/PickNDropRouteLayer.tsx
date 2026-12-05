@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AdvancedMarker,
+  Marker,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
@@ -48,6 +49,7 @@ export interface PickNDropRouteLayerProps {
   }) => void;
   onRetryRoute?: () => void;
   onProgrammaticCameraMove?: () => void;
+  hasValidMapId?: boolean;
 }
 
 function computePathDistanceKm(path: google.maps.LatLngLiteral[]): number {
@@ -80,6 +82,7 @@ export function PickNDropRouteLayer({
   onRoutingStateChange,
   onRetryRoute,
   onProgrammaticCameraMove,
+  hasValidMapId = false,
 }: PickNDropRouteLayerProps) {
   const map = useMap();
   const routesLibrary = useMapsLibrary('routes');
@@ -471,120 +474,193 @@ export function PickNDropRouteLayer({
       )}
 
       {/* Point A (Pickup) Persistent Marker — stays visible even while picking/editing Point B */}
-      {pickup && (
-        <AdvancedMarker
-          position={{ lat: pickup.lat, lng: pickup.lng }}
-          title={`Pickup (A): ${pickup.label} (Click to edit or drag to reposition)`}
-          draggable={Boolean(onMovePickup)}
-          zIndex={
-            draggingKey === 'pickup'
-              ? 1200
-              : activeEditingTarget === 'pickup'
-                ? 110
-                : 140
-          }
-          onClick={() => onSelectMarker?.('pickup')}
-          onDragStart={() => {
-            setDraggingKey('pickup');
-            if (typeof navigator !== 'undefined' && navigator.vibrate) {
-              navigator.vibrate(14);
+      {pickup &&
+        (hasValidMapId ? (
+          <AdvancedMarker
+            position={{ lat: pickup.lat, lng: pickup.lng }}
+            title={`Pickup (A): ${pickup.label} (Click to edit or drag to reposition)`}
+            draggable={Boolean(onMovePickup)}
+            zIndex={
+              draggingKey === 'pickup'
+                ? 1200
+                : activeEditingTarget === 'pickup'
+                  ? 110
+                  : 140
             }
-          }}
-          onDragEnd={(ev) => {
-            setDraggingKey(null);
-            if (ev.latLng && onMovePickup) {
-              onMovePickup({
-                lat: Number(ev.latLng.lat().toFixed(6)),
-                lng: Number(ev.latLng.lng().toFixed(6)),
-              });
-            }
-          }}
-        >
-          <div
-            data-testid="pnd-pickup-marker"
-            className={`flex flex-col items-center transition-all ${
-              activeEditingTarget === 'pickup' ? 'opacity-60' : 'opacity-100'
-            }`}
+            onClick={() => onSelectMarker?.('pickup')}
+            onDragStart={() => {
+              setDraggingKey('pickup');
+              if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                navigator.vibrate(14);
+              }
+            }}
+            onDragEnd={(ev) => {
+              setDraggingKey(null);
+              if (ev.latLng && onMovePickup) {
+                onMovePickup({
+                  lat: Number(ev.latLng.lat().toFixed(6)),
+                  lng: Number(ev.latLng.lng().toFixed(6)),
+                });
+              }
+            }}
           >
             <div
-              className={`flex items-center gap-1 rounded-full border-2 border-white bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-lg transition-transform ${
-                onMovePickup ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-              } ${
-                draggingKey === 'pickup'
-                  ? 'scale-120 -translate-y-1 ring-4 ring-emerald-400/60 shadow-2xl'
-                  : 'hover:scale-105'
+              data-testid="pnd-pickup-marker"
+              className={`flex flex-col items-center transition-all ${
+                activeEditingTarget === 'pickup' ? 'opacity-60' : 'opacity-100'
               }`}
             >
-              <span>A</span>
-              <span className="max-w-[110px] truncate font-semibold">
-                {pickup.label || 'Pickup'}
-              </span>
+              <div
+                className={`flex items-center gap-1 rounded-full border-2 border-white bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-lg transition-transform ${
+                  onMovePickup ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                } ${
+                  draggingKey === 'pickup'
+                    ? 'scale-120 -translate-y-1 ring-4 ring-emerald-400/60 shadow-2xl'
+                    : 'hover:scale-105'
+                }`}
+              >
+                <span>A</span>
+                <span className="max-w-[110px] truncate font-semibold">
+                  {pickup.label || 'Pickup'}
+                </span>
+              </div>
+              <div className="h-2.5 w-0.5 bg-emerald-600" />
+              <span className="h-2 w-2 rounded-full bg-emerald-600 ring-2 ring-white shadow" />
             </div>
-            <div className="h-2.5 w-0.5 bg-emerald-600" />
-            <span className="h-2 w-2 rounded-full bg-emerald-600 ring-2 ring-white shadow" />
-          </div>
-        </AdvancedMarker>
-      )}
+          </AdvancedMarker>
+        ) : (
+          <Marker
+            position={{ lat: pickup.lat, lng: pickup.lng }}
+            title={`Pickup (A): ${pickup.label} (Click to edit or drag to reposition)`}
+            label={{ text: 'A', color: '#ffffff', fontWeight: 'bold' }}
+            draggable={Boolean(onMovePickup)}
+            zIndex={
+              draggingKey === 'pickup'
+                ? 1200
+                : activeEditingTarget === 'pickup'
+                  ? 110
+                  : 140
+            }
+            onClick={() => onSelectMarker?.('pickup')}
+            onDragStart={() => setDraggingKey('pickup')}
+            onDragEnd={(ev) => {
+              setDraggingKey(null);
+              if (ev.latLng && onMovePickup) {
+                onMovePickup({
+                  lat: Number(ev.latLng.lat().toFixed(6)),
+                  lng: Number(ev.latLng.lng().toFixed(6)),
+                });
+              }
+            }}
+          />
+        ))}
 
       {/* Point B (Dropoff) Persistent Marker — stays visible even while re-editing Point A */}
-      {dropoff && (
-        <AdvancedMarker
-          position={{ lat: dropoff.lat, lng: dropoff.lng }}
-          title={`Dropoff (B): ${dropoff.label} (Click to edit or drag to reposition)`}
-          draggable={Boolean(onMoveDropoff)}
-          zIndex={
-            draggingKey === 'dropoff'
-              ? 1200
-              : activeEditingTarget === 'dropoff'
-                ? 110
-                : 140
-          }
-          onClick={() => onSelectMarker?.('dropoff')}
-          onDragStart={() => {
-            setDraggingKey('dropoff');
-            if (typeof navigator !== 'undefined' && navigator.vibrate) {
-              navigator.vibrate(14);
+      {dropoff &&
+        (hasValidMapId ? (
+          <AdvancedMarker
+            position={{ lat: dropoff.lat, lng: dropoff.lng }}
+            title={`Dropoff (B): ${dropoff.label} (Click to edit or drag to reposition)`}
+            draggable={Boolean(onMoveDropoff)}
+            zIndex={
+              draggingKey === 'dropoff'
+                ? 1200
+                : activeEditingTarget === 'dropoff'
+                  ? 110
+                  : 140
             }
-          }}
-          onDragEnd={(ev) => {
-            setDraggingKey(null);
-            if (ev.latLng && onMoveDropoff) {
-              onMoveDropoff({
-                lat: Number(ev.latLng.lat().toFixed(6)),
-                lng: Number(ev.latLng.lng().toFixed(6)),
-              });
-            }
-          }}
-        >
-          <div
-            data-testid="pnd-dropoff-marker"
-            className={`flex flex-col items-center transition-all ${
-              activeEditingTarget === 'dropoff' ? 'opacity-60' : 'opacity-100'
-            }`}
+            onClick={() => onSelectMarker?.('dropoff')}
+            onDragStart={() => {
+              setDraggingKey('dropoff');
+              if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                navigator.vibrate(14);
+              }
+            }}
+            onDragEnd={(ev) => {
+              setDraggingKey(null);
+              if (ev.latLng && onMoveDropoff) {
+                onMoveDropoff({
+                  lat: Number(ev.latLng.lat().toFixed(6)),
+                  lng: Number(ev.latLng.lng().toFixed(6)),
+                });
+              }
+            }}
           >
             <div
-              className={`flex items-center gap-1 rounded-full border-2 border-white bg-indigo-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-lg transition-transform ${
-                onMoveDropoff ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-              } ${
-                draggingKey === 'dropoff'
-                  ? 'scale-120 -translate-y-1 ring-4 ring-indigo-400/60 shadow-2xl'
-                  : 'hover:scale-105'
+              data-testid="pnd-dropoff-marker"
+              className={`flex flex-col items-center transition-all ${
+                activeEditingTarget === 'dropoff' ? 'opacity-60' : 'opacity-100'
               }`}
             >
-              <span>B</span>
-              <span className="max-w-[110px] truncate font-semibold">
-                {dropoff.label || 'Dropoff'}
-              </span>
+              <div
+                className={`flex items-center gap-1 rounded-full border-2 border-white bg-indigo-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-lg transition-transform ${
+                  onMoveDropoff ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                } ${
+                  draggingKey === 'dropoff'
+                    ? 'scale-120 -translate-y-1 ring-4 ring-indigo-400/60 shadow-2xl'
+                    : 'hover:scale-105'
+                }`}
+              >
+                <span>B</span>
+                <span className="max-w-[110px] truncate font-semibold">
+                  {dropoff.label || 'Dropoff'}
+                </span>
+              </div>
+              <div className="h-2.5 w-0.5 bg-indigo-600" />
+              <span className="h-2 w-2 rounded-full bg-indigo-600 ring-2 ring-white shadow" />
             </div>
-            <div className="h-2.5 w-0.5 bg-indigo-600" />
-            <span className="h-2 w-2 rounded-full bg-indigo-600 ring-2 ring-white shadow" />
-          </div>
-        </AdvancedMarker>
-      )}
+          </AdvancedMarker>
+        ) : (
+          <Marker
+            position={{ lat: dropoff.lat, lng: dropoff.lng }}
+            title={`Dropoff (B): ${dropoff.label} (Click to edit or drag to reposition)`}
+            label={{ text: 'B', color: '#ffffff', fontWeight: 'bold' }}
+            draggable={Boolean(onMoveDropoff)}
+            zIndex={
+              draggingKey === 'dropoff'
+                ? 1200
+                : activeEditingTarget === 'dropoff'
+                  ? 110
+                  : 140
+            }
+            onClick={() => onSelectMarker?.('dropoff')}
+            onDragStart={() => setDraggingKey('dropoff')}
+            onDragEnd={(ev) => {
+              setDraggingKey(null);
+              if (ev.latLng && onMoveDropoff) {
+                onMoveDropoff({
+                  lat: Number(ev.latLng.lat().toFixed(6)),
+                  lng: Number(ev.latLng.lng().toFixed(6)),
+                });
+              }
+            }}
+          />
+        ))}
 
       {showCustomMarkers &&
         customMarkers.map((marker) => {
           const isDragging = draggingKey === marker.id;
+          if (!hasValidMapId) {
+            return (
+              <Marker
+                key={marker.id}
+                position={{ lat: marker.lat, lng: marker.lng }}
+                title={`${marker.label} (Drag to reposition)`}
+                draggable={Boolean(onMoveCustomMarker)}
+                zIndex={isDragging ? 1200 : 115}
+                onDragStart={() => setDraggingKey(marker.id)}
+                onDragEnd={(ev) => {
+                  setDraggingKey(null);
+                  if (ev.latLng && onMoveCustomMarker) {
+                    onMoveCustomMarker(marker.id, {
+                      lat: Number(ev.latLng.lat().toFixed(6)),
+                      lng: Number(ev.latLng.lng().toFixed(6)),
+                    });
+                  }
+                }}
+              />
+            );
+          }
           return (
             <AdvancedMarker
               key={marker.id}

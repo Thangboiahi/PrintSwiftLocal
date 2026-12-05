@@ -66,29 +66,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { url: publicUrl, anonKey: publicAnonKey } = getPublicSupabaseConfig();
+    const { url: publicUrl } = getPublicSupabaseConfig();
     const supabaseUrl = publicUrl || process.env.SUPABASE_URL;
-    const supabaseAnonKey = publicAnonKey || process.env.SUPABASE_ANON_KEY;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-    if (!supabaseUrl || !supabaseAnonKey) {
+    if (!supabaseUrl || !serviceRoleKey) {
       return NextResponse.json(
         {
           success: false,
           error:
-            'Missing Supabase configuration on the server.',
+            'Missing Supabase service-role configuration on the server.',
         },
         { status: 500 }
       );
     }
 
-    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
       },
     });
 
-    const { error } = await supabase.rpc('reset_verified_password', {
+    const { error } = await supabaseAdmin.rpc('reset_verified_password', {
       p_email: cleanEmail,
       p_new_password: newPassword,
     });

@@ -27,8 +27,8 @@ import {
 } from 'lucide-react';
 import {
   APIProvider,
-  AdvancedMarker,
   Map,
+  Marker,
   useMap,
 } from '@vis.gl/react-google-maps';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
@@ -684,19 +684,7 @@ export function ListingLocationMap({
               internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
               className="h-full w-full"
             >
-              <AdvancedMarker position={center} title={title}>
-                {showExactPin || hasPolygon ? (
-                  <div
-                    className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-white shadow-lg ${pinVisual.bg}`}
-                  >
-                    <PinIcon className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                ) : (
-                  <div className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-violet-500/70 bg-violet-500/20 text-violet-700 dark:text-violet-200 backdrop-blur-[1px]">
-                    <Lock className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                )}
-              </AdvancedMarker>
+              <Marker position={center} title={title} />
               <MapPolygonAndControls
                 center={center}
                 polygonRings={polygonRings}

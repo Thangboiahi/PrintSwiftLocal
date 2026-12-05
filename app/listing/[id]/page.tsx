@@ -1087,10 +1087,7 @@ export default async function ListingDetailPage({
 
   const realEstateBoundaryGeoJson =
     (realEstateProfile as unknown as Record<string, unknown> | null)
-      ?.boundary_geojson ??
-    (listing.vertical_summary as Record<string, unknown> | undefined)
-      ?.boundary_geojson ??
-    null;
+      ?.boundary_geojson ?? null;
 
   const crossLinkProducts =
     shopProducts.length > 0
@@ -1979,7 +1976,10 @@ export default async function ListingDetailPage({
             : listing.boundaryPolygonPoints
         }
         boundaryGeoJson={realEstateBoundaryGeoJson}
-        secondaryBoundaryGeoJson={listing.boundary_geojson}
+        secondaryBoundaryGeoJson={
+          (listing.vertical_summary as Record<string, unknown> | undefined)
+            ?.boundary_geojson ?? null
+        }
         areaSqft={
           realEstateProfile?.area_sqft ??
           (isRealEstateVertical || listingType === 'real_estate'

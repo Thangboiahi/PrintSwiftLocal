@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { AdvancedMarker } from '@vis.gl/react-google-maps';
+import { AdvancedMarker, Marker } from '@vis.gl/react-google-maps';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Loader2, MapPin, Navigation, ShieldCheck, X } from 'lucide-react';
 import type { LatLngPoint } from '@/lib/types';
@@ -252,7 +252,22 @@ export function GeolocationPrompt({
 /**
  * Distinct, pulsing "You Are Here" blue dot marker rendered on the Google Map at the user's coordinates.
  */
-export function YouAreHereMarker({ position }: { position: LatLngPoint }) {
+export function YouAreHereMarker({
+  position,
+  hasValidMapId = false,
+}: {
+  position: LatLngPoint;
+  hasValidMapId?: boolean;
+}) {
+  if (!hasValidMapId) {
+    return (
+      <Marker
+        position={position}
+        zIndex={1200}
+        title={`You Are Here (${position.lat.toFixed(4)}°, ${position.lng.toFixed(4)}°)`}
+      />
+    );
+  }
   return (
     <AdvancedMarker position={position} zIndex={1200}>
       <div
