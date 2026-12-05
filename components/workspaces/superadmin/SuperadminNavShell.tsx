@@ -9,6 +9,7 @@ import {
   PanelLeftOpen,
 } from 'lucide-react';
 import { WorkspaceHelpButton } from '@/components/guides/WorkspaceHelpDrawer';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 
@@ -404,24 +405,32 @@ export function SuperadminNavShell({
           }
         />
 
-        {/* Row 2: Nested Child Tabs for the Active Group */}
-        {activeContext.group && activeContext.group.items.length > 0 && (
-          <div className="border-t border-[var(--ps-border)] pt-1.5">
-            <ScrollableTabRail
-              ariaLabel={`${activeContext.group.label} subsections`}
-              variant="subtle"
-              activeId={activeId}
-              onSelect={(itemId) => handleSelectItem(itemId)}
-              items={activeContext.group.items.map((item) => ({
-                id: item.id,
-                label: item.shortLabel || item.label,
-                icon: item.icon,
-                badge:
-                  item.badge !== undefined && item.badge !== '' && item.badge !== 0
-                    ? item.badge
-                    : undefined,
-                ariaCurrent: 'page',
-              }))}
+        {/* Row 2: Compact Section Picker on mobile when group has multiple sections */}
+        {activeContext.group && activeContext.group.items.length > 1 && (
+          <div className="border-t border-[var(--ps-border)] pt-2">
+            <CustomSelectModal
+              value={activeId}
+              onChange={(itemId) => handleSelectItem(itemId)}
+              label={`${activeContext.group.label} Section`}
+              hideLabel
+              placeholder={`Select ${activeContext.group.label} section`}
+              testId="superadmin-mobile-section-select"
+              options={activeContext.group.items.map((item) => {
+                const hasBadge =
+                  item.badge !== undefined &&
+                  item.badge !== '' &&
+                  item.badge !== 0;
+                return {
+                  value: item.id,
+                  label: hasBadge
+                    ? `${item.label} (${item.badge})`
+                    : item.label,
+                  subtitle:
+                    item.shortLabel && item.shortLabel !== item.label
+                      ? item.shortLabel
+                      : undefined,
+                };
+              })}
             />
           </div>
         )}

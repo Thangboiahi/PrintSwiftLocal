@@ -5,17 +5,25 @@ import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  Eye,
   MapPin,
   RefreshCw,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
+import {
+  InspectPinModal,
+  type InspectPinTarget,
+} from '@/components/workspaces/shared/InspectPinModal';
 import { useAuth } from '@/lib/auth';
+import { formatDbEnumLabel } from '@/lib/formatters/enum-labels';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import type { Listing, ListingCategory, ListingStatus } from '@/lib/types';
 
 interface ReviewQueueItem {
   id: string;
@@ -24,14 +32,111 @@ interface ReviewQueueItem {
   owner_id: string | null;
   owner_name: string | null;
   listing_vertical: string;
+  category?: string | null;
   subcategory: string;
   locality: string;
+  address?: string | null;
+  short_description?: string | null;
+  description?: string | null;
+  contact_phone?: string | null;
+  whatsapp?: string | null;
+  opening_hours?: string | null;
   status: string;
+  lifecycle_status?: string | null;
   is_verified: boolean;
   logo_url: string | null;
   cover_image: string | null;
+  gallery_images?: string[] | null;
+  lat?: number | null;
+  lng?: number | null;
+  coordinates?: { lat?: number; lng?: number } | null;
+  boundary_geojson?: unknown;
+  vertical_summary?: Record<string, unknown> | null;
   change_request_note: string | null;
   updated_at: string | null;
+}
+
+function isListingPubliclyActive(item: ReviewQueueItem): boolean {
+  const lifecycle = (item.lifecycle_status || '').toLowerCase();
+  const status = (item.status || '').toLowerCase();
+  if (lifecycle) {
+    return lifecycle === 'active' && status === 'published';
+  }
+  return status === 'published';
+}
+
+function extractItemCoordinates(
+  item: ReviewQueueItem
+): { lat: number; lng: number } | null {
+  const lat =
+    typeof item.lat === 'number'
+      ? item.lat
+      : typeof item.coordinates?.lat === 'number'
+        ? item.coordinates.lat
+        : NaN;
+  const lng =
+    typeof item.lng === 'number'
+      ? item.lng
+      : typeof item.coordinates?.lng === 'number'
+        ? item.coordinates.lng
+        : NaN;
+  if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+    return { lat, lng };
+  }
+  return null;
+}
+
+function toPreviewListing(item: ReviewQueueItem): Listing {
+  const coords = extractItemCoordinates(item) || { lat: 24.3335, lng: 93.6797 };
+  const cover = resolveRemoteMediaUrl(item.cover_image || item.logo_url || '');
+  const logo = resolveRemoteMediaUrl(item.logo_url || '');
+  const gallery = Array.isArray(item.gallery_images)
+    ? item.gallery_images
+        .map((url) => resolveRemoteMediaUrl(url))
+        .filter(Boolean)
+    : [];
+  const nowIso = item.updated_at || new Date().toISOString();
+  return {
+    id: item.id,
+    hub_id: item.hub_id ?? null,
+    title: item.title,
+    category: (item.category || 'print_services') as ListingCategory,
+    subcategory: item.subcategory || 'General',
+    shortDescription: item.short_description || item.description || '',
+    description: item.description || item.short_description || '',
+    locality: item.locality || 'Churachandpur',
+    address: item.address || item.locality || 'Churachandpur',
+    coordinates: coords,
+    assignedStaffIds: [],
+    contactPhone: item.contact_phone || '',
+    contactEmail: '',
+    whatsapp: item.whatsapp || undefined,
+    opening_hours: item.opening_hours || undefined,
+    rating: 0,
+    reviewCount: 0,
+    viewsCount: 0,
+    mapImpressionsCount: 0,
+    detailVisitsCount: 0,
+    followsCount: 0,
+    enquiriesCount: 0,
+    directionClicksCount: 0,
+    verificationStatus: item.is_verified ? 'verified_demo' : 'pending_review',
+    is_verified: item.is_verified,
+    status: (item.status || 'pending_verification') as ListingStatus,
+    lifecycle_status: item.lifecycle_status ?? null,
+    listing_vertical: (item.listing_vertical || 'general') as Listing['listing_vertical'],
+    vertical_summary: item.vertical_summary ?? undefined,
+    boundary_geojson: item.boundary_geojson ?? undefined,
+    ownerId: item.owner_id || '',
+    ownerName: item.owner_name || 'Partner',
+    logo_url: logo || undefined,
+    coverImage: cover || '',
+    galleryImages: gallery,
+    changeRequestNote: item.change_request_note || undefined,
+    updatedAt: nowIso,
+    createdAt: nowIso,
+    versionHistory: [],
+  };
 }
 
 export interface ListingReviewsPanelProps {
@@ -59,6 +164,9 @@ export function ListingReviewsPanel({
   } | null>(null);
   const [noteErrorId, setNoteErrorId] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [previewListing, setPreviewListing] = useState<Listing | null>(null);
+  const [inspectPinTarget, setInspectPinTarget] =
+    useState<InspectPinTarget | null>(null);
 
   const requestModerationAction = (
     item: ReviewQueueItem,
@@ -91,7 +199,7 @@ export function ListingReviewsPanel({
       let query = supabase
         .from('listings')
         .select(
-          'id, title, hub_id, owner_id, owner_name, listing_vertical, subcategory, locality, status, is_verified, logo_url, cover_image, change_request_note, updated_at'
+          'id, title, hub_id, owner_id, owner_name, listing_vertical, category, subcategory, locality, address, short_description, description, contact_phone, whatsapp, opening_hours, status, lifecycle_status, is_verified, logo_url, cover_image, gallery_images, lat, lng, coordinates, boundary_geojson, vertical_summary, change_request_note, updated_at'
         )
         .order('updated_at', { ascending: false })
         .limit(60);
@@ -308,25 +416,63 @@ export function ListingReviewsPanel({
                         <span className="text-sm font-bold text-[var(--ps-text)] truncate">
                           {item.title}
                         </span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] uppercase">
-                          {(item.listing_vertical || 'general').replace(/_/g, ' ')}
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]">
+                          {formatDbEnumLabel(item.listing_vertical, 'General')}
                         </span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300">
-                          {item.status.replace(/_/g, ' ')}
+                          {formatDbEnumLabel(item.status, 'Pending')}
                         </span>
                       </div>
                       <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5">
                         {item.subcategory} • {item.locality} • Owner:{' '}
                         {item.owner_name || 'Partner'}
                       </p>
-                      <a
-                        href={`/explore?listing=${item.id}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline mt-1"
-                      >
-                        Inspect on Explore <ExternalLink className="w-3 h-3" />
-                      </a>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {isListingPubliclyActive(item) ? (
+                          <a
+                            href={`/explore?listing=${encodeURIComponent(item.id)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)] transition-colors"
+                          >
+                            <span>Inspect on Explore</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewListing(toPreviewListing(item))
+                              }
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Preview Draft</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInspectPinTarget({
+                                  id: item.id,
+                                  title: item.title,
+                                  locality: item.locality,
+                                  address: item.address,
+                                  coordinates: extractItemCoordinates(item),
+                                  boundaryGeoJson: item.boundary_geojson,
+                                  listingVertical: item.listing_vertical,
+                                  status: item.status,
+                                  lifecycleStatus: item.lifecycle_status,
+                                })
+                              }
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                            >
+                              <MapPin className="w-3.5 h-3.5" />
+                              <span>Inspect Pin</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -435,6 +581,25 @@ export function ListingReviewsPanel({
         onCancel={() => {
           if (!isProcessing) setPendingConfirm(null);
         }}
+      />
+
+      <ConsoleLivePreviewModal
+        target={
+          previewListing
+            ? {
+                kind: 'listing',
+                listing: previewListing,
+                isDraft: true,
+                subtitle: previewListing.title,
+              }
+            : null
+        }
+        onClose={() => setPreviewListing(null)}
+      />
+
+      <InspectPinModal
+        target={inspectPinTarget}
+        onClose={() => setInspectPinTarget(null)}
       />
     </div>
   );

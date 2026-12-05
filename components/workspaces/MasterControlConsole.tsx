@@ -32,6 +32,7 @@ import {
   WorkspaceHeaderSkeleton,
   WorkspaceKpiGridSkeleton,
 } from '@/components/shared/Skeletons';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -94,6 +95,13 @@ const PrintAndSettlementsTab = dynamic(
     ),
   { ssr: false, loading: SubTabSkeleton }
 );
+const OfficialAssetsTab = dynamic(
+  () =>
+    import('./master-control/OfficialAssetsTab').then(
+      (m) => m.OfficialAssetsTab
+    ),
+  { ssr: false, loading: SubTabSkeleton }
+);
 const TaxonomyGeofenceTab = dynamic(
   () =>
     import('./master-control/TaxonomyGeofenceTab').then(
@@ -150,6 +158,7 @@ const ListingReviewsPanel = dynamic(
 );
 
 export type MasterControlSubTab =
+  | 'official_assets'
   | 'hubs_rates'
   | 'partner_applications'
   | 'listing_reviews'
@@ -182,13 +191,14 @@ const SUB_TABS: Array<{
   label: string;
   icon: typeof CreditCard;
 }> = [
+  { id: 'official_assets', label: 'Official Assets', icon: Sparkles },
   { id: 'hubs_rates', label: 'Hubs & Rates', icon: Globe },
   { id: 'partner_applications', label: 'Partner Apps & KYC', icon: UserCheck },
   { id: 'listing_reviews', label: 'Listing Reviews', icon: ShieldCheck },
   { id: 'referrals', label: 'Referrals & Fees', icon: Gift },
   { id: 'featured_placements', label: 'Featured Slots', icon: Sparkles },
   { id: 'payments', label: 'Payments & Gateway', icon: CreditCard },
-  { id: 'print_settlements', label: 'Print & Settlements', icon: Printer },
+  { id: 'print_settlements', label: 'Escrow Settlements', icon: Printer },
   { id: 'loose_ends_media', label: 'Loose-Ends & Media', icon: Archive },
   { id: 'users_drivers_managers', label: 'Users, Drivers & Managers', icon: Users },
   { id: 'public_civic', label: 'Public & Civic', icon: Landmark },
@@ -454,10 +464,29 @@ export function MasterControlConsole({
             </button>
           </div>
 
-          {/* Compact Horizontally Scrollable Sub-Tabs */}
+          {/* Mobile (< md): Single Compact Section Picker */}
+          <div className="md:hidden">
+            <CustomSelectModal
+              value={activeSubTab}
+              onChange={(val) => {
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('dd:console-nav-interact'));
+                }
+                setActiveSubTab(val as MasterControlSubTab);
+              }}
+              label="Master Control Section"
+              placeholder="Select section"
+              options={SUB_TABS.map((tab) => ({
+                value: tab.id,
+                label: tab.label,
+              }))}
+            />
+          </div>
+
+          {/* Desktop/Tablet (md+): Compact Horizontally Scrollable Sub-Tabs */}
           <div
             data-console-nav="true"
-            className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-1"
+            className="hidden md:flex no-scrollbar w-full max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-1"
           >
             {SUB_TABS.map((tab) => {
               const Icon = tab.icon;
@@ -472,7 +501,7 @@ export function MasterControlConsole({
                     }
                     setActiveSubTab(tab.id);
                   }}
-                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition cursor-pointer ${
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition cursor-pointer ${
                     active
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -489,6 +518,10 @@ export function MasterControlConsole({
 
       {/* Active Tab Content */}
       <div className="min-w-0 max-w-full">
+        {activeSubTab === 'official_assets' && (
+          <OfficialAssetsTab onNotify={onNotice} />
+        )}
+
         {activeSubTab === 'hubs_rates' && (
           <HubsAndRatesTab
             onSavePlatformSetting={handleSavePlatformSetting}
@@ -501,6 +534,7 @@ export function MasterControlConsole({
           <PartnerApplicationsPanel
             hubId={null}
             hubs={hubs}
+            isSuperAdmin={true}
             onNotice={onNotice}
           />
         )}

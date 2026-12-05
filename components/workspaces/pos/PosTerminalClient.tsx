@@ -41,11 +41,15 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { CustomSelect, type CustomSelectOptionItem } from '@/components/ui/CustomSelect';
+import {
+  CustomSelectModal,
+  type CustomSelectOption,
+} from '@/components/ui/CustomSelectModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FormModal } from '@/components/ui/FormModal';
 import { PhoneInput } from '@/components/ui/PhoneInput';
 import { toast } from '@/components/ui/ToastProvider';
+import { formatDbEnumLabel } from '@/lib/formatters/enum-labels';
 import {
   ScrollableTabRail,
   type ScrollableTabItem,
@@ -428,14 +432,22 @@ export function PosTerminalClient({
   }, []);
 
   // Listing dropdown options
-  const listingOptions: CustomSelectOptionItem[] = useMemo(
+  const listingOptions: CustomSelectOption[] = useMemo(
     () =>
-      listings.map((l) => ({
-        value: l.id,
-        label: l.title,
-        description: `${l.locality} · ${l.listing_vertical.replace(/_/g, ' ')}`,
-        badge: l.access_role === 'staff' ? 'Staff' : l.access_role === 'admin' ? 'Admin' : 'Owner',
-      })),
+      listings.map((l) => {
+        const roleLabel =
+          l.access_role === 'staff'
+            ? 'Staff'
+            : l.access_role === 'admin'
+              ? 'Admin'
+              : 'Owner';
+        return {
+          value: l.id,
+          label: l.title,
+          triggerLabel: l.title,
+          description: `${l.locality} · ${formatDbEnumLabel(l.listing_vertical, 'General')} · ${roleLabel}`,
+        };
+      }),
     [listings]
   );
 
@@ -1109,9 +1121,13 @@ export function PosTerminalClient({
     ? 'Owner Desk'
     : 'Staff Desk';
 
-  const modeTabs: ReadonlyArray<ScrollableTabItem<PosVerticalMode>> = [
+  const modeTabs: ReadonlyArray<{
+    id: PosVerticalMode;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
     { id: 'shop', label: 'Retail Shop', icon: Store },
-    { id: 'restaurant', label: 'Restaurant & Café', icon: UtensilsCrossed },
+    { id: 'restaurant', label: 'Café / Menu', icon: UtensilsCrossed },
     { id: 'print', label: 'Print Desk', icon: Printer },
   ];
 
@@ -1363,13 +1379,13 @@ export function PosTerminalClient({
               Switch Business
             </span>
             <div className="w-full sm:w-72">
-              <CustomSelect
+              <CustomSelectModal
                 options={listingOptions}
                 value={selectedListingId}
                 onChange={setSelectedListingId}
-                ariaLabel="Select business for POS"
+                label="Select business for POS"
+                hideLabel
                 placeholder="Select Business…"
-                size="sm"
               />
             </div>
           </div>
@@ -1457,78 +1473,83 @@ export function PosTerminalClient({
       {/* COMPACT DIRECT-TO-CONTROLS TOP BAR (NO HERO BANNER)               */}
       {/* ================================================================= */}
       <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Left: Back link + Business Switcher */}
-          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-            <Link
-              href={backWorkspaceHref}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span className="hidden sm:inline">{backWorkspaceLabel}</span>
-            </Link>
+        {/* Row 1: Full-width Active Business / Counter Selector Bar */}
+        <div className="flex items-center gap-2 min-w-0">
+          <Link
+            href={backWorkspaceHref}
+            aria-label={`Back to ${backWorkspaceLabel}`}
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center sm:justify-start gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 sm:px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+          >
+            <ArrowLeft className="h-4 w-4 shrink-0" />
+            <span className="hidden sm:inline">{backWorkspaceLabel}</span>
+          </Link>
 
-            {listings.length > 1 ? (
-              <div className="w-full sm:w-72 min-w-0">
-                <CustomSelect
-                  options={listingOptions}
-                  value={selectedListingId}
-                  onChange={setSelectedListingId}
-                  ariaLabel="Select business for POS"
-                  placeholder="Select Business…"
-                  size="sm"
-                />
-              </div>
-            ) : (
-              selectedListing && (
-                <div className="flex items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 min-h-[44px] min-w-0">
-                  <Store className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-                  <span className="text-xs font-extrabold text-[var(--ps-text)] truncate">
-                    {selectedListing.title}
-                  </span>
-                  <span className="hidden sm:inline text-[11px] text-[var(--ps-text-muted)] truncate">
-                    · {selectedListing.locality}
-                  </span>
-                </div>
-              )
-            )}
-          </div>
-
-          {/* Right: Live Shift Status Button + Recent Receipts + Last Receipt + Refresh */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsShiftModalOpen(true)}
-              data-testid="pos-shift-pill"
-              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer ${
-                activeShift
-                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18'
-                  : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/18'
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  activeShift ? 'bg-emerald-500' : 'bg-amber-500'
-                }`}
+          {listings.length > 1 ? (
+            <div className="flex-1 min-w-0">
+              <CustomSelectModal
+                options={listingOptions}
+                value={selectedListingId}
+                onChange={setSelectedListingId}
+                label="Active Business / POS Counter"
+                hideLabel
+                placeholder="Select Business…"
+                testId="pos-business-switcher"
+                triggerClassName="min-h-[44px] w-full rounded-xl font-extrabold"
               />
-              {activeShift ? (
-                <span className="tabular-nums">
-                  Shift Open · {formatPosInr(shiftTotalExpectedInr)} (
-                  {activeShift.sales_count})
+            </div>
+          ) : (
+            selectedListing && (
+              <div className="flex-1 flex items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 min-h-[44px] min-w-0">
+                <Store className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
+                <span className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)] truncate">
+                  {selectedListing.title}
                 </span>
-              ) : (
-                <span>Open Shift</span>
-              )}
-            </button>
+                <span className="hidden sm:inline text-[11px] text-[var(--ps-text-muted)] truncate">
+                  · {selectedListing.locality}
+                </span>
+              </div>
+            )
+          )}
+        </div>
 
+        {/* Row 2: Single Clean Non-Overlapping Row for Shift Status + Toolbar Actions */}
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => setIsShiftModalOpen(true)}
+            data-testid="pos-shift-pill"
+            className={`inline-flex min-h-[44px] min-w-0 items-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer shrink-0 max-w-[58%] sm:max-w-none ${
+              activeShift
+                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18'
+                : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/18'
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                activeShift ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
+            />
+            {activeShift ? (
+              <span className="truncate tabular-nums">
+                Shift Open · {formatPosInr(shiftTotalExpectedInr)} (
+                {activeShift.sales_count})
+              </span>
+            ) : (
+              <span className="whitespace-nowrap">Open Shift</span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setIsReceiptsDrawerOpen(true)}
+              aria-label="Recent Receipts"
+              title="Recent Receipts"
               data-testid="pos-recent-receipts-btn"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 sm:px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
-              <Receipt className="h-4 w-4 text-[var(--ps-accent)]" />
-              <span className="hidden sm:inline">Receipts</span>
+              <Receipt className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
+              <span className="hidden md:inline">Receipts</span>
             </button>
 
             {lastCompletedSale && (
@@ -1539,7 +1560,7 @@ export function PosTerminalClient({
                   setActiveReceiptSale(lastCompletedSale);
                 }}
                 title="View or reprint last receipt"
-                className="hidden md:inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                className="hidden lg:inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
               >
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>{lastCompletedSale.receipt_code}</span>
@@ -1559,7 +1580,7 @@ export function PosTerminalClient({
                 type="button"
                 onClick={toggleSoundMute}
                 title={isSoundMuted ? 'Unmute scanner beep' : 'Mute scanner beep'}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface)] cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface)] cursor-pointer"
               >
                 {isSoundMuted ? (
                   <VolumeX className="h-3.5 w-3.5 text-amber-500" />
@@ -1573,11 +1594,12 @@ export function PosTerminalClient({
             <button
               type="button"
               onClick={() => setIsHardwareModalOpen(true)}
+              aria-label="Hardware settings"
               title="Configure thermal printer and cash drawer"
               data-testid="pos-hardware-btn"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 sm:px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
-              <Sliders className="h-4 w-4 text-[var(--ps-accent)]" />
+              <Sliders className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
               <span className="hidden xl:inline">Hardware</span>
             </button>
 
@@ -1587,11 +1609,12 @@ export function PosTerminalClient({
                 href={`/workspace/pos/display?listingId=${encodeURIComponent(selectedListingId)}`}
                 target="_blank"
                 rel="noopener noreferrer"
+                aria-label="Customer facing display"
                 title="Launch customer-facing second screen in a new window or tablet"
                 data-testid="pos-customer-screen-btn"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 sm:px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
               >
-                <Tv className="h-4 w-4 text-[var(--ps-accent)]" />
+                <Tv className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
                 <span className="hidden xl:inline">Customer Screen</span>
               </a>
             )}
@@ -1603,6 +1626,7 @@ export function PosTerminalClient({
               }
               disabled={isLoadingListing}
               aria-label="Refresh POS catalog"
+              title="Refresh POS catalog"
               className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw
@@ -1612,42 +1636,57 @@ export function PosTerminalClient({
           </div>
         </div>
 
-        {/* Row 2: Vertical Mode Rail + Quick Jump Chips to Turf / Bus Counters */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--ps-border)]/70">
-          <div className="min-w-0 max-w-full flex-1">
-            <ScrollableTabRail<PosVerticalMode>
-              ariaLabel="POS Vertical Mode"
-              variant="solid"
-              activeId={verticalMode}
-              onSelect={handleSelectVerticalMode}
-              items={modeTabs}
-            />
-          </div>
+        {/* Row 3: Crisp High-Contrast Horizontally Scrollable Vertical Counter Strip */}
+        <div
+          role="tablist"
+          aria-label="POS Vertical Mode"
+          data-testid="pos-vertical-mode-tabs"
+          className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-[var(--ps-border)]/70"
+        >
+          {modeTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = verticalMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => handleSelectVerticalMode(tab.id)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  isActive
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Link
-              href={
-                selectedListing
-                  ? `/workspace/owner?listing=${encodeURIComponent(selectedListing.id)}`
-                  : '/workspace/owner'
-              }
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-            >
-              <Trophy className="h-3.5 w-3.5" />
-              <span>Turf Desk</span>
-            </Link>
-            <Link
-              href={
-                selectedListing
-                  ? `/workspace/owner?listing=${encodeURIComponent(selectedListing.id)}`
-                  : '/workspace/owner'
-              }
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-            >
-              <Bus className="h-3.5 w-3.5" />
-              <span>Bus Counter</span>
-            </Link>
-          </div>
+          <Link
+            href={
+              selectedListing
+                ? `/workspace/owner?listing=${encodeURIComponent(selectedListing.id)}`
+                : '/workspace/owner'
+            }
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs font-bold whitespace-nowrap text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+          >
+            <Trophy className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+            <span>Turf Desk</span>
+          </Link>
+          <Link
+            href={
+              selectedListing
+                ? `/workspace/owner?listing=${encodeURIComponent(selectedListing.id)}`
+                : '/workspace/owner'
+            }
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs font-bold whitespace-nowrap text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
+          >
+            <Bus className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+            <span>Bus Counter</span>
+          </Link>
         </div>
       </div>
 

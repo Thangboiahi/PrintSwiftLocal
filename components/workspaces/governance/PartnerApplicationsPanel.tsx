@@ -7,6 +7,7 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Crown,
   ExternalLink,
   Eye,
   FileText,
@@ -41,9 +42,18 @@ import {
 } from '@/components/ui/ResponsiveTableWrapper';
 import { useAuth } from '@/lib/auth';
 import type { ServiceHubRecord } from '@/lib/config/types';
+import {
+  formatDbEnumLabel,
+  formatVehicleTypeLabel,
+} from '@/lib/formatters/enum-labels';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { useModalLock } from '@/hooks/useModalLock';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+import {
+  ManualSubscriptionModal,
+  type ManualSubscriptionTargetUser,
+} from '@/components/workspaces/superadmin/ManualSubscriptionModal';
 
 export type PartnerApplicationStatus =
   | 'submitted'
@@ -98,6 +108,8 @@ export interface PartnerApplicationsPanelProps {
   /** When provided, restricts applications to this single service hub. Omit for global Super-Admin desk. */
   hubId?: string | null;
   hubs?: ServiceHubRecord[];
+  /** Explicitly unlocks Superadmin-only controls like manual subscription assignment. */
+  isSuperAdmin?: boolean;
   onPendingCountChange?: (count: number) => void;
   onNotice?: (notice: {
     type: 'success' | 'error' | 'info';
@@ -208,10 +220,15 @@ function normalizeKycDocs(raw: unknown): KycDocumentEntry[] {
 export function PartnerApplicationsPanel({
   hubId = null,
   hubs = [],
+  isSuperAdmin: isSuperAdminProp = false,
   onPendingCountChange,
   onNotice,
 }: PartnerApplicationsPanelProps) {
-  const { session } = useAuth();
+  const { session, role: authRole, realRole, actual_role } = useAuth();
+  const isSuperAdmin =
+    isSuperAdminProp ||
+    String(realRole || actual_role || authRole || '').toLowerCase() ===
+      'super_admin';
   const { setStatus } = useAppStatus();
   const { confirm: confirmDialog, dialog: confirmModal } =
     useConfirmDialogState();
@@ -219,6 +236,14 @@ export function PartnerApplicationsPanel({
   const [applications, setApplications] = useState<PartnerApplicationRecord[]>(
     []
   );
+  const [partnerPlanMap, setPartnerPlanMap] = useState<
+    Record<
+      string,
+      { planTitle: string; endsAt: string | null; status: string }
+    >
+  >({});
+  const [assignTargetUser, setAssignTargetUser] =
+    useState<ManualSubscriptionTargetUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -246,6 +271,15 @@ export function PartnerApplicationsPanel({
     expiresInSeconds: number;
     isPdf: boolean;
   } | null>(null);
+
+  const closeDetailModal = useCallback(() => {
+    if (!isSubmittingReview) {
+      setSelectedApp(null);
+      setActivePreview(null);
+    }
+  }, [isSubmittingReview]);
+
+  useModalLock(Boolean(selectedApp), closeDetailModal);
 
   const hubMap = useMemo(() => {
     const map = new Map<string, ServiceHubRecord>();
@@ -339,6 +373,48 @@ export function PartnerApplicationsPanel({
         (row) => row.status === 'submitted' || row.status === 'under_review'
       ).length;
       onPendingCountChange?.(pendingCount);
+
+      // Load active subscription plan badges for applicants
+      const applicantIds = Array.from(
+        new Set(rows.map((r) => r.applicant_id).filter(Boolean))
+      );
+      if (applicantIds.length > 0 && isSuperAdmin) {
+        const [{ data: subRows }, { data: planRows }] = await Promise.all([
+          supabase
+            .from('user_subscriptions')
+            .select('user_id, plan_id, status, ends_at, expires_at, updated_at')
+            .in('user_id', applicantIds)
+            .in('status', ['active', 'trialing'])
+            .order('updated_at', { ascending: false }),
+          supabase.from('subscription_plans').select('id, title, name'),
+        ]);
+        const titleById = new Map<string, string>();
+        for (const p of (planRows ?? []) as Array<Record<string, unknown>>) {
+          titleById.set(
+            String(p.id),
+            String(p.title || p.name || 'Active Plan').trim()
+          );
+        }
+        const nextMap: Record<
+          string,
+          { planTitle: string; endsAt: string | null; status: string }
+        > = {};
+        for (const s of (subRows ?? []) as Array<Record<string, unknown>>) {
+          const uid = String(s.user_id || '');
+          if (!uid || nextMap[uid]) continue;
+          const pid = String(s.plan_id || '');
+          nextMap[uid] = {
+            planTitle: titleById.get(pid) || 'Active Plan',
+            endsAt: s.ends_at
+              ? String(s.ends_at)
+              : s.expires_at
+                ? String(s.expires_at)
+                : null,
+            status: String(s.status || 'active'),
+          };
+        }
+        setPartnerPlanMap(nextMap);
+      }
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : 'Could not load applications.'
@@ -346,7 +422,7 @@ export function PartnerApplicationsPanel({
     } finally {
       setIsLoading(false);
     }
-  }, [hubId, onPendingCountChange]);
+  }, [hubId, isSuperAdmin, onPendingCountChange]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -389,6 +465,7 @@ export function PartnerApplicationsPanel({
         app.business_name || '',
         app.vehicle_reg_no || '',
         app.vehicle_type || '',
+        formatVehicleTypeLabel(app.vehicle_type, ''),
         app.organization_name || '',
         app.referral_code_used || '',
         hubName,
@@ -707,7 +784,7 @@ export function PartnerApplicationsPanel({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search code, applicant, phone, business, vehicle reg, referral…"
               data-testid="partner-apps-search-input"
-              className="w-full h-9 pl-9 pr-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              className="w-full min-h-[44px] h-11 pl-9 pr-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
             />
           </div>
 
@@ -773,8 +850,189 @@ export function PartnerApplicationsPanel({
           </div>
         )}
 
-        {/* Responsive Applications Table */}
-        <ResponsiveTableScroll minWidthClass="min-w-[780px]">
+        {/* Responsive Applications: Stacked Mobile Cards (< md) + Table (>= md / toggleable) */}
+        <ResponsiveTableScroll
+          minWidthClass="min-w-[780px]"
+          mobileViewTestId="partner-apps-mobile"
+          mobileHeaderLabel={`${filteredApplications.length} application${filteredApplications.length === 1 ? '' : 's'}`}
+          mobileCards={
+            isLoading ? (
+              <div className="space-y-2.5" aria-busy="true" aria-label="Loading partner applications">
+                {[1, 2, 3].map((n) => (
+                  <div
+                    key={n}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="dd-shimmer h-4 w-32 rounded-md" />
+                      <div className="dd-shimmer h-5 w-20 rounded-full" />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <div className="dd-shimmer h-5 w-24 rounded-md" />
+                      <div className="dd-shimmer h-5 w-28 rounded-md" />
+                    </div>
+                    <div className="dd-shimmer h-11 w-full rounded-xl" />
+                  </div>
+                ))}
+              </div>
+            ) : filteredApplications.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-8 text-center text-xs text-[var(--ps-text-muted)]">
+                No partner applications match the current filters.
+              </div>
+            ) : (
+              filteredApplications.map((app) => {
+                const trackMeta = getTrackMeta(app.application_type);
+                const TrackIcon = trackMeta.icon;
+                const statusMeta = getStatusBadge(app.status);
+                const hubName = hubMap.get(app.hub_id)?.name || 'Hub';
+                const formattedVehicle = formatVehicleTypeLabel(app.vehicle_type, 'Vehicle');
+                const entitySummary =
+                  app.application_type === 'business_owner'
+                    ? app.business_name || 'Business'
+                    : app.application_type === 'driver'
+                      ? `${formattedVehicle}${app.vehicle_reg_no ? ` (${app.vehicle_reg_no})` : ''}`
+                      : app.organization_name || 'Advertiser';
+
+                return (
+                  <div
+                    key={app.id}
+                    data-testid={`partner-app-card-${app.application_code}`}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                  >
+                    {/* Row 1: Application Code / Name + Status Badge (never clipped) */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-extrabold text-[var(--ps-accent)]">
+                            {app.application_code || app.id.slice(0, 8)}
+                          </span>
+                          <span className="text-[10px] text-[var(--ps-text-muted)] tabular-nums">
+                            ·{' '}
+                            {new Date(app.created_at).toLocaleDateString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-sm font-extrabold text-[var(--ps-text)] leading-snug break-words">
+                          {app.full_name}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${statusMeta.cls}`}
+                      >
+                        {statusMeta.label}
+                      </span>
+                    </div>
+
+                    {/* Row 2: Metadata Chips (Track, Entity/Vehicle, Locality/Hub, Callback & KYC) */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-bold ${trackMeta.pillClass}`}
+                      >
+                        <TrackIcon className="w-3 h-3 shrink-0" />
+                        {trackMeta.label}
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[11px] font-semibold text-[var(--ps-text)] max-w-full">
+                        <span className="truncate">{entitySummary}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[11px] text-[var(--ps-text-muted)] max-w-full">
+                        <MapPin className="w-3 h-3 shrink-0 text-[var(--ps-accent)]" />
+                        <span className="truncate">
+                          {hubName}
+                          {app.locality ? ` · ${app.locality}` : ''}
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[11px] font-semibold text-[var(--ps-text)]">
+                        <Lock className="w-3 h-3 text-[var(--ps-accent)]" />
+                        {app.kyc_documents.length} KYC file
+                        {app.kyc_documents.length === 1 ? '' : 's'}
+                      </span>
+                      {app.referral_code_used && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-500/12 text-violet-700 dark:text-violet-300 text-[10px] font-mono font-bold">
+                          <Gift className="w-3 h-3" />
+                          {app.referral_code_used}
+                        </span>
+                      )}
+                      {isSuperAdmin && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                            partnerPlanMap[app.applicant_id]
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          <Crown className="w-3 h-3 shrink-0" />
+                          <span>
+                            {partnerPlanMap[app.applicant_id]
+                              ? `${partnerPlanMap[app.applicant_id].planTitle}${
+                                  partnerPlanMap[app.applicant_id].endsAt
+                                    ? ` · Exp ${new Date(
+                                        partnerPlanMap[app.applicant_id].endsAt!
+                                      ).toLocaleDateString('en-IN', {
+                                        day: '2-digit',
+                                        month: 'short',
+                                      })}`
+                                    : ''
+                                }`
+                              : 'Free Tier'}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Row 3: Callback info + Primary Action pinned inside card */}
+                    <div className="pt-2 border-t border-[var(--ps-border)]/70 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 text-[11px] text-[var(--ps-text-muted)]">
+                        <span className="font-mono font-semibold text-[var(--ps-text)] block truncate">
+                          {app.phone}
+                        </span>
+                        <span className="text-[10px]">
+                          {app.preferred_contact === 'whatsapp' ? 'WhatsApp' : 'Phone'} · ₹
+                          {app.registration_fee_inr}
+                          {app.fee_acknowledged ? ' ✓' : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isSuperAdmin && app.applicant_id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const activePlan = partnerPlanMap[app.applicant_id];
+                              setAssignTargetUser({
+                                id: app.applicant_id,
+                                name: app.full_name,
+                                email: app.business_name || app.phone,
+                                currentPlanTitle: activePlan?.planTitle ?? null,
+                                currentPlanEndsAt: activePlan?.endsAt ?? null,
+                                currentStatus: activePlan?.status ?? null,
+                              });
+                            }}
+                            data-testid={`assign-plan-partner-mobile-${app.application_code}`}
+                            className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer shrink-0"
+                          >
+                            <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                            <span>Assign Plan</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDetail(app)}
+                          data-testid={`review-partner-app-mobile-${app.application_code}`}
+                          className="min-h-[44px] px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 cursor-pointer shrink-0"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Inspect</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )
+          }
+        >
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-[var(--ps-border)] text-[10px] uppercase tracking-wider text-[var(--ps-text-muted)] bg-[var(--ps-bg)]/70">
@@ -816,11 +1074,12 @@ export function PartnerApplicationsPanel({
                   const TrackIcon = trackMeta.icon;
                   const statusMeta = getStatusBadge(app.status);
                   const hubName = hubMap.get(app.hub_id)?.name || 'Hub';
+                  const formattedVehicle = formatVehicleTypeLabel(app.vehicle_type, 'Vehicle');
                   const entitySummary =
                     app.application_type === 'business_owner'
                       ? app.business_name || 'Business'
                       : app.application_type === 'driver'
-                        ? `${app.vehicle_type || 'Vehicle'} ${app.vehicle_reg_no ? `(${app.vehicle_reg_no})` : ''}`
+                        ? `${formattedVehicle}${app.vehicle_reg_no ? ` (${app.vehicle_reg_no})` : ''}`
                         : app.organization_name || 'Advertiser';
 
                   return (
@@ -898,23 +1157,62 @@ export function PartnerApplicationsPanel({
                       </td>
 
                       <td className="py-2.5 px-3 align-top whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusMeta.cls}`}
-                        >
-                          {statusMeta.label}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusMeta.cls}`}
+                          >
+                            {statusMeta.label}
+                          </span>
+                          {isSuperAdmin && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${
+                                partnerPlanMap[app.applicant_id]
+                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                              }`}
+                            >
+                              <Crown className="w-2.5 h-2.5 shrink-0" />
+                              {partnerPlanMap[app.applicant_id]
+                                ? partnerPlanMap[app.applicant_id].planTitle
+                                : 'Free Tier'}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-2.5 px-3 align-top text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDetail(app)}
-                          data-testid={`review-partner-app-${app.application_code}`}
-                          className="h-7 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[11px] font-bold inline-flex items-center gap-1 hover:opacity-95 cursor-pointer"
-                        >
-                          <Eye className="w-3 h-3" />
-                          <span>Inspect</span>
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          {isSuperAdmin && app.applicant_id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const activePlan = partnerPlanMap[app.applicant_id];
+                                setAssignTargetUser({
+                                  id: app.applicant_id,
+                                  name: app.full_name,
+                                  email: app.business_name || app.phone,
+                                  currentPlanTitle: activePlan?.planTitle ?? null,
+                                  currentPlanEndsAt: activePlan?.endsAt ?? null,
+                                  currentStatus: activePlan?.status ?? null,
+                                });
+                              }}
+                              data-testid={`assign-plan-partner-${app.application_code}`}
+                              className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center gap-1.5 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                            >
+                              <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                              <span>Assign Plan</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDetail(app)}
+                            data-testid={`review-partner-app-${app.application_code}`}
+                            className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Inspect</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -940,7 +1238,7 @@ export function PartnerApplicationsPanel({
           }}
         >
           <div
-            className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+            className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Sticky Modal Header */}
@@ -963,12 +1261,9 @@ export function PartnerApplicationsPanel({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedApp(null);
-                  setActivePreview(null);
-                }}
+                onClick={closeDetailModal}
                 aria-label="Close application modal"
-                className="h-8 w-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer shrink-0"
+                className="h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1095,7 +1390,7 @@ export function PartnerApplicationsPanel({
                       {selectedApp.business_name || '—'}
                     </p>
                     <p className="text-[11px] text-[var(--ps-text-muted)]">
-                      Vertical: {selectedApp.business_vertical || 'General'}
+                      Vertical: {formatDbEnumLabel(selectedApp.business_vertical, 'General')}
                     </p>
                   </div>
                 )}
@@ -1106,7 +1401,7 @@ export function PartnerApplicationsPanel({
                       Vehicle Details
                     </p>
                     <p className="mt-1 font-bold text-[var(--ps-text)]">
-                      {selectedApp.vehicle_type || '—'} ·{' '}
+                      {formatVehicleTypeLabel(selectedApp.vehicle_type, '—')} ·{' '}
                       <span className="font-mono">
                         {selectedApp.vehicle_reg_no || 'No Reg No.'}
                       </span>
@@ -1339,6 +1634,24 @@ export function PartnerApplicationsPanel({
       )}
 
       {confirmModal}
+
+      <ManualSubscriptionModal
+        isOpen={Boolean(assignTargetUser)}
+        targetUser={assignTargetUser}
+        onClose={() => setAssignTargetUser(null)}
+        onAssigned={(res) => {
+          setPartnerPlanMap((prev) => ({
+            ...prev,
+            [res.userId]: {
+              planTitle: res.planTitle,
+              endsAt: res.endsAt,
+              status: 'active',
+            },
+          }));
+          void fetchApplications();
+        }}
+        onNotice={onNotice}
+      />
     </div>
   );
 }

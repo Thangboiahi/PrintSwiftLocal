@@ -617,6 +617,8 @@ interface MapGeometryAndViewportSyncProps {
     center: LatLngPoint;
     zoom: number;
   }) => void;
+  /** Listing IDs whose polygons are already drawn by RealEstateZoomPolygonsLayer */
+  activeZoomPolygonIds?: Set<string>;
 }
 
 function ExploreGoogleMapRefBridge({
@@ -656,6 +658,7 @@ function MapGeometryAndViewportSync({
   onMapDragPanVisibilityChange,
   suppressNextIdleRef,
   onDebouncedMapIdle,
+  activeZoomPolygonIds,
 }: MapGeometryAndViewportSyncProps) {
   const map = useMap();
   const overlaysRef = useRef<
@@ -1043,9 +1046,11 @@ function MapGeometryAndViewportSync({
 
     // 1. Real-estate boundary polygons:
     // In Real Estate Mode, iterate over all filtered listings that possess valid boundary geometry
-    // (never fabricating geometry for point-only listings). Otherwise render only the selected listing's polygon.
+    // (never fabricating geometry for point-only listings). Skip any listing already drawn by
+    // RealEstateZoomPolygonsLayer to avoid duplicate overlapping polygons.
     if (isRealEstateMode) {
       filteredListings.forEach((listing) => {
+        if (activeZoomPolygonIds?.has(listing.id)) return;
         if (!hasValidRealEstatePolygon(listing)) return;
         const boundary = listing.realEstateDetails?.boundaryPolygon;
         if (!boundary || boundary.length < 3) return;
@@ -1066,6 +1071,7 @@ function MapGeometryAndViewportSync({
       });
     } else if (
       selectedListing &&
+      !activeZoomPolygonIds?.has(selectedListing.id) &&
       hasValidRealEstatePolygon(selectedListing) &&
       selectedListing.realEstateDetails?.boundaryPolygon
     ) {
@@ -1163,6 +1169,7 @@ function MapGeometryAndViewportSync({
     inProgressPoints,
     selectedShapeId,
     onSelectShape,
+    activeZoomPolygonIds,
   ]);
 
   return null;
@@ -1691,6 +1698,8 @@ interface ClusteredListingMarkersProps {
     clientX: number,
     clientY: number
   ) => void;
+  /** Listing IDs whose duplicate standard point markers are suppressed because an active polygon badge is shown */
+  suppressedListingIds?: Set<string>;
 }
 
 function ClusteredListingMarkers({
@@ -1703,6 +1712,7 @@ function ClusteredListingMarkers({
   onSelectListing,
   onHoverListing,
   onLongPressListing,
+  suppressedListingIds,
 }: ClusteredListingMarkersProps) {
   const map = useMap();
   const markersRef = useRef<Record<string, Marker>>({});
@@ -1894,9 +1904,11 @@ function ClusteredListingMarkers({
     () =>
       listings.filter(
         (item) =>
-          item.id !== selectedListing?.id && item.id !== selectedListingId
+          item.id !== selectedListing?.id &&
+          item.id !== selectedListingId &&
+          !suppressedListingIds?.has(item.id)
       ),
-    [listings, selectedListing?.id, selectedListingId]
+    [listings, selectedListing?.id, selectedListingId, suppressedListingIds]
   );
 
   return (
@@ -1915,20 +1927,22 @@ function ClusteredListingMarkers({
           setMarkerRef={setMarkerRef}
         />
       ))}
-      {selectedListing && !extractExactRealEstatePolygon(selectedListing) && (
-        <ClusteredMarkerItem
-          key={`selected-independent-${selectedListing.id}`}
-          listing={selectedListing}
-          isSelected={true}
-          isHovered={selectedListing.id === hoveredListingId}
-          isRealEstateMode={isRealEstateMode}
-          printProfile={printProfilesByListingId?.[selectedListing.id] ?? null}
-          onSelectListing={onSelectListing}
-          onHoverListing={onHoverListing}
-          onLongPressListing={onLongPressListing}
-          setMarkerRef={noopSetMarkerRef}
-        />
-      )}
+      {selectedListing &&
+        !suppressedListingIds?.has(selectedListing.id) &&
+        !extractExactRealEstatePolygon(selectedListing) && (
+          <ClusteredMarkerItem
+            key={`selected-independent-${selectedListing.id}`}
+            listing={selectedListing}
+            isSelected={true}
+            isHovered={selectedListing.id === hoveredListingId}
+            isRealEstateMode={isRealEstateMode}
+            printProfile={printProfilesByListingId?.[selectedListing.id] ?? null}
+            onSelectListing={onSelectListing}
+            onHoverListing={onHoverListing}
+            onLongPressListing={onLongPressListing}
+            setMarkerRef={noopSetMarkerRef}
+          />
+        )}
     </>
   );
 }
@@ -8467,12 +8481,38 @@ export function DiscoveryWorkspace({
     isDiscoveryCollapsed,
   ]);
 
+  const [activeZoomPolygonIds, setActiveZoomPolygonIds] = useState<Set<string>>(
+    () => new Set()
+  );
+
+  const handleVisibleZoomPolygonIdsChange = useCallback((ids: string[]) => {
+    setActiveZoomPolygonIds((prev) => {
+      if (prev.size === ids.length && ids.every((id) => prev.has(id))) {
+        return prev;
+      }
+      return new Set(ids);
+    });
+  }, []);
+
+  const suppressedPointMarkerIds = useMemo(() => {
+    const set = new Set<string>(activeZoomPolygonIds);
+    if (isRealEstateMode) {
+      for (const item of filteredListings) {
+        if (hasValidRealEstatePolygon(item)) {
+          set.add(item.id);
+        }
+      }
+    }
+    return set;
+  }, [activeZoomPolygonIds, isRealEstateMode, filteredListings]);
+
   const realEstatePolygonLabelMarkers = useMemo(() => {
     if (!isRealEstateMode) return null;
     return filteredListings
       .filter(
         (item) =>
           hasValidRealEstatePolygon(item) &&
+          !activeZoomPolygonIds.has(item.id) &&
           !(
             item.id === selectedListingId &&
             extractExactRealEstatePolygon(item) !== null
@@ -8518,6 +8558,7 @@ export function DiscoveryWorkspace({
   }, [
     isRealEstateMode,
     filteredListings,
+    activeZoomPolygonIds,
     selectedListingId,
     hoveredListingId,
     areaUnit,
@@ -10089,6 +10130,7 @@ export function DiscoveryWorkspace({
                   onMapDragPanVisibilityChange={handleSetHeaderVisible}
                   suppressNextIdleRef={suppressNextIdleRef}
                   onDebouncedMapIdle={handleExploreDebouncedMapIdle}
+                  activeZoomPolygonIds={activeZoomPolygonIds}
                 />
 
                 {/* Step 4F-D2 & Phase 25-B: Zillow-Emulation Real Estate Mode Price Bubbles on Property Polygons */}
@@ -10114,6 +10156,7 @@ export function DiscoveryWorkspace({
                   onSelectListing={handleSelectListing}
                   onHoverListing={setHoveredListingId}
                   onLongPressListing={handleLongPressListing}
+                  suppressedListingIds={suppressedPointMarkerIds}
                 />
 
                 {/* Phase 17 & 25-B: Pulsing "You Are Here" User Location Marker & Directions Route Renderer (with Center-Pin Fallback) */}
@@ -10153,6 +10196,7 @@ export function DiscoveryWorkspace({
                   areaUnit={areaUnit}
                   onSelectListing={handleSelectListing}
                   onHoverListing={setHoveredListingId}
+                  onVisiblePolygonIdsChange={handleVisibleZoomPolygonIdsChange}
                 />
 
                 {(((isPickNDropOpen || isJourneyStudioOpen) &&

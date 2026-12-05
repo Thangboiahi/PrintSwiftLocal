@@ -9,6 +9,8 @@ import {
   Crown,
   Database,
   Download,
+  ExternalLink,
+  Eye,
   FileCheck2,
   FileSpreadsheet,
   Flag,
@@ -25,6 +27,7 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  Sparkles,
   Truck,
   Upload,
   UserCheck,
@@ -38,6 +41,8 @@ import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
+import { InspectPinModal } from '@/components/workspaces/shared/InspectPinModal';
+import { formatDbEnumLabel } from '@/lib/formatters/enum-labels';
 import { CHURACHANDPUR_FALLBACK_CENTER } from '@/lib/maps/coordinates';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isUuid } from '@/lib/payments/types';
@@ -189,6 +194,13 @@ const VehicleListingsModerationPanel = dynamic(
     ).then((m) => m.VehicleListingsModerationPanel),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
+const OfficialAssetsTab = dynamic(
+  () =>
+    import('@/components/workspaces/master-control/OfficialAssetsTab').then(
+      (m) => m.OfficialAssetsTab
+    ),
+  { ssr: false, loading: AdminSubTabSkeleton }
+);
 
 interface AdminWorkspaceProps {
   onOpenListingOnMap: (listingId: string) => void;
@@ -198,6 +210,7 @@ interface AdminWorkspaceProps {
 
 type AdminTab =
   | 'command'
+  | 'official_assets'
   | 'listings'
   | 'partner_applications'
   | 'bulletins'
@@ -776,7 +789,7 @@ export default function AdminWorkspace({
 
   const [activeTab, setActiveTab] = useState<AdminTab>('command');
   const [moderationSubView, setModerationSubView] = useState<
-    'verification' | 'moderation' | 'civic'
+    'verification' | 'listing_reviews' | 'moderation' | 'civic'
   >('verification');
   const [escrowSubView, setEscrowSubView] = useState<
     'pick_n_drop' | 'payments_queue' | 'print_settlements'
@@ -854,6 +867,13 @@ export default function AdminWorkspace({
     if (!rawTab) return;
     queueMicrotask(() => {
       if (
+        rawTab === 'official' ||
+        rawTab === 'official_assets' ||
+        rawTab === 'official_print' ||
+        rawTab === 'printswift'
+      ) {
+        setActiveTab('official_assets');
+      } else if (
         rawTab === 'plans' ||
         rawTab === 'rates_plans' ||
         rawTab === 'subscription_plans' ||
@@ -1003,6 +1023,7 @@ export default function AdminWorkspace({
 
   // In-Console Live Preview Modal state (preserves console state and works for pending/draft items)
   const [previewListing, setPreviewListing] = useState<Listing | null>(null);
+  const [inspectPinListing, setInspectPinListing] = useState<Listing | null>(null);
   const { confirm: confirmModeration, dialog: moderationConfirmDialog } =
     useConfirmDialogState();
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>(
@@ -1816,10 +1837,10 @@ export default function AdminWorkspace({
       {
         id: 'verification',
         header: 'Verification Badge',
-        accessor: (r) => r.verificationStatus,
+        accessor: (r) => formatDbEnumLabel(r.verificationStatus, 'Unverified'),
         render: (r) => (
           <span className="rounded bg-[var(--ps-surface-alt)] px-2 py-0.5 text-xs font-medium">
-            {r.verificationStatus.replace(/_/g, ' ')}
+            {formatDbEnumLabel(r.verificationStatus, 'Unverified')}
           </span>
         ),
       },
@@ -1854,26 +1875,46 @@ export default function AdminWorkspace({
         header: 'Inspect',
         accessor: (r) => r.id,
         align: 'right',
-        render: (r) => (
-          <div className="flex justify-end gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPreviewListing(r)}
-              className="rounded border border-[var(--ps-border)] px-2 py-1 text-xs font-medium text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-            >
-              Preview
-            </button>
-            <button
-              type="button"
-              data-testid={`admin-locate-on-map-${r.id}`}
-              aria-label={`Locate ${r.title} on Discovery Map`}
-              onClick={() => onOpenListingOnMap(r.id)}
-              className="rounded border border-[var(--ps-border)] px-2 py-1 text-xs font-medium text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)]"
-            >
-              Map Pin
-            </button>
-          </div>
-        ),
+        render: (r) => {
+          const isPubliclyActive =
+            r.status === 'published' &&
+            (!r.lifecycle_status || r.lifecycle_status === 'active');
+          return (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPreviewListing(r)}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>{isPubliclyActive ? 'Preview' : 'Preview Draft'}</span>
+              </button>
+              {isPubliclyActive ? (
+                <button
+                  type="button"
+                  data-testid={`admin-locate-on-map-${r.id}`}
+                  aria-label={`Inspect ${r.title} on Explore`}
+                  onClick={() => onOpenListingOnMap(r.id)}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <span>Inspect on Explore</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid={`admin-inspect-pin-${r.id}`}
+                  aria-label={`Inspect pin for ${r.title}`}
+                  onClick={() => setInspectPinListing(r)}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  <span>Inspect Pin</span>
+                </button>
+              )}
+            </div>
+          );
+        },
       },
     ],
     [
@@ -1921,11 +1962,11 @@ export default function AdminWorkspace({
       {
         id: 'status',
         header: 'Queue Status',
-        accessor: (item) => item.status,
+        accessor: (item) => formatDbEnumLabel(item.status, 'Pending'),
         sortValue: (item) => item.status,
         render: (item) => (
-          <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase text-amber-700 dark:text-amber-300">
-            {item.status.replace(/_/g, ' ')}
+          <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+            {formatDbEnumLabel(item.status, 'Pending')}
           </span>
         ),
       },
@@ -1935,7 +1976,23 @@ export default function AdminWorkspace({
         accessor: (item) => item.id,
         align: 'right',
         render: (item) => (
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPreviewListing(item)}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>Preview Draft</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspectPinListing(item)}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              <span>Inspect Pin</span>
+            </button>
             <ModerationControls
               listingId={item.id}
               disabled={!canManageVerification && !canManageListings}
@@ -2273,8 +2330,19 @@ export default function AdminWorkspace({
               icon: Shield,
               items: [
                 {
+                  id: 'moderation_civic',
+                  label: 'Approvals & Reviews',
+                  shortLabel: 'Approvals',
+                  icon: Flag,
+                  badge:
+                    (liveAdminBadges.adminBreakdown.civicReports > 0
+                      ? liveAdminBadges.adminBreakdown.civicReports
+                      : commandMetrics.openModeration) +
+                    commandMetrics.pendingVerifications,
+                },
+                {
                   id: 'listings',
-                  label: 'Listings Queue',
+                  label: 'Listings',
                   shortLabel: 'Listings',
                   icon: Database,
                   badge:
@@ -2284,7 +2352,7 @@ export default function AdminWorkspace({
                 },
                 {
                   id: 'partner_applications',
-                  label: 'Partner Applications & KYC',
+                  label: 'Partners',
                   shortLabel: 'Partners',
                   icon: UserCheck,
                   hidden: !isSuperAdminExclusive,
@@ -2292,7 +2360,7 @@ export default function AdminWorkspace({
                 },
                 {
                   id: 'bulletins',
-                  label: 'Bulletins & Notices',
+                  label: 'Bulletins',
                   shortLabel: 'Bulletins',
                   icon: Newspaper,
                   hidden: !['admin', 'super_admin'].includes(
@@ -2301,25 +2369,28 @@ export default function AdminWorkspace({
                   badge: liveAdminBadges.adminBreakdown.bulletinReports,
                 },
                 {
-                  id: 'moderation_civic',
-                  label: 'Reviews, Moderation & Civic',
-                  shortLabel: 'Moderation',
-                  icon: Flag,
-                  badge:
-                    (liveAdminBadges.adminBreakdown.civicReports > 0
-                      ? liveAdminBadges.adminBreakdown.civicReports
-                      : commandMetrics.openModeration) +
-                    commandMetrics.pendingVerifications,
-                },
-                {
                   id: 'escrow_disputes',
-                  label: 'Escrow, Fleet & Disputes',
+                  label: 'Escrow & Disputes',
                   shortLabel: 'Escrow',
                   icon: Truck,
                   hidden: !['admin', 'super_admin'].includes(
                     String(adminRoleDisplay || '').toLowerCase()
                   ),
                   badge: liveAdminBadges.adminBreakdown.paymentIntents,
+                },
+              ],
+            },
+            {
+              id: 'official',
+              label: 'Official',
+              icon: Sparkles,
+              items: [
+                {
+                  id: 'official_assets',
+                  label: 'Official Assets',
+                  shortLabel: 'Official',
+                  icon: Sparkles,
+                  hidden: !isSuperAdminExclusive,
                 },
               ],
             },
@@ -2546,20 +2617,45 @@ export default function AdminWorkspace({
         </div>
       )}
 
+      {/* DEDICATED TOP-LEVEL OFFICIAL ASSETS CONSOLE */}
+      {activeTab === 'official_assets' && isSuperAdminExclusive && (
+        <OfficialAssetsTab onNotify={setAdminNotice} />
+      )}
+
       {/* OPERATIONS: LISTINGS QUEUE & REVIEWS */}
       {activeTab === 'listings' && (
         <div className="space-y-4">
           {isSuperAdminExclusive && (
-            <ScrollableTabRail
-              ariaLabel="Listings queue views"
-              activeId={listingsSubView}
-              onSelect={setListingsSubView}
-              items={[
-                { id: 'master', label: 'Listing Master Table' },
-                { id: 'vehicles', label: 'Fleet & Vehicles' },
-                { id: 'reviews', label: 'Pending Media & Listing Reviews' },
-              ]}
-            />
+            <>
+              <div className="md:hidden">
+                <CustomSelectModal
+                  value={listingsSubView}
+                  onChange={(val) =>
+                    setListingsSubView(val as 'master' | 'vehicles' | 'reviews')
+                  }
+                  label="Listings View"
+                  hideLabel
+                  placeholder="Select listings view"
+                  options={[
+                    { value: 'master', label: 'Listing Master Table' },
+                    { value: 'vehicles', label: 'Fleet & Vehicles' },
+                    { value: 'reviews', label: 'Pending Media & Listing Reviews' },
+                  ]}
+                />
+              </div>
+              <div className="hidden md:block">
+                <ScrollableTabRail
+                  ariaLabel="Listings queue views"
+                  activeId={listingsSubView}
+                  onSelect={setListingsSubView}
+                  items={[
+                    { id: 'master', label: 'Listing Master Table' },
+                    { id: 'vehicles', label: 'Fleet & Vehicles' },
+                    { id: 'reviews', label: 'Pending Media & Listing Reviews' },
+                  ]}
+                />
+              </div>
+            </>
           )}
 
           {listingsSubView === 'reviews' && isSuperAdminExclusive ? (
@@ -2579,6 +2675,119 @@ export default function AdminWorkspace({
               columns={masterListingColumns}
               rowKey={(r) => r.id}
               exportFilename="printswift-master-listings"
+              renderMobileCard={(r) => {
+                const isPubliclyActive =
+                  r.status === 'published' &&
+                  (!r.lifecycle_status || r.lifecycle_status === 'active');
+                return (
+                  <div className="space-y-3">
+                    {/* Row 1: Title + Status Badge */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
+                          {r.title}
+                        </div>
+                        <div className="text-xs text-[var(--ps-text-muted)] mt-0.5">
+                          {r.locality} · Owner: {r.ownerName}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                          isPubliclyActive
+                            ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                            : 'border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {formatDbEnumLabel(r.status, 'Draft')}
+                      </span>
+                    </div>
+
+                    {/* Row 2: Metadata Chips */}
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                        {CATEGORY_LABELS[r.category] ||
+                          formatDbEnumLabel(r.category, 'General')}
+                      </span>
+                      <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-medium text-[var(--ps-text-muted)]">
+                        {formatDbEnumLabel(r.verificationStatus, 'Unverified')}
+                      </span>
+                      {r.category === 'real_estate' && (
+                        <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-medium text-[var(--ps-text-muted)]">
+                          {(r.realEstateDetails?.panoramas?.length || 0) > 0
+                            ? `360° (${r.realEstateDetails?.panoramas.length})`
+                            : 'No 360°'}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Row 3: Status Selector + Primary Actions */}
+                    <div className="flex flex-col gap-2 pt-2 border-t border-[var(--ps-border)]/70">
+                      <CustomSelectModal
+                        value={r.status}
+                        disabled={!canManageListings}
+                        label={`Status for ${r.title}`}
+                        hideLabel
+                        placeholder="Status"
+                        className="w-full"
+                        onChange={(nextVal) => {
+                          const next = nextVal as ListingStatus;
+                          const res = changeListingStatus(r.id, next);
+                          setAdminNotice({
+                            type: res.ok ? 'success' : 'error',
+                            text: res.message,
+                          });
+                        }}
+                        options={[
+                          { value: 'published', label: 'Published' },
+                          { value: 'draft', label: 'Draft' },
+                          { value: 'submitted', label: 'Submitted' },
+                          {
+                            value: 'pending_verification',
+                            label: 'Pending Verification',
+                          },
+                          {
+                            value: 'changes_requested',
+                            label: 'Changes Requested',
+                          },
+                          { value: 'suspended', label: 'Suspended' },
+                          { value: 'archived', label: 'Archived' },
+                        ]}
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewListing(r)}
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>
+                            {isPubliclyActive ? 'Preview' : 'Preview Draft'}
+                          </span>
+                        </button>
+                        {isPubliclyActive ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenListingOnMap(r.id)}
+                            className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
+                          >
+                            <span>Inspect on Explore</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setInspectPinListing(r)}
+                            className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                          >
+                            <MapPin className="h-3.5 w-3.5" />
+                            <span>Inspect Pin</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }}
               bulkActions={
                 canManageListings
                   ? [
@@ -2665,26 +2874,83 @@ export default function AdminWorkspace({
         </div>
       )}
 
-      {/* OPERATIONS: REVIEWS, MODERATION & CIVIC SUB-SWITCHER (Consolidated live Supabase queues — P2-06) */}
+      {/* OPERATIONS: APPROVALS & REVIEWS SUB-SWITCHER */}
       {activeTab === 'moderation_civic' && (
-        <ScrollableTabRail
-          ariaLabel="Moderation and civic views"
-          activeId={moderationSubView}
-          onSelect={setModerationSubView}
-          items={[
-            {
-              id: 'verification',
-              label: 'Verification Queue',
-              badge: verificationQueueListings.length,
-            },
-            { id: 'civic', label: 'Public & Civic Desk' },
-          ]}
-        />
+        <div className="mb-4">
+          <div className="md:hidden">
+            <CustomSelectModal
+              value={moderationSubView === 'moderation' ? 'verification' : moderationSubView}
+              onChange={(val) =>
+                setModerationSubView(
+                  val as 'verification' | 'listing_reviews' | 'civic'
+                )
+              }
+              label="Approvals & Reviews Queue"
+              hideLabel
+              placeholder="Select queue"
+              options={[
+                {
+                  value: 'verification',
+                  label: `Pending Listings (${verificationQueueListings.length})`,
+                },
+                ...(isSuperAdminExclusive
+                  ? [
+                      {
+                        value: 'listing_reviews',
+                        label: 'Media & Content Reviews',
+                      },
+                    ]
+                  : []),
+                { value: 'civic', label: 'Public & Civic Desk' },
+              ]}
+            />
+          </div>
+          <div className="hidden md:block">
+            <ScrollableTabRail
+              ariaLabel="Approvals and reviews queues"
+              activeId={moderationSubView === 'moderation' ? 'verification' : moderationSubView}
+              onSelect={(next) =>
+                setModerationSubView(
+                  next as 'verification' | 'listing_reviews' | 'civic'
+                )
+              }
+              items={[
+                {
+                  id: 'verification',
+                  label: 'Pending Listings',
+                  badge: verificationQueueListings.length,
+                },
+                ...(isSuperAdminExclusive
+                  ? ([
+                      {
+                        id: 'listing_reviews',
+                        label: 'Media & Content Reviews',
+                      },
+                    ] as const)
+                  : ([] as const)),
+                { id: 'civic', label: 'Public & Civic Desk' },
+              ]}
+            />
+          </div>
+        </div>
       )}
+
+      {/* MEDIA & CONTENT REVIEWS SUB-VIEW */}
+      {activeTab === 'moderation_civic' &&
+        moderationSubView === 'listing_reviews' &&
+        isSuperAdminExclusive && (
+          <MasterControlConsole
+            controlledSubTab="listing_reviews"
+            hideChrome={true}
+            serverVerifiedSuperAdmin={isSuperAdminExclusive}
+            onNotice={setAdminNotice}
+          />
+        )}
 
       {/* VERIFICATION CENTRE SUB-VIEW */}
       {activeTab === 'moderation_civic' &&
-        moderationSubView !== 'civic' && (
+        moderationSubView !== 'civic' &&
+        moderationSubView !== 'listing_reviews' && (
         <div className="space-y-6">
           <DataTable
             title={`Verification Queue (${verificationQueueListings.length})`}
@@ -2695,6 +2961,64 @@ export default function AdminWorkspace({
             searchPlaceholder="Search pending listings..."
             exportFilename="printswift-verification-queue"
             emptyMessage="No listings are currently pending moderation in the Verification Queue."
+            renderMobileCard={(item) => (
+              <div className="space-y-3">
+                {/* Row 1: Title + Status Badge */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
+                      {item.title}
+                    </div>
+                    <div className="text-xs text-[var(--ps-text-muted)] mt-0.5">
+                      {item.locality} · Owner: {item.ownerName}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                    {formatDbEnumLabel(item.status, 'Pending')}
+                  </span>
+                </div>
+
+                {/* Row 2: Metadata Chips */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-semibold text-[var(--ps-accent)]">
+                    {CATEGORY_LABELS[item.category] ||
+                      formatDbEnumLabel(item.category, 'General')}
+                  </span>
+                  <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-mono text-[10px] text-[var(--ps-text-muted)]">
+                    ID: {item.id.slice(0, 8)}
+                  </span>
+                </div>
+
+                {/* Row 3: Primary Actions */}
+                <div className="flex flex-col gap-2 pt-2 border-t border-[var(--ps-border)]/70">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewListing(item)}
+                      className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>Preview Draft</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInspectPinListing(item)}
+                      className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
+                    >
+                      <MapPin className="h-3.5 w-3.5" />
+                      <span>Inspect Pin</span>
+                    </button>
+                  </div>
+                  <div className="flex justify-end">
+                    <ModerationControls
+                      listingId={item.id}
+                      disabled={!canManageVerification && !canManageListings}
+                      onModerate={handleModerateListing}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
             bulkActions={
               canManageVerification || canManageListings
                 ? [
@@ -2763,33 +3087,69 @@ export default function AdminWorkspace({
         />
       )}
 
-      {/* OPERATIONS: ESCROW, FLEET & DISPUTES */}
+      {/* OPERATIONS: ESCROW & DISPUTES */}
       {activeTab === 'escrow_disputes' &&
         ['admin', 'super_admin'].includes(
           String(adminRoleDisplay || '').toLowerCase()
         ) && (
           <div className="space-y-4">
-            <ScrollableTabRail
-              ariaLabel="Escrow and settlements views"
-              activeId={escrowSubView}
-              onSelect={setEscrowSubView}
-              items={[
-                { id: 'pick_n_drop', label: 'Pick N Drop, Fleet & Escrow' },
-                ...(isSuperAdminExclusive
-                  ? ([
-                      {
-                        id: 'payments_queue',
-                        label: 'Payment Verification Queue',
-                        badge:
-                          liveAdminBadges.adminBreakdown.paymentIntents > 0
-                            ? liveAdminBadges.adminBreakdown.paymentIntents
-                            : undefined,
-                      },
-                      { id: 'print_settlements', label: 'Print & Settlements' },
-                    ] as const)
-                  : ([] as const)),
-              ]}
-            />
+            <div className="md:hidden">
+              <CustomSelectModal
+                value={escrowSubView}
+                onChange={(val) =>
+                  setEscrowSubView(
+                    val as 'pick_n_drop' | 'payments_queue' | 'print_settlements'
+                  )
+                }
+                label="Escrow & Disputes Queue"
+                hideLabel
+                placeholder="Select escrow queue"
+                options={[
+                  { value: 'pick_n_drop', label: 'Pick N Drop, Fleet & Escrow' },
+                  ...(isSuperAdminExclusive
+                    ? [
+                        {
+                          value: 'payments_queue',
+                          label:
+                            liveAdminBadges.adminBreakdown.paymentIntents > 0
+                              ? `Payment Verification Queue (${liveAdminBadges.adminBreakdown.paymentIntents})`
+                              : 'Payment Verification Queue',
+                        },
+                        {
+                          value: 'print_settlements',
+                          label: 'Escrow Settlements & Vault',
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
+            <div className="hidden md:block">
+              <ScrollableTabRail
+                ariaLabel="Escrow and settlements views"
+                activeId={escrowSubView}
+                onSelect={setEscrowSubView}
+                items={[
+                  { id: 'pick_n_drop', label: 'Pick N Drop, Fleet & Escrow' },
+                  ...(isSuperAdminExclusive
+                    ? ([
+                        {
+                          id: 'payments_queue',
+                          label: 'Payment Verification Queue',
+                          badge:
+                            liveAdminBadges.adminBreakdown.paymentIntents > 0
+                              ? liveAdminBadges.adminBreakdown.paymentIntents
+                              : undefined,
+                        },
+                        {
+                          id: 'print_settlements',
+                          label: 'Escrow Settlements & Vault',
+                        },
+                      ] as const)
+                    : ([] as const)),
+                ]}
+              />
+            </div>
 
             {escrowSubView === 'pick_n_drop' && (
               <MediatorDeskRedirectCard />
@@ -2811,24 +3171,48 @@ export default function AdminWorkspace({
       {/* PLATFORM BUILDERS: HOMEPAGE & PROMOS (v29a) */}
       {activeTab === 'homepage_builder' && isSuperAdminExclusive && (
         <div className="space-y-4">
-          <ScrollableTabRail
-            ariaLabel="Homepage and promos sections"
-            testId="homepage-promos-subtab-rail"
-            activeId={homepageSubView}
-            onSelect={setHomepageSubView}
-            items={[
-              { id: 'builder', label: 'Homepage Sections' },
-              { id: 'banners', label: 'Announcements & Banners' },
-              {
-                id: 'featured',
-                label: 'Featured Slots',
-                badge:
-                  liveAdminBadges.adminBreakdown.featuredRequests > 0
-                    ? liveAdminBadges.adminBreakdown.featuredRequests
-                    : undefined,
-              },
-            ]}
-          />
+          <div className="md:hidden">
+            <CustomSelectModal
+              value={homepageSubView}
+              onChange={(val) =>
+                setHomepageSubView(val as 'builder' | 'banners' | 'featured')
+              }
+              label="Homepage & Promos View"
+              hideLabel
+              placeholder="Select view"
+              options={[
+                { value: 'builder', label: 'Homepage Sections' },
+                { value: 'banners', label: 'Announcements & Banners' },
+                {
+                  value: 'featured',
+                  label:
+                    liveAdminBadges.adminBreakdown.featuredRequests > 0
+                      ? `Featured Slots (${liveAdminBadges.adminBreakdown.featuredRequests})`
+                      : 'Featured Slots',
+                },
+              ]}
+            />
+          </div>
+          <div className="hidden md:block">
+            <ScrollableTabRail
+              ariaLabel="Homepage and promos sections"
+              testId="homepage-promos-subtab-rail"
+              activeId={homepageSubView}
+              onSelect={setHomepageSubView}
+              items={[
+                { id: 'builder', label: 'Homepage Sections' },
+                { id: 'banners', label: 'Announcements & Banners' },
+                {
+                  id: 'featured',
+                  label: 'Featured Slots',
+                  badge:
+                    liveAdminBadges.adminBreakdown.featuredRequests > 0
+                      ? liveAdminBadges.adminBreakdown.featuredRequests
+                      : undefined,
+                },
+              ]}
+            />
+          </div>
 
           {homepageSubView === 'builder' && (
             <HomepageBuilder mode="homepage_only" onNotice={setAdminNotice} />
@@ -2910,15 +3294,32 @@ export default function AdminWorkspace({
       {/* PEOPLE & GOVERNANCE: SUBSCRIBERS & REFERRALS (v15b) */}
       {activeTab === 'subscribers' && isSuperAdminExclusive && (
         <div className="space-y-4">
-          <ScrollableTabRail
-            ariaLabel="Subscribers and referrals views"
-            activeId={subscribersSubView}
-            onSelect={setSubscribersSubView}
-            items={[
-              { id: 'subscribers', label: 'Subscribers & Overrides' },
-              { id: 'referrals', label: 'Referrals & Fees' },
-            ]}
-          />
+          <div className="md:hidden">
+            <CustomSelectModal
+              value={subscribersSubView}
+              onChange={(val) =>
+                setSubscribersSubView(val as 'subscribers' | 'referrals')
+              }
+              label="Subscribers & Referrals View"
+              hideLabel
+              placeholder="Select view"
+              options={[
+                { value: 'subscribers', label: 'Subscribers & Overrides' },
+                { value: 'referrals', label: 'Referrals & Fees' },
+              ]}
+            />
+          </div>
+          <div className="hidden md:block">
+            <ScrollableTabRail
+              ariaLabel="Subscribers and referrals views"
+              activeId={subscribersSubView}
+              onSelect={setSubscribersSubView}
+              items={[
+                { id: 'subscribers', label: 'Subscribers & Overrides' },
+                { id: 'referrals', label: 'Referrals & Fees' },
+              ]}
+            />
+          </div>
 
           {subscribersSubView === 'subscribers' ? (
             <SubscribersManager onNotice={setAdminNotice} />
@@ -3145,6 +3546,27 @@ export default function AdminWorkspace({
             : null
         }
         onClose={() => setPreviewListing(null)}
+      />
+
+      <InspectPinModal
+        target={
+          inspectPinListing
+            ? {
+                id: inspectPinListing.id,
+                title: inspectPinListing.title,
+                locality: inspectPinListing.locality,
+                address: inspectPinListing.address,
+                coordinates: inspectPinListing.coordinates,
+                boundaryPolygon:
+                  inspectPinListing.realEstateDetails?.boundaryPolygon,
+                boundaryGeoJson: inspectPinListing.boundary_geojson,
+                listingVertical: inspectPinListing.listing_vertical,
+                status: inspectPinListing.status,
+                lifecycleStatus: inspectPinListing.lifecycle_status,
+              }
+            : null
+        }
+        onClose={() => setInspectPinListing(null)}
       />
 
       {moderationConfirmDialog}

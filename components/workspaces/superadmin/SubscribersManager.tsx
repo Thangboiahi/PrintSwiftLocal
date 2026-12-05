@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarPlus,
   Clock,
+  Crown,
   RefreshCw,
   RotateCcw,
   Search,
@@ -26,6 +27,10 @@ import {
   type PlanEntitlementsOverride,
 } from '@/lib/subscriptions/entitlements';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import {
+  ManualSubscriptionModal,
+  type ManualSubscriptionTargetUser,
+} from '@/components/workspaces/superadmin/ManualSubscriptionModal';
 
 type SubscriptionStatus =
   | 'active'
@@ -573,6 +578,8 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
 
   const [rows, setRows] = useState<SubscriberRow[]>([]);
   const [plans, setPlans] = useState<PlanOption[]>([]);
+  const [assignTargetUser, setAssignTargetUser] =
+    useState<ManualSubscriptionTargetUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -960,6 +967,14 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         />
       )}
 
+      <ManualSubscriptionModal
+        isOpen={Boolean(assignTargetUser)}
+        targetUser={assignTargetUser}
+        onClose={() => setAssignTargetUser(null)}
+        onAssigned={() => void loadData()}
+        onNotice={onNotice}
+      />
+
       {/* Header & Controls */}
       <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1157,6 +1172,25 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
 
                     <button
                       type="button"
+                      onClick={() =>
+                        setAssignTargetUser({
+                          id: sub.user_id,
+                          name: sub.user_name,
+                          email: sub.user_email,
+                          role: sub.user_role,
+                          currentPlanTitle: sub.plan_title,
+                          currentPlanEndsAt: sub.ends_at,
+                          currentStatus: sub.status,
+                        })
+                      }
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                    >
+                      <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                      <span>Assign Plan</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => openManageModal(sub)}
                       className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                     >
@@ -1322,6 +1356,25 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
                               <span>Reset Trial</span>
                             </button>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAssignTargetUser({
+                                id: sub.user_id,
+                                name: sub.user_name,
+                                email: sub.user_email,
+                                role: sub.user_role,
+                                currentPlanTitle: sub.plan_title,
+                                currentPlanEndsAt: sub.ends_at,
+                                currentStatus: sub.status,
+                              })
+                            }
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                          >
+                            <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                            <span>Assign Plan</span>
+                          </button>
 
                           <button
                             type="button"

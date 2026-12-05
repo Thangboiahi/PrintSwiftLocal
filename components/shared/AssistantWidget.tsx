@@ -1249,7 +1249,15 @@ export function AssistantWidget() {
     return null;
   }
 
-  const isLauncherHidden = isOverlayOpen || (!isOpen && isPndDrawerOpen);
+  const isWorkspaceOrAdminRoute = Boolean(
+    pathname &&
+      (pathname === '/admin' ||
+        pathname.startsWith('/admin/') ||
+        pathname === '/workspace' ||
+        pathname.startsWith('/workspace/'))
+  );
+  const isLauncherHidden =
+    isOverlayOpen || (!isOpen && (isPndDrawerOpen || isWorkspaceOrAdminRoute));
 
   const portalContent = (
     <div
@@ -1261,7 +1269,7 @@ export function AssistantWidget() {
     >
       <AnimatePresence mode="wait">
         {!isOpen ? (
-          isLauncherReady && (
+          !isWorkspaceOrAdminRoute && isLauncherReady && (
             <motion.div
               key="assistant-dock"
               drag={!isLauncherHidden}
@@ -1359,16 +1367,12 @@ export function AssistantWidget() {
               data-testid="assistant-widget-panel"
               className={`pointer-events-auto fixed shadow-2xl bg-white dark:bg-slate-900 flex flex-col z-[100] ${
                 isMobileViewport
-                  ? 'inset-x-0 bottom-0 w-full max-w-full h-[78dvh] max-h-[78dvh] overflow-hidden rounded-t-2xl border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]'
+                  ? 'inset-x-0 bottom-0 w-full max-w-full h-[78dvh] max-h-[78dvh] overflow-hidden rounded-t-2xl pb-[env(safe-area-inset-bottom)]'
                   : 'w-[min(390px,calc(100vw-24px))] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800'
               }`}
             >
-              {/* Drag / Drawer Handle Bar */}
-              {isMobileViewport ? (
-                <div className="w-full pt-2 pb-1 bg-theme-primary flex items-center justify-center shrink-0 select-none">
-                  <div className="w-10 h-1 rounded-full bg-white/40" />
-                </div>
-              ) : (
+              {/* Desktop Drag Handle Bar (mobile handle is seamlessly merged into header below) */}
+              {!isMobileViewport && (
                 <div
                   onPointerDown={(e) => panelDragControls.start(e)}
                   className="w-full h-6 cursor-grab active:cursor-grabbing bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center shrink-0 border-b border-slate-200 dark:border-slate-800 select-none touch-none hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
@@ -1378,43 +1382,50 @@ export function AssistantWidget() {
                 </div>
               )}
 
-              {/* Header Bar */}
-              <div className="flex items-center justify-between gap-2 bg-theme-primary px-3.5 py-2.5 text-theme-primary-foreground select-none shrink-0 shadow-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/20">
-                    <BotMessageSquare className="h-4 w-4 text-theme-primary-foreground" />
+              {/* Unified Header Bar (includes mobile drag pill inside one seamless bg-theme-primary container) */}
+              <div className="bg-theme-primary text-theme-primary-foreground select-none shrink-0 shadow-xs">
+                {isMobileViewport && (
+                  <div className="w-full pt-2.5 pb-1 flex items-center justify-center">
+                    <div className="w-10 h-1 rounded-full bg-white/40" />
                   </div>
-                  <div className="min-w-0">
-                    <span className="text-xs font-bold tracking-tight truncate block leading-tight">
-                      {shortName} Help &amp; Guides
-                    </span>
-                    <span className="text-[10px] opacity-85 block leading-none">
-                      Step-by-step guides &amp; Lamka support
-                    </span>
+                )}
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/20">
+                      <BotMessageSquare className="h-4 w-4 text-theme-primary-foreground" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold tracking-tight truncate block leading-tight">
+                        {shortName} Help &amp; Guides
+                      </span>
+                      <span className="text-[10px] opacity-85 block leading-none">
+                        Step-by-step guides &amp; Lamka support
+                      </span>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleResetChat}
-                    title="Reset conversation"
-                    aria-label="Reset conversation"
-                    data-testid="assistant-widget-reset-btn"
-                    className="inline-flex min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsOpen(false)}
-                    title={`Close ${shortName} Help`}
-                    aria-label={`Close ${shortName} Help`}
-                    data-testid="assistant-widget-close-btn"
-                    className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1.5 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleResetChat}
+                      title="Reset conversation"
+                      aria-label="Reset conversation"
+                      data-testid="assistant-widget-reset-btn"
+                      className="inline-flex min-h-[44px] min-w-[44px] -my-2 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsOpen(false)}
+                      title={`Close ${shortName} Help`}
+                      aria-label={`Close ${shortName} Help`}
+                      data-testid="assistant-widget-close-btn"
+                      className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-1.5 items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-white/20 transition cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
 

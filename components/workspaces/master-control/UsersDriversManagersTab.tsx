@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BadgeCheck,
+  Crown,
   Lock,
   RefreshCw,
   Shield,
@@ -21,6 +22,10 @@ import {
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import {
+  ManualSubscriptionModal,
+  type ManualSubscriptionTargetUser,
+} from '@/components/workspaces/superadmin/ManualSubscriptionModal';
 
 interface UserRoleRow {
   id: string;
@@ -53,6 +58,14 @@ const ROLE_OPTIONS: CustomSelectOption[] = [
 export function UsersDriversManagersTab() {
   const [users, setUsers] = useState<UserRoleRow[]>([]);
   const [drivers, setDrivers] = useState<DriverKycRow[]>([]);
+  const [userPlanMap, setUserPlanMap] = useState<
+    Record<
+      string,
+      { planTitle: string; endsAt: string | null; status: string }
+    >
+  >({});
+  const [assignTargetUser, setAssignTargetUser] =
+    useState<ManualSubscriptionTargetUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -65,7 +78,7 @@ export function UsersDriversManagersTab() {
     }
     setIsLoading(true);
     try {
-      const [usersRes, driversRes] = await Promise.allSettled([
+      const [usersRes, driversRes, subsRes, plansRes] = await Promise.allSettled([
         supabase
           .from('profiles')
           .select('id, full_name, name, email, role')
@@ -76,6 +89,13 @@ export function UsersDriversManagersTab() {
           .select('id, profile_id, full_name, kyc_verified, kyc_status, is_online')
           .order('created_at', { ascending: false })
           .limit(80),
+        supabase
+          .from('user_subscriptions')
+          .select('user_id, plan_id, status, ends_at, expires_at, updated_at')
+          .in('status', ['active', 'trialing'])
+          .order('updated_at', { ascending: false })
+          .limit(300),
+        supabase.from('subscription_plans').select('id, title, name'),
       ]);
 
       if (
@@ -108,6 +128,44 @@ export function UsersDriversManagersTab() {
             is_online: Boolean(r.is_online),
           }))
         );
+      }
+
+      if (
+        subsRes.status === 'fulfilled' &&
+        !subsRes.value.error &&
+        Array.isArray(subsRes.value.data)
+      ) {
+        const planTitleById = new Map<string, string>();
+        if (
+          plansRes.status === 'fulfilled' &&
+          !plansRes.value.error &&
+          Array.isArray(plansRes.value.data)
+        ) {
+          for (const p of plansRes.value.data as Array<Record<string, unknown>>) {
+            planTitleById.set(
+              String(p.id),
+              String(p.title || p.name || 'Active Plan').trim()
+            );
+          }
+        }
+        const nextPlanMap: Record<
+          string,
+          { planTitle: string; endsAt: string | null; status: string }
+        > = {};
+        for (const s of subsRes.value.data as Array<Record<string, unknown>>) {
+          const uid = String(s.user_id || '');
+          if (!uid || nextPlanMap[uid]) continue;
+          nextPlanMap[uid] = {
+            planTitle: planTitleById.get(String(s.plan_id || '')) || 'Active Plan',
+            endsAt: s.ends_at
+              ? String(s.ends_at)
+              : s.expires_at
+                ? String(s.expires_at)
+                : null,
+            status: String(s.status || 'active'),
+          };
+        }
+        setUserPlanMap(nextPlanMap);
       }
     } catch {
       // Non-blocking
@@ -294,80 +352,171 @@ export function UsersDriversManagersTab() {
           <>
             {/* Mobile stacked cards */}
             <div className="space-y-2.5 md:hidden">
-              {filteredUsers.map((u) => (
-                <div
-                  key={u.id}
-                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
-                >
-                  <div>
-                    <p className="font-bold text-[var(--ps-text)]">{u.full_name}</p>
-                    <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                      {u.email || 'No email'}
-                    </p>
+              {filteredUsers.map((u) => {
+                const activePlan = userPlanMap[u.id];
+                return (
+                  <div
+                    key={u.id}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[var(--ps-text)] truncate">
+                          {u.full_name}
+                        </p>
+                        <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                          {u.email || 'No email'}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                          activePlan
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                        }`}
+                      >
+                        <Crown className="h-3 w-3 shrink-0" />
+                        <span>{activePlan ? activePlan.planTitle : 'Free Tier'}</span>
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      {u.role === 'super_admin' ? (
+                        <span
+                          title="Managed via SQL migration only"
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
+                        >
+                          <Lock className="h-3.5 w-3.5 shrink-0" />
+                          <span>Super Admin · Locked</span>
+                        </span>
+                      ) : (
+                        <CustomSelectModal
+                          options={ROLE_OPTIONS}
+                          value={u.role}
+                          onChange={(val) => void handleSetRole(u, val)}
+                          className="[&>button]:min-h-[44px]"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAssignTargetUser({
+                            id: u.id,
+                            name: u.full_name,
+                            email: u.email,
+                            role: u.role,
+                            currentPlanTitle: activePlan?.planTitle ?? null,
+                            currentPlanEndsAt: activePlan?.endsAt ?? null,
+                            currentStatus: activePlan?.status ?? null,
+                          })
+                        }
+                        data-testid={`assign-plan-user-mobile-${u.id}`}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                      >
+                        <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                        <span>Assign Plan</span>
+                      </button>
+                    </div>
                   </div>
-                  {u.role === 'super_admin' ? (
-                    <span
-                      title="Managed via SQL migration only"
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
-                    >
-                      <Lock className="h-3.5 w-3.5 shrink-0" />
-                      <span>Super Admin · Locked</span>
-                    </span>
-                  ) : (
-                    <CustomSelectModal
-                      options={ROLE_OPTIONS}
-                      value={u.role}
-                      onChange={(val) => void handleSetRole(u, val)}
-                      className="[&>button]:min-h-[44px]"
-                    />
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Desktop table */}
             <div className="hidden md:block">
               <ResponsiveTableScroll>
-                <table className="w-full text-left border-collapse min-w-[600px]">
+                <table className="w-full text-left border-collapse min-w-[700px]">
                   <thead>
                     <tr className="border-b border-[var(--ps-border)] text-[10px] uppercase tracking-wider text-[var(--ps-text-muted)]">
                       <th className="py-2 px-3">User</th>
                       <th className="py-2 px-3">Email</th>
-                      <th className="py-2 px-3 text-right">Platform Role</th>
+                      <th className="py-2 px-3">Active Plan</th>
+                      <th className="py-2 px-3 text-right">Role &amp; Subscription</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--ps-border)]/60">
-                    {filteredUsers.map((u) => (
-                      <tr key={u.id}>
-                        <td className="py-2.5 px-3 font-semibold text-[var(--ps-text)]">
-                          {u.full_name}
-                        </td>
-                        <td className="py-2.5 px-3 text-[var(--ps-text-muted)]">
-                          {u.email}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {u.role === 'super_admin' ? (
+                    {filteredUsers.map((u) => {
+                      const activePlan = userPlanMap[u.id];
+                      return (
+                        <tr key={u.id}>
+                          <td className="py-2.5 px-3 font-semibold text-[var(--ps-text)]">
+                            {u.full_name}
+                          </td>
+                          <td className="py-2.5 px-3 text-[var(--ps-text-muted)]">
+                            {u.email}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
                             <span
-                              data-testid={`locked-superadmin-badge-${u.id}`}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
-                              title="Managed via SQL migration only"
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                                activePlan
+                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                              }`}
                             >
-                              <Lock className="h-3.5 w-3.5 shrink-0" />
-                              <span>Super Admin · Locked</span>
+                              <Crown className="h-3 w-3 shrink-0" />
+                              <span>
+                                {activePlan
+                                  ? `${activePlan.planTitle}${
+                                      activePlan.endsAt
+                                        ? ` · Exp ${new Date(
+                                            activePlan.endsAt
+                                          ).toLocaleDateString('en-IN', {
+                                            day: '2-digit',
+                                            month: 'short',
+                                          })}`
+                                        : ''
+                                    }`
+                                  : 'Free Tier'}
+                              </span>
                             </span>
-                          ) : (
-                            <div className="inline-block w-44 text-left">
-                              <CustomSelectModal
-                                options={ROLE_OPTIONS}
-                                value={u.role}
-                                onChange={(val) => void handleSetRole(u, val)}
-                                className="[&>button]:min-h-[44px]"
-                              />
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAssignTargetUser({
+                                    id: u.id,
+                                    name: u.full_name,
+                                    email: u.email,
+                                    role: u.role,
+                                    currentPlanTitle:
+                                      activePlan?.planTitle ?? null,
+                                    currentPlanEndsAt:
+                                      activePlan?.endsAt ?? null,
+                                    currentStatus: activePlan?.status ?? null,
+                                  })
+                                }
+                                data-testid={`assign-plan-user-${u.id}`}
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
+                              >
+                                <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                                <span>Assign Plan</span>
+                              </button>
+                              {u.role === 'super_admin' ? (
+                                <span
+                                  data-testid={`locked-superadmin-badge-${u.id}`}
+                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
+                                  title="Managed via SQL migration only"
+                                >
+                                  <Lock className="h-3.5 w-3.5 shrink-0" />
+                                  <span>Super Admin · Locked</span>
+                                </span>
+                              ) : (
+                                <div className="inline-block w-44 text-left">
+                                  <CustomSelectModal
+                                    options={ROLE_OPTIONS}
+                                    value={u.role}
+                                    onChange={(val) => void handleSetRole(u, val)}
+                                    className="[&>button]:min-h-[44px]"
+                                  />
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </ResponsiveTableScroll>
@@ -462,6 +611,22 @@ export function UsersDriversManagersTab() {
         )}
       </section>
       {confirmDialog}
+      <ManualSubscriptionModal
+        isOpen={Boolean(assignTargetUser)}
+        targetUser={assignTargetUser}
+        onClose={() => setAssignTargetUser(null)}
+        onAssigned={(res) => {
+          setUserPlanMap((prev) => ({
+            ...prev,
+            [res.userId]: {
+              planTitle: res.planTitle,
+              endsAt: res.endsAt,
+              status: 'active',
+            },
+          }));
+          void loadData();
+        }}
+      />
     </div>
   );
 }

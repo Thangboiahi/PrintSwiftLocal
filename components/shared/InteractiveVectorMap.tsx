@@ -48,6 +48,11 @@ import {
   PRICE_ON_REQUEST_LABEL,
 } from '@/lib/verticals/listing-vertical-config';
 import { buildLamkaRoadRoutePath } from '@/components/discovery/RouteRenderer';
+import {
+  computePlotPolygonAreaSqMeters,
+  extractExactRealEstatePolygon,
+  SHOW_POLYGON_ZOOM,
+} from '@/components/discovery/RealEstateZoomPolygonsLayer';
 
 const CATEGORY_COLORS: Record<
   ListingCategory,
@@ -477,6 +482,80 @@ export function InteractiveVectorMap({
     [latLngToSvg]
   );
 
+  // Active drawn real-estate polygons visible at current zoom / mode (or when selected).
+  // Any listing in this list suppresses its duplicate standard point marker so only ONE
+  // unified clickable polygon badge (`Price · Area`) renders at the polygon centroid.
+  const activeRealEstatePolygons = useMemo(() => {
+    const source =
+      isRealEstateMode && realEstateListings.length > 0
+        ? realEstateListings
+        : listings;
+    const seen = new Set<string>();
+    const entries: Array<{
+      item: Listing;
+      boundary: LatLngPoint[];
+      centroid: LatLngPoint;
+      priceText: string | null;
+      areaText: string;
+    }> = [];
+
+    for (const item of source) {
+      if (seen.has(item.id)) continue;
+      const isSelected = selectedListing?.id === item.id;
+      const shouldShowAtZoom =
+        isRealEstateMode || zoom >= SHOW_POLYGON_ZOOM || isSelected;
+      if (!shouldShowAtZoom) continue;
+
+      let boundary = extractExactRealEstatePolygon(item);
+      if (
+        !boundary &&
+        item.category === 'real_estate' &&
+        item.realEstateDetails &&
+        shouldShowPlotAndBoundary(
+          item.realEstateDetails.propertyType,
+          item.realEstateDetails.hasAssociatedPlot
+        ) &&
+        Array.isArray(item.realEstateDetails.boundaryPolygon) &&
+        item.realEstateDetails.boundaryPolygon.length >= 3
+      ) {
+        boundary = item.realEstateDetails.boundaryPolygon;
+      }
+      if (!boundary || boundary.length < 3) continue;
+
+      seen.add(item.id);
+      const sum = boundary.reduce(
+        (acc, pt) => ({ lat: acc.lat + pt.lat, lng: acc.lng + pt.lng }),
+        { lat: 0, lng: 0 }
+      );
+      const centroid = {
+        lat: sum.lat / boundary.length,
+        lng: sum.lng / boundary.length,
+      };
+      const formattedPrice = formatListingPrice(item, { compact: true });
+      const priceText =
+        formattedPrice === PRICE_ON_REQUEST_LABEL ? null : formattedPrice;
+      const summary = (item.vertical_summary || {}) as Record<string, unknown>;
+      const areaSqftVal = Number(summary.area_sqft ?? 0);
+      const plotAreaSqmVal = Number(item.realEstateDetails?.plotAreaSqm ?? 0);
+      const sqMeters =
+        Number.isFinite(areaSqftVal) && areaSqftVal > 0
+          ? areaSqftVal / 10.7639
+          : Number.isFinite(plotAreaSqmVal) && plotAreaSqmVal > 0
+            ? plotAreaSqmVal
+            : computePlotPolygonAreaSqMeters(boundary);
+      const areaText =
+        sqMeters > 0 ? formatArea(sqMeters, areaUnit) : 'Plot Boundary';
+
+      entries.push({ item, boundary, centroid, priceText, areaText });
+    }
+    return entries;
+  }, [isRealEstateMode, realEstateListings, listings, selectedListing?.id, zoom, areaUnit]);
+
+  const activeRealEstatePolygonIds = useMemo(
+    () => new Set(activeRealEstatePolygons.map((e) => e.item.id)),
+    [activeRealEstatePolygons]
+  );
+
   return (
     <div
       ref={containerRef}
@@ -696,50 +775,37 @@ export function InteractiveVectorMap({
             );
           })}
 
-        {/* Real Estate Mode Polygons OR Selected Listing Boundary Polygon */}
-        {isRealEstateMode
-          ? (realEstateListings.length > 0 ? realEstateListings : listings)
-              .filter(
-                (item) =>
-                  item.category === 'real_estate' &&
-                  item.realEstateDetails &&
-                  shouldShowPlotAndBoundary(
-                    item.realEstateDetails.propertyType,
-                    item.realEstateDetails.hasAssociatedPlot
-                  ) &&
-                  Array.isArray(item.realEstateDetails.boundaryPolygon) &&
-                  item.realEstateDetails.boundaryPolygon.length >= 3
-              )
-              .map((item) => {
-                const boundary = item.realEstateDetails!.boundaryPolygon!;
-                const isSelected = selectedListing?.id === item.id;
-                return (
-                  <polygon
-                    key={`re-poly-${item.id}`}
-                    data-testid={`real-estate-polygon-${item.id}`}
-                    data-listing-id={item.id}
-                    data-selected={isSelected ? 'true' : 'false'}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectListing(item.id);
-                    }}
-                    points={boundary
-                      .map((pt) => {
-                        const p = latLngToSvg(pt);
-                        return `${p.x},${p.y}`;
-                      })
-                      .join(' ')}
-                    fill={
-                      isSelected
-                        ? 'rgba(245, 158, 11, 0.36)'
-                        : 'rgba(16, 185, 129, 0.24)'
-                    }
-                    stroke={isSelected ? '#d97706' : '#059669'}
-                    strokeWidth={isSelected ? '4' : '2.5'}
-                    className="cursor-pointer transition-all"
-                  />
-                );
-              })
+        {/* Real Estate Drawn Polygons (zoom >= threshold, real-estate mode, or selected) OR Highlight Polygon */}
+        {activeRealEstatePolygons.length > 0
+          ? activeRealEstatePolygons.map(({ item, boundary }) => {
+              const isSelected = selectedListing?.id === item.id;
+              return (
+                <polygon
+                  key={`re-poly-${item.id}`}
+                  data-testid={`real-estate-polygon-${item.id}`}
+                  data-listing-id={item.id}
+                  data-selected={isSelected ? 'true' : 'false'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectListing(item.id);
+                  }}
+                  points={boundary
+                    .map((pt) => {
+                      const p = latLngToSvg(pt);
+                      return `${p.x},${p.y}`;
+                    })
+                    .join(' ')}
+                  fill={
+                    isSelected
+                      ? 'rgba(245, 158, 11, 0.36)'
+                      : 'rgba(124, 58, 237, 0.22)'
+                  }
+                  stroke={isSelected ? '#d97706' : '#7c3aed'}
+                  strokeWidth={isSelected ? '4' : '2.5'}
+                  className="cursor-pointer transition-all"
+                />
+              );
+            })
           : showPolygon &&
             highlightPolygon &&
             highlightPolygon.length >= 3 && (
@@ -888,89 +954,57 @@ export function InteractiveVectorMap({
 
       {/* Interactive Prominent PrintSwift Pin & Cluster Layer */}
       <div className="absolute inset-0 pointer-events-none">
-        {/* Step 4F-D2 & Phase 25-B: Zillow-Emulation Real Estate Mode Price Bubbles on Property Polygons */}
-        {isRealEstateMode &&
-          (realEstateListings.length > 0 ? realEstateListings : listings)
-            .filter(
-              (item) =>
-                item.category === 'real_estate' &&
-                item.realEstateDetails &&
-                shouldShowPlotAndBoundary(
-                  item.realEstateDetails.propertyType,
-                  item.realEstateDetails.hasAssociatedPlot
-                ) &&
-                Array.isArray(item.realEstateDetails.boundaryPolygon) &&
-                item.realEstateDetails.boundaryPolygon.length >= 3
-            )
-            .map((item) => {
-              const boundary = item.realEstateDetails!.boundaryPolygon!;
-              const sum = boundary.reduce(
-                (acc, pt) => ({ lat: acc.lat + pt.lat, lng: acc.lng + pt.lng }),
-                { lat: 0, lng: 0 }
-              );
-              const centroid = {
-                lat: sum.lat / boundary.length,
-                lng: sum.lng / boundary.length,
-              };
-              const pos = latLngToSvg(centroid);
-              const leftPct = Number(((pos.x / 1000) * 100).toFixed(3));
-              const topPct = Number(((pos.y / 700) * 100).toFixed(3));
-              if (
-                leftPct < -5 ||
-                leftPct > 105 ||
-                topPct < -5 ||
-                topPct > 105
-              ) {
-                return null;
-              }
-              const isSelected = selectedListing?.id === item.id;
-              const isHovered = hoveredListingId === item.id;
-              const re = item.realEstateDetails!;
-              const parts: string[] = [];
-              // Shared formatter (never '₹0'); skip the on-request placeholder so the
-              // polygon label still falls back to area / title.
-              const rePolygonPrice = formatListingPrice(item, { compact: true });
-              if (rePolygonPrice !== PRICE_ON_REQUEST_LABEL) parts.push(rePolygonPrice);
-              if (typeof re.plotAreaSqm === 'number' && re.plotAreaSqm > 0) {
-                parts.push(formatArea(re.plotAreaSqm, areaUnit));
-              }
-              const labelText =
-                parts.length > 0 ? parts.join(' • ') : item.title;
+        {/* Unified Clickable Real Estate Polygon Badges (Price · Area at Centroid) */}
+        {activeRealEstatePolygons.map(({ item, centroid, priceText, areaText }) => {
+          const pos = latLngToSvg(centroid);
+          const leftPct = Number(((pos.x / 1000) * 100).toFixed(3));
+          const topPct = Number(((pos.y / 700) * 100).toFixed(3));
+          if (leftPct < -5 || leftPct > 105 || topPct < -5 || topPct > 105) {
+            return null;
+          }
+          const isSelected = selectedListing?.id === item.id;
+          const isHovered = hoveredListingId === item.id;
+          const displayPrice = priceText || PRICE_ON_REQUEST_LABEL;
 
-              return (
-                <button
-                  key={`re-poly-label-${item.id}`}
-                  type="button"
-                  data-testid={`real-estate-polygon-label-${item.id}`}
-                  data-zillow-price-bubble="true"
-                  data-listing-id={item.id}
-                  data-selected={isSelected ? 'true' : 'false'}
-                  data-hovered={isHovered ? 'true' : 'false'}
-                  onMouseEnter={() => onHoverListing?.(item.id)}
-                  onMouseLeave={() => onHoverListing?.(null)}
-                  onFocus={() => onHoverListing?.(item.id)}
-                  onBlur={() => onHoverListing?.(null)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectListing(item.id);
-                  }}
-                  style={{
-                    left: `${leftPct}%`,
-                    top: `${topPct}%`,
-                  }}
-                  aria-label={`Select property ${item.title}: ${labelText}`}
-                  className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-0.5 rounded-full border-2 shadow-md text-[10px] font-extrabold tracking-tight whitespace-nowrap cursor-pointer transition-all duration-150 ${
-                    isSelected
-                      ? 'z-45 bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
-                      : isHovered
-                        ? 'z-40 bg-white text-slate-950 border-slate-950 scale-110 ring-2 ring-emerald-500/70 shadow-xl'
-                        : 'z-25 bg-emerald-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-slate-950 hover:scale-110 hover:z-40'
-                  }`}
-                >
-                  {labelText}
-                </button>
-              );
-            })}
+          return (
+            <button
+              key={`re-poly-label-${item.id}`}
+              type="button"
+              data-testid={`real-estate-polygon-label-${item.id}`}
+              data-zillow-price-bubble="true"
+              data-listing-id={item.id}
+              data-selected={isSelected ? 'true' : 'false'}
+              data-hovered={isHovered ? 'true' : 'false'}
+              onMouseEnter={() => onHoverListing?.(item.id)}
+              onMouseLeave={() => onHoverListing?.(null)}
+              onFocus={() => onHoverListing?.(item.id)}
+              onBlur={() => onHoverListing?.(null)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectListing(item.id);
+              }}
+              style={{
+                left: `${leftPct}%`,
+                top: `${topPct}%`,
+              }}
+              aria-label={`Select property ${item.title}: ${displayPrice} · ${areaText}`}
+              className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border-2 shadow-md text-[10px] font-extrabold tracking-tight whitespace-nowrap cursor-pointer transition-all duration-150 ${
+                isSelected
+                  ? 'z-45 bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
+                  : isHovered
+                    ? 'z-40 bg-white text-slate-950 border-violet-600 scale-110 ring-2 ring-violet-500/70 shadow-xl'
+                    : 'z-25 bg-violet-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-violet-600 hover:scale-110 hover:z-40'
+              }`}
+            >
+              {!priceText && <Home className="w-2.5 h-2.5 shrink-0" />}
+              <span>{displayPrice}</span>
+              <span className="opacity-70" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-bold opacity-95">{areaText}</span>
+            </button>
+          );
+        })}
 
         {/* Custom User Drawn Point Pins (Visually distinct diamond/square badge) */}
         {drawnShapes
@@ -1053,6 +1087,8 @@ export function InteractiveVectorMap({
 
         {/* Individual Markers (Zillow-style Price Bubbles in Real Estate Mode, Category Pins otherwise) */}
         {listings.map((item) => {
+          // Suppress duplicate standard point marker when an active drawn polygon badge is rendered
+          if (activeRealEstatePolygonIds.has(item.id)) return null;
           const isRealEstatePin =
             !item.is_civic_record &&
             (item.listing_vertical === 'real_estate' ||

@@ -9,17 +9,20 @@ import {
   Clock,
   Eye,
   Flame,
+  LayoutGrid,
   MapPin,
   Package,
+  PanelTop,
   ShoppingBag,
-  Sparkles,
   Star,
   Truck,
   Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { CategoryDetailView } from '@/components/listings/CategoryDetailView';
+import { ListingSummarySheetPreviewContext } from '@/components/discovery/ListingSummarySheetShell';
+import { MapCardRegistry } from '@/components/verticals/MapCardRegistry';
+import { SummaryModalRegistry } from '@/components/verticals/SummaryModalRegistry';
 import { useModalLock } from '@/hooks/useModalLock';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
@@ -765,7 +768,17 @@ export function ConsoleLivePreviewModal({
   onClose,
 }: ConsoleLivePreviewModalProps) {
   const isOpen = Boolean(target);
+  const [listingPreviewMode, setListingPreviewMode] = useState<'summary' | 'card'>('summary');
   useModalLock(isOpen, onClose);
+
+  const targetKey =
+    target?.kind === 'listing'
+      ? `listing:${target.listing.id}:${target.isDraft ? 'draft' : 'live'}`
+      : target?.kind ?? 'none';
+
+  useEffect(() => {
+    setListingPreviewMode('summary');
+  }, [targetKey]);
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
@@ -781,51 +794,79 @@ export function ConsoleLivePreviewModal({
 
   if (!target || typeof document === 'undefined') return null;
 
-  const entityBadge =
-    target.kind === 'listing'
-      ? 'Directory Listing'
-      : target.kind === 'shop_product'
-        ? 'Storefront Product'
-        : target.kind === 'menu_item'
-          ? 'Restaurant Menu Dish'
-          : 'Bookable Space / Room';
+  const isDraftPreview = target.isDraft !== false;
+  const previewPillLabel = isDraftPreview ? 'Draft Preview' : 'Live Preview';
 
   return createPortal(
     <div
       data-testid="console-live-preview-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Live Preview — Draft / Unsaved Changes"
+      aria-label={previewPillLabel}
       className="fixed inset-0 z-[96] flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="relative flex flex-col w-full max-w-5xl max-h-[92dvh] overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] shadow-2xl"
+        className="relative flex flex-col w-full max-w-3xl max-h-[92dvh] overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Sticky Live Preview Header Bar */}
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2.5 shrink-0">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 px-3 py-1 text-xs font-extrabold text-amber-700 dark:text-amber-300">
+        {/* Minimal Preview Top Bar: ONE subtle Draft/Live pill, optional Summary|Card toggle, ONE × close button */}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 sm:px-4 py-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold shrink-0 ${
+                isDraftPreview
+                  ? 'border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                  : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
               <Eye className="h-3.5 w-3.5 shrink-0" />
-              <span>Live Preview — Draft / Unsaved Changes</span>
+              <span>{previewPillLabel}</span>
             </span>
-            <span className="inline-flex items-center gap-1 rounded-lg bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)]">
-              <Sparkles className="h-3 w-3 text-[var(--ps-accent)]" />
-              <span>{entityBadge}</span>
-            </span>
-            {target.subtitle ? (
-              <span className="text-xs font-medium text-[var(--ps-text-muted)] truncate hidden md:inline">
-                {target.subtitle}
-              </span>
-            ) : null}
+
+            {target.kind === 'listing' && (
+              <div
+                role="tablist"
+                aria-label="Listing preview format"
+                className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listingPreviewMode === 'summary'}
+                  onClick={() => setListingPreviewMode('summary')}
+                  className={`inline-flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                    listingPreviewMode === 'summary'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                      : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  <PanelTop className="h-3.5 w-3.5" />
+                  <span>Summary</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listingPreviewMode === 'card'}
+                  onClick={() => setListingPreviewMode('card')}
+                  className={`inline-flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                    listingPreviewMode === 'card'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                      : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>Card</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Live Preview"
-            title="Close Preview (Return to Editor)"
+            aria-label="Close Preview"
+            title="Close Preview"
             data-testid="console-live-preview-close-btn"
             className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
           >
@@ -833,17 +874,47 @@ export function ConsoleLivePreviewModal({
           </button>
         </div>
 
-        {/* Scrollable Public Detail Body */}
+        {/* Scrollable Public Preview Body */}
         <div className="flex-1 overflow-y-auto overscroll-contain">
-          {target.kind === 'listing' && (
-            <CategoryDetailView
-              listing={target.listing}
-              mode="modal"
-              backLabel="Close Preview"
-              onClose={onClose}
-              onBackToMap={onClose}
-            />
-          )}
+          {target.kind === 'listing' &&
+            (listingPreviewMode === 'summary' ? (
+              <ListingSummarySheetPreviewContext.Provider
+                value={{ embedded: true, hideTopbarClose: true }}
+              >
+                <div className="p-3 sm:p-5">
+                  <SummaryModalRegistry
+                    listing={target.listing}
+                    onClose={onClose}
+                    onOpenFullDetailPage={() => {}}
+                  />
+                </div>
+              </ListingSummarySheetPreviewContext.Provider>
+            ) : (
+              <div className="mx-auto max-w-md px-3 py-6 space-y-3">
+                <MapCardRegistry
+                  item={target.listing}
+                  isSaved={false}
+                  isHovered={false}
+                  isSelected={false}
+                  isInlineHighlighted={false}
+                  isMobileLandscape={false}
+                  areaUnit="sqft"
+                  onMouseEnter={() => {}}
+                  onMouseLeave={() => {}}
+                  onSelect={() => setListingPreviewMode('summary')}
+                  onCenterOnMap={() => {}}
+                  onToggleSave={() => {}}
+                  onExpandDetails={() => setListingPreviewMode('summary')}
+                  onOpenSummary={() => setListingPreviewMode('summary')}
+                  onZoomToItem={() => {}}
+                  onGetDirections={() => {}}
+                  onClearSelection={() => {}}
+                />
+                <p className="text-center text-[11px] text-[var(--ps-text-muted)]">
+                  Tap the card to inspect the full Explore summary sheet.
+                </p>
+              </div>
+            ))}
           {target.kind === 'shop_product' && (
             <ShopProductPreviewView product={target.product} />
           )}

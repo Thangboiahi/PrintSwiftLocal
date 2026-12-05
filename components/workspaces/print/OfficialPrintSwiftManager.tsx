@@ -5,8 +5,10 @@ import Link from 'next/link';
 import { PhoneInput } from '@/components/ui/PhoneInput';
 import {
   Building2,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   IndianRupee,
   Loader2,
@@ -21,10 +23,13 @@ import {
   Sparkles,
   Truck,
 } from 'lucide-react';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
+import { DaywiseHoursEditor } from '@/components/shared/DaywiseHoursEditor';
 import {
-  LocalityCombobox,
-  type LocalitySelection,
-} from '@/components/ui/LocalityCombobox';
+  normalizeDaywiseHours,
+  summarizeDaywiseHours,
+  type FullDaywiseHours,
+} from '@/lib/hours/daywise';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import {
   CustomSelectModal,
@@ -56,6 +61,9 @@ export interface OfficialPrintSwiftManagerProps {
   scope: 'hub_manager' | 'super_admin';
   scopedHub?: ServiceHubRecord | null;
   hubs?: ServiceHubRecord[];
+  /** Optional controlled hub ID when embedded inside the unified Official Assets console */
+  externalHubId?: string;
+  onHubChange?: (hubId: string) => void;
   onSaved?: () => void;
   onNotice?: (type: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -70,6 +78,7 @@ interface OfficialHubDraft {
   phone: string;
   whatsapp: string;
   openingHours: string;
+  daywiseHours: FullDaywiseHours;
   lat: number;
   lng: number;
   coverImage: string;
@@ -207,6 +216,13 @@ function buildEmptyDraft(hub: ServiceHubRecord | null | undefined): OfficialHubD
       contact.operating_hours.trim()
         ? contact.operating_hours.trim()
         : 'Mon–Sat: 08:30 AM – 07:30 PM',
+    daywiseHours: normalizeDaywiseHours(
+      null,
+      typeof contact.operating_hours === 'string' &&
+        contact.operating_hours.trim()
+        ? contact.operating_hours.trim()
+        : 'Mon–Sat: 08:30 AM – 07:30 PM'
+    ),
     lat: Number(hub?.center_lat ?? 24.3338),
     lng: Number(hub?.center_lng ?? 93.6836),
     coverImage: `https://picsum.photos/seed/dd-print-official-${hub?.slug || 'hub'}/960/640`,
@@ -227,11 +243,14 @@ export function OfficialPrintSwiftManager({
   scope,
   scopedHub = null,
   hubs = [],
+  externalHubId,
+  onHubChange,
   onSaved,
   onNotice,
 }: OfficialPrintSwiftManagerProps) {
   const { user } = useAuth();
   const { setStatus } = useAppStatus();
+  const [copiedId, setCopiedId] = useState(false);
 
   const availableHubs = useMemo(() => {
     if (scope === 'hub_manager' && scopedHub) return [scopedHub];
@@ -239,13 +258,13 @@ export function OfficialPrintSwiftManager({
   }, [hubs, scope, scopedHub]);
 
   const [selectedHubId, setSelectedHubId] = useState<string>(
-    scopedHub?.id || hubs[0]?.id || ''
+    externalHubId || scopedHub?.id || hubs[0]?.id || ''
   );
 
   const effectiveHubId =
     scope === 'hub_manager'
       ? scopedHub?.id || selectedHubId
-      : selectedHubId || availableHubs[0]?.id || '';
+      : externalHubId || selectedHubId || availableHubs[0]?.id || '';
 
   const activeHubObj = useMemo(
     () =>
@@ -291,13 +310,16 @@ export function OfficialPrintSwiftManager({
           .from('listing_print_profiles')
           .select('*')
           .eq('hub_id', effectiveHubId)
+          .or('is_official_printswift.eq.true,is_first_party_printswift.eq.true')
           .order('updated_at', { ascending: false })
-          .limit(30),
+          .limit(10),
         supabase
           .from('listings')
           .select('*')
           .eq('hub_id', effectiveHubId)
-          .ilike('title', '%PrintSwift Express Hub%')
+          .or(
+            'title.ilike.%DD oodle Express Print%,title.ilike.%PrintSwift Express Hub%'
+          )
           .limit(5),
       ]);
 
@@ -387,6 +409,10 @@ export function OfficialPrintSwiftManager({
         phone: resolvedPhone,
         whatsapp: resolvedWhatsapp,
         openingHours: resolvedHours,
+        daywiseHours: normalizeDaywiseHours(
+          (l.daywise_hours as Record<string, unknown> | null | undefined) ?? null,
+          resolvedHours
+        ),
         lat: Number(nextLat.toFixed(6)),
         lng: Number(nextLng.toFixed(6)),
         coverImage: String(l.cover_image || base.coverImage).trim(),
@@ -527,20 +553,13 @@ export function OfficialPrintSwiftManager({
     }));
   };
 
-  const handleLocalitySelect = (loc: LocalitySelection) => {
-    setDraft((prev) => ({
-      ...prev,
-      locality: loc.display_name,
-      localityId: loc.id ?? null,
-      lat:
-        typeof loc.lat === 'number' && Number.isFinite(loc.lat)
-          ? Number(loc.lat.toFixed(6))
-          : prev.lat,
-      lng:
-        typeof loc.lng === 'number' && Number.isFinite(loc.lng)
-          ? Number(loc.lng.toFixed(6))
-          : prev.lng,
-    }));
+  const handleCopyListingId = () => {
+    if (!draft.listingId || typeof navigator === 'undefined') return;
+    void navigator.clipboard?.writeText(draft.listingId).then(() => {
+      setCopiedId(true);
+      onNotice?.('info', `Copied listing ID ${draft.listingId}`);
+      window.setTimeout(() => setCopiedId(false), 1800);
+    });
   };
 
   const handleConfirmProvisionOrSave = async (isProvision = false) => {
@@ -606,14 +625,17 @@ export function OfficialPrintSwiftManager({
         has_active_entitlement: true,
         ...(resolvedLogoUrl ? { logo_url: resolvedLogoUrl } : {}),
       };
+      const hoursSummary =
+        summarizeDaywiseHours(draft.daywiseHours) || draft.openingHours.trim();
       const metaPayload = {
         whatsapp: draft.whatsapp.trim() || draft.phone.trim(),
-        opening_hours: draft.openingHours.trim(),
+        opening_hours: hoursSummary,
         logo_url: resolvedLogoUrl || null,
+        official_asset_type: 'official_print_hub',
       };
       const serviceDetailsPayload = {
         service_type: 'Document & Digital Printing',
-        working_hours: draft.openingHours.trim(),
+        working_hours: hoursSummary,
         availability_status: draft.isAcceptingOrders
           ? `Express ~${draft.expressEtaMins} min`
           : 'Pre-Launch / Paused',
@@ -650,7 +672,9 @@ export function OfficialPrintSwiftManager({
       const extendedListingPayload = {
         ...baseListingPayload,
         whatsapp: draft.whatsapp.trim() || draft.phone.trim(),
-        opening_hours: draft.openingHours.trim(),
+        opening_hours: hoursSummary,
+        daywise_hours: draft.daywiseHours,
+        official_asset_type: 'official_print_hub',
         logo_url: resolvedLogoUrl || null,
         is_verified: true,
       };
@@ -889,11 +913,14 @@ export function OfficialPrintSwiftManager({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {scope === 'super_admin' && hubSelectOptions.length > 0 ? (
+          {scope === 'super_admin' && hubSelectOptions.length > 0 && !externalHubId ? (
             <div className="w-full sm:w-52 min-w-0">
               <CustomSelectModal
                 value={effectiveHubId}
-                onChange={setSelectedHubId}
+                onChange={(val) => {
+                  setSelectedHubId(val);
+                  onHubChange?.(val);
+                }}
                 options={hubSelectOptions}
                 label="Select Hub"
                 placeholder="Select Service Hub"
@@ -901,7 +928,7 @@ export function OfficialPrintSwiftManager({
               />
             </div>
           ) : (
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)]">
+            <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)]">
               <Building2 className="h-3.5 w-3.5 text-theme-primary" />
               <span>{activeHubObj?.name || 'Scoped Hub'}</span>
             </span>
@@ -911,7 +938,7 @@ export function OfficialPrintSwiftManager({
             onClick={() => void loadOfficialHub()}
             disabled={isLoading || isSaving}
             aria-label="Reload Official DD oodle Print Hub"
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -963,34 +990,87 @@ export function OfficialPrintSwiftManager({
         </div>
       ) : (
         <div className="space-y-4">
-          {/* Quick Status & Live Link Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <span
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                  draft.isAcceptingOrders
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                }`}
-              >
-                <CheckCircle2 className="h-3 w-3" />
-                <span>
-                  {draft.isAcceptingOrders ? 'Accepting Online Orders' : 'Paused'}
+          {/* Quick Status, Copyable ID Chip & Launch Readiness Checklist */}
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${
+                    draft.isAcceptingOrders
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>
+                    {draft.isAcceptingOrders
+                      ? 'Accepting Online Orders'
+                      : 'Pre-Launch Preview Only'}
+                  </span>
                 </span>
-              </span>
-              <span className="font-mono text-[10px] text-[var(--ps-text-muted)] truncate">
-                UUID: {draft.listingId} · Rate v{draft.pricingVersion}
-              </span>
+                <button
+                  type="button"
+                  onClick={handleCopyListingId}
+                  title={`Copy full ID: ${draft.listingId}`}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-[11px] font-semibold text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] cursor-pointer"
+                >
+                  <span>ID · {draft.listingId.slice(0, 8)}</span>
+                  {copiedId ? (
+                    <Check className="h-3 w-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+                <span className="font-mono text-[10px] text-[var(--ps-text-muted)]">
+                  Rate v{draft.pricingVersion}
+                </span>
+              </div>
+
+              <Link
+                href={`/listing/${encodeURIComponent(draft.listingId)}?action=print`}
+                target="_blank"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-theme-primary hover:bg-[var(--ps-surface-alt)] shrink-0"
+              >
+                <span>Open Live Print Page</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
             </div>
 
-            <Link
-              href={`/listing/${encodeURIComponent(draft.listingId)}?action=print`}
-              target="_blank"
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-theme-primary hover:bg-[var(--ps-surface-alt)] shrink-0"
-            >
-              <span>Open Live Print Page</span>
-              <ExternalLink className="h-3 w-3" />
-            </Link>
+            {/* 4-Item Launch Readiness Checklist */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-[var(--ps-border)]/70">
+              {[
+                {
+                  label: 'Official Print Listing Linked',
+                  ok: Boolean(draft.listingId && draft.title.trim()),
+                },
+                {
+                  label: 'Verified Rate Card Active',
+                  ok: draft.pricingMatrix.bw_a4_single_inr > 0,
+                },
+                {
+                  label: 'Zero-Trust OTP + Escrow Rail',
+                  ok: true,
+                },
+                {
+                  label: draft.isAcceptingOrders
+                    ? 'Live Public Ordering ON'
+                    : 'Pre-Launch Preview Mode',
+                  ok: draft.isAcceptingOrders,
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                    item.ok
+                      ? 'border-emerald-500/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-200'
+                      : 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:text-amber-200'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Section 1: Hub Identity, Address & Contact */}
@@ -1001,10 +1081,10 @@ export function OfficialPrintSwiftManager({
                 <span>Hub Identity &amp; Contact</span>
               </h3>
 
-              <label className="block space-y-1">
-                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
                   Print Center Name
-                </span>
+                </label>
                 <input
                   type="text"
                   value={draft.title}
@@ -1012,37 +1092,52 @@ export function OfficialPrintSwiftManager({
                     setDraft((prev) => ({ ...prev, title: e.target.value }))
                   }
                   placeholder="DD oodle Express Print Hub — Lamka"
-                  className="h-9 w-full min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-theme-primary"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-theme-primary"
                 />
-              </label>
+              </div>
 
-              <div>
-                <LocalityCombobox
+              <div className="flex flex-col gap-1.5">
+                <LocalityTreeSelect
                   hubId={effectiveHubId}
-                  value={{
-                    id: draft.localityId,
-                    display_name: draft.locality,
+                  hubName={activeHubObj?.name ?? null}
+                  value={draft.localityId || draft.locality}
+                  valueMode="display_name"
+                  onChange={(val, node) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      locality: node?.display_name || val || prev.locality,
+                      localityId: node?.id ?? null,
+                      lat:
+                        typeof node?.lat === 'number' &&
+                        Number.isFinite(node.lat)
+                          ? Number(node.lat.toFixed(6))
+                          : prev.lat,
+                      lng:
+                        typeof node?.lng === 'number' &&
+                        Number.isFinite(node.lng)
+                          ? Number(node.lng.toFixed(6))
+                          : prev.lng,
+                    }));
                   }}
-                  onSelect={handleLocalitySelect}
-                  allowCreate={false}
                   label="Locality / Veng"
                   placeholder="Select verified hub locality..."
                 />
               </div>
 
-              <label className="block space-y-1">
-                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
                   Counter Street Address
-                </span>
+                </label>
                 <input
                   type="text"
                   value={draft.address}
                   onChange={(e) =>
                     setDraft((prev) => ({ ...prev, address: e.target.value }))
                   }
-                  className="h-9 w-full min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-theme-primary"
+                  placeholder="Main Bazar Road, Counter 1"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-theme-primary"
                 />
-              </label>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <PhoneInput
@@ -1064,24 +1159,19 @@ export function OfficialPrintSwiftManager({
                 />
               </div>
 
-              <label className="block space-y-1">
-                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)] flex items-center gap-1">
-                  <Clock className="h-3 w-3" />
-                  <span>Operating Hours</span>
-                </span>
-                <input
-                  type="text"
-                  value={draft.openingHours}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      openingHours: e.target.value,
-                    }))
-                  }
-                  placeholder="Mon–Sat: 08:30 AM – 07:30 PM"
-                  className="h-9 w-full min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-theme-primary"
-                />
-              </label>
+              <DaywiseHoursEditor
+                value={draft.daywiseHours}
+                fallbackText={draft.openingHours}
+                compact
+                label="Operating Hours (Daywise Schedule)"
+                onChange={(nextSchedule, summaryText) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    daywiseHours: nextSchedule,
+                    openingHours: summaryText,
+                  }))
+                }
+              />
             </div>
 
             {/* Section 2: Unified Interactive Map Coordinate Picker + Brand Media */}

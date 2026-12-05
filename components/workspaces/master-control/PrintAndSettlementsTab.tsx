@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import Link from 'next/link';
 import { useHydrated } from '@/hooks/useHydrated';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -11,16 +10,13 @@ import {
   Banknote,
   CheckCircle2,
   Clock,
-  ExternalLink,
   HardDrive,
   IndianRupee,
   Loader2,
   Lock,
-  Plus,
   Printer,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -29,20 +25,12 @@ import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
-import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
-import { OfficialPrintSwiftManager } from '@/components/workspaces/print/OfficialPrintSwiftManager';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
-import type {
-  ListingPrintProfile,
-  MerchantSettlement,
-  PrintCapabilities,
-  PrintPaymentPolicy,
-  PrintRateCard,
-} from '@/lib/print-orders/types';
+import type { MerchantSettlement } from '@/lib/print-orders/types';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { MasterControlTabSharedProps } from './PaymentsGatewayTab';
@@ -54,11 +42,6 @@ interface ListingLite {
   locality: string | null;
   hub_id: string | null;
   status?: string | null;
-}
-
-interface OfficialProfileRow extends ListingPrintProfile {
-  listing_title: string;
-  listing_locality: string | null;
 }
 
 type SettlementSource =
@@ -98,40 +81,6 @@ interface PurgeRunResult {
   checked_at: string;
   error?: string;
 }
-
-const DEFAULT_PRINTSWIFT_CAPABILITIES: PrintCapabilities = {
-  bw_a4: true,
-  color_a4: true,
-  duplex: true,
-  a3_large: false,
-  spiral_binding: true,
-  lamination: true,
-  custom_digital_jobs: true,
-  sealed_envelope: true,
-};
-
-const DEFAULT_PRINTSWIFT_RATE_CARD: PrintRateCard = {
-  bw_a4_single_inr: 3,
-  bw_a4_duplex_inr: 5,
-  color_a4_single_inr: 12,
-  color_a4_duplex_inr: 20,
-  spiral_binding_inr: 40,
-  lamination_per_sheet_inr: 25,
-  staple_inr: 5,
-  sealed_envelope_inr: 10,
-  min_order_inr: 15,
-  platform_fee_inr: 0,
-  bulk_discounts: [],
-};
-
-const DEFAULT_PRINTSWIFT_PAYMENT_POLICY: PrintPaymentPolicy = {
-  allow_direct_pay: false,
-  direct_pay_max_inr: 0,
-  allow_escrow: true,
-  shop_upi_id: null,
-  shop_upi_name: null,
-  shop_upi_verified: false,
-};
 
 const SETTLEMENT_STATUS_FILTERS = [
   { id: 'all', label: 'All' },
@@ -176,11 +125,10 @@ function settlementStatusBadgeClass(status: string): string {
 
 export function PrintAndSettlementsTab({
   onNotify,
-  refreshGlobalConfig,
 }: MasterControlTabSharedProps) {
   const isHydrated = useHydrated();
   const { user } = useAuth();
-  const { hubs, activeHub } = useHub();
+  const { hubs } = useHub();
 
   const [isLoading, setIsLoading] = useState(true);
   const [nowMs, setNowMs] = useState<number>(0);
@@ -188,18 +136,6 @@ export function PrintAndSettlementsTab({
   useEffect(() => {
     queueMicrotask(() => setNowMs(Date.now()));
   }, []);
-
-  // Card 1: Official First-Party PrintSwift Control
-  const [officialProfiles, setOfficialProfiles] = useState<
-    OfficialProfileRow[]
-  >([]);
-  const [allListings, setAllListings] = useState<ListingLite[]>([]);
-  const [designateHubId, setDesignateHubId] = useState<string>(
-    activeHub?.id || ''
-  );
-  const [designateListingId, setDesignateListingId] = useState<string>('');
-  const [savingProfileId, setSavingProfileId] = useState<string | null>(null);
-  const [isDesignating, setIsDesignating] = useState(false);
 
   // Card 2: Merchant Escrow Settlements Queue
   const [settlements, setSettlements] = useState<SettlementDisplayRow[]>([]);
@@ -274,12 +210,7 @@ export function PrintAndSettlementsTab({
     }
     setIsLoading(true);
     try {
-      const [profilesRes, listingsRes, settlementsRes] = await Promise.all([
-        supabase
-          .from('listing_print_profiles')
-          .select('*')
-          .eq('is_first_party_printswift', true)
-          .order('updated_at', { ascending: false }),
+      const [listingsRes, settlementsRes] = await Promise.all([
         supabase
           .from('listings')
           .select('id, title, locality, hub_id, status')
@@ -293,23 +224,11 @@ export function PrintAndSettlementsTab({
       ]);
 
       const listingsData = (listingsRes.data || []) as ListingLite[];
-      setAllListings(listingsData);
 
       const listingMap = new Map<string, ListingLite>();
       for (const l of listingsData) {
         listingMap.set(l.id, l);
       }
-
-      const rawProfiles = (profilesRes.data || []) as ListingPrintProfile[];
-      const mappedProfiles: OfficialProfileRow[] = rawProfiles.map((p) => {
-        const listing = listingMap.get(p.listing_id);
-        return {
-          ...p,
-          listing_title: listing?.title || `Listing ${p.listing_id.slice(0, 8)}`,
-          listing_locality: listing?.locality || null,
-        };
-      });
-      setOfficialProfiles(mappedProfiles);
 
       const rawSettlements = (settlementsRes.data || []) as Array<
         MerchantSettlement & {
@@ -474,193 +393,7 @@ export function PrintAndSettlementsTab({
     });
   }, [loadAll, fetchVaultStats]);
 
-  // Keep default hub selection synced when hubs arrive
-  const effectiveDesignateHubId = useMemo(() => {
-    if (designateHubId && hubs.some((h) => h.id === designateHubId)) {
-      return designateHubId;
-    }
-    return activeHub?.id || hubs[0]?.id || '';
-  }, [designateHubId, hubs, activeHub?.id]);
-
-  const hubOptions = useMemo<CustomSelectOption[]>(
-    () =>
-      hubs.map((h) => ({
-        value: h.id,
-        label: h.name,
-        description: `${h.status === 'active' ? 'Active Hub' : h.status} • ${h.slug}`,
-      })),
-    [hubs]
-  );
-
-  const candidateListingsForHub = useMemo(() => {
-    if (!effectiveDesignateHubId) return allListings;
-    return allListings.filter((l) => l.hub_id === effectiveDesignateHubId);
-  }, [allListings, effectiveDesignateHubId]);
-
-  const listingOptions = useMemo<CustomSelectOption[]>(
-    () =>
-      candidateListingsForHub.map((l) => ({
-        value: l.id,
-        label: l.title,
-        description: l.locality || 'No locality specified',
-      })),
-    [candidateListingsForHub]
-  );
-
-  // Card 1 Actions
-  const handleDesignateOfficialPrintSwift = async () => {
-    if (!effectiveDesignateHubId || !designateListingId) {
-      onNotify?.({
-        type: 'error',
-        text: 'Select both a hub and a listing to designate as Official DD oodle Print.',
-      });
-      return;
-    }
-
-    setIsDesignating(true);
-    setAppStatus('saving', 'Designating Official First-Party DD oodle Print...');
-    try {
-      const { data: existing } = await supabase
-        .from('listing_print_profiles')
-        .select('*')
-        .eq('listing_id', designateListingId)
-        .maybeSingle();
-
-      const existingProfile = existing as ListingPrintProfile | null;
-      const nowIso = new Date().toISOString();
-
-      const { error } = await guardWrite(supabase.from('listing_print_profiles').upsert(
-        {
-          listing_id: designateListingId,
-          hub_id: effectiveDesignateHubId,
-          is_first_party_printswift: true,
-          // Safely defaults to Pre-Launch Preview Only until explicitly toggled Live
-          is_accepting_orders: false,
-          capabilities:
-            existingProfile?.capabilities || DEFAULT_PRINTSWIFT_CAPABILITIES,
-          verified_capabilities:
-            existingProfile?.verified_capabilities &&
-            Object.keys(existingProfile.verified_capabilities).length > 0
-              ? existingProfile.verified_capabilities
-              : DEFAULT_PRINTSWIFT_CAPABILITIES,
-          rate_card: existingProfile?.rate_card || DEFAULT_PRINTSWIFT_RATE_CARD,
-          payment_policy: {
-            ...DEFAULT_PRINTSWIFT_PAYMENT_POLICY,
-            allow_direct_pay: false,
-            direct_pay_max_inr: 0,
-            allow_escrow: true,
-          },
-          turnaround_badge: existingProfile?.turnaround_badge || 'same_day',
-          max_file_size_mb: existingProfile?.max_file_size_mb || 25,
-          updated_at: nowIso,
-        },
-        { onConflict: 'listing_id' }
-      ).select(), 'Listing print profiles');
-
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
-      }
-
-      setDesignateListingId('');
-      await loadAll();
-      await refreshGlobalConfig();
-      setAppStatus(
-        'success',
-        'Official DD oodle Print designated (Pre-Launch Preview Only).'
-      );
-      onNotify?.({
-        type: 'success',
-        text: 'Listing designated as Official First-Party DD oodle Print in safe Pre-Launch Preview mode.',
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Failed to designate Official DD oodle Print.';
-      setAppStatus('error', msg);
-      onNotify?.({ type: 'error', text: msg });
-    } finally {
-      setIsDesignating(false);
-    }
-  };
-
-  const handleToggleLiveOrdering = async (profile: OfficialProfileRow) => {
-    const nextAccepting = !profile.is_accepting_orders;
-    setSavingProfileId(profile.listing_id);
-    setAppStatus(
-      'saving',
-      nextAccepting
-        ? 'Activating Official DD oodle Print Live Ordering...'
-        : 'Switching Official DD oodle Print to Pre-Launch Preview...'
-    );
-    try {
-      const { error } = await guardWrite(supabase
-        .from('listing_print_profiles')
-        .update({
-          is_accepting_orders: nextAccepting,
-          busy_until: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('listing_id', profile.listing_id).select(), 'Listing print profiles');
-
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
-      }
-
-      setOfficialProfiles((prev) =>
-        prev.map((p) =>
-          p.listing_id === profile.listing_id
-            ? { ...p, is_accepting_orders: nextAccepting, busy_until: null }
-            : p
-        )
-      );
-      await refreshGlobalConfig();
-      const statusMsg = nextAccepting
-        ? `${profile.listing_title} is now accepting Live DD oodle Print orders.`
-        : `${profile.listing_title} switched to Pre-Launch Preview Only.`;
-      setAppStatus('success', statusMsg);
-      onNotify?.({ type: 'success', text: statusMsg });
-    } finally {
-      setSavingProfileId(null);
-    }
-  };
-
-  const handleRemoveOfficialFlag = async (profile: OfficialProfileRow) => {
-    setSavingProfileId(profile.listing_id);
-    setAppStatus('saving', 'Removing Official DD oodle Print designation...');
-    try {
-      const { error } = await guardWrite(supabase
-        .from('listing_print_profiles')
-        .update({
-          is_first_party_printswift: false,
-          is_accepting_orders: false,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('listing_id', profile.listing_id).select(), 'Listing print profiles');
-
-      if (error) {
-        setAppStatus('error', error.message);
-        onNotify?.({ type: 'error', text: error.message });
-        return;
-      }
-
-      await loadAll();
-      await refreshGlobalConfig();
-      setAppStatus('success', 'Official DD oodle Print flag removed.');
-      onNotify?.({
-        type: 'info',
-        text: `${profile.listing_title} is no longer marked as Official First-Party DD oodle Print.`,
-      });
-    } finally {
-      setSavingProfileId(null);
-    }
-  };
-
-  // Card 2 KPIs & Filtering
+  // Card 1: Merchant Escrow Settlements KPIs & Filtering
   const settlementKpis = useMemo(() => {
     const nowDate = new Date(nowMs);
     const curYear = nowDate.getFullYear();
@@ -932,284 +665,8 @@ export function PrintAndSettlementsTab({
 
   return (
     <div className="space-y-4 min-w-0 max-w-full">
-      {/* Official PrintSwift Hub Editor (Super-Admin Global Governance) */}
-      <OfficialPrintSwiftManager
-        scope="super_admin"
-        hubs={hubs}
-        onSaved={() => void loadAll()}
-        onNotice={(type, text) => onNotify?.({ type, text })}
-      />
-
       {/* ===================================================================== */}
-      {/* CARD 1: OFFICIAL FIRST-PARTY PRINTSWIFT CONTROL                       */}
-      {/* ===================================================================== */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-200/80 bg-amber-50/70 dark:border-amber-800/60 dark:bg-amber-950/30">
-              <DDoodleLogo variant="mark" size={22} />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Official First-Party DD oodle Print Control
-                </h3>
-                <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
-                  <Sparkles className="h-3 w-3" />
-                  First-Party
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Designate official DD oodle Print hub profiles, keep
-                pre-launch listings safely in Preview mode, and verify readiness
-                before enabling live ordering.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => {
-              void loadAll();
-              void fetchVaultStats();
-            }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
-            />
-            Refresh
-          </button>
-        </div>
-
-        {/* Designate New Official DD oodle Print Listing per Hub */}
-        <div className="mt-3 rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/40">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-              Designate Official DD oodle Print Listing
-            </span>
-            <span className="text-[10px] font-medium text-amber-700 dark:text-amber-400">
-              Defaults safely to Pre-Launch Preview Only
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-            <div className="sm:col-span-4">
-              <CustomSelectModal
-                value={effectiveDesignateHubId}
-                onChange={(val) => {
-                  setDesignateHubId(val);
-                  setDesignateListingId('');
-                }}
-                options={hubOptions}
-                placeholder="Select Service Hub"
-                label="Select Service Hub"
-                className="h-8 text-xs"
-              />
-            </div>
-            <div className="sm:col-span-5">
-              <CustomSelectModal
-                value={designateListingId}
-                onChange={setDesignateListingId}
-                options={listingOptions}
-                placeholder={
-                  listingOptions.length > 0
-                    ? 'Select Hub Listing to Designate'
-                    : 'No listings in selected hub'
-                }
-                label="Select Listing for Official DD oodle Print"
-                className="h-8 text-xs"
-              />
-            </div>
-            <div className="sm:col-span-3">
-              <button
-                type="button"
-                disabled={isDesignating || !designateListingId}
-                onClick={() => void handleDesignateOfficialPrintSwift()}
-                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-semibold text-theme-primary-foreground shadow-sm transition hover:opacity-95 disabled:opacity-50"
-              >
-                {isDesignating ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Plus className="h-3.5 w-3.5" />
-                )}
-                Designate
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Designated Official Profiles List */}
-        <div className="mt-3 space-y-2.5">
-          {isLoading ? (
-            <div className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-200 py-6 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Loading Official DD oodle Print profiles…
-            </div>
-          ) : officialProfiles.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-slate-200 p-4 text-center dark:border-slate-800">
-              <Printer className="mx-auto mb-1.5 h-5 w-5 text-slate-400" />
-              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                No Official First-Party DD oodle Print profile designated yet
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                Select a hub and listing above to provision an Official DD oodle
-                Print counter in Pre-Launch Preview mode.
-              </p>
-            </div>
-          ) : (
-            officialProfiles.map((profile) => {
-              const ratesConfigured =
-                Number(profile.rate_card?.bw_a4_single_inr || 0) > 0;
-              const otpGateActive = true;
-              const escrowRailActive =
-                Boolean(profile.payment_policy?.allow_escrow) &&
-                !profile.payment_policy?.allow_direct_pay;
-              const purgeEndpointReady = Boolean(vaultStats?.ok);
-              const allReady =
-                ratesConfigured &&
-                otpGateActive &&
-                escrowRailActive &&
-                purgeEndpointReady;
-              const isBusy = savingProfileId === profile.listing_id;
-
-              const checklist = [
-                {
-                  label: 'Rates Configured',
-                  ok: ratesConfigured,
-                  detail: ratesConfigured
-                    ? `v${profile.pricing_version} (₹${profile.rate_card?.bw_a4_single_inr}/pg B&W)`
-                    : 'Missing B&W base rate',
-                },
-                {
-                  label: 'OTP Gate Active',
-                  ok: otpGateActive,
-                  detail: 'Phone + 4-digit Collection OTP enforced',
-                },
-                {
-                  label: 'Escrow Rail Active',
-                  ok: escrowRailActive,
-                  detail: escrowRailActive
-                    ? 'Platform Escrow mandatory'
-                    : 'Enable Escrow & disable Direct Pay',
-                },
-                {
-                  label: '48h Purge Endpoint Ready',
-                  ok: purgeEndpointReady,
-                  detail: purgeEndpointReady
-                    ? 'Vault health verified'
-                    : 'Check purge endpoint',
-                },
-              ];
-
-              return (
-                <div
-                  key={profile.listing_id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-950/30"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white dark:bg-slate-800">
-                          {hubNameMap.get(profile.hub_id) || 'Hub'}
-                        </span>
-                        <h4 className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                          {profile.listing_title}
-                        </h4>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                            profile.is_accepting_orders
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300'
-                              : 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300'
-                          }`}
-                        >
-                          {profile.is_accepting_orders
-                            ? 'LIVE ORDERING'
-                            : 'PRE-LAUNCH PREVIEW ONLY'}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        {profile.listing_locality || 'Central Hub'} • Rate v
-                        {profile.pricing_version} •{' '}
-                        {allReady
-                          ? 'All 4 launch checks green'
-                          : 'Review launch checklist before going live'}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Link
-                        href={`/listing/${profile.listing_id}?action=print`}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      >
-                        Preview Route
-                        <ExternalLink className="h-3 w-3" />
-                      </Link>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleToggleLiveOrdering(profile)}
-                        className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[11px] font-semibold transition disabled:opacity-60 ${
-                          profile.is_accepting_orders
-                            ? 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                            : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                        }`}
-                      >
-                        {isBusy && (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        )}
-                        {profile.is_accepting_orders
-                          ? 'Switch to Pre-Launch Preview'
-                          : 'Enable Live Ordering'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleRemoveOfficialFlag(profile)}
-                        title="Remove Official DD oodle Print designation"
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 text-[11px] font-semibold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/60 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/30"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 4-Item Pre-Launch Readiness Checklist */}
-                  <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
-                    {checklist.map((item) => (
-                      <div
-                        key={item.label}
-                        className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 ${
-                          item.ok
-                            ? 'border-emerald-200/70 bg-white dark:border-emerald-900/50 dark:bg-slate-900/70'
-                            : 'border-amber-200/80 bg-amber-50/50 dark:border-amber-900/50 dark:bg-amber-950/20'
-                        }`}
-                      >
-                        {item.ok ? (
-                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                        ) : (
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
-                            {item.label}
-                          </div>
-                          <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
-                            {item.detail}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </section>
-
-      {/* ===================================================================== */}
-      {/* CARD 2: MERCHANT ESCROW SETTLEMENTS RECONCILIATION QUEUE              */}
+      {/* CARD 1: MERCHANT ESCROW SETTLEMENTS RECONCILIATION QUEUE              */}
       {/* ===================================================================== */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 min-w-0 max-w-full">
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -1227,6 +684,21 @@ export function PrintAndSettlementsTab({
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={() => {
+              void loadAll();
+              void fetchVaultStats();
+            }}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+            />
+            <span>Refresh</span>
+          </button>
         </div>
 
         {/* Summary KPI Strip */}

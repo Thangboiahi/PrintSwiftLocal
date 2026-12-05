@@ -62,6 +62,18 @@ export interface ListingSummarySheetActions {
 export const ListingSummarySheetActionsContext =
   createContext<ListingSummarySheetActions>({});
 
+/**
+ * Allows console preview hosts to render the live public Summary Sheet inline
+ * without a second backdrop portal or duplicate close button.
+ */
+export interface ListingSummarySheetPreviewConfig {
+  embedded?: boolean;
+  hideTopbarClose?: boolean;
+}
+
+export const ListingSummarySheetPreviewContext =
+  createContext<ListingSummarySheetPreviewConfig>({});
+
 /** v26b: one interactive vertical shortcut in the single summary shortcut row */
 export interface SummaryShortcut {
   key: string;
@@ -227,7 +239,10 @@ export function ListingSummarySheetShell({
   children,
 }: ListingSummarySheetShellProps) {
   const isHydrated = useHydrated();
-  useModalLock(true, onClose);
+  const previewConfig = useContext(ListingSummarySheetPreviewContext);
+  const isEmbeddedPreview = Boolean(previewConfig.embedded);
+  const hideTopbarClose = Boolean(previewConfig.hideTopbarClose);
+  useModalLock(!isEmbeddedPreview, onClose);
   const { onRecenterListing } = useContext(ListingSummarySheetActionsContext);
   const { openShareSheet } = useShare();
   const { customDefaultCenter, savedListingIds, toggleSavedListing } =
@@ -371,117 +386,94 @@ export function ListingSummarySheetShell({
     openShareSheet(basePayload);
   };
 
-  if (!isHydrated || typeof document === 'undefined') return null;
-  const portalTarget =
-    document.fullscreenElement instanceof HTMLElement
-      ? document.fullscreenElement
-      : document.body;
-  if (!portalTarget) return null;
-
-  return createPortal(
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={ariaLabel || `Quick summary for ${cleanTitle}`}
-      data-testid={testId}
-      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:px-4 sm:pt-[calc(var(--app-header-height,56px)+12px)] sm:pb-4 [@media(max-height:500px)]:items-center [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-2 backdrop-blur-xs"
-    >
-      <motion.div
-        initial={{ opacity: 0, y: 28, scale: 0.985 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 24, scale: 0.985 }}
-        transition={{ duration: 0.18, ease: 'easeOut' }}
-        onClick={(e) => e.stopPropagation()}
-        className={`flex w-full ${maxWidthClassName} max-h-[92dvh] sm:max-h-[calc(100dvh-var(--app-header-height,56px)-28px)] [@media(max-height:500px)]:max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl [@media(max-height:500px)]:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl`}
-      >
-        {/* Mobile Sheet Grab Indicator */}
+  const sheetCardInner = (
+    <>
+      {/* Mobile Sheet Grab Indicator (omitted in embedded inline preview) */}
+      {!isEmbeddedPreview && (
         <div className="flex sm:hidden [@media(max-height:500px)]:hidden items-center justify-center pt-2 pb-1 bg-[var(--ps-surface)] shrink-0">
           <span className="h-1 w-10 rounded-full bg-[var(--ps-border)]" />
         </div>
+      )}
 
-        {/* v26b: Sticky translucent icon-only action bar (Directions · Pick N Drop · Bookmark · Share · Recenter · Close) */}
-        <div
-          data-testid="summary-sheet-topbar"
-          className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-1 border-b border-[var(--ps-border)]/70 bg-[var(--ps-surface)]/90 px-2 py-1 backdrop-blur-md"
-        >
-          <div className="flex items-center gap-0.5">
-            {onDirections ? (
-              <button
-                type="button"
-                onClick={onDirections}
-                aria-label={`Directions to ${cleanTitle}`}
-                title="Directions"
-                data-testid="summary-sheet-directions-btn"
-                className={TOPBAR_BTN}
-              >
-                <Navigation className="h-[18px] w-[18px]" />
-              </button>
-            ) : directionsUrl && (
-              <a
-                href={directionsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`Directions to ${cleanTitle}`}
-                title="Directions"
-                data-testid="summary-sheet-directions-btn"
-                className={TOPBAR_BTN}
-              >
-                <Navigation className="h-[18px] w-[18px]" />
-              </a>
-            )}
-            {!hidePickNDrop && (
-              <Link
-                href={pickNDropHref}
-                onClick={onClose}
-                aria-label={`Pick N Drop from ${cleanTitle}`}
-                title="Pick N Drop"
-                data-testid="summary-sheet-pnd-btn"
-                className={TOPBAR_BTN}
-              >
-                <Truck className="h-[18px] w-[18px]" />
-              </Link>
-            )}
-            {!hideSaveButton && (
-              <button
-                type="button"
-                onClick={handleToggleSave}
-                aria-label={effectiveSaved ? 'Remove bookmark' : 'Save listing'}
-                aria-pressed={effectiveSaved}
-                title={effectiveSaved ? 'Saved' : 'Bookmark'}
-                data-testid="summary-sheet-save-btn"
-                className={`${TOPBAR_BTN} ${effectiveSaved ? 'text-[var(--ps-accent)]' : ''}`}
-              >
-                <Bookmark className={`h-[18px] w-[18px] ${effectiveSaved ? 'fill-current' : ''}`} />
-              </button>
-            )}
+      {/* v26b: Sticky translucent icon-only action bar (Directions · Pick N Drop · Bookmark · Share · Recenter · Close) */}
+      <div
+        data-testid="summary-sheet-topbar"
+        className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-1 border-b border-[var(--ps-border)]/70 bg-[var(--ps-surface)]/90 px-2 py-1 backdrop-blur-md"
+      >
+        <div className="flex items-center gap-0.5">
+          {onDirections ? (
             <button
               type="button"
-              onClick={handleShare}
-              aria-label={`Share ${cleanTitle}`}
-              title="Share"
-              data-testid="summary-sheet-share-btn"
+              onClick={onDirections}
+              aria-label={`Directions to ${cleanTitle}`}
+              title="Directions"
+              data-testid="summary-sheet-directions-btn"
               className={TOPBAR_BTN}
             >
-              <Share2 className="h-[18px] w-[18px]" />
+              <Navigation className="h-[18px] w-[18px]" />
             </button>
-            {handleRecenter && (
-              <button
-                type="button"
-                onClick={handleRecenter}
-                aria-label={`Recenter map on ${cleanTitle}`}
-                title="Recenter on map"
-                data-testid="summary-sheet-recenter-btn"
-                className={TOPBAR_BTN}
-              >
-                <Crosshair className="h-[18px] w-[18px]" />
-              </button>
-            )}
-          </div>
+          ) : directionsUrl && (
+            <a
+              href={directionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Directions to ${cleanTitle}`}
+              title="Directions"
+              data-testid="summary-sheet-directions-btn"
+              className={TOPBAR_BTN}
+            >
+              <Navigation className="h-[18px] w-[18px]" />
+            </a>
+          )}
+          {!hidePickNDrop && (
+            <Link
+              href={pickNDropHref}
+              onClick={onClose}
+              aria-label={`Pick N Drop from ${cleanTitle}`}
+              title="Pick N Drop"
+              data-testid="summary-sheet-pnd-btn"
+              className={TOPBAR_BTN}
+            >
+              <Truck className="h-[18px] w-[18px]" />
+            </Link>
+          )}
+          {!hideSaveButton && (
+            <button
+              type="button"
+              onClick={handleToggleSave}
+              aria-label={effectiveSaved ? 'Remove bookmark' : 'Save listing'}
+              aria-pressed={effectiveSaved}
+              title={effectiveSaved ? 'Saved' : 'Bookmark'}
+              data-testid="summary-sheet-save-btn"
+              className={`${TOPBAR_BTN} ${effectiveSaved ? 'text-[var(--ps-accent)]' : ''}`}
+            >
+              <Bookmark className={`h-[18px] w-[18px] ${effectiveSaved ? 'fill-current' : ''}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleShare}
+            aria-label={`Share ${cleanTitle}`}
+            title="Share"
+            data-testid="summary-sheet-share-btn"
+            className={TOPBAR_BTN}
+          >
+            <Share2 className="h-[18px] w-[18px]" />
+          </button>
+          {handleRecenter && (
+            <button
+              type="button"
+              onClick={handleRecenter}
+              aria-label={`Recenter map on ${cleanTitle}`}
+              title="Recenter on map"
+              data-testid="summary-sheet-recenter-btn"
+              className={TOPBAR_BTN}
+            >
+              <Crosshair className="h-[18px] w-[18px]" />
+            </button>
+          )}
+        </div>
+        {!hideTopbarClose && (
           <button
             type="button"
             onClick={onClose}
@@ -492,10 +484,11 @@ export function ListingSummarySheetShell({
           >
             <X className="h-5 w-5" />
           </button>
-        </div>
+        )}
+      </div>
 
-        {/* Scrollable Content Region */}
-        <div className="flex-1 overflow-y-auto overscroll-contain">
+      {/* Scrollable Content Region */}
+      <div className={isEmbeddedPreview ? 'flex-1' : 'flex-1 overflow-y-auto overscroll-contain'}>
           {/* Top Full-Bleed Rounded Auto-Scrolling Photo Gallery + Lightbox + 360° */}
           <div className="px-2.5 pt-1 sm:px-0 sm:pt-0 [@media(max-height:500px)]:px-0 [@media(max-height:500px)]:pt-0">
             <ListingMediaGallery
@@ -665,6 +658,49 @@ export function ListingSummarySheetShell({
             {footerSlot}
           </div>
         )}
+    </>
+  );
+
+  if (isEmbeddedPreview) {
+    return (
+      <div
+        data-testid={`${testId}-embedded`}
+        className={`flex w-full ${maxWidthClassName} mx-auto flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-lg`}
+      >
+        {sheetCardInner}
+      </div>
+    );
+  }
+
+  if (!isHydrated || typeof document === 'undefined') return null;
+  const portalTarget =
+    document.fullscreenElement instanceof HTMLElement
+      ? document.fullscreenElement
+      : document.body;
+  if (!portalTarget) return null;
+
+  return createPortal(
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel || `Quick summary for ${cleanTitle}`}
+      data-testid={testId}
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:px-4 sm:pt-[calc(var(--app-header-height,56px)+12px)] sm:pb-4 [@media(max-height:500px)]:items-center [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-2 backdrop-blur-xs"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 28, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 24, scale: 0.985 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        onClick={(e) => e.stopPropagation()}
+        className={`flex w-full ${maxWidthClassName} max-h-[92dvh] sm:max-h-[calc(100dvh-var(--app-header-height,56px)-28px)] [@media(max-height:500px)]:max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl [@media(max-height:500px)]:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl`}
+      >
+        {sheetCardInner}
       </motion.div>
     </motion.div>,
     portalTarget

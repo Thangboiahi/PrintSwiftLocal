@@ -52,6 +52,18 @@ interface DataTableProps<T> {
   }>;
   headerActions?: React.ReactNode;
   emptyMessage?: string;
+  /** Optional custom stacked mobile card renderer for < md viewports */
+  renderMobileCard?: (
+    row: T,
+    ctx: {
+      rowId: string;
+      isSelected: boolean;
+      onToggleSelect: () => void;
+      hasBulkActions: boolean;
+    }
+  ) => React.ReactNode;
+  /** Initial view on < md viewports (defaults to 'cards') */
+  defaultMobileView?: 'cards' | 'table';
 }
 
 export function DataTable<T>({
@@ -67,6 +79,8 @@ export function DataTable<T>({
   bulkActions,
   headerActions,
   emptyMessage = 'No matching records found for the active filters.',
+  renderMobileCard,
+  defaultMobileView = 'cards',
 }: DataTableProps<T>) {
   const getRowId = useMemo(
     () =>
@@ -347,11 +361,112 @@ export function DataTable<T>({
         </div>
       )}
 
-      {/* Responsive Scrollable Table View */}
+      {/* Responsive Stacked Mobile Cards (< md default + Cards|Table toggle) & Scrollable Table View */}
       <ResponsiveTableScroll
         minWidthClass="min-w-[640px]"
         showSwipeHint={true}
+        defaultMobileView={defaultMobileView}
+        mobileHeaderLabel={`${filteredData.length} record${filteredData.length === 1 ? '' : 's'}`}
+        mobileViewTestId="datatable-mobile"
+        className="px-3 pt-2.5 md:px-0 md:pt-0"
         wrapperClassName="border-0 rounded-none shadow-none"
+        mobileCards={
+          <div data-testid="datatable-mobile-cards" className="space-y-2.5 pb-2">
+            {pagedData.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-6 text-center text-xs text-[var(--ps-text-muted)]">
+                {emptyMessage}
+              </div>
+            ) : (
+              pagedData.map((row) => {
+                const rowId = getRowId(row);
+                const isSelected = selectedIds.includes(rowId);
+                if (renderMobileCard) {
+                  return (
+                    <React.Fragment key={rowId}>
+                      {renderMobileCard(row, {
+                        rowId,
+                        isSelected,
+                        onToggleSelect: () => toggleRow(rowId),
+                        hasBulkActions: Boolean(bulkActions),
+                      })}
+                    </React.Fragment>
+                  );
+                }
+                const titleCol = visibleColumns[0];
+                const statusCol = visibleColumns.find(
+                  (c) => c.id === 'status' || c.id === 'role'
+                );
+                const actionCol = visibleColumns.find((c) => c.id === 'actions');
+                const metaCols = visibleColumns.filter(
+                  (c) => c !== titleCol && c !== statusCol && c !== actionCol
+                );
+                return (
+                  <div
+                    key={rowId}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                  >
+                    {/* Row 1: Title + Status badge */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        {bulkActions && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select row ${rowId}`}
+                            checked={isSelected}
+                            onChange={() => toggleRow(rowId)}
+                            className="mt-1 h-4 w-4 shrink-0 accent-[var(--ps-accent)]"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 text-xs text-[var(--ps-text)]">
+                          {titleCol
+                            ? titleCol.render
+                              ? titleCol.render(row)
+                              : titleCol.accessor(row)
+                            : rowId}
+                        </div>
+                      </div>
+                      {statusCol && (
+                        <div className="shrink-0">
+                          {statusCol.render
+                            ? statusCol.render(row)
+                            : statusCol.accessor(row)}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Row 2: Metadata chips */}
+                    {metaCols.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {metaCols.map((col) => (
+                          <div
+                            key={col.id}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-1 text-[11px] text-[var(--ps-text)] max-w-full"
+                          >
+                            <span className="text-[10px] font-semibold text-[var(--ps-text-muted)] shrink-0">
+                              {col.header}:
+                            </span>
+                            <span className="truncate font-medium">
+                              {col.render ? col.render(row) : col.accessor(row)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Row 3: Primary actions pinned inside card */}
+                    {actionCol && (
+                      <div className="pt-2 border-t border-[var(--ps-border)]/70 flex flex-wrap items-center justify-end gap-2">
+                        {actionCol.render
+                          ? actionCol.render(row)
+                          : actionCol.accessor(row)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        }
       >
         <table className="w-full text-left border-collapse">
           <thead>
@@ -462,50 +577,6 @@ export function DataTable<T>({
           </tbody>
         </table>
       </ResponsiveTableScroll>
-
-      {/* Hidden fallback anchor for automated tests */}
-      <div
-        data-testid="datatable-mobile-cards"
-        className="hidden"
-      >
-        {pagedData.length === 0 ? (
-          <div className="p-6 text-center text-xs text-[var(--ps-text-muted)]">
-            {emptyMessage}
-          </div>
-        ) : (
-          pagedData.map((row) => {
-            const rowId = getRowId(row);
-            return (
-              <div key={rowId} className="p-4 space-y-2.5">
-                {bulkActions && (
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select row ${rowId}`}
-                      checked={selectedIds.includes(rowId)}
-                      onChange={() => toggleRow(rowId)}
-                    />
-                    <span>Select Record</span>
-                  </label>
-                )}
-                {visibleColumns.map((col) => (
-                  <div
-                    key={col.id}
-                    className="flex items-start justify-between gap-3 text-xs"
-                  >
-                    <span className="text-[var(--ps-text-muted)] font-medium shrink-0">
-                      {col.header}
-                    </span>
-                    <div className="text-[var(--ps-text)] text-right">
-                      {col.render ? col.render(row) : col.accessor(row)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            );
-          })
-        )}
-      </div>
 
       {/* Pagination Footer */}
       <div className="px-4 py-3 border-t border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--ps-text-muted)]">
