@@ -138,16 +138,18 @@ export default async function PosWorkspacePage({
     }
 
     try {
+      const selectCols =
+        'id, title, locality, hub_id, listing_vertical, root_key, category, lifecycle_status, feature_config, phone, contact_phone, owner_id';
       const [ownedRes, staffRes] = await Promise.all([
         ctx.isSuperAdmin
           ? activeClient
               .from('listings')
-              .select('id, title, locality, hub_id, listing_vertical, phone, contact_phone, owner_id')
+              .select(selectCols)
               .order('created_at', { ascending: false })
               .limit(60)
           : activeClient
               .from('listings')
-              .select('id, title, locality, hub_id, listing_vertical, phone, contact_phone, owner_id')
+              .select(selectCols)
               .eq('owner_id', ctx.userId)
               .order('created_at', { ascending: false })
               .limit(50),
@@ -158,11 +160,44 @@ export default async function PosWorkspacePage({
           .eq('status', 'active'),
       ]);
 
+      const isEligiblePermanentPosRow = (row: Record<string, unknown>): boolean => {
+        const vert = String(
+          row.root_key || row.listing_vertical || row.category || ''
+        )
+          .trim()
+          .toLowerCase();
+        if (
+          vert === 'real_estate' ||
+          vert === 'public_civic' ||
+          String(row.category || '').toLowerCase() === 'real_estate'
+        ) {
+          return false;
+        }
+        const lifecycle = String(row.lifecycle_status || 'active').toLowerCase();
+        if (
+          lifecycle === 'plan_paused' ||
+          lifecycle === 'stale_paused' ||
+          lifecycle === 'archived'
+        ) {
+          return false;
+        }
+        const fc =
+          row.feature_config &&
+          typeof row.feature_config === 'object' &&
+          !Array.isArray(row.feature_config)
+            ? (row.feature_config as Record<string, unknown>)
+            : {};
+        if (!ctx.isSuperAdmin && fc.pos_counter === false) {
+          return false;
+        }
+        return true;
+      };
+
       const seen = new Map<string, PosListingSummary>();
       const ownedRows = Array.isArray(ownedRes.data) ? ownedRes.data : [];
       for (const row of ownedRows as Array<Record<string, unknown>>) {
         const id = String(row.id || '');
-        if (!id) continue;
+        if (!id || !isEligiblePermanentPosRow(row)) continue;
         seen.set(id, {
           id,
           title: String(row.title || 'Untitled Business'),
@@ -195,12 +230,12 @@ export default async function PosWorkspacePage({
       if (delegatedIds.length > 0) {
         const { data: staffListings } = await activeClient
           .from('listings')
-          .select('id, title, locality, hub_id, listing_vertical, phone, contact_phone, owner_id')
+          .select(selectCols)
           .in('id', delegatedIds);
 
         for (const row of (staffListings || []) as Array<Record<string, unknown>>) {
           const id = String(row.id || '');
-          if (!id || seen.has(id)) continue;
+          if (!id || seen.has(id) || !isEligiblePermanentPosRow(row)) continue;
           seen.set(id, {
             id,
             title: String(row.title || 'Assigned Business'),
@@ -287,18 +322,19 @@ export default async function PosWorkspacePage({
         let subRes = await activeClient
           .from('user_subscriptions')
           .select(
-            'id, status, expires_at, entitlement_overrides, plan:subscription_plans(id, name, is_default_free, price_inr, can_use_pos, entitlements)'
+            'id, status, expires_at, entitlement_overrides, plan:subscription_plans(id, name, is_default_free, is_addon, addon_type, price_inr, can_use_pos, entitlements)'
           )
           .eq('user_id', entitlementOwnerId)
           .in('status', ['active', 'trialing'])
           .gt('expires_at', nowIso)
           .order('expires_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+          .limit(10);
 
         if (
           subRes.error &&
-          /(can_use_pos|entitlement_overrides)/i.test(subRes.error.message)
+          /(can_use_pos|is_addon|addon_type|entitlement_overrides)/i.test(
+            subRes.error.message
+          )
         ) {
           subRes = (await activeClient
             .from('user_subscriptions')
@@ -309,18 +345,32 @@ export default async function PosWorkspacePage({
             .in('status', ['active', 'trialing'])
             .gt('expires_at', nowIso)
             .order('expires_at', { ascending: false })
-            .limit(1)
-            .maybeSingle()) as typeof subRes;
+            .limit(10)) as typeof subRes;
         }
 
-        const subRow = subRes.data as Record<string, unknown> | null;
-        let planObj: Record<string, unknown> | null = subRow?.plan
-          ? Array.isArray(subRow.plan)
-            ? ((subRow.plan[0] as Record<string, unknown>) ?? null)
-            : (subRow.plan as Record<string, unknown>)
-          : null;
+        const subRows = Array.isArray(subRes.data)
+          ? (subRes.data as Array<Record<string, unknown>>)
+          : [];
+        let basePlanObj: Record<string, unknown> | null = null;
+        let baseSubRow: Record<string, unknown> | null = null;
+        const addonPlans: Array<Record<string, unknown>> = [];
 
-        if (!planObj) {
+        for (const row of subRows) {
+          const p = row.plan
+            ? Array.isArray(row.plan)
+              ? ((row.plan[0] as Record<string, unknown>) ?? null)
+              : (row.plan as Record<string, unknown>)
+            : null;
+          if (!p) continue;
+          if (p.is_addon === true) {
+            addonPlans.push(p);
+          } else if (!basePlanObj) {
+            basePlanObj = p;
+            baseSubRow = row;
+          }
+        }
+
+        if (!basePlanObj) {
           let freeRes = await activeClient
             .from('subscription_plans')
             .select(
@@ -338,21 +388,22 @@ export default async function PosWorkspacePage({
               .maybeSingle()) as typeof freeRes;
           }
           if (freeRes.data) {
-            planObj = freeRes.data as Record<string, unknown>;
+            basePlanObj = freeRes.data as Record<string, unknown>;
           }
         }
 
-        if (planObj) {
-          const isFree = Boolean(planObj.is_default_free);
-          const priceInr = Number(planObj.price_inr ?? 0);
+        if (basePlanObj) {
+          const isFree = Boolean(basePlanObj.is_default_free);
+          const priceInr = Number(basePlanObj.price_inr ?? 0);
           const ent =
-            planObj.entitlements && typeof planObj.entitlements === 'object'
-              ? (planObj.entitlements as Record<string, unknown>)
+            basePlanObj.entitlements &&
+            typeof basePlanObj.entitlements === 'object'
+              ? (basePlanObj.entitlements as Record<string, unknown>)
               : {};
           const overrides =
-            subRow?.entitlement_overrides &&
-            typeof subRow.entitlement_overrides === 'object'
-              ? (subRow.entitlement_overrides as {
+            baseSubRow?.entitlement_overrides &&
+            typeof baseSubRow.entitlement_overrides === 'object'
+              ? (baseSubRow.entitlement_overrides as {
                   features?: Record<string, unknown>;
                   expires_at?: string | null;
                 })
@@ -369,17 +420,35 @@ export default async function PosWorkspacePage({
                 ? ovFeatures.pos_counter
                 : null;
 
+          const hasPosAddon = addonPlans.some((ap) => {
+            const apEnt =
+              ap.entitlements && typeof ap.entitlements === 'object'
+                ? (ap.entitlements as Record<string, unknown>)
+                : {};
+            return (
+              ap.can_use_pos === true ||
+              apEnt.can_use_pos === true ||
+              ap.addon_type === 'counter_pos' ||
+              String(ap.id || '').includes('counter-pos')
+            );
+          });
+
           initialCanUsePos =
             ovPos !== null
               ? ovPos
-              : typeof planObj.can_use_pos === 'boolean'
-                ? planObj.can_use_pos
-                : typeof ent.can_use_pos === 'boolean'
-                  ? ent.can_use_pos
-                  : !isFree && priceInr > 0;
-          initialPlanName = String(
-            planObj.name || (isFree ? 'Free Default Tier' : 'Active Plan')
+              : hasPosAddon ||
+                (typeof basePlanObj.can_use_pos === 'boolean'
+                  ? basePlanObj.can_use_pos
+                  : typeof ent.can_use_pos === 'boolean'
+                    ? ent.can_use_pos
+                    : !isFree && priceInr > 0);
+          const baseTitle = String(
+            basePlanObj.name || (isFree ? 'Free Default Tier' : 'Active Plan')
           );
+          initialPlanName =
+            addonPlans.length > 0
+              ? `${baseTitle} + ${addonPlans.length} Add-On${addonPlans.length > 1 ? 's' : ''}`
+              : baseTitle;
         }
       }
 

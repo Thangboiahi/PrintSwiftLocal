@@ -70,9 +70,9 @@ const ROLE_INTENT_CARDS: Array<{
   },
   {
     id: 'driver',
-    title: 'Drive & Deliver',
+    title: 'Drive & Deliver (Pick N Drop)',
     subtitle:
-      'Take Pick N Drop deliveries across 5 vehicle types or list your bus, van, or cab for bookings.',
+      'Take on-demand local parcel, taxi & LPG jobs across 5 eligible Pick N Drop vehicle tiers with Driving License & RC verification.',
     route: '/onboarding?track=driver',
     icon: Truck,
   },
@@ -146,6 +146,11 @@ function GuidedOnboardingInner() {
   const [step1SubmitAttempted, setStep1SubmitAttempted] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [existingHats, setExistingHats] = useState<{
+    hasOwner: boolean;
+    hasDriver: boolean;
+    hasAdvertiser: boolean;
+  }>({ hasOwner: false, hasDriver: false, hasAdvertiser: false });
 
   // Detect whether this user signed up via Google OAuth and still needs to set an account password
   const requiresGooglePasswordSetup = useMemo(() => {
@@ -218,15 +223,44 @@ function GuidedOnboardingInner() {
 
       if (isSupabaseConfigured()) {
         try {
-          const { data } = await supabase
-            .from('profiles')
-            .select(
-              'full_name, username, phone, avatar_url, preferred_locality, default_locality_id, locality_id, onboarding_completed_at'
-            )
-            .eq('id', user.id)
-            .maybeSingle();
+          const [profileQueryRes, hatsQueryRes] = await Promise.all([
+            supabase
+              .from('profiles')
+              .select(
+                'full_name, username, phone, avatar_url, preferred_locality, default_locality_id, locality_id, onboarding_completed_at'
+              )
+              .eq('id', user.id)
+              .maybeSingle(),
+            supabase.rpc('get_user_operational_hats', { p_user_id: user.id }),
+          ]);
 
           if (!active) return;
+
+          if (
+            !hatsQueryRes.error &&
+            hatsQueryRes.data &&
+            typeof hatsQueryRes.data === 'object'
+          ) {
+            const hp = hatsQueryRes.data as {
+              platform_role?: string;
+              owned_listings_count?: number;
+              owned_vehicles_count?: number;
+              driver_profile?: { is_active?: boolean } | null;
+            };
+            const pRole = String(hp.platform_role || realRole || '').toLowerCase();
+            const hasOwner =
+              Number(hp.owned_listings_count || 0) > 0 ||
+              Number(hp.owned_vehicles_count || 0) > 0 ||
+              pRole === 'owner' ||
+              pRole === 'admin' ||
+              pRole === 'super_admin';
+            const hasDriver = Boolean(hp.driver_profile?.is_active);
+            const hasAdvertiser =
+              pRole === 'advertiser' || hasOwner;
+            setExistingHats({ hasOwner, hasDriver, hasAdvertiser });
+          }
+
+          const data = profileQueryRes.data;
           if (data) {
             const row = data as Record<string, unknown>;
             setFullName(String(row.full_name || googleName || ''));
@@ -265,7 +299,7 @@ function GuidedOnboardingInner() {
     return () => {
       active = false;
     };
-  }, [user, authFullName, authAvatarUrl, isLoading, showPartnerKyc]);
+  }, [user, authFullName, authAvatarUrl, isLoading, showPartnerKyc, realRole]);
 
   const step1Errors = useMemo(() => {
     const errs: Record<string, string> = {};
@@ -477,18 +511,24 @@ function GuidedOnboardingInner() {
         });
       }
 
+      const normalizedRealRole = String(realRole || '').toLowerCase();
       const targetRoute =
         selectedIntent === 'explore'
           ? safeNext !== '/'
             ? safeNext
             : intentCard.route
-          : selectedIntent === 'owner' && realRole === 'owner'
-            ? '/workspace?hat=owner'
-            : selectedIntent === 'driver' && realRole === 'driver'
-              ? '/workspace?hat=driver'
+          : selectedIntent === 'owner' &&
+              (existingHats.hasOwner || normalizedRealRole === 'owner')
+            ? '/workspace/owner'
+            : selectedIntent === 'driver' && existingHats.hasDriver
+              ? '/workspace/driver'
               : selectedIntent === 'advertiser' &&
-                  (realRole === 'owner' || realRole === 'admin' || realRole === 'super_admin')
-                ? '/workspace?hat=advertiser'
+                  (existingHats.hasAdvertiser ||
+                    normalizedRealRole === 'advertiser' ||
+                    normalizedRealRole === 'owner' ||
+                    normalizedRealRole === 'admin' ||
+                    normalizedRealRole === 'super_admin')
+                ? '/workspace/advertiser'
                 : intentCard.route;
       if (targetRoute.startsWith('/onboarding?')) {
         setShowPartnerKyc(true);

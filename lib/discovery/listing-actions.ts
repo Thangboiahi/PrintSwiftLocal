@@ -160,6 +160,16 @@ export function resolveBookingActionLabel(
  * Canonical primary CTA for a listing on ANY surface.
  * Card tap → Summary sheet; primary CTA tap → `startAction(toUniversalActionTarget(...))`.
  */
+export interface ListingSecondaryAction {
+  key: 'shop_catalogue' | 'restaurant_food' | 'print_order' | 'bookings';
+  kind: UniversalActionKind;
+  label: string;
+  iconKey: ListingActionIconKey;
+  initialView?: 'menu' | 'reserve' | null;
+  href: string;
+  testId: string;
+}
+
 export function resolveListingPrimaryAction(
   listing: Listing,
   context: ResolveListingPrimaryActionContext = {}
@@ -170,8 +180,8 @@ export function resolveListingPrimaryAction(
     capabilities: context.capabilities,
   });
   const { vertical, capabilities } = config;
+  const fiveGate = capabilities.fiveGate;
   const id = listing.id;
-  const summary = (listing.vertical_summary || {}) as Record<string, unknown>;
 
   const base = {
     telHref: null as string | null,
@@ -195,69 +205,85 @@ export function resolveListingPrimaryAction(
 
   switch (config.primaryCta.kind) {
     case 'order_print':
-      return {
-        ...base,
-        kind: 'print',
-        label: 'Order Print',
-        iconKey: 'printer',
-        hostable: true,
-        href: actionHref(id, 'print'),
-        testId: `order-print-listing-${id}`,
-      };
+      if (fiveGate.modules.print_order.status === 'live') {
+        return {
+          ...base,
+          kind: 'print',
+          label: 'Order Print',
+          iconKey: 'printer',
+          hostable: true,
+          href: actionHref(id, 'print'),
+          testId: `order-print-listing-${id}`,
+        };
+      }
+      break;
     case 'book_slot': {
-      const { label, iconKey } = resolveBookingActionLabel(
-        vertical,
-        listing.booking_mode
-      );
-      return {
-        ...base,
-        kind: 'booking',
-        label,
-        iconKey,
-        hostable: true,
-        href: actionHref(id, 'booking'),
-        testId: `primary-cta-listing-${id}`,
-      };
+      if (fiveGate.modules.bookings.status === 'live') {
+        const { label, iconKey } = resolveBookingActionLabel(
+          vertical,
+          listing.booking_mode
+        );
+        return {
+          ...base,
+          kind: 'booking',
+          label,
+          iconKey,
+          hostable: true,
+          href: actionHref(id, 'booking'),
+          testId: `primary-cta-listing-${id}`,
+        };
+      }
+      break;
     }
     case 'site_visit':
-      return {
-        ...base,
-        kind: 'visit',
-        label: 'Request Site Visit',
-        iconKey: 'home',
-        hostable: true,
-        href: actionHref(id, 'visit'),
-        testId: `primary-cta-listing-${id}`,
-      };
+      if (fiveGate.isListingActiveAndApproved) {
+        return {
+          ...base,
+          kind: 'visit',
+          label: 'Request Site Visit',
+          iconKey: 'home',
+          hostable: true,
+          href: actionHref(id, 'visit'),
+          testId: `primary-cta-listing-${id}`,
+        };
+      }
+      break;
     case 'catalogue':
-      return {
-        ...base,
-        kind: 'shop',
-        label: capabilities.canOrderShop ? 'Shop & Order' : 'Browse Shop',
-        iconKey: 'shopping-bag',
-        hostable: true,
-        href: actionHref(id, 'shop'),
-        testId: `primary-cta-listing-${id}`,
-      };
+      if (fiveGate.modules.shop_catalogue.status === 'live') {
+        return {
+          ...base,
+          kind: 'shop',
+          label: 'Shop & Order',
+          iconKey: 'shopping-bag',
+          hostable: true,
+          href: actionHref(id, 'shop'),
+          testId: `primary-cta-listing-${id}`,
+        };
+      }
+      break;
     case 'menu':
-      return {
-        ...base,
-        kind: 'restaurant',
-        label: capabilities.canOrderFood ? 'Menu & Order' : 'View Menu',
-        iconKey: 'utensils',
-        hostable: true,
-        href: actionHref(id, 'restaurant'),
-        initialView: 'menu',
-        testId: `primary-cta-listing-${id}`,
-      };
+      if (fiveGate.modules.restaurant_food.status === 'live') {
+        return {
+          ...base,
+          kind: 'restaurant',
+          label: 'Menu & Order',
+          iconKey: 'utensils',
+          hostable: true,
+          href: actionHref(id, 'restaurant'),
+          initialView: 'menu',
+          testId: `primary-cta-listing-${id}`,
+        };
+      }
+      break;
     default:
       break;
   }
 
-  // Restaurants with an empty menu but table reservations still get an in-place flow.
+  // Restaurants with an empty menu/off food ordering but live table reservations get Book Table
   if (
     vertical === 'restaurant_food' &&
-    (capabilities.canReserveTable || summary.allow_table_booking === true)
+    fiveGate.modules.bookings.status === 'live' &&
+    capabilities.canReserveTable
   ) {
     return {
       ...base,
@@ -280,6 +306,108 @@ export function resolveListingPrimaryAction(
     href: actionHref(id, 'enquiry'),
     testId: `primary-cta-listing-${id}`,
   };
+}
+
+/**
+ * Resolves additional `'live'` customer-facing modules on a hybrid business
+ * (excluding whichever module is already served by the primary CTA and `'enquiries'`).
+ * Used on `ListingSummarySheet` and `/listing/[id]` to render Secondary Action Chips
+ * that launch smoothly into `UniversalActionHost`.
+ */
+export function resolveListingSecondaryActions(
+  listing: Listing,
+  context: ResolveListingPrimaryActionContext = {}
+): ListingSecondaryAction[] {
+  const config = getListingVerticalConfig(listing, {
+    printProfile: context.printProfile ?? null,
+    hubSwitches: context.hubSwitches ?? null,
+    capabilities: context.capabilities,
+  });
+  const { vertical, capabilities } = config;
+  const fiveGate = capabilities.fiveGate;
+  if (vertical === 'public_civic' || vertical === 'real_estate') {
+    return [];
+  }
+
+  const primary = resolveListingPrimaryAction(listing, context);
+  const id = listing.id;
+  const secondary: ListingSecondaryAction[] = [];
+
+  if (
+    fiveGate.modules.shop_catalogue.status === 'live' &&
+    primary.kind !== 'shop'
+  ) {
+    secondary.push({
+      key: 'shop_catalogue',
+      kind: 'shop',
+      label: 'Shop & Order',
+      iconKey: 'shopping-bag',
+      href: actionHref(id, 'shop'),
+      testId: `secondary-cta-shop-${id}`,
+    });
+  }
+
+  if (
+    fiveGate.modules.restaurant_food.status === 'live' &&
+    !(primary.kind === 'restaurant' && primary.initialView !== 'reserve')
+  ) {
+    secondary.push({
+      key: 'restaurant_food',
+      kind: 'restaurant',
+      label: 'Order Food',
+      iconKey: 'utensils',
+      initialView: 'menu',
+      href: actionHref(id, 'restaurant'),
+      testId: `secondary-cta-food-${id}`,
+    });
+  }
+
+  if (
+    fiveGate.modules.print_order.status === 'live' &&
+    primary.kind !== 'print'
+  ) {
+    secondary.push({
+      key: 'print_order',
+      kind: 'print',
+      label: 'Order Print',
+      iconKey: 'printer',
+      href: actionHref(id, 'print'),
+      testId: `secondary-cta-print-${id}`,
+    });
+  }
+
+  if (
+    fiveGate.modules.bookings.status === 'live' &&
+    primary.kind !== 'booking' &&
+    !(primary.kind === 'restaurant' && primary.initialView === 'reserve')
+  ) {
+    if (vertical === 'restaurant_food' || capabilities.canReserveTable) {
+      secondary.push({
+        key: 'bookings',
+        kind: 'restaurant',
+        label: 'Reserve Table',
+        iconKey: 'calendar',
+        initialView: 'reserve',
+        href: actionHref(id, 'restaurant', '&view=reserve'),
+        testId: `secondary-cta-reserve-${id}`,
+      });
+    } else {
+      const { label, iconKey } = resolveBookingActionLabel(
+        vertical,
+        listing.booking_mode
+      );
+      secondary.push({
+        key: 'bookings',
+        kind: 'booking',
+        label,
+        iconKey,
+        href: actionHref(id, 'booking'),
+        testId: `secondary-cta-booking-${id}`,
+      });
+    }
+  }
+
+  return secondary;
 }
 
 /** Plain-data description of an action the UniversalActionHost should open. */

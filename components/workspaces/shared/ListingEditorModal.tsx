@@ -129,6 +129,15 @@ import {
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
+import { FeatureSwitchboardGrid } from '@/components/workspaces/owner/ListingFeatureSwitchboardModal';
+import {
+  normalizeFeatureConfig,
+  resolveActiveCustomerModules,
+  resolveListingCapabilities,
+  resolvePrimaryCtaLabel,
+  type ListingFeatureConfig,
+  type OwnerPlanEntitlementSnapshot,
+} from '@/lib/listings/resolve-capabilities';
 
 export interface ListingEditorModalProps {
   isOpen: boolean;
@@ -144,7 +153,7 @@ export interface ListingEditorModalProps {
   ) => void | Promise<void>;
 }
 
-type EditorStepId = 'core' | 'vertical' | 'media_hours';
+type EditorStepId = 'core' | 'features' | 'vertical' | 'media_hours';
 
 const HOURS_PRESETS: Array<{ label: string; value: string }> = [
   { label: 'Mon–Sat 9 AM – 6 PM', value: 'Mon–Sat: 9:00 AM – 6:00 PM' },
@@ -156,17 +165,22 @@ const HOURS_PRESETS: Array<{ label: string; value: string }> = [
 const STEP_ITEMS: Array<{ id: EditorStepId; label: string; testId: string }> = [
   {
     id: 'core',
-    label: '1. Core & Location',
+    label: '1. Identity, Primary Type & Pin',
     testId: 'editor-step-tab-core',
   },
   {
+    id: 'features',
+    label: '2. Feature Switchboard',
+    testId: 'editor-step-tab-features',
+  },
+  {
     id: 'vertical',
-    label: '2. Vertical Setup',
+    label: '3. Module Setup',
     testId: 'editor-step-tab-vertical',
   },
   {
     id: 'media_hours',
-    label: '3. Media & Hours',
+    label: '4. Media, Hours & Preview',
     testId: 'editor-step-tab-media_hours',
   },
 ];
@@ -240,6 +254,7 @@ const VERTICAL_SUBCATEGORY_CATALOG: Record<ListingVertical, string[]> = {
 interface SerializedSessionDraft {
   activeStep: EditorStepId;
   vertical: ListingVertical;
+  featureConfig?: ListingFeatureConfig;
   title: string;
   subcategory: string;
   shortDescription: string;
@@ -656,6 +671,19 @@ export function ListingEditorModal({
   const [bundle, setBundle] = useState<VerticalFormBundle>(() =>
     createInitialVerticalBundle(initialListing)
   );
+  const [featureConfig, setFeatureConfig] = useState<ListingFeatureConfig>(() =>
+    normalizeFeatureConfig(
+      initialListing?.feature_config,
+      initialListing?.listing_vertical || defaultVertical,
+      Boolean(initialListing?.booking_enabled)
+    )
+  );
+  const [workspaceQuotaSummary, setWorkspaceQuotaSummary] = useState<{
+    usedStorefronts: number;
+    maxStorefronts: number | null;
+    basePlanName: string;
+    activeAddOns: string[];
+  } | null>(null);
   const [mediaDraft, setMediaDraft] = useState<ListingMediaDraft>({
     logo: null,
     cover: null,
@@ -709,6 +737,88 @@ export function ListingEditorModal({
   const markDirty = useCallback(() => {
     setIsDirty(true);
   }, []);
+
+  const handleFeatureConfigChange = useCallback(
+    (nextConfig: ListingFeatureConfig) => {
+      setFeatureConfig(nextConfig);
+      setBookingEnabled(Boolean(nextConfig.bookings));
+      if (nextConfig.bookings && bookingMode === 'none') {
+        setBookingMode(
+          vertical === 'hotel_stay'
+            ? 'nightly_stay'
+            : vertical === 'booking_venue'
+              ? 'slot_hourly'
+              : 'appointment_slot'
+        );
+      }
+      setBundle((prev) => ({
+        ...prev,
+        shop: {
+          ...prev.shop,
+          isAcceptingOrders: Boolean(nextConfig.shop_catalogue),
+          allowPickNDrop: Boolean(nextConfig.pick_n_drop),
+        },
+        restaurant: {
+          ...prev.restaurant,
+          isKitchenOpen: Boolean(nextConfig.restaurant_food),
+          allowPickNDrop: Boolean(nextConfig.pick_n_drop),
+        },
+        print: {
+          ...prev.print,
+          isAcceptingOrders: Boolean(nextConfig.print_order),
+          supportsPickNDrop: Boolean(nextConfig.pick_n_drop),
+        },
+        booking: {
+          ...prev.booking,
+          isActive: Boolean(nextConfig.bookings),
+        },
+        hotel: {
+          ...prev.hotel,
+          isAcceptingBookings: Boolean(nextConfig.bookings),
+        },
+      }));
+      markDirty();
+    },
+    [bookingMode, markDirty, vertical]
+  );
+
+  // Load owner workspace quota summary (Base Plan + Active Add-Ons + Storefront usage)
+  useEffect(() => {
+    if (!isOpen || !entitlementOwnerId || !isSupabaseConfigured()) return;
+    let active = true;
+    queueMicrotask(() => {
+      void supabase
+        .rpc('get_owner_workspace_summary', { p_user_id: entitlementOwnerId })
+        .then(({ data }) => {
+          if (!active || !data || typeof data !== 'object') return;
+          const rec = data as Record<string, unknown>;
+          const quotas = (rec.quotas || {}) as Record<string, unknown>;
+          const permQ = (quotas.permanent_listings ||
+            quotas.listings ||
+            {}) as Record<string, unknown>;
+          const planObj = (rec.plan || {}) as Record<string, unknown>;
+          const addOnsRaw = Array.isArray(rec.active_addons)
+            ? (rec.active_addons as Array<Record<string, unknown>>)
+            : [];
+          setWorkspaceQuotaSummary({
+            usedStorefronts: Number(permQ.used ?? 0),
+            maxStorefronts:
+              permQ.max === null || permQ.max === undefined
+                ? isPrivilegedOfficialRole
+                  ? null
+                  : 1
+                : Number(permQ.max),
+            basePlanName: String(planObj.name || ownerPlanTierLabel),
+            activeAddOns: addOnsRaw
+              .map((a) => String(a.name || a.slug || ''))
+              .filter(Boolean),
+          });
+        });
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, entitlementOwnerId, isPrivilegedOfficialRole, ownerPlanTierLabel]);
 
   // Load current user's own pending_review listing categories so they remain selectable
   useEffect(() => {
@@ -790,6 +900,7 @@ export function ListingEditorModal({
                 (parsed.stagedStaff && parsed.stagedStaff.length > 0))
             ) {
               const normalizedSavedStep: EditorStepId =
+                parsed.activeStep === 'features' ||
                 parsed.activeStep === 'vertical' ||
                 parsed.activeStep === 'media_hours'
                   ? parsed.activeStep
@@ -798,6 +909,13 @@ export function ListingEditorModal({
                     : 'core';
               setActiveStep(normalizedSavedStep);
               setVertical(parsed.vertical || initVertical);
+              setFeatureConfig(
+                normalizeFeatureConfig(
+                  parsed.featureConfig || initialListing?.feature_config,
+                  parsed.vertical || initVertical,
+                  Boolean(initialListing?.booking_enabled)
+                )
+              );
               setTitle(parsed.title || '');
               setSubcategory(
                 parsed.subcategory ||
@@ -862,6 +980,13 @@ export function ListingEditorModal({
       setResumedDraftNotice(false);
       setIsDirty(false);
       setVertical(initVertical);
+      setFeatureConfig(
+        normalizeFeatureConfig(
+          initialListing?.feature_config,
+          initVertical,
+          Boolean(initialListing?.booking_enabled)
+        )
+      );
       setCategoryId(initialListing?.category_id ?? null);
       setTitle(initialListing?.title || '');
       setSubcategory(
@@ -976,6 +1101,7 @@ export function ListingEditorModal({
       const payload: SerializedSessionDraft = {
         activeStep,
         vertical,
+        featureConfig,
         title,
         subcategory,
         shortDescription,
@@ -1006,6 +1132,7 @@ export function ListingEditorModal({
     paymentMode,
     activeStep,
     vertical,
+    featureConfig,
     title,
     subcategory,
     shortDescription,
@@ -1132,6 +1259,7 @@ export function ListingEditorModal({
           h.id === (initialListing?.hub_id || defaultHubId || activeHub?.id)
       ) || activeHub;
     setVertical(initVertical);
+    setFeatureConfig(normalizeFeatureConfig(null, initVertical, false));
     setTitle('');
     setSubcategory(VERTICAL_SUBCATEGORY_CATALOG[initVertical]?.[0] || 'General');
     setShortDescription('');
@@ -1189,6 +1317,22 @@ export function ListingEditorModal({
     const nextVertical = nextVal as ListingVertical;
     setVertical(nextVertical);
     setCategoryId(null);
+    setFeatureConfig((prev) => ({
+      ...prev,
+      shop_catalogue:
+        nextVertical === 'shop_catalogue' ? true : Boolean(prev.shop_catalogue),
+      restaurant_food:
+        nextVertical === 'restaurant_food'
+          ? true
+          : Boolean(prev.restaurant_food),
+      print_order:
+        nextVertical === 'print_digital' ? true : Boolean(prev.print_order),
+      bookings:
+        nextVertical === 'booking_venue' || nextVertical === 'hotel_stay'
+          ? true
+          : Boolean(prev.bookings),
+      enquiries: true,
+    }));
     markDirty();
     const catalogForNext = VERTICAL_SUBCATEGORY_CATALOG[nextVertical] || [];
     const allKnownCatalogSubcats = Object.values(
@@ -1688,10 +1832,100 @@ export function ListingEditorModal({
     return null;
   };
 
-  const activeFeaturesList = useMemo(
-    () => summarizeActiveVerticalFeatures(vertical, bundle),
-    [vertical, bundle]
+  const planEntitlementSnapshot = useMemo<OwnerPlanEntitlementSnapshot>(() => {
+    const canCheck = (k: string) =>
+      isPrivilegedOfficialRole ||
+      can(k as Parameters<typeof can>[0]) ||
+      hasV15bFeature(k as Parameters<typeof hasV15bFeature>[0]);
+    return {
+      isSuperAdminBypass:
+        isPrivilegedOfficialRole || Boolean(v15bEntitlements.is_super_admin_bypass),
+      isOfficialBypass: vertical === 'public_civic' && isPrivilegedOfficialRole,
+      planName: workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel,
+      canShopCheckout:
+        canCheck('shop_basket_checkout') || canCheck('can_sell_products'),
+      canKitchenOrdering:
+        canCheck('restaurant_menu_ordering') || canCheck('can_sell_products'),
+      canPrintOrders:
+        canCheck('print_online_orders') || canCheck('print_custom_digital'),
+      canAcceptBookings:
+        ownerCaps.canAcceptBookings ||
+        canCheck('booking_slots') ||
+        canCheck('hotel_multi_room'),
+      canUsePos:
+        canCheck('pos_counter') ||
+        canCheck('shop_basket_checkout') ||
+        canCheck('restaurant_menu_ordering'),
+      canPostBulletins: canCheck('bulletin_posting'),
+      canDelegateStaff:
+        isPrivilegedOfficialRole ||
+        (v15bEntitlements.staffing?.max_staff ?? 0) > 0 ||
+        canCheck('staff_delegation'),
+      canDispatchPickNDrop:
+        Boolean(v15bEntitlements.pnd_dispatch?.enabled) ||
+        canCheck('pick_n_drop_merchant_dispatch') ||
+        canCheck('pick_n_drop_dispatch'),
+    };
+  }, [
+    isPrivilegedOfficialRole,
+    can,
+    hasV15bFeature,
+    v15bEntitlements,
+    vertical,
+    workspaceQuotaSummary?.basePlanName,
+    ownerPlanTierLabel,
+    ownerCaps.canAcceptBookings,
+  ]);
+
+  const setupReadiness = useMemo(
+    () => ({
+      hasShopProfileOrItems: true,
+      hasRestaurantProfileOrMenu: true,
+      hasPrintProfileOrRates: true,
+      hasBookingProfileOrRooms: true,
+      hasActiveStaff: stagedStaff.length > 0 || Boolean(existingListingId),
+    }),
+    [stagedStaff.length, existingListingId]
   );
+
+  const resolvedCapabilities = useMemo(
+    () =>
+      resolveListingCapabilities({
+        listingId: existingListingId || 'draft',
+        listingVertical: vertical,
+        status: 'published',
+        lifecycleStatus: 'active',
+        isOfficial: vertical === 'public_civic',
+        bookingEnabled,
+        featureConfig,
+        planSnapshot: planEntitlementSnapshot,
+        setupReadiness,
+      }),
+    [
+      existingListingId,
+      vertical,
+      bookingEnabled,
+      featureConfig,
+      planEntitlementSnapshot,
+      setupReadiness,
+    ]
+  );
+
+  const visitorPrimaryCtaLabel = useMemo(
+    () => resolvePrimaryCtaLabel(resolvedCapabilities),
+    [resolvedCapabilities]
+  );
+
+  const visitorSecondaryModules = useMemo(
+    () => resolveActiveCustomerModules(resolvedCapabilities),
+    [resolvedCapabilities]
+  );
+
+  const activeFeaturesList = useMemo(() => {
+    const base = summarizeActiveVerticalFeatures(vertical, bundle);
+    const extra = visitorSecondaryModules.map((m) => m.label);
+    return Array.from(new Set([...base, ...extra]));
+  }, [vertical, bundle, visitorSecondaryModules]);
 
   const cleanPreviewTitle = useMemo(() => {
     const raw = title.trim() || initialListing?.title || '';
@@ -1908,6 +2142,7 @@ export function ListingEditorModal({
           locality_id: localityId,
           custom_tags: cleanTags,
           listing_vertical: vertical,
+          feature_config: featureConfig,
           is_civic_record: vertical === 'public_civic',
           lifecycle_status: 'active',
           title: title.trim(),
@@ -1950,7 +2185,7 @@ export function ListingEditorModal({
 
         if (
           insertErr &&
-          /root_key|daywise_hours|booking_enabled|booking_mode/i.test(
+          /root_key|daywise_hours|booking_enabled|booking_mode|feature_config/i.test(
             insertErr.message
           )
         ) {
@@ -1958,6 +2193,7 @@ export function ListingEditorModal({
           delete insertPayload.daywise_hours;
           delete insertPayload.booking_enabled;
           delete insertPayload.booking_mode;
+          delete insertPayload.feature_config;
           const retry = await supabase
             .from('listings')
             .insert(insertPayload)
@@ -2034,6 +2270,7 @@ export function ListingEditorModal({
         locality_id: localityId,
         custom_tags: cleanTags,
         listing_vertical: vertical,
+        feature_config: featureConfig,
         is_civic_record: vertical === 'public_civic',
         vertical_summary: summary,
         payment_mode:
@@ -2088,6 +2325,7 @@ export function ListingEditorModal({
         delete baseUpdatePayload.root_key;
         delete baseUpdatePayload.is_civic_record;
         delete baseUpdatePayload.hub_id;
+        delete baseUpdatePayload.feature_config;
       }
 
       const { error: updateErr } = await guardWrite(supabase
@@ -2112,6 +2350,7 @@ export function ListingEditorModal({
         delete baseUpdatePayload.daywise_hours;
         delete baseUpdatePayload.booking_enabled;
         delete baseUpdatePayload.booking_mode;
+        delete baseUpdatePayload.feature_config;
         const { error: retryErr } = await guardWrite(supabase
           .from('listings')
           .update(baseUpdatePayload)
@@ -2124,18 +2363,27 @@ export function ListingEditorModal({
       }
       mediaUploadCommitted = true;
 
-      // STEP D: Save schema-backed vertical table
-      const verticalErr = await saveVerticalProfileToSupabase({
-        supabase,
-        listingId: targetListingId,
-        hubId,
-        vertical,
-        bundle,
-        isPrivilegedOfficialRole,
-      });
+      // STEP D: Save schema-backed vertical table(s) for primary vertical + enabled hybrid modules
+      const verticalsToSave = new Set<ListingVertical>([vertical]);
+      if (featureConfig.shop_catalogue) verticalsToSave.add('shop_catalogue');
+      if (featureConfig.restaurant_food) verticalsToSave.add('restaurant_food');
+      if (featureConfig.print_order) verticalsToSave.add('print_digital');
+      if (featureConfig.bookings && vertical !== 'hotel_stay') {
+        verticalsToSave.add('booking_venue');
+      }
 
-      if (verticalErr) {
-        console.warn('Vertical profile save notice:', verticalErr);
+      for (const vToSave of verticalsToSave) {
+        const verticalErr = await saveVerticalProfileToSupabase({
+          supabase,
+          listingId: targetListingId,
+          hubId,
+          vertical: vToSave,
+          bundle,
+          isPrivilegedOfficialRole,
+        });
+        if (verticalErr) {
+          console.warn(`Vertical profile (${vToSave}) save notice:`, verticalErr);
+        }
       }
 
       // STEP E: Persist any staged staff delegations (for newly created listings)
@@ -2238,8 +2486,12 @@ export function ListingEditorModal({
 
   if (!mounted || !isOpen) return null;
 
+  // Exclude real_estate from Permanent Business form (Real Estate uses dedicated PropertyEditorModal)
   const selectableVerticals = VERTICAL_OPTIONS.filter(
-    (opt) => opt.value !== 'public_civic' || isPrivilegedOfficialRole
+    (opt) =>
+      (opt.value !== 'real_estate' ||
+        initialListing?.listing_vertical === 'real_estate') &&
+      (opt.value !== 'public_civic' || isPrivilegedOfficialRole)
   );
 
   const activeVerticalMeta =
@@ -2267,14 +2519,14 @@ export function ListingEditorModal({
         onClick={(e) => e.stopPropagation()}
         className="h-[100dvh] sm:h-[min(92dvh,880px)] w-full sm:max-w-4xl flex flex-col overflow-hidden bg-[var(--ps-surface)] sm:rounded-2xl border border-[var(--ps-border)] shadow-2xl text-[var(--ps-text)]"
       >
-        {/* SHRINK-0 COMPACT MOBILE-FIRST TOP HEADER + COMPLETENESS POPOVER + 3-STEP SCROLLABLE TAB RAIL */}
+        {/* SHRINK-0 COMPACT MOBILE-FIRST TOP HEADER + COMPLETENESS POPOVER + 4-STEP SCROLLABLE TAB RAIL */}
         <header className="shrink-0 bg-[var(--ps-surface)] border-b border-[var(--ps-border)]">
           <div className="px-3.5 sm:px-5 pt-2.5 pb-1.5 flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <h2 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
                   {mode === 'create'
-                    ? 'Create Multi-Vertical Listing'
+                    ? 'Add Business / Place (Hybrid Storefront)'
                     : `Edit: ${cleanPreviewTitle}`}
                 </h2>
                 <span
@@ -2379,7 +2631,7 @@ export function ListingEditorModal({
             </div>
           </div>
 
-          {/* 3-Step Single Horizontally Scrollable Tab Rail */}
+          {/* 4-Step Single Horizontally Scrollable Tab Rail */}
           <div className="px-3.5 sm:px-5 pb-2">
             <ScrollableTabRail<EditorStepId>
               items={STEP_ITEMS}
@@ -2438,19 +2690,67 @@ export function ListingEditorModal({
             </div>
           )}
 
-          {/* STEP 1: CORE & LOCATION */}
+          {/* STEP 1: IDENTITY, PRIMARY TYPE & PIN */}
           {activeStep === 'core' && (
             <div className="space-y-4">
+              {/* Top Quota & Plan Bar: Storefronts: X / Y used · [Base Plan] + [Active Add-Ons] */}
+              <div
+                data-testid="step1-quota-plan-bar"
+                className="rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/8 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+                    <Sparkles className="w-3 h-3" />
+                    Storefronts:{' '}
+                    {workspaceQuotaSummary
+                      ? `${workspaceQuotaSummary.usedStorefronts} / ${
+                          workspaceQuotaSummary.maxStorefronts === null
+                            ? '∞'
+                            : workspaceQuotaSummary.maxStorefronts
+                        } used`
+                      : isPrivilegedOfficialRole ||
+                          v15bEntitlements.is_super_admin_bypass ||
+                          v15bEntitlements.max_listings === null
+                        ? 'Unlimited'
+                        : `0 / ${v15bEntitlements.max_listings} max`}
+                  </span>
+                  <span className="text-[11px] text-[var(--ps-text-muted)]">
+                    <strong className="text-[var(--ps-text)]">
+                      {workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel}
+                    </strong>
+                    {workspaceQuotaSummary &&
+                    workspaceQuotaSummary.activeAddOns.length > 0
+                      ? ` + ${workspaceQuotaSummary.activeAddOns.join(' + ')}`
+                      : ''}
+                  </span>
+                </div>
+                {mode === 'create' &&
+                  workspaceQuotaSummary &&
+                  workspaceQuotaSummary.maxStorefronts !== null &&
+                  workspaceQuotaSummary.usedStorefronts >=
+                    workspaceQuotaSummary.maxStorefronts &&
+                  !isPrivilegedOfficialRole && (
+                    <Link
+                      href="/pricing"
+                      className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200 hover:underline"
+                    >
+                      <span>
+                        Quota reached · Add +Storefront &amp; Staff Pack (₹149/mo) →
+                      </span>
+                    </Link>
+                  )}
+              </div>
+
               <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3.5">
                 {/* Quick 1-Tap Vertical Switcher Pills + CustomSelectModal (Owner / Admin only; locked in Staff mode) */}
                 {!isStaffMode && (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-[var(--ps-text)]">
-                        Choose Listing Vertical (Determines Step 2 Features &amp; Map Pin) *
+                        Primary Business Type (Sets Primary Visitor CTA &amp; Map Pin) *
                       </span>
                       <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                        Switch anytime without losing Step 1 data
+                        You can mix hybrid modules in Step 2 (Feature Switchboard)
                       </span>
                     </div>
                     <div
@@ -2932,7 +3232,40 @@ export function ListingEditorModal({
             </div>
           )}
 
-          {/* STEP 2: VERTICAL CONFIGURATION + SUBSCRIPTION-GATED FEATURE INTEGRATIONS */}
+          {/* STEP 2: HYBRID FEATURE SWITCHBOARD */}
+          {activeStep === 'features' && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
+                      <Layers className="w-4 h-4 text-[var(--ps-accent)]" />
+                      <span>Hybrid Feature Switchboard (Customer Modules &amp; Owner Desks)</span>
+                    </h4>
+                    <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                      Toggle customer-facing ordering/booking modules and owner operational tools. Only modules toggled ON here will show setup panels in Step 3.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)]/15 border border-[var(--ps-accent)]/30 px-2.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)]">
+                    Primary CTA: {visitorPrimaryCtaLabel}
+                  </span>
+                </div>
+
+                <FeatureSwitchboardGrid
+                  vertical={vertical}
+                  featureConfig={featureConfig}
+                  onChange={handleFeatureConfigChange}
+                  planSnapshot={planEntitlementSnapshot}
+                  setupReadiness={setupReadiness}
+                  isOfficialListing={vertical === 'public_civic'}
+                  isSuperAdmin={isPrivilegedOfficialRole}
+                  disabled={isStaffMode}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: DYNAMIC MODULE SETUP PANELS (ONLY FOR ENABLED MODULES) */}
           {activeStep === 'vertical' && (
             <div className="space-y-4">
               {/* v31a: Compact Owner Plan Strip */}
@@ -2943,42 +3276,24 @@ export function ListingEditorModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
                     <Sparkles className="w-3 h-3" />
-                    {ownerPlanTierLabel}
+                    {workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel}
                   </span>
                   <span className="text-[11px] text-[var(--ps-text-muted)]">
-                    Listings:{' '}
+                    Active Hybrid Modules:{' '}
                     <strong className="text-[var(--ps-text)]">
-                      {isPrivilegedOfficialRole ||
-                      v15bEntitlements.is_super_admin_bypass ||
-                      v15bEntitlements.max_listings === null
-                        ? 'Unlimited'
-                        : `${v15bEntitlements.max_listings} max`}
-                    </strong>{' '}
-                    · Gallery:{' '}
-                    <strong className="text-[var(--ps-text)]">
-                      {mediaDraft.gallery.length}/{maxMediaQuota}
-                    </strong>{' '}
-                    · 360° Views:{' '}
-                    <strong className="text-[var(--ps-text)]">
-                      {(mediaDraft.panoramas360 || []).length}/{max360Quota}
-                    </strong>{' '}
-                    · Online / PnD:{' '}
-                    <strong className="text-[var(--ps-text)]">
-                      {ownerOnlinePaymentEntitled ||
-                      v15bEntitlements.pnd_dispatch.enabled
-                        ? 'Eligible'
-                        : 'Basic'}
+                      {visitorSecondaryModules.length > 0
+                        ? visitorSecondaryModules.map((m) => m.label).join(' · ')
+                        : activeVerticalMeta.label}
                     </strong>
                   </span>
                 </div>
-                {ownerPlanTierLabel !== 'Admin Override' && (
-                  <Link
-                    href="/onboarding?track=business"
-                    className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
-                  >
-                    Upgrade Plan →
-                  </Link>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveStep('features')}
+                  className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                >
+                  ← Edit Feature Switchboard
+                </button>
               </div>
 
               {/* Listing-Level Payment Mode (Owner/Admin only; Staff cannot mutate payment modes) */}
@@ -2997,245 +3312,120 @@ export function ListingEditorModal({
                   </span>
                 </div>
               ) : (
-              <div
-                data-testid="listing-editor-payment-mode-card"
-                className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h4 className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-                      <CreditCard className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                      Listing Checkout Payment Mode
-                    </h4>
-                    <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
-                      Choose how customers pay this listing. Options blocked by platform policy or your active subscription are automatically locked.
-                    </p>
-                  </div>
-                  {verticalPaymentPolicy?.escrow_required && (
-                    <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300">
-                      Escrow Required
-                    </span>
-                  )}
-                </div>
-
-                {verticalPaymentPolicy &&
-                !verticalPaymentPolicy.allow_listing_override ? (
-                  <div className="flex items-center gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-[11px] text-[var(--ps-text-muted)]">
-                    <Lock className="w-3.5 h-3.5 shrink-0 text-[var(--ps-accent)]" />
-                    <span>
-                      System policy locks payment methods for{' '}
-                      <strong className="text-[var(--ps-text)]">
-                        {verticalPaymentPolicy.label}
-                      </strong>{' '}
-                      (Manual:{' '}
-                      {verticalPaymentPolicy.manual_enabled ? 'ON' : 'OFF'} ·
-                      UPI: {verticalPaymentPolicy.upi_enabled ? 'ON' : 'OFF'}).
-                    </span>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    {(
-                      [
-                        {
-                          id: 'manual',
-                          label: 'Manual Only',
-                          desc: 'Pay in-person, cash, or manual bank/UPI confirmation.',
-                        },
-                        {
-                          id: 'upi',
-                          label: 'UPI Online Only',
-                          desc: 'Instant digital UPI checkout on DD oodle.',
-                        },
-                        {
-                          id: 'both',
-                          label: 'UPI + Manual',
-                          desc: 'Offer both online UPI and manual payment.',
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const sysUpiOn =
-                        verticalPaymentPolicy?.upi_enabled ?? true;
-                      const sysManualOn =
-                        verticalPaymentPolicy?.manual_enabled ?? true;
-                      const needsUpi = opt.id === 'upi' || opt.id === 'both';
-                      const needsManual =
-                        opt.id === 'manual' || opt.id === 'both';
-
-                      let disabledReason: string | null = null;
-                      if (needsUpi && !sysUpiOn) {
-                        disabledReason = 'UPI disabled by platform policy';
-                      } else if (needsUpi && !ownerOnlinePaymentEntitled) {
-                        disabledReason = 'Requires plan with Online UPI';
-                      } else if (needsManual && !sysManualOn) {
-                        disabledReason = 'Manual disabled by platform policy';
-                      }
-
-                      const isSelected = paymentMode === opt.id;
-                      const isDisabled = Boolean(disabledReason);
-
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          disabled={isDisabled}
-                          data-testid={`listing-payment-mode-${opt.id}`}
-                          onClick={() => {
-                            setPaymentMode(opt.id);
-                            markDirty();
-                          }}
-                          className={`flex min-h-[44px] flex-col items-start justify-between rounded-xl border p-3 text-left transition ${
-                            isSelected
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
-                          } ${
-                            isDisabled
-                              ? 'cursor-not-allowed opacity-55'
-                              : 'cursor-pointer hover:border-[var(--ps-accent)]/60'
-                          }`}
-                        >
-                          <div className="flex w-full items-center justify-between gap-1.5">
-                            <span className="text-xs font-bold">
-                              {opt.label}
-                            </span>
-                            {isDisabled ? (
-                              <Lock className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
-                            ) : isSelected ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
-                            ) : null}
-                          </div>
-                          <span className="mt-1 text-[10px] leading-snug text-[var(--ps-text-muted)]">
-                            {disabledReason || opt.desc}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-              )}
-
-              {vertical === 'real_estate' && (
                 <div
-                  data-testid="real-estate-pay-per-quote-card"
+                  data-testid="listing-editor-payment-mode-card"
                   className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Ticket className="w-4 h-4 text-[var(--ps-accent)]" />
-                      <h4 className="text-xs font-bold text-[var(--ps-text)]">
-                        Real Estate Plan Quota &amp; Live Pay-Per Quote (
-                        {bundle.realEstate.dealType === 'rent'
-                          ? 'For Rent / Lease'
-                          : 'For Sale'}
-                        )
-                      </h4>
-                    </div>
-                    {reQuotaEval ? (
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
-                          reQuotaEval.hasRemainingQuota
-                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                        }`}
-                      >
-                        {reQuotaEval.hasRemainingQuota ? (
-                          <>
-                            <Sparkles className="w-3.5 h-3.5" />
-                            <span>
-                              Included in your {reQuotaEval.planName} (
-                              {reQuotaEval.remainingCount === null
-                                ? 'Unlimited'
-                                : `${reQuotaEval.remainingCount} remaining`}
-                              )
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <Ticket className="w-3.5 h-3.5" />
-                            <span>
-                              Plan Listing Quota Reached ({reQuotaEval.usedCount}/
-                              {reQuotaEval.maxLimit ?? 0}) · Pay-Per Publish
-                              Available
-                            </span>
-                          </>
-                        )}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                    {rePricingConfig.duration_slabs.map((slab) => {
-                      const selected =
-                        liveRealEstateQuote.duration_days === slab.days;
-                      return (
-                        <button
-                          key={slab.id}
-                          type="button"
-                          onClick={() => setRePayPerSelectedDays(slab.days)}
-                          className={`flex min-h-[52px] flex-col justify-between rounded-xl border p-2.5 text-left transition cursor-pointer ${
-                            selected
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                          }`}
-                        >
-                          <span className="text-[11px] font-bold text-[var(--ps-text)]">
-                            {slab.label}
-                          </span>
-                          <span className="text-xs font-extrabold text-[var(--ps-accent)]">
-                            Base ₹{slab.price_inr.toLocaleString('en-IN')}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px] text-[var(--ps-text-muted)]">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <span>
-                        Base ₹{liveRealEstateQuote.base_slab_inr} + Value Band (
-                        {liveRealEstateQuote.price_band_label || '₹0'}): +₹
-                        {liveRealEstateQuote.price_band_inr} + Area Band (
-                        {liveRealEstateQuote.area_band_label ||
-                          formatAreaEquivalentHint(resolvedReAreaSqft)}
-                        ): +₹{liveRealEstateQuote.area_band_inr}
+                      <h4 className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
+                        <CreditCard className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                        Listing Checkout Payment Mode
+                      </h4>
+                      <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                        Choose how customers pay this listing. Options blocked by platform policy or your active subscription are automatically locked.
+                      </p>
+                    </div>
+                    {verticalPaymentPolicy?.escrow_required && (
+                      <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300">
+                        Escrow Required
                       </span>
-                    </div>
-                    <div className="text-xs font-extrabold text-[var(--ps-accent)]">
-                      Pay-Per Total: ₹
-                      {liveRealEstateQuote.total_inr.toLocaleString('en-IN')} /{' '}
-                      {liveRealEstateQuote.duration_days}d
-                    </div>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--ps-text)] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={
-                          optInRealEstatePayPer ||
-                          Boolean(
-                            mode === 'create' &&
-                              reQuotaEval &&
-                              !reQuotaEval.hasRemainingQuota
-                          )
-                        }
-                        disabled={Boolean(
-                          mode === 'create' &&
-                            reQuotaEval &&
-                            !reQuotaEval.hasRemainingQuota
-                        )}
-                        onChange={(e) =>
-                          setOptInRealEstatePayPer(e.target.checked)
-                        }
-                        className="h-4 w-4 rounded border-[var(--ps-border)] text-[var(--ps-accent)]"
-                      />
+                  {verticalPaymentPolicy &&
+                  !verticalPaymentPolicy.allow_listing_override ? (
+                    <div className="flex items-center gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-[11px] text-[var(--ps-text-muted)]">
+                      <Lock className="w-3.5 h-3.5 shrink-0 text-[var(--ps-accent)]" />
                       <span>
-                        {reQuotaEval && !reQuotaEval.hasRemainingQuota
-                          ? `Required: Open Pay-Per Property Checkout (₹${liveRealEstateQuote.total_inr.toLocaleString('en-IN')}) after saving`
-                          : `Optional: Publish with Pay-Per Property Pass (₹${liveRealEstateQuote.total_inr.toLocaleString('en-IN')}) instead of plan quota`}
+                        System policy locks payment methods for{' '}
+                        <strong className="text-[var(--ps-text)]">
+                          {verticalPaymentPolicy.label}
+                        </strong>{' '}
+                        (Manual:{' '}
+                        {verticalPaymentPolicy.manual_enabled ? 'ON' : 'OFF'} ·
+                        UPI: {verticalPaymentPolicy.upi_enabled ? 'ON' : 'OFF'}).
                       </span>
-                    </label>
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {(
+                        [
+                          {
+                            id: 'manual',
+                            label: 'Manual Only',
+                            desc: 'Pay in-person, cash, or manual bank/UPI confirmation.',
+                          },
+                          {
+                            id: 'upi',
+                            label: 'UPI Online Only',
+                            desc: 'Instant digital UPI checkout on DD oodle.',
+                          },
+                          {
+                            id: 'both',
+                            label: 'UPI + Manual',
+                            desc: 'Offer both online UPI and manual payment.',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const sysUpiOn =
+                          verticalPaymentPolicy?.upi_enabled ?? true;
+                        const sysManualOn =
+                          verticalPaymentPolicy?.manual_enabled ?? true;
+                        const needsUpi = opt.id === 'upi' || opt.id === 'both';
+                        const needsManual =
+                          opt.id === 'manual' || opt.id === 'both';
+
+                        let disabledReason: string | null = null;
+                        if (needsUpi && !sysUpiOn) {
+                          disabledReason = 'UPI disabled by platform policy';
+                        } else if (needsUpi && !ownerOnlinePaymentEntitled) {
+                          disabledReason = 'Requires plan with Online UPI';
+                        } else if (needsManual && !sysManualOn) {
+                          disabledReason = 'Manual disabled by platform policy';
+                        }
+
+                        const isSelected = paymentMode === opt.id;
+                        const isDisabled = Boolean(disabledReason);
+
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={isDisabled}
+                            data-testid={`listing-payment-mode-${opt.id}`}
+                            onClick={() => {
+                              setPaymentMode(opt.id);
+                              markDirty();
+                            }}
+                            className={`flex min-h-[44px] flex-col items-start justify-between rounded-xl border p-3 text-left transition ${
+                              isSelected
+                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                            } ${
+                              isDisabled
+                                ? 'cursor-not-allowed opacity-55'
+                                : 'cursor-pointer hover:border-[var(--ps-accent)]/60'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-1.5">
+                              <span className="text-xs font-bold">
+                                {opt.label}
+                              </span>
+                              {isDisabled ? (
+                                <Lock className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
+                              ) : isSelected ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                              ) : null}
+                            </div>
+                            <span className="mt-1 text-[10px] leading-snug text-[var(--ps-text-muted)]">
+                              {disabledReason || opt.desc}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3246,135 +3436,146 @@ export function ListingEditorModal({
                 </div>
               ) : (
                 <>
-                  {vertical !== 'public_civic' && vertical !== 'real_estate' && (
-                    <div
-                      data-testid="listing-wizard-booking-mode-card"
-                      className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
-                            <CalendarDays className="w-4 h-4 text-[var(--ps-accent)]" />
-                            <span>Online Booking Mode (Universal Book Now)</span>
-                          </h4>
-                          <p className="text-[11px] text-[var(--ps-text-muted)]">
-                            Configure whether customers can reserve slots, halls, stays, appointments, or seats directly from this listing.
-                          </p>
-                        </div>
-                        <label
-                          className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] ${
-                            !ownerCaps.isLoading &&
-                            !ownerCaps.canAcceptBookings &&
-                            !bookingEnabled &&
-                            !isSuperAdmin
-                              ? 'opacity-60 cursor-not-allowed'
-                              : 'cursor-pointer'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={bookingEnabled}
-                            disabled={
+                  {/* Online Booking Mode Card (shown when bookings is toggled ON or primary vertical is booking/hotel) */}
+                  {(featureConfig.bookings ||
+                    bookingEnabled ||
+                    vertical === 'booking_venue' ||
+                    vertical === 'hotel_stay') &&
+                    vertical !== 'public_civic' &&
+                    vertical !== 'real_estate' && (
+                      <div
+                        data-testid="listing-wizard-booking-mode-card"
+                        className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
+                              <CalendarDays className="w-4 h-4 text-[var(--ps-accent)]" />
+                              <span>Online Booking Mode (Universal Book Now)</span>
+                            </h4>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Configure whether customers can reserve slots, halls, stays, appointments, or seats directly from this listing.
+                            </p>
+                          </div>
+                          <label
+                            className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] ${
                               !ownerCaps.isLoading &&
                               !ownerCaps.canAcceptBookings &&
                               !bookingEnabled &&
                               !isSuperAdmin
-                            }
-                            onChange={(e) => {
-                              const next = e.target.checked;
-                              if (
-                                next &&
+                                ? 'opacity-60 cursor-not-allowed'
+                                : 'cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={bookingEnabled}
+                              disabled={
                                 !ownerCaps.isLoading &&
                                 !ownerCaps.canAcceptBookings &&
+                                !bookingEnabled &&
                                 !isSuperAdmin
-                              ) {
-                                toast.error(
-                                  `Your active plan (${ownerCaps.planName}) does not include Online Bookings. Upgrade your plan on /pricing.`
-                                );
-                                return;
                               }
-                              setBookingEnabled(next);
-                              if (next && bookingMode === 'none') {
-                                setBookingMode(
-                                  vertical === 'hotel_stay'
-                                    ? 'nightly_stay'
-                                    : vertical === 'booking_venue'
-                                      ? 'slot_hourly'
-                                      : 'appointment_slot'
-                                );
-                              }
-                              markDirty();
-                            }}
-                            className="h-4 w-4 accent-emerald-600"
-                          />
-                          <span>Enable Online Bookings</span>
-                        </label>
-                      </div>
+                              onChange={(e) => {
+                                const next = e.target.checked;
+                                if (
+                                  next &&
+                                  !ownerCaps.isLoading &&
+                                  !ownerCaps.canAcceptBookings &&
+                                  !isSuperAdmin
+                                ) {
+                                  toast.error(
+                                    `Your active plan (${ownerCaps.planName}) does not include Online Bookings. Upgrade your plan on /pricing.`
+                                  );
+                                  return;
+                                }
+                                setBookingEnabled(next);
+                                setFeatureConfig((prev) => ({
+                                  ...prev,
+                                  bookings: next,
+                                }));
+                                if (next && bookingMode === 'none') {
+                                  setBookingMode(
+                                    vertical === 'hotel_stay'
+                                      ? 'nightly_stay'
+                                      : vertical === 'booking_venue'
+                                        ? 'slot_hourly'
+                                        : 'appointment_slot'
+                                  );
+                                }
+                                markDirty();
+                              }}
+                              className="h-4 w-4 accent-emerald-600"
+                            />
+                            <span>Enable Online Bookings</span>
+                          </label>
+                        </div>
 
-                      {!ownerCaps.isLoading &&
-                        !ownerCaps.canAcceptBookings &&
-                        !isSuperAdmin && (
-                          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
-                            <span>
-                              Online Bookings require a plan with <strong>can_accept_bookings</strong> enabled (active: {ownerCaps.planName}).
-                            </span>
-                            <Link
-                              href="/pricing"
-                              className="font-extrabold text-[var(--ps-accent)] hover:underline"
-                            >
-                              Compare Plans →
-                            </Link>
-                          </div>
+                        {!ownerCaps.isLoading &&
+                          !ownerCaps.canAcceptBookings &&
+                          !isSuperAdmin && (
+                            <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                Online Bookings require a plan with <strong>can_accept_bookings</strong> enabled (active: {ownerCaps.planName}).
+                              </span>
+                              <Link
+                                href="/pricing"
+                                className="font-extrabold text-[var(--ps-accent)] hover:underline"
+                              >
+                                Compare Plans →
+                              </Link>
+                            </div>
+                          )}
+
+                        {bookingEnabled && (
+                          <>
+                            <CustomSelectModal
+                              label="Booking Experience Type"
+                              value={bookingMode}
+                              onChange={(val) => {
+                                if (
+                                  val === 'per_seat_matrix' &&
+                                  !ownerCaps.isLoading &&
+                                  !ownerCaps.canUseSeatBuilder &&
+                                  !isSuperAdmin
+                                ) {
+                                  toast.error(
+                                    `2D Per-Seat Matrix requires Seat Builder entitlement (not active on ${ownerCaps.planName}).`
+                                  );
+                                  return;
+                                }
+                                setBookingMode(val as ListingBookingMode);
+                                markDirty();
+                              }}
+                              options={LISTING_BOOKING_MODE_OPTIONS.filter(
+                                (opt) => opt.value !== 'none'
+                              ).map((opt) => ({
+                                value: opt.value,
+                                label:
+                                  opt.value === 'per_seat_matrix' &&
+                                  !ownerCaps.isLoading &&
+                                  !ownerCaps.canUseSeatBuilder &&
+                                  !isSuperAdmin
+                                    ? `${opt.label} (Upgrade Required)`
+                                    : opt.label,
+                                description: opt.description,
+                              }))}
+                              testId="wizard-booking-mode-select"
+                            />
+                            {bookingMode === 'per_seat_matrix' &&
+                              !ownerCaps.isLoading &&
+                              !ownerCaps.canUseSeatBuilder &&
+                              !isSuperAdmin && (
+                                <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                  Note: Custom 2D Seat Matrix editing is locked on {ownerCaps.planName}; upgrade to customize seat layouts.
+                                </p>
+                              )}
+                          </>
                         )}
+                      </div>
+                    )}
 
-                      {bookingEnabled && (
-                        <>
-                          <CustomSelectModal
-                            label="Booking Experience Type"
-                            value={bookingMode}
-                            onChange={(val) => {
-                              if (
-                                val === 'per_seat_matrix' &&
-                                !ownerCaps.isLoading &&
-                                !ownerCaps.canUseSeatBuilder &&
-                                !isSuperAdmin
-                              ) {
-                                toast.error(
-                                  `2D Per-Seat Matrix requires Seat Builder entitlement (not active on ${ownerCaps.planName}).`
-                                );
-                                return;
-                              }
-                              setBookingMode(val as ListingBookingMode);
-                              markDirty();
-                            }}
-                            options={LISTING_BOOKING_MODE_OPTIONS.filter(
-                              (opt) => opt.value !== 'none'
-                            ).map((opt) => ({
-                              value: opt.value,
-                              label:
-                                opt.value === 'per_seat_matrix' &&
-                                !ownerCaps.isLoading &&
-                                !ownerCaps.canUseSeatBuilder &&
-                                !isSuperAdmin
-                                  ? `${opt.label} (Upgrade Required)`
-                                  : opt.label,
-                              description: opt.description,
-                            }))}
-                            testId="wizard-booking-mode-select"
-                          />
-                          {bookingMode === 'per_seat_matrix' &&
-                            !ownerCaps.isLoading &&
-                            !ownerCaps.canUseSeatBuilder &&
-                            !isSuperAdmin && (
-                              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                                Note: Custom 2D Seat Matrix editing is locked on {ownerCaps.planName}; upgrade to customize seat layouts.
-                              </p>
-                            )}
-                        </>
-                      )}
-                    </div>
-                  )}
-
+                  {/* Primary Vertical Setup Panel */}
                   <ListingVerticalFieldsSection
                     vertical={vertical}
                     bundle={bundle}
@@ -3388,12 +3589,136 @@ export function ListingEditorModal({
                     }
                     hubId={hubId}
                   />
+
+                  {/* Dynamic Hybrid Secondary Module Setup Panels (rendered only when toggled ON in Step 2) */}
+                  {featureConfig.shop_catalogue &&
+                    vertical !== 'shop_catalogue' && (
+                      <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                            Hybrid Module: Shop Catalogue &amp; Basket Setup
+                          </span>
+                        </div>
+                        <ListingVerticalFieldsSection
+                          vertical="shop_catalogue"
+                          bundle={bundle}
+                          onChangeBundle={(nextBundle) => {
+                            setBundle(nextBundle);
+                            markDirty();
+                          }}
+                          isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                          canUseFeature={(featureKey) =>
+                            can(featureKey as Parameters<typeof can>[0])
+                          }
+                          hubId={hubId}
+                        />
+                      </div>
+                    )}
+
+                  {featureConfig.restaurant_food &&
+                    vertical !== 'restaurant_food' && (
+                      <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                            Hybrid Module: Restaurant &amp; Food Menu Setup
+                          </span>
+                        </div>
+                        <ListingVerticalFieldsSection
+                          vertical="restaurant_food"
+                          bundle={bundle}
+                          onChangeBundle={(nextBundle) => {
+                            setBundle(nextBundle);
+                            markDirty();
+                          }}
+                          isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                          canUseFeature={(featureKey) =>
+                            can(featureKey as Parameters<typeof can>[0])
+                          }
+                          hubId={hubId}
+                        />
+                      </div>
+                    )}
+
+                  {featureConfig.print_order &&
+                    vertical !== 'print_digital' && (
+                      <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                            Hybrid Module: Print &amp; Digital Rate Card Setup
+                          </span>
+                        </div>
+                        <ListingVerticalFieldsSection
+                          vertical="print_digital"
+                          bundle={bundle}
+                          onChangeBundle={(nextBundle) => {
+                            setBundle(nextBundle);
+                            markDirty();
+                          }}
+                          isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                          canUseFeature={(featureKey) =>
+                            can(featureKey as Parameters<typeof can>[0])
+                          }
+                          hubId={hubId}
+                        />
+                      </div>
+                    )}
+
+                  {featureConfig.bookings &&
+                    vertical !== 'booking_venue' &&
+                    vertical !== 'hotel_stay' && (
+                      <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                            Hybrid Module: Online Booking Slots &amp; Pricing Setup
+                          </span>
+                        </div>
+                        <ListingVerticalFieldsSection
+                          vertical="booking_venue"
+                          bundle={bundle}
+                          onChangeBundle={(nextBundle) => {
+                            setBundle(nextBundle);
+                            markDirty();
+                          }}
+                          isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                          canUseFeature={(featureKey) =>
+                            can(featureKey as Parameters<typeof can>[0])
+                          }
+                          hubId={hubId}
+                        />
+                      </div>
+                    )}
+
+                  {featureConfig.staffing && !isStaffMode && (
+                    <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
+                          <Users className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                          Staff Delegation Setup (Enabled in Switchboard)
+                        </span>
+                        <span className="text-[11px] text-[var(--ps-text-muted)]">
+                          {stagedStaff.length > 0
+                            ? `${stagedStaff.length} team member(s) staged`
+                            : 'Search by @username'}
+                        </span>
+                      </div>
+                      <StaffDelegationManager
+                        listingId={existingListingId}
+                        listingTitle={cleanPreviewTitle}
+                        listingVertical={vertical}
+                        stagedStaff={stagedStaff}
+                        onChangeStagedStaff={(nextStaged) => {
+                          setStagedStaff(nextStaged);
+                          markDirty();
+                        }}
+                      />
+                    </div>
+                  )}
                 </>
               )}
             </div>
           )}
 
-          {/* STEP 3 (FINAL STEP): MEDIA, NAMED MULTI-360° VIEWS, OPERATING HOURS & TEAM/PREVIEW */}
+          {/* STEP 4 (FINAL STEP): MEDIA, NAMED MULTI-360° VIEWS, OPERATING HOURS & VISITOR PREVIEW */}
           {activeStep === 'media_hours' && (
             <div className="space-y-4">
               {/* v31a: Compact Owner Plan Strip */}
@@ -3452,54 +3777,67 @@ export function ListingEditorModal({
                 listingTitle={cleanPreviewTitle}
               />
 
-              {/* Compact Explore & Bookings Interconnection Preview */}
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-2.5">
+              {/* Compact Visitor Preview: Primary CTA + Secondary Hybrid Capability Badges */}
+              <div
+                data-testid="step4-visitor-preview-card"
+                className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-2.5"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                    Explore &amp; Bookings Live Card Preview
+                    Visitor Preview (Primary CTA &amp; Hybrid Capabilities)
                   </h4>
                   <span className="text-[11px] font-mono text-[var(--ps-text-muted)]">
                     {coordinates.lat.toFixed(4)}, {coordinates.lng.toFixed(4)}
                   </span>
                 </div>
 
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-full border-2 border-[var(--ps-accent)] bg-[var(--ps-bg)] overflow-hidden shrink-0 flex items-center justify-center">
-                    {mediaDraft.logo?.previewUrl ? (
-                      <img
-                        src={mediaDraft.logo.previewUrl}
-                        alt="Marker preview"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <MapPin className="w-4 h-4 text-[var(--ps-accent)]" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p
-                      data-testid="step4-preview-clean-title"
-                      className="text-xs font-bold text-[var(--ps-text)] truncate"
-                    >
-                      {cleanPreviewTitle}
-                    </p>
-                    <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                      {subcategory} • {localityName || 'Select Locality'} •{' '}
-                      {selectedHubObj?.name || 'Active Hub'}
-                    </p>
-                    <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
-                      <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 font-bold">
-                        {activeVerticalMeta.label}
-                      </span>
-                      {activeFeaturesList.map((feat) => (
-                        <span
-                          key={feat}
-                          className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
-                        >
-                          {feat}
-                        </span>
-                      ))}
+                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-11 h-11 rounded-full border-2 border-[var(--ps-accent)] bg-[var(--ps-bg)] overflow-hidden shrink-0 flex items-center justify-center">
+                      {mediaDraft.logo?.previewUrl ? (
+                        <img
+                          src={mediaDraft.logo.previewUrl}
+                          alt="Marker preview"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <MapPin className="w-4 h-4 text-[var(--ps-accent)]" />
+                      )}
                     </div>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        data-testid="step4-preview-clean-title"
+                        className="text-xs font-bold text-[var(--ps-text)] truncate"
+                      >
+                        {cleanPreviewTitle}
+                      </p>
+                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                        {subcategory} • {localityName || 'Select Locality'} •{' '}
+                        {selectedHubObj?.name || 'Active Hub'}
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
+                        <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 font-bold">
+                          {activeVerticalMeta.label}
+                        </span>
+                        {visitorSecondaryModules.map((mod) => (
+                          <span
+                            key={mod.key}
+                            className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
+                          >
+                            ● {mod.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="shrink-0 flex items-center gap-2">
+                    <span
+                      data-testid="step4-visitor-primary-cta-pill"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 py-1.5 text-xs font-extrabold text-[var(--btn-primary-fg)] shadow-xs"
+                    >
+                      {visitorPrimaryCtaLabel}
+                    </span>
                   </div>
                 </div>
               </div>

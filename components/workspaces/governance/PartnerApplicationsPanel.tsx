@@ -598,13 +598,18 @@ export function PartnerApplicationsPanel({
       },
       approved: {
         title: `Verify & Approve ${selectedApp.full_name}?`,
-        description: `This immediately approves ${selectedApp.application_code} (${trackMeta.label}), provisions their operational workspace access, qualifies any linked referral, and schedules automatic 30-day KYC document purge.`,
+        description:
+          selectedApp.application_type === 'driver'
+            ? `This approves ${selectedApp.application_code} (${trackMeta.label}), activates their verified Pick N Drop driver profile, and stacks Driver access without revoking any existing Owner, Advertiser, or Admin hats.`
+            : `This approves ${selectedApp.application_code} (${trackMeta.label}), stacks their operational workspace hat alongside any existing active hats (including Driver), qualifies any linked referral, and schedules automatic KYC document purge.`,
         caution:
           'Confirm all KYC documents and callback checks are complete before granting partner access.',
         impactSummary: [
           `Applicant: ${selectedApp.full_name} (${selectedApp.phone})`,
           `Track: ${trackMeta.label}`,
-          'Provisions workspace role & schedules 30-day KYC purge.',
+          selectedApp.application_type === 'driver'
+            ? 'Activates Pick N Drop driver hat while preserving any existing Owner/Admin roles.'
+            : 'Stacks workspace hat non-destructively & schedules automatic KYC purge.',
         ],
         confirmLabel: 'Verify & Approve',
         variant: 'warning',

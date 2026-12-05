@@ -403,12 +403,44 @@ export async function assertPrintModuleEnabledForHub(
 }
 
 /**
- * Enforces `public.has_active_print_entitlement(listing_id)` via DB RPC.
+ * Enforces `public.has_active_print_entitlement(listing_id)` via DB RPC + listing lifecycle & feature_config gate.
  */
 export async function assertListingHasPrintEntitlement(
   supabaseAdmin: SupabaseClient,
   listingId: string
 ): Promise<void> {
+  const { data: listingRow } = await supabaseAdmin
+    .from('listings')
+    .select('id, status, lifecycle_status, feature_config, owner_id, official_asset_type, is_first_party_printswift')
+    .eq('id', listingId)
+    .maybeSingle();
+
+  if (listingRow) {
+    const lifecycle = String(listingRow.lifecycle_status || 'active').toLowerCase();
+    const status = String(listingRow.status || 'published').toLowerCase();
+    if (lifecycle === 'plan_paused' || lifecycle === 'stale_paused' || status !== 'published') {
+      throw new PrintApiError(
+        'This shop is currently paused and not accepting new online print orders.',
+        409,
+        'LISTING_PAUSED'
+      );
+    }
+    const fc = asPlainObject(listingRow.feature_config);
+    if (fc.print_orders === false) {
+      throw new PrintApiError(
+        'Online print ordering is currently turned off by the shop owner.',
+        403,
+        'PRINT_FEATURE_TOGGLED_OFF'
+      );
+    }
+    if (
+      Boolean(listingRow.official_asset_type) ||
+      listingRow.is_first_party_printswift === true
+    ) {
+      return;
+    }
+  }
+
   const { data, error } = await supabaseAdmin.rpc(
     'has_active_print_entitlement',
     {
@@ -424,17 +456,46 @@ export async function assertListingHasPrintEntitlement(
     );
   }
 
-  if (data !== true) {
-    throw new PrintApiError(
-      'This shop does not currently have an active Print & Digital Pro subscription.',
-      403,
-      'PRINT_ENTITLEMENT_REQUIRED'
-    );
+  if (data === true) return;
+
+  // Fallback check for stackable `Online Print Ordering` add-on (`addon_type = 'online_print'`)
+  if (listingRow?.owner_id) {
+    const nowIso = new Date().toISOString();
+    const { data: subs } = await supabaseAdmin
+      .from('user_subscriptions')
+      .select('id, plan:subscription_plans(id, is_addon, addon_type, entitlements)')
+      .eq('user_id', String(listingRow.owner_id))
+      .in('status', ['active', 'trialing'])
+      .gt('expires_at', nowIso)
+      .limit(10);
+
+    const hasPrintAddon = (Array.isArray(subs) ? subs : []).some((r) => {
+      const p = r.plan
+        ? Array.isArray(r.plan)
+          ? (r.plan[0] as Record<string, unknown> | undefined)
+          : (r.plan as Record<string, unknown> | undefined)
+        : undefined;
+      if (!p) return false;
+      const ent = asPlainObject(p.entitlements);
+      const po = asPlainObject(ent.print_order);
+      return (
+        p.addon_type === 'online_print' ||
+        String(p.id || '').includes('online-print') ||
+        po.enabled === true
+      );
+    });
+    if (hasPrintAddon) return;
   }
+
+  throw new PrintApiError(
+    'This shop does not currently have an active Print & Digital subscription or Online Print Ordering add-on.',
+    403,
+    'PRINT_ENTITLEMENT_REQUIRED'
+  );
 }
 
 /**
- * Loads `listing_print_profiles` and enforces hub kill-switch + Print Pro entitlement.
+ * Loads `listing_print_profiles` and enforces hub kill-switch + active lifecycle + feature_config + Print entitlement.
  */
 export async function loadAndValidatePrintProfile(
   supabaseAdmin: SupabaseClient,
@@ -460,6 +521,30 @@ export async function loadAndValidatePrintProfile(
   await assertPrintModuleEnabledForHub(supabaseAdmin, profile.hub_id);
   if (!(profile.is_official_printswift || profile.is_first_party_printswift)) {
     await assertListingHasPrintEntitlement(supabaseAdmin, profile.listing_id);
+  } else {
+    const { data: lRow } = await supabaseAdmin
+      .from('listings')
+      .select('status, lifecycle_status, feature_config')
+      .eq('id', profile.listing_id)
+      .maybeSingle();
+    if (lRow) {
+      const lc = String(lRow.lifecycle_status || 'active').toLowerCase();
+      if (lc === 'plan_paused' || lc === 'stale_paused') {
+        throw new PrintApiError(
+          'This print hub is currently paused and not accepting new orders.',
+          409,
+          'LISTING_PAUSED'
+        );
+      }
+      const fc = asPlainObject(lRow.feature_config);
+      if (fc.print_orders === false) {
+        throw new PrintApiError(
+          'Online print ordering is currently turned off for this hub.',
+          403,
+          'PRINT_FEATURE_TOGGLED_OFF'
+        );
+      }
+    }
   }
 
   if (options?.requireAcceptingOrders) {

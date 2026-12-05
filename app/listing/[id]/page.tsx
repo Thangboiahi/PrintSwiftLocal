@@ -110,7 +110,10 @@ import { fetchListingById } from '@/lib/supabase/listings';
 import { resolveListingRootKey } from '@/lib/taxonomy/categories';
 import type { PropertyType } from '@/lib/types';
 import { deriveListingPriceLabel } from '@/lib/utils/share';
-import { normalizeActionKindParam } from '@/lib/discovery/listing-actions';
+import {
+  normalizeActionKindParam,
+  resolveListingSecondaryActions,
+} from '@/lib/discovery/listing-actions';
 import { ListingActionAutoOpen } from '@/components/actions/ListingActionAutoOpen';
 import type { HubModuleSwitchFlags } from '@/lib/verticals/capabilities';
 import {
@@ -1200,6 +1203,12 @@ export default async function ListingDetailPage({
           bookingResources.length > 0),
     },
   });
+  const liveFiveGateCapabilities = verticalConfig.capabilities;
+  const secondaryActions = resolveListingSecondaryActions(configListing, {
+    printProfile: printBadgeSummary,
+    hubSwitches: hubSwitchFlags,
+    capabilities: liveFiveGateCapabilities,
+  });
 
   const primaryTabHasContent = (() => {
     switch (verticalConfig.primaryTab?.key) {
@@ -2143,15 +2152,8 @@ export default async function ListingDetailPage({
             canShow360={
               !hasPublicCapabilitiesRpc || publicCapabilities.can_show_360
             }
-            canDispatchPnd={
-              !hasPublicCapabilitiesRpc || publicCapabilities.can_dispatch_pnd
-            }
-            bookingEnabled={
-              listing.booking_enabled ??
-              (hasActiveBookingEntitlement ||
-                isBookingVenueVertical ||
-                isHotelStayVertical)
-            }
+            canDispatchPnd={liveFiveGateCapabilities.supportsPickNDrop}
+            bookingEnabled={liveFiveGateCapabilities.canBookVenueOrStay}
             bookingMode={
               listing.booking_mode ??
               (isHotelStayVertical
@@ -2163,6 +2165,7 @@ export default async function ListingDetailPage({
             openStatus={evaluatedOpenStatus}
             quickFacts={heroQuickFacts}
             primaryCta={heroPrimaryCta}
+            secondaryActions={secondaryActions}
             autoOpenBookingModal={autoOpenBookingModal}
             initialBookingCheckIn={initialBookingCheckIn}
             initialBookingCheckOut={initialBookingCheckOut}

@@ -6,6 +6,10 @@ import {
   isOfficialPrintSwiftListing,
   isRealEstateBoostActive,
 } from '@/lib/verticals/filter-catalog';
+import {
+  resolveListingCapabilitiesFromListing,
+  type ResolvedListingCapabilities,
+} from '@/lib/listings/resolve-capabilities';
 
 export interface ListingLiveCapabilities {
   vertical: ListingVertical;
@@ -19,6 +23,7 @@ export interface ListingLiveCapabilities {
   isBoostedRealEstate: boolean;
   hasAnyActiveSubscribedFeature: boolean;
   logoUrl: string | null;
+  fiveGate: ResolvedListingCapabilities;
 }
 
 export interface HubModuleSwitchFlags {
@@ -28,19 +33,6 @@ export interface HubModuleSwitchFlags {
   shop_orders?: { enabled?: boolean } | boolean;
   food_orders?: { enabled?: boolean } | boolean;
   pick_n_drop?: { enabled?: boolean } | boolean;
-}
-
-function isHubSwitchOn(
-  switches: HubModuleSwitchFlags | null | undefined,
-  key: keyof HubModuleSwitchFlags
-): boolean {
-  if (!switches) return true;
-  const entry = switches[key];
-  if (entry === false) return false;
-  if (entry && typeof entry === 'object' && entry.enabled === false) {
-    return false;
-  }
-  return true;
 }
 
 /**
@@ -123,76 +115,36 @@ export function resolveListingLiveCapabilities(
     vertical !== 'public_civic' &&
     isOfficialPrintSwiftListing(listing, printProfile?.isFirstParty);
 
-  const hasPrintEntitlement = Boolean(
-    isOfficialPrintSwift ||
-      printProfile?.hasActiveEntitlement ||
-      summary.has_active_entitlement === true ||
-      summary.print_online_orders === true
-  );
-  const isPrintAccepting = Boolean(
-    printProfile
-      ? printProfile.isAcceptingOrders && !printProfile.isBusyPaused
-      : summary.is_accepting_orders === true && summary.is_busy_paused !== true
-  );
+  const fiveGate = resolveListingCapabilitiesFromListing(listing, {
+    printProfile: printProfile ?? null,
+    hubSwitches: (hubSwitches ?? null) as Record<string, unknown> | null,
+  });
+
   const canOrderPrint =
-    isUuid(listing.id) &&
-    vertical === 'print_digital' &&
-    isHubSwitchOn(hubSwitches, 'print_orders') &&
-    hasPrintEntitlement &&
-    isPrintAccepting;
+    isUuid(listing.id) && fiveGate.modules.print_order.status === 'live';
 
-  const hasBookingEntitlement = Boolean(
-    summary.has_active_entitlement === true ||
-      summary.booking_slots === true ||
-      summary.hotel_multi_room === true ||
-      summary.is_booking_enabled === true
-  );
-  const hasActiveResources =
-    Number(summary.active_resources_count ?? summary.room_count ?? 1) > 0;
   const canBookVenueOrStay =
-    (vertical === 'booking_venue' || vertical === 'hotel_stay') &&
-    isHubSwitchOn(
-      hubSwitches,
-      vertical === 'hotel_stay' ? 'hotel_stays' : 'booking_venues'
-    ) &&
-    hasBookingEntitlement &&
-    hasActiveResources &&
-    summary.is_accepting_bookings !== false;
+    fiveGate.modules.bookings.status === 'live' &&
+    (vertical === 'booking_venue' ||
+      vertical === 'hotel_stay' ||
+      listing.booking_enabled === true ||
+      Boolean(listing.booking_mode && listing.booking_mode !== 'disabled') ||
+      listing.feature_config?.bookings === true);
 
-  const canOrderShop =
-    vertical === 'shop_catalogue' &&
-    isHubSwitchOn(hubSwitches, 'shop_orders') &&
-    summary.is_accepting_orders === true &&
-    Boolean(
-      summary.has_active_entitlement === true ||
-        summary.shop_basket_checkout === true
-    );
-
-  const canOrderFood =
-    vertical === 'restaurant_food' &&
-    isHubSwitchOn(hubSwitches, 'food_orders') &&
-    summary.is_accepting_orders === true &&
-    summary.is_kitchen_paused !== true &&
-    Boolean(
-      summary.has_active_entitlement === true ||
-        summary.restaurant_menu_ordering === true
-    );
+  const canOrderShop = fiveGate.modules.shop_catalogue.status === 'live';
+  const canOrderFood = fiveGate.modules.restaurant_food.status === 'live';
 
   const canReserveTable =
-    vertical === 'restaurant_food' &&
-    summary.accepts_table_reservations === true &&
+    fiveGate.modules.bookings.status === 'live' &&
     Boolean(
-      summary.has_active_entitlement === true ||
-        summary.restaurant_table_booking === true
+      summary.allow_table_booking === true ||
+        summary.accepts_table_reservations === true ||
+        summary.restaurant_table_booking === true ||
+        (vertical === 'restaurant_food' &&
+          listing.feature_config?.bookings === true)
     );
 
-  const supportsPickNDrop =
-    isHubSwitchOn(hubSwitches, 'pick_n_drop') &&
-    Boolean(
-      summary.supports_pick_n_drop === true ||
-        summary.delivery_ready === true ||
-        summary.pick_n_drop_dispatch === true
-    );
+  const supportsPickNDrop = fiveGate.modules.pick_n_drop.status === 'live';
 
   const isBoostedRealEstate =
     vertical === 'real_estate' && isRealEstateBoostActive(summary);
@@ -218,5 +170,7 @@ export function resolveListingLiveCapabilities(
     isBoostedRealEstate,
     hasAnyActiveSubscribedFeature,
     logoUrl: extractListingLogoUrl(listing),
+    fiveGate,
   };
 }
+

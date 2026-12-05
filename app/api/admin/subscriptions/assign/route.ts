@@ -281,10 +281,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Verify plan exists in live subscription_plans
+    // 2. Verify plan exists in live subscription_plans (including is_addon flag)
     const { data: plan, error: planErr } = await supabaseAdmin
       .from('subscription_plans')
-      .select('id, slug, title, name, duration_days, price_inr, entitlements, is_active')
+      .select('id, slug, title, name, duration_days, price_inr, entitlements, is_active, is_addon')
       .eq('id', planId)
       .maybeSingle();
 
@@ -299,6 +299,8 @@ export async function POST(req: NextRequest) {
       String(plan.title || plan.name || 'Subscription Plan').trim();
     const planSlug = String(plan.slug || '').trim() || null;
     const planDefaultDays = Number(plan.duration_days ?? 30);
+    const isAddon = plan.is_addon === true;
+    const planKind: 'addon' | 'base_plan' = isAddon ? 'addon' : 'base_plan';
 
     const parsedDate = parseTargetEndDate(
       body.customEndsAt,
@@ -312,13 +314,36 @@ export async function POST(req: NextRequest) {
     const nowIso = new Date().toISOString();
     const endsAtIso = parsedDate.endsAt.toISOString();
 
-    // 3. Capture prior active/trialing subscription(s) for audit trail
+    // 3. Inspect existing active/trialing/pending subscriptions with plan metadata
     const { data: priorSubs } = await supabaseAdmin
       .from('user_subscriptions')
       .select('id, plan_id, status, starts_at, ends_at, expires_at')
       .eq('user_id', targetUserId)
       .in('status', ['active', 'trialing', 'pending', 'pending_payment'])
       .order('updated_at', { ascending: false });
+
+    const priorPlanIds = Array.from(
+      new Set(
+        (priorSubs ?? [])
+          .map((s) => (s.plan_id ? String(s.plan_id) : ''))
+          .filter(Boolean)
+      )
+    );
+
+    const priorPlanMeta = new Map<string, { title: string | null; is_addon: boolean }>();
+    if (priorPlanIds.length > 0) {
+      const { data: priorPlanRows } = await supabaseAdmin
+        .from('subscription_plans')
+        .select('id, title, name, is_addon')
+        .in('id', priorPlanIds);
+
+      for (const row of priorPlanRows ?? []) {
+        priorPlanMeta.set(String(row.id), {
+          title: String(row.title || row.name || '').trim() || null,
+          is_addon: row.is_addon === true,
+        });
+      }
+    }
 
     let previousPlanSummary: {
       subscription_id: string;
@@ -328,44 +353,71 @@ export async function POST(req: NextRequest) {
       ends_at: string | null;
     } | null = null;
 
-    if (priorSubs && priorSubs.length > 0) {
-      const latestPrior = priorSubs[0];
-      let priorPlanTitle: string | null = null;
-      if (latestPrior.plan_id) {
-        const { data: priorPlanRow } = await supabaseAdmin
-          .from('subscription_plans')
-          .select('title, name')
-          .eq('id', latestPrior.plan_id)
-          .maybeSingle();
-        if (priorPlanRow) {
-          priorPlanTitle = String(
-            priorPlanRow.title || priorPlanRow.name || ''
-          ).trim() || null;
-        }
-      }
+    const priorBaseSubs = (priorSubs ?? []).filter((s) => {
+      const meta = s.plan_id ? priorPlanMeta.get(String(s.plan_id)) : undefined;
+      return !meta?.is_addon;
+    });
+
+    const priorAddonSubs = (priorSubs ?? []).filter((s) => {
+      const meta = s.plan_id ? priorPlanMeta.get(String(s.plan_id)) : undefined;
+      return meta?.is_addon === true;
+    });
+
+    // Determine whether this Add-On grants additive numeric slots (can hold multiple rows)
+    // vs. a boolean feature unlock (extend existing active row cleanly if already active).
+    const entObj =
+      plan.entitlements && typeof plan.entitlements === 'object'
+        ? (plan.entitlements as Record<string, unknown>)
+        : {};
+    const staffingEnt =
+      entObj.staffing && typeof entObj.staffing === 'object'
+        ? (entObj.staffing as Record<string, unknown>)
+        : {};
+    const isAdditiveNumericAddon =
+      isAddon &&
+      (Number(entObj.max_listings ?? 0) > 0 ||
+        Number(entObj.max_real_estate_listings ?? 0) > 0 ||
+        Number(entObj.max_marketplace_items ?? 0) > 0 ||
+        Number(entObj.max_gallery_photos ?? 0) > 0 ||
+        Number(staffingEnt.max_staff ?? 0) > 0);
+
+    let stackAction:
+      | 'replaced_base_plan'
+      | 'activated_base_plan'
+      | 'stacked_addon'
+      | 'extended_addon' = isAddon ? 'stacked_addon' : 'activated_base_plan';
+
+    if (!isAddon && priorBaseSubs.length > 0) {
+      // Base Plan assignment: supersede ONLY prior Base Plan rows (NEVER cancel active Add-Ons!)
+      const latestPriorBase = priorBaseSubs[0];
+      const latestMeta = latestPriorBase.plan_id
+        ? priorPlanMeta.get(String(latestPriorBase.plan_id))
+        : undefined;
+
       previousPlanSummary = {
-        subscription_id: String(latestPrior.id),
-        plan_id: latestPrior.plan_id ? String(latestPrior.plan_id) : null,
-        plan_title: priorPlanTitle,
-        status: String(latestPrior.status || 'active'),
-        ends_at: latestPrior.ends_at
-          ? String(latestPrior.ends_at)
-          : latestPrior.expires_at
-            ? String(latestPrior.expires_at)
+        subscription_id: String(latestPriorBase.id),
+        plan_id: latestPriorBase.plan_id ? String(latestPriorBase.plan_id) : null,
+        plan_title: latestMeta?.title ?? null,
+        status: String(latestPriorBase.status || 'active'),
+        ends_at: latestPriorBase.ends_at
+          ? String(latestPriorBase.ends_at)
+          : latestPriorBase.expires_at
+            ? String(latestPriorBase.expires_at)
             : null,
       };
 
-      // Supersede prior active/trialing/pending subscriptions cleanly
-      const priorIds = priorSubs.map((s) => String(s.id));
+      const priorBaseIds = priorBaseSubs.map((s) => String(s.id));
       await supabaseAdmin
         .from('user_subscriptions')
         .update({
           status: 'cancelled',
-          admin_notes: `Superseded on ${nowIso.slice(0, 10)} by Super Admin manual assignment (${planTitle}).`,
+          admin_notes: `Superseded on ${nowIso.slice(0, 10)} by Super Admin manual Base Plan assignment (${planTitle}). Active Add-Ons preserved.`,
           updated_by: caller.userId,
           updated_at: nowIso,
         })
-        .in('id', priorIds);
+        .in('id', priorBaseIds);
+
+      stackAction = 'replaced_base_plan';
     }
 
     // 4. Resolve optional price_id from subscription_plan_prices
@@ -389,10 +441,11 @@ export async function POST(req: NextRequest) {
       matchedPriceId = String((exactMatch || priceRows[0]).id);
     }
 
-    // 5. Activate the new subscription atomically
+    // 5. Activate or extend the subscription atomically
     const modeLabel = ASSIGNMENT_MODE_LABELS[assignmentMode];
+    const kindTag = isAddon ? 'Stackable Add-On' : 'Base Plan';
     const formattedAdminNotes = [
-      `[Manual Assignment · ${modeLabel}]`,
+      `[Manual Assignment · ${kindTag} · ${modeLabel}]`,
       paymentReference ? `Ref/UTR: ${paymentReference}` : null,
       `Reason: ${reason}`,
       `Assigned by: ${caller.displayName}`,
@@ -400,45 +453,134 @@ export async function POST(req: NextRequest) {
       .filter(Boolean)
       .join(' · ');
 
-    const { data: insertedSub, error: insertErr } = await supabaseAdmin
-      .from('user_subscriptions')
-      .insert({
-        user_id: targetUserId,
-        plan_id: plan.id,
-        price_id: matchedPriceId,
-        status: 'active',
-        starts_at: nowIso,
-        ends_at: endsAtIso,
-        expires_at: endsAtIso,
-        entitlements_snapshot: plan.entitlements ?? {},
-        custom_overrides: {},
-        admin_notes: formattedAdminNotes,
-        updated_by: caller.userId,
-      })
-      .select('id, user_id, plan_id, status, starts_at, ends_at, expires_at')
-      .single();
+    // For non-numeric boolean Add-Ons that are already active for this user, extend expiry cleanly
+    const existingSameAddon =
+      isAddon && !isAdditiveNumericAddon
+        ? priorAddonSubs.find((s) => {
+            if (String(s.plan_id) !== String(plan.id)) return false;
+            if (s.status !== 'active' && s.status !== 'trialing') return false;
+            const rawEnd = s.ends_at ?? s.expires_at;
+            if (!rawEnd) return true;
+            return Date.parse(String(rawEnd)) > Date.now();
+          })
+        : undefined;
 
-    if (insertErr || !insertedSub?.id) {
-      return NextResponse.json(
-        {
-          error:
-            insertErr?.message || 'Failed to activate user subscription.',
-        },
-        { status: 500 }
-      );
+    let activeSub: {
+      id: string;
+      user_id: string;
+      plan_id: string;
+      status: string;
+      starts_at: string;
+      ends_at: string;
+      expires_at: string;
+    } | null = null;
+
+    if (existingSameAddon) {
+      const prevEndRaw = existingSameAddon.ends_at ?? existingSameAddon.expires_at;
+      const prevEndMs = prevEndRaw ? Date.parse(String(prevEndRaw)) : Number.NaN;
+      const effectiveEndsAtIso =
+        Number.isFinite(prevEndMs) && prevEndMs > parsedDate.endsAt.getTime()
+          ? new Date(prevEndMs).toISOString()
+          : endsAtIso;
+
+      previousPlanSummary = {
+        subscription_id: String(existingSameAddon.id),
+        plan_id: String(plan.id),
+        plan_title: planTitle,
+        status: String(existingSameAddon.status || 'active'),
+        ends_at: prevEndRaw ? String(prevEndRaw) : null,
+      };
+
+      const { data: updatedSub, error: updateErr } = await supabaseAdmin
+        .from('user_subscriptions')
+        .update({
+          status: 'active',
+          ends_at: effectiveEndsAtIso,
+          expires_at: effectiveEndsAtIso,
+          entitlements_snapshot: plan.entitlements ?? {},
+          admin_notes: formattedAdminNotes,
+          updated_by: caller.userId,
+          updated_at: nowIso,
+        })
+        .eq('id', existingSameAddon.id)
+        .select('id, user_id, plan_id, status, starts_at, ends_at, expires_at')
+        .single();
+
+      if (updateErr || !updatedSub?.id) {
+        return NextResponse.json(
+          {
+            error:
+              updateErr?.message || 'Failed to extend active add-on subscription.',
+          },
+          { status: 500 }
+        );
+      }
+
+      activeSub = {
+        id: String(updatedSub.id),
+        user_id: String(updatedSub.user_id),
+        plan_id: String(updatedSub.plan_id),
+        status: String(updatedSub.status),
+        starts_at: String(updatedSub.starts_at || nowIso),
+        ends_at: String(updatedSub.ends_at || effectiveEndsAtIso),
+        expires_at: String(updatedSub.expires_at || effectiveEndsAtIso),
+      };
+      stackAction = 'extended_addon';
+    } else {
+      const { data: insertedSub, error: insertErr } = await supabaseAdmin
+        .from('user_subscriptions')
+        .insert({
+          user_id: targetUserId,
+          plan_id: plan.id,
+          price_id: matchedPriceId,
+          status: 'active',
+          starts_at: nowIso,
+          ends_at: endsAtIso,
+          expires_at: endsAtIso,
+          entitlements_snapshot: plan.entitlements ?? {},
+          custom_overrides: {},
+          admin_notes: formattedAdminNotes,
+          updated_by: caller.userId,
+        })
+        .select('id, user_id, plan_id, status, starts_at, ends_at, expires_at')
+        .single();
+
+      if (insertErr || !insertedSub?.id) {
+        return NextResponse.json(
+          {
+            error:
+              insertErr?.message || 'Failed to activate user subscription.',
+          },
+          { status: 500 }
+        );
+      }
+
+      activeSub = {
+        id: String(insertedSub.id),
+        user_id: String(insertedSub.user_id),
+        plan_id: String(insertedSub.plan_id),
+        status: String(insertedSub.status),
+        starts_at: String(insertedSub.starts_at || nowIso),
+        ends_at: String(insertedSub.ends_at || endsAtIso),
+        expires_at: String(insertedSub.expires_at || endsAtIso),
+      };
     }
 
-    // 6. Sync `listings.paid_until` for the partner's listings so public visibility &
-    //    entitlement-gated verticals (Storefront, Menu, Print, Bookings, POS, Bulletins) unlock immediately.
+    // 6. Auto-restore eligible plan_paused storefronts, Real Estate listings, and
+    //    paused_plan_expired staff seats up to the owner's new effective entitlements.
+    //    Note: listings.paid_until is intentionally left untouched so Pay-Per passes
+    //    stay strictly distinct from subscription-backed listings.
+    let restoredAssets: Record<string, unknown> | null = null;
     try {
-      await supabaseAdmin
-        .from('listings')
-        .update({ paid_until: endsAtIso })
-        .eq('owner_id', targetUserId)
-        .neq('status', 'archived')
-        .or(`paid_until.is.null,paid_until.lt.${endsAtIso}`);
+      const { data: restoreData } = await supabaseAdmin.rpc(
+        'restore_owner_plan_assets',
+        { p_owner_id: targetUserId }
+      );
+      if (restoreData && typeof restoreData === 'object') {
+        restoredAssets = restoreData as Record<string, unknown>;
+      }
     } catch {
-      // Non-blocking: user_subscriptions is the canonical entitlement source
+      // Non-blocking if migration has not been applied to target DB yet
     }
 
     // 7. Write immutable audit entry to public.audit_logs (13-column live contract)
@@ -448,13 +590,14 @@ export async function POST(req: NextRequest) {
       String(targetProfile.email || '').trim() ||
       targetUserId.slice(0, 8);
 
-    const formattedExpiry = parsedDate.endsAt.toLocaleDateString('en-IN', {
+    const finalEndsAt = new Date(activeSub.ends_at);
+    const formattedExpiry = finalEndsAt.toLocaleDateString('en-IN', {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
     });
 
-    const detailsText = `Assigned "${planTitle}" (${modeLabel}, valid until ${formattedExpiry}) to ${targetDisplayName}.${
+    const detailsText = `Assigned ${kindTag} "${planTitle}" (${modeLabel}, valid until ${formattedExpiry}) to ${targetDisplayName}.${
       paymentReference ? ` Ref: ${paymentReference}.` : ''
     } Reason: ${reason}`;
 
@@ -462,20 +605,26 @@ export async function POST(req: NextRequest) {
       target_user_id: targetUserId,
       target_user_name: targetDisplayName,
       target_user_email: targetProfile.email ? String(targetProfile.email) : null,
-      subscription_id: String(insertedSub.id),
+      subscription_id: activeSub.id,
+      plan_kind: planKind,
+      is_addon: isAddon,
+      stack_action: stackAction,
+      preserved_active_addons_count: priorAddonSubs.length,
       previous_plan: previousPlanSummary,
       new_plan: {
         id: String(plan.id),
         title: planTitle,
         slug: planSlug,
+        is_addon: isAddon,
       },
-      starts_at: nowIso,
-      ends_at: endsAtIso,
+      starts_at: activeSub.starts_at,
+      ends_at: activeSub.ends_at,
       duration_label: parsedDate.durationLabel,
       assignment_mode: assignmentMode,
       assignment_mode_label: modeLabel,
       payment_reference: paymentReference || null,
       reason,
+      restored_assets: restoredAssets,
       workspace: 'super_admin',
       target_name: targetDisplayName,
       details: detailsText,
@@ -506,8 +655,12 @@ export async function POST(req: NextRequest) {
 
     // 8. Insert confirmation notification for the target user
     const targetRoleScope = mapRoleScope(String(targetProfile.role || 'owner'));
-    const notifTitle = `Subscription Activated: ${planTitle}`;
-    const notifMessage = `Your ${planTitle} plan is now active until ${formattedExpiry} (${modeLabel}). All included workspace modules are unlocked.`;
+    const notifTitle = isAddon
+      ? `Add-On Activated: ${planTitle}`
+      : `Subscription Activated: ${planTitle}`;
+    const notifMessage = isAddon
+      ? `Your ${planTitle} add-on is now stacked onto your account until ${formattedExpiry} (${modeLabel}). Your current Base Plan remains intact.`
+      : `Your ${planTitle} Base Plan is now active until ${formattedExpiry} (${modeLabel}). All included workspace modules and any active Add-Ons are live.`;
 
     const { error: notifErr } = await supabaseAdmin.from('notifications').insert({
       user_id: targetUserId,
@@ -523,17 +676,19 @@ export async function POST(req: NextRequest) {
       read: false,
       action_url: '/workspace',
       metadata: {
-        subscription_id: String(insertedSub.id),
+        subscription_id: activeSub.id,
         plan_id: String(plan.id),
         plan_title: planTitle,
-        ends_at: endsAtIso,
+        plan_kind: planKind,
+        is_addon: isAddon,
+        stack_action: stackAction,
+        ends_at: activeSub.ends_at,
         assignment_mode: assignmentMode,
       },
       created_at: nowIso,
     });
 
     if (notifErr) {
-      // Fallback without legacy columns if recipient_id/read aren't present
       await supabaseAdmin.from('notifications').insert({
         user_id: targetUserId,
         title: notifTitle,
@@ -545,10 +700,13 @@ export async function POST(req: NextRequest) {
         is_read: false,
         action_url: '/workspace',
         metadata: {
-          subscription_id: String(insertedSub.id),
+          subscription_id: activeSub.id,
           plan_id: String(plan.id),
           plan_title: planTitle,
-          ends_at: endsAtIso,
+          plan_kind: planKind,
+          is_addon: isAddon,
+          stack_action: stackAction,
+          ends_at: activeSub.ends_at,
           assignment_mode: assignmentMode,
         },
         created_at: nowIso,
@@ -559,17 +717,23 @@ export async function POST(req: NextRequest) {
       {
         ok: true,
         subscription: {
-          id: String(insertedSub.id),
+          id: activeSub.id,
           user_id: targetUserId,
           plan_id: String(plan.id),
           plan_title: planTitle,
+          plan_kind: planKind,
+          is_addon: isAddon,
           status: 'active',
-          starts_at: nowIso,
-          ends_at: endsAtIso,
+          starts_at: activeSub.starts_at,
+          ends_at: activeSub.ends_at,
         },
         auditLogId,
         planTitle,
-        endsAt: endsAtIso,
+        planKind,
+        isAddon,
+        stackAction,
+        restoredAssets,
+        endsAt: activeSub.ends_at,
       },
       {
         status: 200,

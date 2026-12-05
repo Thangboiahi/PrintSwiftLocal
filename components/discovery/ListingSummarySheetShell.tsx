@@ -7,27 +7,36 @@ import { motion } from 'framer-motion';
 import {
   ArrowRight,
   BadgeCheck,
+  BedDouble,
   Bookmark,
+  Bus,
+  Calendar,
   Car,
   Clock,
   Crosshair,
+  Home,
   IndianRupee,
+  Landmark,
   Leaf,
   MapPin,
   MessageCircle,
+  MessageSquare,
   Navigation,
   Phone,
   Printer,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   Siren,
   Sparkles,
   Star,
   Truck,
+  UtensilsCrossed,
   Wifi,
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
 import { useShare } from '@/components/ui/ShareSheetModal';
@@ -35,6 +44,11 @@ import {
   ListingMediaGallery,
   extractListingGalleryMedia,
 } from '@/components/discovery/ListingMediaGallery';
+import {
+  resolveListingSecondaryActions,
+  toUniversalActionTarget,
+  type ListingActionIconKey,
+} from '@/lib/discovery/listing-actions';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { CATEGORY_LABELS } from '@/lib/rules';
 import { useAppStore } from '@/lib/store';
@@ -42,7 +56,22 @@ import type { Listing } from '@/lib/types';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { buildListingSharePayload, type SharePayload } from '@/lib/utils/share';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 import { getListingVerticalConfig } from '@/lib/verticals/listing-vertical-config';
+
+const SECONDARY_ACTION_ICONS: Record<ListingActionIconKey, LucideIcon> = {
+  printer: Printer,
+  calendar: Calendar,
+  bed: BedDouble,
+  bus: Bus,
+  home: Home,
+  'shopping-bag': ShoppingBag,
+  utensils: UtensilsCrossed,
+  message: MessageSquare,
+  phone: Phone,
+  landmark: Landmark,
+  truck: Truck,
+};
 
 /**
  * Host-level actions for every Summary sheet (all verticals render through this
@@ -239,6 +268,7 @@ export function ListingSummarySheetShell({
   children,
 }: ListingSummarySheetShellProps) {
   const isHydrated = useHydrated();
+  const { startAction } = useUniversalAction();
   const previewConfig = useContext(ListingSummarySheetPreviewContext);
   const isEmbeddedPreview = Boolean(previewConfig.embedded);
   const hideTopbarClose = Boolean(previewConfig.hideTopbarClose);
@@ -249,6 +279,11 @@ export function ListingSummarySheetShell({
     useAppStore();
   const { isSaved: isUnifiedSaved, toggleSave: toggleUnifiedSave } =
     useSavedInterests();
+
+  const liveCaps = useMemo(
+    () => resolveListingLiveCapabilities(listing),
+    [listing]
+  );
 
   const { images, panoramas } = useMemo(
     () => extractListingGalleryMedia(listing),
@@ -309,6 +344,44 @@ export function ListingSummarySheetShell({
 
   const resolvedShortcuts = useMemo(() => {
     const list: SummaryShortcut[] = [...shortcuts];
+
+    // Append hybrid secondary action chips for any additional 'live' customer modules
+    const secondaryActions = resolveListingSecondaryActions(listing);
+    for (const sec of secondaryActions) {
+      const Icon = SECONDARY_ACTION_ICONS[sec.iconKey] ?? Sparkles;
+      list.push({
+        key: `secondary_${sec.key}`,
+        label: sec.label,
+        icon: Icon,
+        onClick: () => {
+          const target = toUniversalActionTarget(listing, sec.kind, {
+            initialView: sec.initialView ?? null,
+          });
+          if (target) {
+            onClose();
+            startAction(target);
+          }
+        },
+        testId: sec.testId,
+      });
+    }
+
+    if (!hidePickNDrop && liveCaps.supportsPickNDrop) {
+      list.push({
+        key: 'pick_n_drop',
+        label: 'Pick N Drop',
+        icon: Truck,
+        onClick: () => {
+          const target = toUniversalActionTarget(listing, 'pnd');
+          if (target) {
+            onClose();
+            startAction(target);
+          }
+        },
+        testId: `summary-sheet-pnd-chip-${listing.id}`,
+      });
+    }
+
     const phone = listing.contactPhone?.replace(/[^+\d]/g, '') || '';
     const waSource = listing.whatsapp || listing.contactPhone || '';
     const waUrl = waSource.replace(/[^\d]/g, '').length >= 10
@@ -345,12 +418,24 @@ export function ListingSummarySheetShell({
       testId: 'summary-sheet-full-details',
     });
     const seen = new Set<string>();
+    const seenLabels = new Set<string>();
     return list.filter((sc) => {
-      if (seen.has(sc.key)) return false;
+      const lowerLabel = sc.label.trim().toLowerCase();
+      if (seen.has(sc.key) || seenLabels.has(lowerLabel)) return false;
       seen.add(sc.key);
+      seenLabels.add(lowerLabel);
       return true;
     });
-  }, [shortcuts, listing, hideContactShortcuts, onOpenFullDetails]);
+  }, [
+    shortcuts,
+    listing,
+    hideContactShortcuts,
+    onOpenFullDetails,
+    hidePickNDrop,
+    liveCaps.supportsPickNDrop,
+    onClose,
+    startAction,
+  ]);
 
   const handleToggleSave = () => {
     toggleSavedListing(listing.id);
@@ -425,7 +510,7 @@ export function ListingSummarySheetShell({
               <Navigation className="h-[18px] w-[18px]" />
             </a>
           )}
-          {!hidePickNDrop && (
+          {!hidePickNDrop && liveCaps.supportsPickNDrop && (
             <Link
               href={pickNDropHref}
               onClick={onClose}

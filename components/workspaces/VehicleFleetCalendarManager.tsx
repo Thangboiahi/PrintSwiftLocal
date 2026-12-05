@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
+  ArrowRight,
   Calendar,
   CalendarOff,
   Car,
@@ -20,7 +21,9 @@ import {
   RefreshCw,
   Save,
   Trash2,
+  Truck,
   Users,
+  X,
 } from 'lucide-react';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
@@ -189,6 +192,20 @@ export function VehicleFleetCalendarManager({
   const [bookings, setBookings] = useState<HydratedBookingRow[]>([]);
   const [blocks, setBlocks] = useState<VehicleAvailabilityBlockRecord[]>([]);
 
+  // Owner -> Pick N Drop Driver cross-link state (used strictly in viewMode === 'both')
+  const [pndDriverState, setPndDriverState] = useState<{
+    checked: boolean;
+    hasDriverHat: boolean;
+    pendingAppCode: string | null;
+    pendingAppStatus: string | null;
+  }>({
+    checked: false,
+    hasDriverHat: false,
+    pendingAppCode: null,
+    pendingAppStatus: null,
+  });
+  const [pndBannerDismissed, setPndBannerDismissed] = useState(false);
+
   // Listing Form Draft
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -327,6 +344,35 @@ export function VehicleFleetCalendarManager({
 
   const authUserId = authUser?.id || '';
 
+  useEffect(() => {
+    if (viewMode !== 'both' || !authUserId || typeof window === 'undefined') {
+      return;
+    }
+    try {
+      const dismissed =
+        window.localStorage.getItem(
+          `dd_owner_pnd_crosslink_dismissed_${authUserId}`
+        ) === '1';
+      setPndBannerDismissed(dismissed);
+    } catch {
+      // ignore storage access errors
+    }
+  }, [authUserId, viewMode]);
+
+  const handleDismissPndBanner = () => {
+    setPndBannerDismissed(true);
+    if (authUserId && typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(
+          `dd_owner_pnd_crosslink_dismissed_${authUserId}`,
+          '1'
+        );
+      } catch {
+        // ignore storage access errors
+      }
+    }
+  };
+
   const loadFleetData = useCallback(async () => {
     if (!isSupabaseConfigured()) {
       setIsLoading(false);
@@ -343,7 +389,13 @@ export function VehicleFleetCalendarManager({
         return;
       }
 
-      const [vtRes, ownListingsRes, driverListingsRes] = await Promise.all([
+      const [
+        vtRes,
+        ownListingsRes,
+        driverListingsRes,
+        driverHatRes,
+        driverAppRes,
+      ] = await Promise.all([
         supabase
           .from('vehicle_types')
           .select('*')
@@ -361,7 +413,57 @@ export function VehicleFleetCalendarManager({
               .eq('driver_id', driverRecordId)
               .order('updated_at', { ascending: false })
           : Promise.resolve({ data: [] }),
+        viewMode === 'both'
+          ? supabase
+              .from('drivers')
+              .select('id, is_active, kyc_status, kyc_verified')
+              .eq('profile_id', uid)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+        viewMode === 'both'
+          ? supabase
+              .from('partner_applications')
+              .select('id, application_code, status')
+              .eq('applicant_id', uid)
+              .eq('application_type', 'driver')
+              .in('status', [
+                'submitted',
+                'under_review',
+                'changes_requested',
+                'approved',
+              ])
+              .order('created_at', { ascending: false })
+              .limit(1)
+          : Promise.resolve({ data: [] }),
       ]);
+
+      if (viewMode === 'both') {
+        const driverRow = driverHatRes.data as {
+          id?: string;
+          is_active?: boolean;
+        } | null;
+        const latestDriverApp = Array.isArray(driverAppRes.data)
+          ? ((driverAppRes.data[0] as {
+              application_code?: string;
+              status?: string;
+            }) ?? null)
+          : null;
+        const hasDriverHat = Boolean(
+          driverRow?.is_active || latestDriverApp?.status === 'approved'
+        );
+        const pendingApp =
+          !hasDriverHat &&
+          latestDriverApp &&
+          latestDriverApp.status !== 'approved'
+            ? latestDriverApp
+            : null;
+        setPndDriverState({
+          checked: true,
+          hasDriverHat,
+          pendingAppCode: pendingApp?.application_code || null,
+          pendingAppStatus: pendingApp?.status || null,
+        });
+      }
 
       const vtList = (vtRes.data || []) as VehicleTypeItem[];
       setVehicleTypes(vtList);
@@ -472,7 +574,7 @@ export function VehicleFleetCalendarManager({
     } finally {
       setIsLoading(false);
     }
-  }, [authUserId, driverRecordId, populateFormFromListing, selectedListingId, setBanner]);
+  }, [authUserId, driverRecordId, populateFormFromListing, selectedListingId, setBanner, viewMode]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -1032,7 +1134,7 @@ export function VehicleFleetCalendarManager({
             <button
               type="button"
               onClick={() => setInnerTab('listing')}
-              className={`inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 activeView === 'listing'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                   : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -1044,7 +1146,7 @@ export function VehicleFleetCalendarManager({
             <button
               type="button"
               onClick={() => setInnerTab('calendar')}
-              className={`inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 activeView === 'calendar'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                   : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
@@ -1058,11 +1160,114 @@ export function VehicleFleetCalendarManager({
             type="button"
             onClick={() => void loadFleetData()}
             aria-label="Reload fleet schedule"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
+      )}
+
+      {/* Owner -> Pick N Drop Rider Cross-Link Card */}
+      {viewMode === 'both' && pndDriverState.checked && (
+        <>
+          {pndDriverState.hasDriverHat ? (
+            <div
+              data-testid="owner-pnd-driver-switch-banner"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/8 px-4 py-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                  <Truck className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
+                    <span>Pick N Drop Driver · Active</span>
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  </div>
+                  <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                    Your account holds both Owner and Pick N Drop Driver hats. Switch anytime to accept live parcel, taxi &amp; LPG jobs.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/workspace/driver"
+                data-testid="switch-to-driver-console-link"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white shadow-xs"
+              >
+                <span>Switch to Driver Console</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          ) : pndDriverState.pendingAppCode ? (
+            <div
+              data-testid="owner-pnd-driver-pending-banner"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-sky-500/35 bg-sky-500/8 px-4 py-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-700 dark:text-sky-300">
+                  <Clock className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-bold text-[var(--ps-text)]">
+                    Pick N Drop Driver Application ({pndDriverState.pendingAppCode}) ·{' '}
+                    {pndDriverState.pendingAppStatus === 'changes_requested'
+                      ? 'Changes Requested'
+                      : pndDriverState.pendingAppStatus === 'under_review'
+                        ? 'Under Review'
+                        : 'Pending Review'}
+                  </div>
+                  <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                    Once approved, Driver Console will stack alongside your Owner Workspace without affecting your vehicle listings.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/onboarding?track=driver"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-[var(--ps-surface)] px-4 text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-[var(--ps-surface-alt)]"
+              >
+                <span>View Driver Application</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          ) : !pndBannerDismissed ? (
+            <div
+              data-testid="owner-pnd-driver-apply-banner"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 px-4 py-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]">
+                  <Truck className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-bold text-[var(--ps-text)]">
+                    Stack Pick N Drop Driver Access
+                  </div>
+                  <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                    Want on-demand local parcel, taxi &amp; LPG jobs too? Apply with an eligible vehicle to join the Pick N Drop Driver pool.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Link
+                  href="/onboarding?track=driver"
+                  data-testid="apply-pnd-driver-crosslink"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95"
+                >
+                  <span>Apply as PnD Driver</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleDismissPndBanner}
+                  aria-label="Dismiss Pick N Drop Driver info card"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </>
       )}
 
 

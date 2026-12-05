@@ -267,6 +267,20 @@ function buildListingFromRow(raw: Record<string, unknown>): Listing {
     lifecycle_status: (typeof raw.lifecycle_status === 'string'
       ? raw.lifecycle_status
       : 'active') as Listing['lifecycle_status'],
+    feature_config:
+      raw.feature_config &&
+      typeof raw.feature_config === 'object' &&
+      !Array.isArray(raw.feature_config)
+        ? (raw.feature_config as Record<string, boolean>)
+        : null,
+    official_asset_type:
+      typeof raw.official_asset_type === 'string'
+        ? raw.official_asset_type
+        : null,
+    booking_mode:
+      typeof raw.booking_mode === 'string' ? raw.booking_mode : null,
+    booking_enabled:
+      typeof raw.booking_enabled === 'boolean' ? raw.booking_enabled : null,
     title: String(raw.title || 'Service'),
     category: (typeof raw.category === 'string'
       ? raw.category
@@ -428,7 +442,7 @@ export function UnifiedBookingsHub({
       let bookableListingsQ = supabase
         .from('listings')
         .select(
-          'id, hub_id, category_id, root_key, locality_id, listing_vertical, vertical_summary, lifecycle_status, paid_until, title, category, subcategory, custom_tags, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, rating, review_count, owner_id, status, created_at'
+          'id, hub_id, category_id, root_key, locality_id, listing_vertical, vertical_summary, lifecycle_status, paid_until, feature_config, official_asset_type, booking_mode, booking_enabled, title, category, subcategory, custom_tags, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, rating, review_count, owner_id, status, created_at'
         )
         .eq('status', 'published')
         .eq('lifecycle_status', 'active')

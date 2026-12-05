@@ -14,6 +14,7 @@ import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
+import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 
 export interface RestaurantMapCardProps {
   item: Listing;
@@ -49,7 +50,7 @@ export function RestaurantMapCard({
       item.is_verified ||
       item.verificationStatus === 'verified_demo'
   );
-  const allowDelivery = summary.allow_pick_n_drop !== false;
+  const allowDelivery = resolveListingLiveCapabilities(item).supportsPickNDrop;
   const coverUrl = item.coverImage?.trim() || '';
   const cleanTitle = splitSamplePrefix(item.title).title;
 

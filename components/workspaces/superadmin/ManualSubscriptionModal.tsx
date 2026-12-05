@@ -5,6 +5,7 @@ import {
   Calendar,
   CreditCard,
   Crown,
+  Layers,
   Loader2,
   ShieldCheck,
   Sparkles,
@@ -41,6 +42,7 @@ interface ActivePlanOption {
   price_inr: number;
   info: string;
   is_active: boolean;
+  is_addon: boolean;
 }
 
 export interface ManualSubscriptionModalProps {
@@ -146,8 +148,9 @@ export function ManualSubscriptionModal({
     try {
       const { data, error } = await supabase
         .from('subscription_plans')
-        .select('id, title, name, slug, duration_days, price_inr, info, is_active, sort_order')
+        .select('id, title, name, slug, duration_days, price_inr, info, is_active, is_addon, sort_order')
         .eq('is_active', true)
+        .order('is_addon', { ascending: true })
         .order('sort_order', { ascending: true })
         .order('price_inr', { ascending: true });
 
@@ -166,6 +169,7 @@ export function ManualSubscriptionModal({
         price_inr: Math.max(0, Number(r.price_inr ?? 0)),
         info: String(r.info || '').trim(),
         is_active: r.is_active !== false,
+        is_addon: r.is_addon === true,
       }));
       setPlans(normalized);
       setSelectedPlanId((prev) =>
@@ -201,13 +205,15 @@ export function ManualSubscriptionModal({
     () =>
       plans.map((p) => ({
         value: p.id,
-        label: p.title,
-        description: `₹${p.price_inr.toLocaleString('en-IN')} · ${p.duration_days}d${
+        label: `${p.is_addon ? '[Add-On] ' : '[Base Plan] '}${p.title}`,
+        description: `${p.is_addon ? 'Stackable Add-On' : 'Base Plan'} · ₹${p.price_inr.toLocaleString('en-IN')} · ${p.duration_days}d${
           p.info ? ` · ${p.info.slice(0, 60)}` : ''
         }`,
       })),
     [plans]
   );
+
+  const selectedIsAddon = selectedPlan?.is_addon === true;
 
   const computedPreviewExpiry = useMemo(() => {
     if (durationPreset === 'custom') {
@@ -315,7 +321,8 @@ export function ManualSubscriptionModal({
 
       const planTitle = body.planTitle || selectedPlan?.title || 'Subscription Plan';
       const endsAt = body.endsAt || new Date().toISOString();
-      const msg = `Assigned "${planTitle}" to ${targetUser.name} (valid until ${formatDateShort(endsAt)}). Audit log recorded.`;
+      const actionVerb = selectedIsAddon ? 'Stacked Add-On' : 'Assigned Base Plan';
+      const msg = `${actionVerb} "${planTitle}" for ${targetUser.name} (valid until ${formatDateShort(endsAt)}). Audit log recorded.`;
       setAppStatus('success', msg);
       onNotice?.({ type: 'success', text: msg });
       onAssigned?.({
@@ -347,20 +354,25 @@ export function ManualSubscriptionModal({
       title="Assign Subscription Plan"
       subtitle={`Superadmin manual entitlement grant for ${targetUser.name}`}
       hints={[
-        'Assigning a plan immediately activates Storefront, Menu, Print, Bookings, POS, and Bulletin entitlements.',
-        'Any previous active or trialing subscription for this account is cleanly superseded.',
-        'An immutable audit entry (manual_subscription_assigned) and an in-app partner notification are created automatically.',
+        'Base Plans replace only the account’s current Base Plan while keeping all active Stackable Add-Ons untouched.',
+        'Stackable Add-Ons stack directly on top of the current Base Plan (even Default Free Tier) without replacing it.',
+        'Eligible plan_paused storefronts, Real Estate listings, and paused staff seats auto-restore immediately, and an immutable audit log is recorded.',
       ]}
       isDirty={isDirty}
       isValid={isValid}
       validationSummary={validationSummary}
       onSubmitAttempt={() => setSubmitAttempted(true)}
-      submitLabel="Activate Plan"
-      confirmSubmitTitle={`Assign "${selectedPlan?.title || 'Plan'}" to ${targetUser.name}?`}
-      confirmSubmitDescription="This updates user_subscriptions immediately, unlocks included partner entitlements, writes an immutable audit log, and notifies the user."
+      submitLabel={selectedIsAddon ? 'Stack Add-On' : 'Activate Base Plan'}
+      confirmSubmitTitle={`${selectedIsAddon ? 'Stack Add-On' : 'Assign Base Plan'} "${selectedPlan?.title || 'Plan'}" for ${targetUser.name}?`}
+      confirmSubmitDescription={
+        selectedIsAddon
+          ? 'This stacks the Add-On alongside the account’s current Base Plan (even Default Free Tier), auto-restores eligible paused assets, writes an immutable audit log, and notifies the user.'
+          : 'This replaces the account’s current Base Plan while preserving any active Stackable Add-Ons, auto-restores eligible paused assets, writes an immutable audit log, and notifies the user.'
+      }
       confirmSubmitImpact={[
         `Account: ${targetUser.name}${targetUser.email ? ` (${targetUser.email})` : ''}`,
-        `New Plan: ${selectedPlan?.title || 'Selected Plan'}`,
+        `Kind: ${selectedIsAddon ? 'Stackable Add-On (preserves Base Plan)' : 'Base Plan (preserves active Add-Ons)'}`,
+        `Selected: ${selectedPlan?.title || 'Selected Plan'}`,
         `Valid Until: ${computedPreviewExpiry}`,
         `Mode: ${ASSIGNMENT_MODE_OPTIONS.find((m) => m.value === assignmentMode)?.label || assignmentMode}`,
       ]}
@@ -437,6 +449,31 @@ export function ManualSubscriptionModal({
             <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
               {fieldErrors.plan}
             </p>
+          )}
+          {selectedPlan && (
+            <div
+              className={`mt-1 flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-xs ${
+                selectedIsAddon
+                  ? 'border-indigo-500/30 bg-indigo-500/8 text-indigo-900 dark:text-indigo-200'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+              }`}
+            >
+              <span
+                className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                  selectedIsAddon
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                }`}
+              >
+                <Layers className="h-3 w-3" />
+                {selectedIsAddon ? 'Stackable Add-On' : 'Base Plan'}
+              </span>
+              <p className="leading-snug text-[11px] opacity-90">
+                {selectedIsAddon
+                  ? 'Stacks on top of the current Base Plan (including Default Free Tier) without replacing it. Eligible plan_paused storefronts, Real Estate listings, and staff seats auto-restore.'
+                  : 'Replaces the current Base Plan while keeping all active Stackable Add-Ons intact. Eligible plan_paused storefronts, Real Estate listings, and staff seats auto-restore.'}
+              </p>
+            </div>
           )}
         </div>
 

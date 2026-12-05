@@ -51,6 +51,10 @@ export interface SupabaseListingRow {
     height?: number;
   }> | null;
   boundary_geojson?: unknown;
+  feature_config?: Record<string, boolean> | null;
+  is_primary_free_listing?: boolean | null;
+  official_asset_type?: string | null;
+  attached_hub_ids?: string[] | null;
   owner_id?: string;
   owner_name?: string | null;
   owner_avatar_url?: string | null;
@@ -208,6 +212,20 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
       (resolvedVerticalSummary as Record<string, unknown> | null)
         ?.boundary_geojson ??
       null,
+    feature_config:
+      row.feature_config &&
+      typeof row.feature_config === 'object' &&
+      !Array.isArray(row.feature_config)
+        ? row.feature_config
+        : null,
+    is_primary_free_listing:
+      typeof row.is_primary_free_listing === 'boolean'
+        ? row.is_primary_free_listing
+        : null,
+    official_asset_type: row.official_asset_type ?? null,
+    attached_hub_ids: Array.isArray(row.attached_hub_ids)
+      ? row.attached_hub_ids
+      : null,
     title: row.title || 'Untitled Listing',
     category: normalizedCategory,
     subcategory: row.subcategory || 'General',
@@ -471,7 +489,7 @@ export async function fetchPublishedListings(
   let primaryQuery = supabase
     .from('listings')
     .select(
-      'id, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, opening_hours, daywise_hours, booking_mode, booking_enabled, title, category, subcategory, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, status, created_at'
+      'id, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, opening_hours, daywise_hours, booking_mode, booking_enabled, feature_config, official_asset_type, is_primary_free_listing, title, category, subcategory, locality, address, short_description, contact_phone, price, lat, lng, cover_image, logo_url, status, created_at'
     )
     .eq('status', 'published')
     .eq('lifecycle_status', 'active')

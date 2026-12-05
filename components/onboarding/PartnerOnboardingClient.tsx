@@ -152,10 +152,10 @@ const TRACK_CONFIG: Record<
   },
   driver: {
     querySlug: 'driver',
-    title: 'Pick N Drop Rider & Vehicle Operator',
-    shortTitle: 'Driver / Rider',
+    title: 'Pick N Drop Rider (On-Demand Local Delivery & Rides)',
+    shortTitle: 'Pick N Drop Driver',
     subtitle:
-      'Deliver local parcels & food across 5 vehicle types or list your cab, van, or bus for per-seat & charter bookings.',
+      'Accept on-demand local parcel, taxi & LPG jobs across 5 eligible vehicle tiers (Cycle Rickshaw, Scooty/Two-Wheeler, E-Rickshaw/Auto, Mini Van/Alto, Pickup Truck/Bolero). Driving License & RC KYC required.',
     icon: Truck,
     referralType: 'driver_onboarding',
     workspaceHat: 'driver',
@@ -224,12 +224,82 @@ const BUSINESS_VERTICAL_OPTIONS: CustomSelectOption[] = [
 ];
 
 const VEHICLE_TYPE_OPTIONS: CustomSelectOption[] = [
-  { value: 'two_wheeler', label: 'Scooty / Two-Wheeler', description: 'Fast parcels, food, and solo errands' },
   { value: 'cycle_rickshaw', label: 'Cycle Rickshaw', description: 'Eco-friendly short bazaar & lane hops' },
-  { value: 'e_rickshaw', label: 'E-Rickshaw (Auto)', description: 'Local passenger rides & medium packages' },
-  { value: 'mini_van', label: 'Mini-Van', description: 'Group rides, cartons & shop supplies' },
-  { value: 'pickup_truck', label: 'Pickup Truck', description: 'Bulk goods, hardware & heavy loads' },
+  { value: 'two_wheeler', label: 'Scooty / Two-Wheeler', description: 'Fast parcels, food, and solo errands' },
+  { value: 'e_rickshaw', label: 'E-Rickshaw / Auto', description: 'Local passenger rides & medium packages' },
+  { value: 'mini_van', label: 'Mini Van / Alto', description: 'Group rides, cartons & shop supplies' },
+  { value: 'pickup_truck', label: 'Pickup Truck / Bolero', description: 'Bulk goods, LPG cylinders & heavy loads' },
 ];
+
+type EligiblePndTier =
+  | 'cycle_rickshaw'
+  | 'two_wheeler'
+  | 'e_rickshaw'
+  | 'mini_van'
+  | 'pickup_truck';
+
+const PND_TIER_LABEL_MAP: Record<EligiblePndTier, string> = {
+  cycle_rickshaw: 'Cycle Rickshaw',
+  two_wheeler: 'Scooty / Two-Wheeler',
+  e_rickshaw: 'E-Rickshaw / Auto',
+  mini_van: 'Mini Van / Alto',
+  pickup_truck: 'Pickup Truck / Bolero',
+};
+
+interface EligibleOwnedVehicle {
+  id: string;
+  title: string;
+  tierSlug: EligiblePndTier;
+  tierLabel: string;
+  originHubId: string | null;
+  standLocality: string | null;
+  vehicleRegNo: string | null;
+}
+
+interface ActiveHatsState {
+  business_owner: boolean;
+  driver: boolean;
+  advertiser: boolean;
+}
+
+/**
+ * Strictly maps a vehicle_types slug/name to one of the 5 eligible Pick N Drop tiers.
+ * Inter-city buses, coaches, tempo travellers, sumos, wingers, and heavy commercial fleets
+ * return null and are never eligible for PnD pre-fill.
+ */
+function matchEligiblePndVehicleTier(
+  slug: string | null | undefined,
+  name?: string | null | undefined
+): EligiblePndTier | null {
+  const combined = `${slug || ''} ${name || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!combined) return null;
+
+  // Explicitly exclude inter-city / charter / heavy commercial classes
+  if (
+    /\b(bus|minibus|mini bus|coach|tempo|traveller|traveler|sumo|winger|cruiser|innova|scorpio|xuv|suv|sedan|lorry|heavy|tipper|dump|tractor|ambulance|jcb)\b/.test(
+      combined
+    )
+  ) {
+    return null;
+  }
+
+  if (/\b(e rickshaw|erickshaw|e auto|auto rickshaw|auto|tuk tuk)\b/.test(combined)) {
+    return 'e_rickshaw';
+  }
+  if (/\b(cycle rickshaw|cycle|pedicab|rickshaw)\b/.test(combined)) {
+    return 'cycle_rickshaw';
+  }
+  if (/\b(two wheeler|2 wheeler|scooty|scooter|bike|motorbike|motorcycle|moped)\b/.test(combined)) {
+    return 'two_wheeler';
+  }
+  if (/\b(pickup truck|pickup|bolero|tata ace|ace|chota hathi|goods carrier|mini truck)\b/.test(combined)) {
+    return 'pickup_truck';
+  }
+  if (/\b(mini van|minivan|alto|omni|eeco|van|hatchback|small car|car)\b/.test(combined)) {
+    return 'mini_van';
+  }
+  return null;
+}
 
 function resolveTrackFromQuery(raw: string | null): OnboardingTrackId {
   const norm = (raw || '').trim().toLowerCase();
@@ -322,8 +392,16 @@ export function PartnerOnboardingClient({
     }
   }, [searchParams]);
 
-  // Existing user applications
+  // Existing user applications & per-track active hats
   const [applications, setApplications] = useState<PartnerApplicationRow[]>([]);
+  const [activeHats, setActiveHats] = useState<ActiveHatsState>({
+    business_owner: false,
+    driver: false,
+    advertiser: false,
+  });
+  const [eligibleOwnedVehicles, setEligibleOwnedVehicles] = useState<EligibleOwnedVehicle[]>([]);
+  const [selectedPrefillVehicleId, setSelectedPrefillVehicleId] = useState<string>('');
+  const [prefillAppliedListingTitle, setPrefillAppliedListingTitle] = useState<string | null>(null);
   const [loadingApps, setLoadingApps] = useState<boolean>(true);
   const [editingApplicationId, setEditingApplicationId] = useState<string | null>(null);
 
@@ -403,18 +481,28 @@ export function PartnerOnboardingClient({
 
     setLoadingApps(true);
     try {
-      const [profileRes, appsRes] = await Promise.all([
-        supabase
-          .from('profiles')
-          .select('full_name, phone, default_hub_id')
-          .eq('id', userId)
-          .maybeSingle(),
-        supabase
-          .from('partner_applications')
-          .select('*')
-          .eq('applicant_id', userId)
-          .order('created_at', { ascending: false }),
-      ]);
+      const [profileRes, appsRes, hatsRes, ownedVehiclesRes, vehicleTypesRes] =
+        await Promise.all([
+          supabase
+            .from('profiles')
+            .select('full_name, phone, default_hub_id, role')
+            .eq('id', userId)
+            .maybeSingle(),
+          supabase
+            .from('partner_applications')
+            .select('*')
+            .eq('applicant_id', userId)
+            .order('created_at', { ascending: false }),
+          supabase.rpc('get_user_operational_hats', { p_user_id: userId }),
+          supabase
+            .from('vehicle_listings')
+            .select(
+              'id, title, origin_hub_id, stand_locality, vehicle_type_id, vehicle_reg_no, is_active'
+            )
+            .eq('owner_id', userId)
+            .order('updated_at', { ascending: false }),
+          supabase.from('vehicle_types').select('id, slug, name'),
+        ]);
 
       if (profileRes.data) {
         if (profileRes.data.full_name && !fullName) {
@@ -432,17 +520,92 @@ export function PartnerOnboardingClient({
         setFullName(authFullName);
       }
 
-      if (Array.isArray(appsRes.data)) {
-        setApplications(
-          appsRes.data.map((row) => ({
+      const hydratedApps: PartnerApplicationRow[] = Array.isArray(appsRes.data)
+        ? appsRes.data.map((row) => ({
             ...(row as PartnerApplicationRow),
             registration_fee_inr: Number(row.registration_fee_inr || 0),
             kyc_documents: Array.isArray(row.kyc_documents)
               ? (row.kyc_documents as UploadedKycDoc[])
               : [],
           }))
-        );
+        : [];
+      setApplications(hydratedApps);
+
+      const approvedTracks = new Set<OnboardingTrackId>(
+        hydratedApps
+          .filter((row) => row.status === 'approved')
+          .map((row) => row.application_type)
+      );
+      const hatsPayload =
+        hatsRes.data && typeof hatsRes.data === 'object'
+          ? (hatsRes.data as Record<string, unknown>)
+          : null;
+      const profileRole = String(profileRes.data?.role || '').toLowerCase();
+
+      setActiveHats({
+        business_owner: Boolean(
+          hatsPayload?.is_owner ||
+            Number(hatsPayload?.owner_listings_count || 0) > 0 ||
+            Number(hatsPayload?.owner_vehicles_count || 0) > 0 ||
+            profileRole === 'owner' ||
+            approvedTracks.has('business_owner')
+        ),
+        driver: Boolean(
+          hatsPayload?.driver_profile ||
+            profileRole === 'driver' ||
+            approvedTracks.has('driver')
+        ),
+        advertiser: Boolean(
+          hatsPayload?.is_advertiser ||
+            profileRole === 'advertiser' ||
+            approvedTracks.has('advertiser')
+        ),
+      });
+
+      // Compute optional PnD-eligible owned vehicle listings (strictly 5 PnD tiers)
+      const vtMap = new Map<string, { slug: string | null; name: string | null }>();
+      if (Array.isArray(vehicleTypesRes.data)) {
+        for (const vt of vehicleTypesRes.data as Array<{
+          id?: string;
+          slug?: string | null;
+          name?: string | null;
+        }>) {
+          if (vt.id) {
+            vtMap.set(vt.id, { slug: vt.slug ?? null, name: vt.name ?? null });
+          }
+        }
       }
+
+      const matchedVehicles: EligibleOwnedVehicle[] = [];
+      if (Array.isArray(ownedVehiclesRes.data)) {
+        for (const row of ownedVehiclesRes.data as Array<{
+          id: string;
+          title?: string | null;
+          origin_hub_id?: string | null;
+          stand_locality?: string | null;
+          vehicle_type_id?: string | null;
+          vehicle_reg_no?: string | null;
+        }>) {
+          const vt = row.vehicle_type_id ? vtMap.get(row.vehicle_type_id) : null;
+          const tier = matchEligiblePndVehicleTier(vt?.slug, vt?.name);
+          if (!tier) continue;
+          matchedVehicles.push({
+            id: row.id,
+            title: String(row.title || PND_TIER_LABEL_MAP[tier]),
+            tierSlug: tier,
+            tierLabel: PND_TIER_LABEL_MAP[tier],
+            originHubId: row.origin_hub_id ? String(row.origin_hub_id) : null,
+            standLocality: row.stand_locality ? String(row.stand_locality) : null,
+            vehicleRegNo: row.vehicle_reg_no ? String(row.vehicle_reg_no) : null,
+          });
+        }
+      }
+      setEligibleOwnedVehicles(matchedVehicles);
+      setSelectedPrefillVehicleId((prev) =>
+        prev && matchedVehicles.some((v) => v.id === prev)
+          ? prev
+          : matchedVehicles[0]?.id || ''
+      );
     } catch {
       // Non-fatal
     } finally {
@@ -465,6 +628,106 @@ export function PartnerOnboardingClient({
 
   const trackMeta = TRACK_CONFIG[selectedTrack];
 
+  // Per-track status helpers (never cross-block between different tracks!)
+  const appsByTrack = useMemo(() => {
+    const map: Record<OnboardingTrackId, PartnerApplicationRow[]> = {
+      business_owner: [],
+      driver: [],
+      advertiser: [],
+    };
+    for (const app of applications) {
+      if (map[app.application_type]) {
+        map[app.application_type].push(app);
+      }
+    }
+    return map;
+  }, [applications]);
+
+  const selectedTrackActiveHat = activeHats[selectedTrack];
+  const selectedTrackPendingApp = useMemo(
+    () =>
+      appsByTrack[selectedTrack].find(
+        (a) => a.status === 'submitted' || a.status === 'under_review'
+      ) ?? null,
+    [appsByTrack, selectedTrack]
+  );
+  const selectedTrackChangesApp = useMemo(
+    () =>
+      appsByTrack[selectedTrack].find(
+        (a) => a.status === 'changes_requested'
+      ) ?? null,
+    [appsByTrack, selectedTrack]
+  );
+
+  const activeHatBadges = useMemo(
+    () =>
+      (
+        [
+          {
+            track: 'business_owner' as OnboardingTrackId,
+            label: 'Business Owner · Active ✓',
+            href: '/workspace/owner',
+            active: activeHats.business_owner,
+          },
+          {
+            track: 'driver' as OnboardingTrackId,
+            label: 'Pick N Drop Driver · Active ✓',
+            href: '/workspace/driver',
+            active: activeHats.driver,
+          },
+          {
+            track: 'advertiser' as OnboardingTrackId,
+            label: 'Bulletin Publisher · Active ✓',
+            href: '/workspace/advertiser',
+            active: activeHats.advertiser,
+          },
+        ] as const
+      ).filter((item) => item.active),
+    [activeHats]
+  );
+
+  const eligibleVehicleSelectOptions = useMemo<CustomSelectOption[]>(
+    () =>
+      eligibleOwnedVehicles.map((v) => ({
+        value: v.id,
+        label: v.title,
+        description: `${v.tierLabel}${v.vehicleRegNo ? ` · ${v.vehicleRegNo}` : ''}${
+          v.standLocality ? ` · ${v.standLocality}` : ''
+        }`,
+      })),
+    [eligibleOwnedVehicles]
+  );
+
+  const handlePrefillFromOwnedVehicle = () => {
+    const chosen =
+      eligibleOwnedVehicles.find((v) => v.id === selectedPrefillVehicleId) ||
+      eligibleOwnedVehicles[0];
+    if (!chosen) return;
+
+    setVehicleType(chosen.tierSlug);
+    if (chosen.vehicleRegNo) {
+      setVehicleRegNo(chosen.vehicleRegNo.toUpperCase());
+    }
+    if (
+      chosen.originHubId &&
+      activeHubs.some((h) => h.id === chosen.originHubId)
+    ) {
+      setSelectedHubId(chosen.originHubId);
+    }
+    if (chosen.standLocality) {
+      setSelectedLocality({
+        id: null,
+        slug: null,
+        display_name: chosen.standLocality,
+      });
+    }
+    setPrefillAppliedListingTitle(chosen.title);
+    setStatus(
+      'success',
+      `Pre-filled ${chosen.tierLabel} details from "${chosen.title}". Driving License & RC KYC are still required.`
+    );
+  };
+
   const registrationFeeInr = useMemo(() => {
     if (selectedTrack === 'driver') {
       return Number(onboardingAndReferrals?.driver_registration_fee_inr ?? 199);
@@ -484,6 +747,7 @@ export function PartnerOnboardingClient({
     setEditingApplicationId(null);
     setFormError(null);
     setSubmitSuccessCode(null);
+    setPrefillAppliedListingTitle(null);
     const slug = TRACK_CONFIG[nextTrack].querySlug;
     router.replace(`/onboarding?track=${slug}`, { scroll: false });
   };
@@ -668,6 +932,22 @@ export function PartnerOnboardingClient({
     if (!user?.id) {
       setFormError('Please sign in first to submit a partner application.');
       return;
+    }
+
+    // Per-track duplicate guard only (never blocks applying to a different track!)
+    if (!editingApplicationId) {
+      if (selectedTrackActiveHat) {
+        setFormError(
+          `Your ${trackMeta.shortTitle} workspace hat is already active. Open your workspace or choose a different track above.`
+        );
+        return;
+      }
+      if (selectedTrackPendingApp) {
+        setFormError(
+          `You already have an active ${trackMeta.shortTitle} application (${selectedTrackPendingApp.application_code}). Use "Update Application" to modify it instead of creating a duplicate.`
+        );
+        return;
+      }
     }
 
     const cleanName = fullName.trim();
@@ -988,6 +1268,32 @@ export function PartnerOnboardingClient({
             Submit your KYC documents securely below. Every application is manually reviewed by our local Hub Manager or Admin team before workspace activation.
           </p>
         </div>
+
+        {/* Active Hat Pills (per-track stacking awareness) */}
+        {user && activeHatBadges.length > 0 && (
+          <div
+            data-testid="onboarding-active-hats-bar"
+            className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 space-y-2"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              {activeHatBadges.map((badge) => (
+                <Link
+                  key={badge.track}
+                  href={badge.href}
+                  data-testid={`active-hat-pill-${badge.track}`}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/25 transition-colors"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{badge.label}</span>
+                  <ArrowRight className="h-3 w-3 shrink-0" />
+                </Link>
+              ))}
+            </div>
+            <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+              Multi-track stacking enabled: applying for another track below adds that workspace hat alongside your existing access without replacing it.
+            </p>
+          </div>
+        )}
       </header>
 
       {/* Pass V9-A: Optional ?intent=featured banner */}
@@ -1254,6 +1560,17 @@ export function PartnerOnboardingClient({
                   : Number(
                       onboardingAndReferrals?.business_registration_fee_inr ?? 0
                     );
+            const trackIsActive = Boolean(user && activeHats[trackId]);
+            const trackPending = user
+              ? appsByTrack[trackId].find(
+                  (a) => a.status === 'submitted' || a.status === 'under_review'
+                )
+              : null;
+            const trackChanges = user
+              ? appsByTrack[trackId].find(
+                  (a) => a.status === 'changes_requested'
+                )
+              : null;
 
             return (
               <button
@@ -1262,7 +1579,7 @@ export function PartnerOnboardingClient({
                 data-testid={`onboarding-track-card-${cfg.querySlug}`}
                 aria-pressed={active}
                 onClick={() => handleTrackSwitch(trackId)}
-                className={`text-left rounded-2xl border p-4 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                className={`text-left rounded-2xl border p-4 transition-all cursor-pointer flex flex-col justify-between gap-3 min-h-[44px] ${
                   active
                     ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/8 ring-2 ring-[var(--ps-accent)]/25 shadow-xs'
                     : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)]/40'
@@ -1279,15 +1596,32 @@ export function PartnerOnboardingClient({
                     >
                       <Icon className="h-4 w-4" />
                     </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
-                        fee > 0
-                          ? 'bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text)]'
-                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      }`}
-                    >
-                      {fee > 0 ? `₹${fee} Reg. Fee` : 'Free Waiver'}
-                    </span>
+                    {trackIsActive ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>Active ✓</span>
+                      </span>
+                    ) : trackPending ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:text-sky-300">
+                        <Clock className="h-3 w-3" />
+                        <span>Pending</span>
+                      </span>
+                    ) : trackChanges ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300">
+                        <AlertCircle className="h-3 w-3" />
+                        <span>Changes</span>
+                      </span>
+                    ) : (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                          fee > 0
+                            ? 'bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text)]'
+                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {fee > 0 ? `₹${fee} Reg. Fee` : 'Free Waiver'}
+                      </span>
+                    )}
                   </div>
                   <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
                     {cfg.title}
@@ -1297,7 +1631,13 @@ export function PartnerOnboardingClient({
                   </p>
                 </div>
                 <div className="text-[11px] font-bold text-[var(--ps-accent)] flex items-center gap-1">
-                  <span>{active ? 'Selected Track' : 'Select Track'}</span>
+                  <span>
+                    {trackIsActive
+                      ? 'Already Active'
+                      : active
+                        ? 'Selected Track'
+                        : 'Select Track'}
+                  </span>
                   <ArrowRight className="h-3 w-3" />
                 </div>
               </button>
@@ -1338,7 +1678,90 @@ export function PartnerOnboardingClient({
         </p>
       </section>
 
-      {/* Main Application Form */}
+      {/* Main Application Form (Per-Track Guarded) */}
+      {user && !editingApplicationId && selectedTrackActiveHat ? (
+        <section
+          data-testid="selected-track-already-active"
+          className="rounded-2xl border border-emerald-500/35 bg-emerald-500/8 p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
+                {trackMeta.shortTitle} · Active ✓
+              </h2>
+              <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
+                Your account already has active access to the{' '}
+                <strong className="text-[var(--ps-text)]">
+                  {trackMeta.shortTitle}
+                </strong>{' '}
+                workspace. To add another role on the same account, pick another track above.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href={`/workspace/${trackMeta.workspaceHat}`}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white shadow-xs"
+            >
+              <span>Open {trackMeta.shortTitle} Workspace</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            {selectedTrack !== 'driver' && !activeHats.driver && (
+              <button
+                type="button"
+                onClick={() => handleTrackSwitch('driver')}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              >
+                <Truck className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Apply as Pick N Drop Driver →</span>
+              </button>
+            )}
+            {selectedTrack !== 'business_owner' && !activeHats.business_owner && (
+              <button
+                type="button"
+                onClick={() => handleTrackSwitch('business_owner')}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              >
+                <Store className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Apply as Business Partner →</span>
+              </button>
+            )}
+          </div>
+        </section>
+      ) : user && !editingApplicationId && selectedTrackPendingApp ? (
+        <section
+          data-testid="selected-track-pending-guard"
+          className="rounded-2xl border border-sky-500/35 bg-sky-500/8 p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-700 dark:text-sky-300">
+              <Clock className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
+                {trackMeta.shortTitle} Application {selectedTrackPendingApp.application_code} Is{' '}
+                {formatStatusLabel(selectedTrackPendingApp.status)}
+              </h2>
+              <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
+                Our local hub team is reviewing this track. You don&apos;t need to submit a duplicate — you can update your existing application below or select a different track above.
+              </p>
+            </div>
+          </div>
+          {selectedTrackPendingApp.status === 'submitted' && (
+            <button
+              type="button"
+              onClick={() => handleLoadApplicationForEdit(selectedTrackPendingApp)}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Update Existing Application</span>
+            </button>
+          )}
+        </section>
+      ) : (
       <form
         id="partner-onboarding-form"
         onSubmit={handleSubmit}
@@ -1355,6 +1778,16 @@ export function PartnerOnboardingClient({
               All KYC files are stored strictly in private storage and auto-purged 30 days after review.
             </p>
           </div>
+          {!editingApplicationId && selectedTrackChangesApp && (
+            <button
+              type="button"
+              onClick={() => handleLoadApplicationForEdit(selectedTrackChangesApp)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/12 px-3.5 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Resume &amp; Fix {selectedTrackChangesApp.application_code}</span>
+            </button>
+          )}
         </div>
 
         {submitSuccessCode && (
@@ -1558,69 +1991,121 @@ export function PartnerOnboardingClient({
           )}
 
           {selectedTrack === 'driver' && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <CustomSelectModal
-                  id="onboarding-vehicle-type"
-                  testId="onboarding-vehicle-type"
-                  label="Vehicle Type *"
-                  options={VEHICLE_TYPE_OPTIONS}
-                  value={vehicleType}
-                  onChange={setVehicleType}
-                  placeholder="Select Vehicle Class"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="onboarding-vehicle-reg"
-                  className="block text-xs font-semibold text-[var(--ps-text)]"
+            <div className="space-y-4">
+              {user && eligibleOwnedVehicles.length > 0 && (
+                <div
+                  data-testid="driver-vehicle-prefill-bar"
+                  className="rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-surface)] p-3.5 space-y-2.5"
                 >
-                  Vehicle Registration Number{' '}
-                  {vehicleType === 'cycle_rickshaw' ? (
-                    <span className="text-[11px] font-normal text-[var(--ps-text-muted)]">
-                      (Optional)
-                    </span>
-                  ) : (
-                    <span className="text-rose-500">*</span>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-xs font-bold text-[var(--ps-text)]">
+                        Eligible Owned Vehicle Detected
+                      </div>
+                      <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                        {eligibleOwnedVehicles.length === 1
+                          ? `${eligibleOwnedVehicles[0].title} (${eligibleOwnedVehicles[0].tierLabel}) matches an eligible Pick N Drop tier. Optional pre-fill only — Driving License & RC KYC remain required.`
+                          : `${eligibleOwnedVehicles.length} of your vehicle listings match eligible Pick N Drop tiers. Optional pre-fill only — Driving License & RC KYC remain required.`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="prefill-vehicle-from-listing-btn"
+                      onClick={handlePrefillFromOwnedVehicle}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15 cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Pre-fill vehicle details from my listing</span>
+                    </button>
+                  </div>
+                  {eligibleOwnedVehicles.length > 1 && (
+                    <div className="max-w-sm">
+                      <CustomSelectModal
+                        id="onboarding-prefill-vehicle-select"
+                        testId="onboarding-prefill-vehicle-select"
+                        label="Choose Owned Listing to Pre-fill"
+                        options={eligibleVehicleSelectOptions}
+                        value={selectedPrefillVehicleId}
+                        onChange={setSelectedPrefillVehicleId}
+                        placeholder="Select an eligible listing"
+                      />
+                    </div>
                   )}
-                </label>
-                <input
-                  id="onboarding-vehicle-reg"
-                  type="text"
-                  required={vehicleType !== 'cycle_rickshaw'}
-                  value={vehicleRegNo}
-                  onChange={(e) => setVehicleRegNo(e.target.value.toUpperCase())}
-                  placeholder={
-                    vehicleType === 'cycle_rickshaw'
-                      ? 'Optional stand / plate code'
-                      : 'e.g. MN02A1234'
-                  }
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-mono uppercase text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="onboarding-license-no"
-                  className="block text-xs font-semibold text-[var(--ps-text)]"
-                >
-                  Driving License Number{' '}
-                  {vehicleType === 'cycle_rickshaw' ? (
-                    <span className="text-[11px] font-normal text-[var(--ps-text-muted)]">
-                      (Optional)
-                    </span>
-                  ) : (
-                    <span className="text-rose-500">*</span>
+                  {prefillAppliedListingTitle && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Pre-filled from &ldquo;{prefillAppliedListingTitle}&rdquo; — verify registration number and upload Driving License &amp; RC below.
+                      </span>
+                    </div>
                   )}
-                </label>
-                <input
-                  id="onboarding-license-no"
-                  type="text"
-                  required={vehicleType !== 'cycle_rickshaw'}
-                  value={licenseNo}
-                  onChange={(e) => setLicenseNo(e.target.value.toUpperCase())}
-                  placeholder="e.g. MN0220210004512"
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-mono uppercase text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
-                />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <CustomSelectModal
+                    id="onboarding-vehicle-type"
+                    testId="onboarding-vehicle-type"
+                    label="Pick N Drop Vehicle Tier *"
+                    options={VEHICLE_TYPE_OPTIONS}
+                    value={vehicleType}
+                    onChange={setVehicleType}
+                    placeholder="Select Eligible PnD Tier"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="onboarding-vehicle-reg"
+                    className="block text-xs font-semibold text-[var(--ps-text)]"
+                  >
+                    Vehicle Registration Number{' '}
+                    {vehicleType === 'cycle_rickshaw' ? (
+                      <span className="text-[11px] font-normal text-[var(--ps-text-muted)]">
+                        (Optional)
+                      </span>
+                    ) : (
+                      <span className="text-rose-500">*</span>
+                    )}
+                  </label>
+                  <input
+                    id="onboarding-vehicle-reg"
+                    type="text"
+                    required={vehicleType !== 'cycle_rickshaw'}
+                    value={vehicleRegNo}
+                    onChange={(e) => setVehicleRegNo(e.target.value.toUpperCase())}
+                    placeholder={
+                      vehicleType === 'cycle_rickshaw'
+                        ? 'Optional stand / plate code'
+                        : 'e.g. MN02A1234'
+                    }
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-mono uppercase text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="onboarding-license-no"
+                    className="block text-xs font-semibold text-[var(--ps-text)]"
+                  >
+                    Driving License Number{' '}
+                    {vehicleType === 'cycle_rickshaw' ? (
+                      <span className="text-[11px] font-normal text-[var(--ps-text-muted)]">
+                        (Optional)
+                      </span>
+                    ) : (
+                      <span className="text-rose-500">*</span>
+                    )}
+                  </label>
+                  <input
+                    id="onboarding-license-no"
+                    type="text"
+                    required={vehicleType !== 'cycle_rickshaw'}
+                    value={licenseNo}
+                    onChange={(e) => setLicenseNo(e.target.value.toUpperCase())}
+                    placeholder="e.g. MN0220210004512"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-mono uppercase text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -1855,7 +2340,7 @@ export function PartnerOnboardingClient({
               type="submit"
               disabled={!user || isSubmitting || uploadingDocType !== null}
               data-testid="onboarding-submit-btn"
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--ps-accent)] px-6 text-xs font-bold text-[var(--ps-accent-fg)] shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--ps-accent)] px-6 text-xs font-bold text-[var(--ps-accent-fg)] shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting ? (
                 <>
@@ -1876,6 +2361,7 @@ export function PartnerOnboardingClient({
           </div>
         </div>
       </form>
+      )}
 
       {/* Temporary Signed KYC Preview Modal (z-[90]) */}
       {previewDoc && (

@@ -17,6 +17,45 @@ const VALID_ACTIONS = new Set<ReviewAction>([
   'rejected',
 ]);
 
+const BASE_PROMOTABLE_ROLES = new Set(['', 'visitor', 'customer']);
+
+const CANONICAL_PND_TIERS = new Set([
+  'cycle_rickshaw',
+  'two_wheeler',
+  'e_rickshaw',
+  'mini_van',
+  'pickup_truck',
+]);
+
+function normalizePndVehicleType(raw: string | null | undefined): string {
+  const norm = (raw || '').trim().toLowerCase();
+  if (CANONICAL_PND_TIERS.has(norm)) return norm;
+  if (norm === 'auto' || norm === 'auto_rickshaw') return 'e_rickshaw';
+  if (norm === 'car' || norm === 'alto') return 'mini_van';
+  if (norm === 'bolero' || norm === 'pickup') return 'pickup_truck';
+  return 'two_wheeler';
+}
+
+function isSameOriginCookieRequest(req: NextRequest): boolean {
+  const originHeader = req.headers.get('origin');
+  if (!originHeader) return true;
+  const expectedHost = (
+    req.headers.get('x-forwarded-host') ||
+    req.headers.get('host') ||
+    ''
+  )
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!expectedHost) return true;
+  try {
+    const parsedOrigin = new URL(originHeader);
+    return parsedOrigin.host.toLowerCase() === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
 interface KycDocumentEntry {
   doc_type?: string;
   label?: string;
@@ -67,6 +106,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Same-origin CSRF guard when relying on session cookies (no Bearer token)
+    const hasBearerToken = Boolean(extractSupabaseAccessToken(req));
+    if (!hasBearerToken && !isSameOriginCookieRequest(req)) {
+      return NextResponse.json(
+        { error: 'Cross-origin review request rejected.' },
+        { status: 403 }
+      );
+    }
+
     const caller = await resolveCallerProfile(req, supabaseAdmin);
     if (!caller) {
       return NextResponse.json(
@@ -106,7 +154,7 @@ export async function POST(req: NextRequest) {
     const { data: appRow, error: appErr } = await supabaseAdmin
       .from('partner_applications')
       .select(
-        'id, application_code, applicant_id, hub_id, application_type, full_name, business_name, kyc_documents, status'
+        'id, application_code, applicant_id, hub_id, application_type, full_name, phone, business_name, vehicle_type, vehicle_reg_no, license_no, kyc_documents, status'
       )
       .eq('id', applicationId)
       .maybeSingle();
@@ -265,8 +313,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // On business_owner approval: promote storefront photo to permanent_bound
-    // while keeping sensitive KYC ID documents on short ephemeral_ttl
+    // On approval: enforce non-destructive hat stacking + media retention rules
     if (action === 'approved') {
       const rpcObj =
         rpcResult && typeof rpcResult === 'object'
@@ -274,6 +321,83 @@ export async function POST(req: NextRequest) {
           : {};
       const createdListingId =
         typeof rpcObj.listing_id === 'string' ? rpcObj.listing_id : null;
+
+      // 1. Read applicant's current primary role before any conditional promotion
+      const { data: applicantProfile } = await supabaseAdmin
+        .from('profiles')
+        .select('id, role')
+        .eq('id', appRow.applicant_id)
+        .maybeSingle();
+      const currentApplicantRole = String(
+        applicantProfile?.role || ''
+      ).toLowerCase();
+
+      // 2. Track-specific non-destructive hat activation:
+      //    - Never revoke or overwrite existing owner / driver / advertiser / staff / hub_manager / mediator / admin / super_admin hats.
+      //    - Only promote profiles.role when currently visitor or customer.
+      if (appRow.application_type === 'driver') {
+        const canonicalVehicleType = normalizePndVehicleType(
+          appRow.vehicle_type
+        );
+        const { data: existingDriver } = await supabaseAdmin
+          .from('drivers')
+          .select('id')
+          .eq('profile_id', appRow.applicant_id)
+          .maybeSingle();
+
+        if (existingDriver?.id) {
+          await supabaseAdmin
+            .from('drivers')
+            .update({
+              full_name: appRow.full_name || 'Pick N Drop Driver',
+              phone: appRow.phone || null,
+              hub_id: appRow.hub_id || null,
+              vehicle_type: canonicalVehicleType,
+              vehicle_reg_no: appRow.vehicle_reg_no || null,
+              license_no: appRow.license_no || null,
+              kyc_status: 'verified',
+              kyc_verified: true,
+              is_active: true,
+            })
+            .eq('id', existingDriver.id);
+        } else {
+          await supabaseAdmin.from('drivers').insert({
+            profile_id: appRow.applicant_id,
+            full_name: appRow.full_name || 'Pick N Drop Driver',
+            phone: appRow.phone || null,
+            hub_id: appRow.hub_id || null,
+            vehicle_type: canonicalVehicleType,
+            vehicle_reg_no: appRow.vehicle_reg_no || null,
+            license_no: appRow.license_no || null,
+            kyc_status: 'verified',
+            kyc_verified: true,
+            is_active: true,
+            is_online: false,
+          });
+        }
+
+        if (BASE_PROMOTABLE_ROLES.has(currentApplicantRole)) {
+          await supabaseAdmin
+            .from('profiles')
+            .update({ role: 'driver' })
+            .eq('id', appRow.applicant_id);
+        }
+      } else if (appRow.application_type === 'business_owner') {
+        // Preserve any active public.drivers hat completely untouched!
+        if (BASE_PROMOTABLE_ROLES.has(currentApplicantRole)) {
+          await supabaseAdmin
+            .from('profiles')
+            .update({ role: 'owner' })
+            .eq('id', appRow.applicant_id);
+        }
+      } else if (appRow.application_type === 'advertiser') {
+        if (BASE_PROMOTABLE_ROLES.has(currentApplicantRole)) {
+          await supabaseAdmin
+            .from('profiles')
+            .update({ role: 'advertiser' })
+            .eq('id', appRow.applicant_id);
+        }
+      }
 
       const ephemeralExpiry = new Date(
         Date.now() + 7 * 24 * 60 * 60 * 1000

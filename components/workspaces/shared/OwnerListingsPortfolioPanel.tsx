@@ -1,16 +1,22 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
+  AlertTriangle,
   Archive,
+  Building2,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
   Copy,
   CreditCard,
+  Crown,
   Edit3,
   Eye,
+  Home,
+  Layers,
   MapPin,
   Megaphone,
   Plus,
@@ -30,13 +36,14 @@ import { useShare } from '@/components/ui/ShareSheetModal';
 import { CompletenessIndicator } from '@/components/shared/CompletenessIndicator';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { isUuid } from '@/lib/payments/types';
 import {
   CANONICAL_LISTING_SYSTEM_ROOTS,
   getCategoryBreadcrumbPath,
   resolveListingRootKey,
 } from '@/lib/taxonomy/categories';
 import { deriveListingPriceLabel } from '@/lib/utils/share';
-import type { Listing, ListingStatus } from '@/lib/types';
+import type { Listing } from '@/lib/types';
 
 export interface OwnerListingsPortfolioPanelProps {
   listings: Listing[];
@@ -45,6 +52,8 @@ export interface OwnerListingsPortfolioPanelProps {
   hasAutoVerifyPlan?: boolean;
   canEditListing?: (listingId: string) => boolean;
   onCreateNew: () => void;
+  onPostProperty?: () => void;
+  onOpenFeatureSwitchboard?: (listing: Listing) => void;
   onOpenImport?: () => void;
   onEditListing: (listing: Listing) => void;
   onPreviewListing: (listing: Listing) => void;
@@ -112,6 +121,20 @@ function getVerificationBadge(
   listing: Listing,
   hasAutoVerifyPlan: boolean
 ): { label: string; tone: string; isAutoVerified: boolean } {
+  if (listing.lifecycle_status === 'plan_paused') {
+    return {
+      label: 'Paused (Free Tier Quota)',
+      tone: 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300',
+      isAutoVerified: false,
+    };
+  }
+  if (listing.lifecycle_status === 'stale_paused') {
+    return {
+      label: 'Auto-Paused (30d Unconfirmed)',
+      tone: 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300',
+      isAutoVerified: false,
+    };
+  }
   const isLive =
     listing.status === 'published' ||
     (listing.status as string) === 'approved';
@@ -184,6 +207,29 @@ function getPayPerModuleForListing(
   return 'real_estate_sale';
 }
 
+function getPropertyAvailabilityStatus(
+  listing: Listing
+): 'available' | 'under_negotiation' | 'sold' {
+  const raw = String(
+    listing.realEstateDetails?.availability ||
+      (listing.customFields as Record<string, unknown> | undefined)
+        ?.availability_status ||
+      'available'
+  ).toLowerCase();
+  if (
+    raw === 'sold' ||
+    raw === 'rented' ||
+    listing.status === 'archived' ||
+    listing.lifecycle_status === 'archived_by_owner'
+  ) {
+    return 'sold';
+  }
+  if (raw === 'under_negotiation' || raw === 'under_offer' || raw === 'reserved') {
+    return 'under_negotiation';
+  }
+  return 'available';
+}
+
 export function OwnerListingsPortfolioPanel({
   listings,
   isLoading = false,
@@ -191,6 +237,8 @@ export function OwnerListingsPortfolioPanel({
   hasAutoVerifyPlan = false,
   canEditListing,
   onCreateNew,
+  onPostProperty,
+  onOpenFeatureSwitchboard,
   onOpenImport,
   onEditListing,
   onPreviewListing,
@@ -227,6 +275,9 @@ export function OwnerListingsPortfolioPanel({
     });
   };
 
+  const [portfolioTab, setPortfolioTab] = useState<'businesses' | 'properties'>(
+    'businesses'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [rootFilter, setRootFilter] = useState<string>('all');
@@ -247,7 +298,6 @@ export function OwnerListingsPortfolioPanel({
     return () => window.clearTimeout(timer);
   }, [listings.length]);
 
-  // Fetch any pending_review user-suggested categories referenced by these listings
   const categoryIdsSignature = useMemo(
     () =>
       Array.from(
@@ -345,26 +395,62 @@ export function OwnerListingsPortfolioPanel({
         nowMs > 0 &&
         paidUntilMs > nowMs &&
         paidUntilMs - nowMs <= 7 * 86400 * 1000;
+      const payPerDaysLeft =
+        hasPaidUntil && nowMs > 0 && paidUntilMs > nowMs
+          ? Math.max(1, Math.ceil((paidUntilMs - nowMs) / (86400 * 1000)))
+          : 0;
+
+      const freshnessIso =
+        (listing as unknown as { freshness_expires_at?: string | null })
+          .freshness_expires_at || null;
+      const freshnessMs = freshnessIso ? Date.parse(freshnessIso) : NaN;
+      const hasFreshnessExpiry = Number.isFinite(freshnessMs);
+      const isFreshnessExpiringSoon =
+        hasFreshnessExpiry &&
+        nowMs > 0 &&
+        freshnessMs - nowMs <= 5 * 86400 * 1000;
 
       return {
         listing,
         rootKey,
+        isProperty: rootKey === 'real_estate',
         rootLabel: rootMeta?.label || rootKey.replace(/_/g, ' '),
         breadcrumb: breadcrumbParts.join(' → '),
         isSuggestedLeafPending: Boolean(pendingCat),
         hasPaidUntil,
         isPayPerExpired,
         isPayPerExpiringSoon,
+        payPerDaysLeft,
+        freshnessIso,
+        isFreshnessExpiringSoon,
       };
     });
   }, [listings, categoriesFlat, pendingCategoriesById, nowMs]);
 
+  const permanentBusinessesCount = useMemo(
+    () => enrichedListings.filter((i) => !i.isProperty).length,
+    [enrichedListings]
+  );
+  const propertiesCount = useMemo(
+    () => enrichedListings.filter((i) => i.isProperty).length,
+    [enrichedListings]
+  );
+
   const filteredListings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return enrichedListings.filter((item) => {
-      const { listing, rootKey, breadcrumb } = item;
+      const { listing, rootKey, isProperty, breadcrumb } = item;
 
-      if (rootFilter !== 'all' && rootKey !== rootFilter) return false;
+      if (portfolioTab === 'properties' && !isProperty) return false;
+      if (portfolioTab === 'businesses' && isProperty) return false;
+
+      if (
+        portfolioTab === 'businesses' &&
+        rootFilter !== 'all' &&
+        rootKey !== rootFilter
+      ) {
+        return false;
+      }
 
       if (statusFilter === 'live') {
         if (
@@ -399,12 +485,16 @@ export function OwnerListingsPortfolioPanel({
       }
       return true;
     });
-  }, [enrichedListings, rootFilter, statusFilter, searchQuery]);
+  }, [enrichedListings, portfolioTab, rootFilter, statusFilter, searchQuery]);
 
-  const availableRoots = useMemo(() => {
-    const present = new Set<string>(enrichedListings.map((i) => String(i.rootKey)));
-    return CANONICAL_LISTING_SYSTEM_ROOTS.filter((r) =>
-      present.has(r.root_key)
+  const availableBusinessRoots = useMemo(() => {
+    const present = new Set<string>(
+      enrichedListings
+        .filter((i) => !i.isProperty)
+        .map((i) => String(i.rootKey))
+    );
+    return CANONICAL_LISTING_SYSTEM_ROOTS.filter(
+      (r) => r.root_key !== 'real_estate' && present.has(r.root_key)
     );
   }, [enrichedListings]);
 
@@ -488,6 +578,174 @@ export function OwnerListingsPortfolioPanel({
     }
   };
 
+  const handleSwapPrimaryFreeListing = async (listing: Listing) => {
+    if (isStaffMode) return;
+    const accepted = await confirm({
+      title: `Make "${listing.title}" Your Active Free Storefront?`,
+      description:
+        'On the Free Tier, 1 permanent business storefront stays publicly active. Selecting this storefront will activate it immediately and pause your other storefronts safely.',
+      impactSummary: [
+        `Target Storefront: ${listing.title}`,
+        'All products, reviews, and media on paused storefronts remain 100% preserved.',
+      ],
+      confirmLabel: 'Make Active Storefront',
+      variant: 'info',
+    });
+    if (!accepted) return;
+    setBusyListingId(listing.id);
+    try {
+      if (isSupabaseConfigured() && isUuid(listing.id)) {
+        const { error } = await supabase.rpc('swap_primary_free_listing', {
+          p_listing_id: listing.id,
+        });
+        if (error) throw new Error(error.message);
+      }
+      onNotice?.({
+        type: 'success',
+        text: `"${listing.title}" is now your active Free Tier storefront.`,
+      });
+      await onRefresh?.();
+    } catch (err) {
+      onNotice?.({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to swap primary free listing.',
+      });
+    } finally {
+      setBusyListingId(null);
+    }
+  };
+
+  const handlePropertyAvailabilityChange = async (
+    listing: Listing,
+    nextAvail: 'available' | 'under_negotiation' | 'sold',
+    hasPaidUntil: boolean
+  ) => {
+    if (isStaffMode) return;
+    if (nextAvail === 'sold') {
+      const accepted = await confirm({
+        title: `Mark "${listing.title}" as Sold / Rented?`,
+        description: hasPaidUntil
+          ? 'This closes the property listing cleanly and removes it from public discovery. Because this property uses a Pay-Per Pass, the pass is tied to this specific property and closes as non-transferable.'
+          : 'This marks the property as Sold / Rented, archives it from public search, and immediately frees up your Subscription / Add-On Real Estate slot for another property.',
+        impactSummary: [
+          `Property: ${listing.title}`,
+          hasPaidUntil
+            ? 'Slot Type: Single-Property Pay-Per Pass (non-transferable)'
+            : 'Slot Type: Plan / Add-On Slot (freed immediately upon closing)',
+        ],
+        confirmLabel: 'Mark Sold / Rented',
+        variant: 'warning',
+      });
+      if (!accepted) return;
+    }
+
+    setBusyListingId(listing.id);
+    try {
+      if (isSupabaseConfigured() && isUuid(listing.id)) {
+        const nowIso = new Date().toISOString();
+        const nextRealEstateDetails = {
+          ...(listing.realEstateDetails || {}),
+          availability: nextAvail === 'sold' ? 'sold' : nextAvail,
+        };
+        const listingPatch: Record<string, unknown> = {
+          real_estate_details: nextRealEstateDetails,
+          updated_at: nowIso,
+        };
+        if (nextAvail === 'sold') {
+          listingPatch.status = 'archived';
+          listingPatch.lifecycle_status = 'archived_by_owner';
+        } else if (
+          listing.status === 'archived' ||
+          listing.lifecycle_status === 'archived_by_owner'
+        ) {
+          listingPatch.status = 'published';
+          listingPatch.lifecycle_status = 'active';
+        }
+
+        const { error: listErr } = await supabase
+          .from('listings')
+          .update(listingPatch)
+          .eq('id', listing.id);
+        if (listErr) throw new Error(listErr.message);
+
+        await supabase
+          .from('listing_real_estate_profiles')
+          .update({
+            availability_status: nextAvail,
+            updated_at: nowIso,
+          })
+          .eq('listing_id', listing.id);
+      }
+
+      onNotice?.({
+        type: 'success',
+        text:
+          nextAvail === 'sold'
+            ? `"${listing.title}" marked Sold / Rented and closed.`
+            : `"${listing.title}" availability updated to ${nextAvail.replace(/_/g, ' ')}.`,
+      });
+      await onRefresh?.();
+    } catch (err) {
+      onNotice?.({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Failed to update property availability status.',
+      });
+    } finally {
+      setBusyListingId(null);
+    }
+  };
+
+  const handleConfirmPropertyFreshness = async (
+    listing: Listing,
+    relistIfStale: boolean
+  ) => {
+    setBusyListingId(listing.id);
+    try {
+      if (isSupabaseConfigured() && isUuid(listing.id)) {
+        const nowIso = new Date().toISOString();
+        const nextFreshnessIso = new Date(
+          Date.now() + 30 * 86400 * 1000
+        ).toISOString();
+        const patch: Record<string, unknown> = {
+          last_freshness_confirmed_at: nowIso,
+          freshness_expires_at: nextFreshnessIso,
+          updated_at: nowIso,
+        };
+        if (relistIfStale || listing.lifecycle_status === 'stale_paused') {
+          patch.lifecycle_status = 'active';
+        }
+        const { error } = await supabase
+          .from('listings')
+          .update(patch)
+          .eq('id', listing.id);
+        if (error) throw new Error(error.message);
+      }
+      onNotice?.({
+        type: 'success',
+        text: relistIfStale
+          ? `"${listing.title}" confirmed available and relisted for +30 days.`
+          : `"${listing.title}" freshness extended for +30 days.`,
+      });
+      await onRefresh?.();
+    } catch (err) {
+      onNotice?.({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to extend property 30-day freshness.',
+      });
+    } finally {
+      setBusyListingId(null);
+    }
+  };
+
   return (
     <section
       data-testid="owner-listings-portfolio-panel"
@@ -500,12 +758,12 @@ export function OwnerListingsPortfolioPanel({
             <h2 className="text-base font-bold text-[var(--ps-text)]">
               {isStaffMode
                 ? `Assigned Business Listings (${listings.length})`
-                : `My Listings & Properties (${listings.length})`}
+                : `My Businesses & Properties (${listings.length})`}
             </h2>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
               {isStaffMode
                 ? 'Edit permitted operational details, hours, pricing, and media for your delegated listings. Deletion and billing remain owner-only.'
-                : 'Manage listings across all 8 verticals with live taxonomy breadcrumbs, verification badges, payment rail status, and Pay-Per renewal.'}
+                : 'Permanent businesses and temporary Real Estate properties are separated cleanly with dedicated quotas, hybrid feature switchboards, and 1-tap property availability controls.'}
             </p>
           </div>
 
@@ -531,17 +789,72 @@ export function OwnerListingsPortfolioPanel({
               </button>
             )}
             {!isStaffMode && (
-              <button
-                type="button"
-                onClick={onCreateNew}
-                data-testid="portfolio-create-listing-btn"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-                <span>New Listing</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={onCreateNew}
+                  data-testid="portfolio-create-listing-btn"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>+ Add Business / Place</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onPostProperty) {
+                      onPostProperty();
+                    } else {
+                      onCreateNew();
+                    }
+                  }}
+                  data-testid="portfolio-post-property-btn"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-4 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+                >
+                  <Home className="h-4 w-4" />
+                  <span>+ Post Property</span>
+                </button>
+              </>
             )}
           </div>
+        </div>
+
+        {/* Sub-Tabs: My Businesses vs Properties */}
+        <div
+          role="tablist"
+          aria-label="Portfolio Segment"
+          className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={portfolioTab === 'businesses'}
+            data-testid="portfolio-tab-businesses"
+            onClick={() => setPortfolioTab('businesses')}
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              portfolioTab === 'businesses'
+                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+            }`}
+          >
+            <Building2 className="h-4 w-4 shrink-0" />
+            <span>My Businesses ({permanentBusinessesCount})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={portfolioTab === 'properties'}
+            data-testid="portfolio-tab-properties"
+            onClick={() => setPortfolioTab('properties')}
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              portfolioTab === 'properties'
+                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+            }`}
+          >
+            <Home className="h-4 w-4 shrink-0" />
+            <span>Properties ({propertiesCount})</span>
+          </button>
         </div>
 
         {/* Search Input */}
@@ -551,7 +864,11 @@ export function OwnerListingsPortfolioPanel({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by listing title, locality, L1 → L2 → L3 category, or status..."
+            placeholder={
+              portfolioTab === 'properties'
+                ? 'Search properties by title, locality, sale/rent category, or status...'
+                : 'Search businesses by title, locality, L1 → L2 → L3 category, or status...'
+            }
             className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-10 pr-4 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
           />
         </div>
@@ -577,8 +894,8 @@ export function OwnerListingsPortfolioPanel({
           })}
         </div>
 
-        {/* Horizontal Scrollable L1 Root Filter Pills */}
-        {availableRoots.length > 1 && (
+        {/* Horizontal Scrollable L1 Root Filter Pills (My Businesses Only) */}
+        {portfolioTab === 'businesses' && availableBusinessRoots.length > 1 && (
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[var(--ps-border)] pt-2.5">
             <button
               type="button"
@@ -589,9 +906,9 @@ export function OwnerListingsPortfolioPanel({
                   : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
               }`}
             >
-              All Verticals ({listings.length})
+              All Business Verticals ({permanentBusinessesCount})
             </button>
-            {availableRoots.map((root) => {
+            {availableBusinessRoots.map((root) => {
               const active = rootFilter === root.root_key;
               return (
                 <button
@@ -638,24 +955,41 @@ export function OwnerListingsPortfolioPanel({
       ) : filteredListings.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center">
           <p className="text-sm font-bold text-[var(--ps-text)]">
-            No matching listings found
+            {portfolioTab === 'properties'
+              ? 'No properties posted yet'
+              : 'No matching business listings found'}
           </p>
           <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-            {listings.length === 0
-              ? isStaffMode
-                ? 'You have no active delegated business listings yet.'
-                : 'Create your first listing to appear on Churachandpur Local Discovery & Maps.'
-              : 'Try adjusting your status filter, vertical pill, or search keyword.'}
+            {portfolioTab === 'properties'
+              ? 'Post plots, houses, rentals, or commercial spaces with our 3-step Property Wizard (paid via Plan/Add-On slot or Pay-Per Pass).'
+              : listings.length === 0
+                ? isStaffMode
+                  ? 'You have no active delegated business listings yet.'
+                  : 'Create your first permanent business storefront to appear on Churachandpur Local Discovery & Maps.'
+                : 'Try adjusting your status filter, vertical pill, or search keyword.'}
           </p>
-          {!isStaffMode && listings.length === 0 && (
-            <button
-              type="button"
-              onClick={onCreateNew}
-              className="mt-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Create First Listing</span>
-            </button>
+          {!isStaffMode && (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {portfolioTab === 'properties' ? (
+                <button
+                  type="button"
+                  onClick={() => (onPostProperty ? onPostProperty() : onCreateNew())}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                >
+                  <Home className="h-4 w-4" />
+                  <span>+ Post Property</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onCreateNew}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>+ Add Business / Place</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
       ) : (
@@ -665,9 +999,21 @@ export function OwnerListingsPortfolioPanel({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)]/60 text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  <th className="px-4 py-3">Listing &amp; Taxonomy</th>
-                  <th className="px-4 py-3">Verification &amp; Rails</th>
-                  <th className="px-4 py-3">Pay-Per / Completeness</th>
+                  <th className="px-4 py-3">
+                    {portfolioTab === 'properties'
+                      ? 'Property & Deal Type'
+                      : 'Business & Taxonomy'}
+                  </th>
+                  <th className="px-4 py-3">
+                    {portfolioTab === 'properties'
+                      ? 'Slot & Availability Status'
+                      : 'Verification & Rails'}
+                  </th>
+                  <th className="px-4 py-3">
+                    {portfolioTab === 'properties'
+                      ? '30-Day Freshness & Completeness'
+                      : 'Quota / Completeness'}
+                  </th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
@@ -675,11 +1021,14 @@ export function OwnerListingsPortfolioPanel({
                 {filteredListings.map((entry) => {
                   const {
                     listing,
+                    isProperty,
                     breadcrumb,
                     isSuggestedLeafPending,
                     hasPaidUntil,
                     isPayPerExpired,
                     isPayPerExpiringSoon,
+                    payPerDaysLeft,
+                    isFreshnessExpiringSoon,
                   } = entry;
                   const verBadge = getVerificationBadge(
                     listing,
@@ -694,6 +1043,9 @@ export function OwnerListingsPortfolioPanel({
                     listing.status === 'draft' ||
                     listing.status === 'changes_requested' ||
                     listing.status === 'rejected';
+                  const propAvail = isProperty
+                    ? getPropertyAvailabilityStatus(listing)
+                    : 'available';
 
                   return (
                     <tr
@@ -702,8 +1054,15 @@ export function OwnerListingsPortfolioPanel({
                       className="hover:bg-[var(--ps-surface-alt)]/50 transition-colors"
                     >
                       <td className="px-4 py-3.5 align-top max-w-[320px]">
-                        <div className="font-bold text-sm text-[var(--ps-text)] truncate">
-                          {listing.title}
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-sm text-[var(--ps-text)] truncate">
+                            {listing.title}
+                          </span>
+                          {!isProperty && listing.is_primary_free_listing && (
+                            <span className="inline-flex shrink-0 items-center rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                              Primary Free Slot
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 text-[11px] text-[var(--ps-text-muted)] truncate">
                           {listing.locality}
@@ -738,21 +1097,202 @@ export function OwnerListingsPortfolioPanel({
                             )}
                             <span>{verBadge.label}</span>
                           </span>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold ${payBadge.tone}`}
-                          >
-                            {listing.payment_mode === 'manual' ? (
-                              <Wallet className="h-3 w-3" />
-                            ) : (
-                              <CreditCard className="h-3 w-3" />
-                            )}
-                            <span>{payBadge.label}</span>
-                          </span>
+
+                          {isProperty ? (
+                            <>
+                              {/* Property Payment Source Badge */}
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-bold ${
+                                  hasPaidUntil
+                                    ? isPayPerExpired
+                                      ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                                      : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : listing.status === 'draft'
+                                      ? 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                                      : 'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                                }`}
+                              >
+                                <Ticket className="h-3 w-3" />
+                                <span>
+                                  {hasPaidUntil
+                                    ? isPayPerExpired
+                                      ? 'Pay-Per Expired'
+                                      : `Pay-Per · ${payPerDaysLeft}d left`
+                                    : listing.status === 'draft'
+                                      ? 'Draft (Unpaid)'
+                                      : 'Plan Slot'}
+                                </span>
+                              </span>
+
+                              {/* 1-Tap Instant Availability Status Buttons */}
+                              {!isStaffMode && (
+                                <div className="mt-1 inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1">
+                                  {(
+                                    [
+                                      { id: 'available', label: 'Available' },
+                                      {
+                                        id: 'under_negotiation',
+                                        label: 'Under Negotiation',
+                                      },
+                                      { id: 'sold', label: 'Mark Sold / Rented' },
+                                    ] as const
+                                  ).map((opt) => {
+                                    const isActive = propAvail === opt.id;
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() =>
+                                          void handlePropertyAvailabilityChange(
+                                            listing,
+                                            opt.id,
+                                            hasPaidUntil
+                                          )
+                                        }
+                                        className={`inline-flex min-h-[34px] items-center rounded-lg px-2 text-[10.5px] font-bold transition-colors cursor-pointer ${
+                                          isActive
+                                            ? opt.id === 'sold'
+                                              ? 'bg-rose-600 text-white'
+                                              : opt.id === 'under_negotiation'
+                                                ? 'bg-amber-500 text-white'
+                                                : 'bg-emerald-600 text-white'
+                                            : 'text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)]'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold ${payBadge.tone}`}
+                            >
+                              {listing.payment_mode === 'manual' ? (
+                                <Wallet className="h-3 w-3" />
+                              ) : (
+                                <CreditCard className="h-3 w-3" />
+                              )}
+                              <span>{payBadge.label}</span>
+                            </span>
+                          )}
                         </div>
                       </td>
 
                       <td className="px-4 py-3.5 align-top space-y-2">
                         <CompletenessIndicator listing={listing} compact />
+
+                        {!isProperty &&
+                          !isStaffMode &&
+                          listing.lifecycle_status === 'plan_paused' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              data-testid={`set-active-free-business-btn-${listing.id}`}
+                              onClick={() =>
+                                void handleSwapPrimaryFreeListing(listing)
+                              }
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 px-2.5 text-[11px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              <span>Set as Active Free Business</span>
+                            </button>
+                          )}
+
+                        {isProperty &&
+                          !isStaffMode &&
+                          listing.lifecycle_status === 'plan_paused' && (
+                            <div
+                              data-testid={`paused-property-recovery-${listing.id}`}
+                              className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2"
+                            >
+                              <Link
+                                href="/pricing"
+                                data-testid={`renew-plan-property-btn-${listing.id}`}
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[10.5px] font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
+                              >
+                                <Crown className="h-3 w-3" />
+                                <span>Renew Plan</span>
+                              </Link>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                data-testid={`pay-per-property-btn-${listing.id}`}
+                                onClick={() => setRenewTarget(listing)}
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-2.5 text-[10.5px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/12 cursor-pointer"
+                              >
+                                <Ticket className="h-3 w-3" />
+                                <span>Keep Live via Pay-Per</span>
+                              </button>
+                            </div>
+                          )}
+
+                        {isProperty && !isStaffMode && (
+                          <div className="space-y-1.5">
+                            {listing.lifecycle_status === 'stale_paused' ? (
+                              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/12 p-2">
+                                <span className="text-[10.5px] font-bold text-amber-800 dark:text-amber-200">
+                                  Auto-Paused (30d Unconfirmed)
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleConfirmPropertyFreshness(
+                                      listing,
+                                      true
+                                    )
+                                  }
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[10.5px] font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  <span>Confirm &amp; Relist</span>
+                                </button>
+                              </div>
+                            ) : isFreshnessExpiringSoon ? (
+                              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/12 p-2">
+                                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                                <span className="text-[10.5px] font-semibold text-amber-800 dark:text-amber-200">
+                                  30d freshness expiring soon
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleConfirmPropertyFreshness(
+                                      listing,
+                                      false
+                                    )
+                                  }
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-amber-600 px-2.5 text-[10.5px] font-bold text-white cursor-pointer"
+                                >
+                                  <span>Confirm Still Available (+30d)</span>
+                                </button>
+                              </div>
+                            ) : (
+                              propAvail !== 'sold' && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleConfirmPropertyFreshness(
+                                      listing,
+                                      false
+                                    )
+                                  }
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[10.5px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                                >
+                                  <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                                  <span>Confirm Still Available (+30d)</span>
+                                </button>
+                              )
+                            )}
+                          </div>
+                        )}
+
                         {hasPaidUntil && (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span
@@ -776,7 +1316,7 @@ export function OwnerListingsPortfolioPanel({
                                 <button
                                   type="button"
                                   onClick={() => setRenewTarget(listing)}
-                                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[10.5px] font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[10.5px] font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                                 >
                                   <Ticket className="h-3 w-3" />
                                   <span>Renew Pay-Per</span>
@@ -788,6 +1328,20 @@ export function OwnerListingsPortfolioPanel({
 
                       <td className="px-4 py-3.5 align-top text-right">
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {!isProperty &&
+                            !isStaffMode &&
+                            onOpenFeatureSwitchboard && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                data-testid={`portfolio-features-btn-${listing.id}`}
+                                onClick={() => onOpenFeatureSwitchboard(listing)}
+                                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+                              >
+                                <Layers className="h-3.5 w-3.5" />
+                                <span>Features</span>
+                              </button>
+                            )}
                           {canEdit && (
                             <button
                               type="button"
@@ -891,11 +1445,14 @@ export function OwnerListingsPortfolioPanel({
             {filteredListings.map((entry) => {
               const {
                 listing,
+                isProperty,
                 breadcrumb,
                 isSuggestedLeafPending,
                 hasPaidUntil,
                 isPayPerExpired,
                 isPayPerExpiringSoon,
+                payPerDaysLeft,
+                isFreshnessExpiringSoon,
               } = entry;
               const verBadge = getVerificationBadge(listing, hasAutoVerifyPlan);
               const payBadge = getPaymentModeLabel(listing.payment_mode);
@@ -908,6 +1465,9 @@ export function OwnerListingsPortfolioPanel({
                 listing.status === 'draft' ||
                 listing.status === 'changes_requested' ||
                 listing.status === 'rejected';
+              const propAvail = isProperty
+                ? getPropertyAvailabilityStatus(listing)
+                : 'available';
 
               return (
                 <article
@@ -926,6 +1486,11 @@ export function OwnerListingsPortfolioPanel({
                         <span className="text-sm font-bold text-[var(--ps-text)] truncate max-w-full">
                           {listing.title}
                         </span>
+                        {!isProperty && listing.is_primary_free_listing && (
+                          <span className="inline-flex items-center rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            Primary Free Slot
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                         {listing.locality} · {breadcrumb}
@@ -941,11 +1506,33 @@ export function OwnerListingsPortfolioPanel({
                           )}
                           <span>{verBadge.label}</span>
                         </span>
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${payBadge.tone}`}
-                        >
-                          {payBadge.label}
-                        </span>
+                        {isProperty ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                              hasPaidUntil
+                                ? isPayPerExpired
+                                  ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : listing.status === 'draft'
+                                  ? 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                                  : 'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                            }`}
+                          >
+                            {hasPaidUntil
+                              ? isPayPerExpired
+                                ? 'Pay-Per Expired'
+                                : `Pay-Per · ${payPerDaysLeft}d left`
+                              : listing.status === 'draft'
+                                ? 'Draft (Unpaid)'
+                                : 'Plan Slot'}
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${payBadge.tone}`}
+                          >
+                            {payBadge.label}
+                          </span>
+                        )}
                         {isSuggestedLeafPending && (
                           <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
                             Pending Superadmin Review
@@ -962,6 +1549,46 @@ export function OwnerListingsPortfolioPanel({
                     </span>
                   </button>
 
+                  {!isStaffMode && listing.lifecycle_status === 'plan_paused' && (
+                    <div className="border-t border-[var(--ps-border)] bg-amber-500/8 px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+                      {!isProperty ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-testid={`mobile-set-active-free-business-btn-${listing.id}`}
+                          onClick={() =>
+                            void handleSwapPrimaryFreeListing(listing)
+                          }
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 px-3 text-xs font-bold text-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <Sparkles className="h-4 w-4" />
+                          <span>Set as Active Free Business</span>
+                        </button>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
+                          <Link
+                            href="/pricing"
+                            data-testid={`mobile-renew-plan-property-btn-${listing.id}`}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)]"
+                          >
+                            <Crown className="h-4 w-4" />
+                            <span>Renew Plan</span>
+                          </Link>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-testid={`mobile-pay-per-property-btn-${listing.id}`}
+                            onClick={() => setRenewTarget(listing)}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-accent)] cursor-pointer"
+                          >
+                            <Ticket className="h-4 w-4" />
+                            <span>Keep Live via Pay-Per</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {isExpanded && (
                     <div className="border-t border-[var(--ps-border)] bg-[var(--ps-bg)]/50 p-3.5 space-y-3">
                       <CompletenessIndicator listing={listing} />
@@ -970,6 +1597,97 @@ export function OwnerListingsPortfolioPanel({
                         <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
                           <strong>Moderator Note:</strong>{' '}
                           {listing.changeRequestNote}
+                        </div>
+                      )}
+
+                      {/* Property 1-Tap Availability & 30-Day Freshness Controls */}
+                      {isProperty && !isStaffMode && (
+                        <div className="space-y-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="text-[11px] font-bold text-[var(--ps-text-muted)] uppercase tracking-wider">
+                            Instant Availability Status
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                { id: 'available', label: 'Available' },
+                                {
+                                  id: 'under_negotiation',
+                                  label: 'Negotiating',
+                                },
+                                { id: 'sold', label: 'Sold / Rented' },
+                              ] as const
+                            ).map((opt) => {
+                              const isActive = propAvail === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handlePropertyAvailabilityChange(
+                                      listing,
+                                      opt.id,
+                                      hasPaidUntil
+                                    )
+                                  }
+                                  className={`inline-flex min-h-[44px] items-center justify-center rounded-xl border px-2 text-xs font-bold transition-colors cursor-pointer ${
+                                    isActive
+                                      ? opt.id === 'sold'
+                                        ? 'border-rose-600 bg-rose-600 text-white'
+                                        : opt.id === 'under_negotiation'
+                                          ? 'border-amber-500 bg-amber-500 text-white'
+                                          : 'border-emerald-600 bg-emerald-600 text-white'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {listing.lifecycle_status === 'stale_paused' ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/12 p-2.5">
+                              <span className="text-xs font-bold text-amber-800 dark:text-amber-200">
+                                Auto-Paused (30d Unconfirmed)
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleConfirmPropertyFreshness(
+                                    listing,
+                                    true
+                                  )
+                                }
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>Confirm &amp; Relist</span>
+                              </button>
+                            </div>
+                          ) : (
+                            propAvail !== 'sold' && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleConfirmPropertyFreshness(
+                                    listing,
+                                    false
+                                  )
+                                }
+                                className={`inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+                                  isFreshnessExpiringSoon
+                                    ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                                }`}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                                <span>Confirm Still Available (+30d)</span>
+                              </button>
+                            )
+                          )}
                         </div>
                       )}
 
@@ -1001,6 +1719,19 @@ export function OwnerListingsPortfolioPanel({
                       )}
 
                       <div className="grid grid-cols-2 gap-2 pt-1">
+                        {!isProperty &&
+                          !isStaffMode &&
+                          onOpenFeatureSwitchboard && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => onOpenFeatureSwitchboard(listing)}
+                              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3 text-xs font-bold text-[var(--ps-accent)] cursor-pointer"
+                            >
+                              <Layers className="h-3.5 w-3.5" />
+                              <span>Features</span>
+                            </button>
+                          )}
                         {canEdit && (
                           <button
                             type="button"
@@ -1009,7 +1740,9 @@ export function OwnerListingsPortfolioPanel({
                             className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
-                            <span>Edit Listing</span>
+                            <span>
+                              {isProperty ? 'Edit Property' : 'Edit Business'}
+                            </span>
                           </button>
                         )}
                         <button

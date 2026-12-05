@@ -17,6 +17,7 @@ import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
+import { resolveListingLiveCapabilities } from '@/lib/verticals/capabilities';
 
 export interface ShopMapCardProps {
   item: Listing;
@@ -63,7 +64,7 @@ export function ShopMapCard({
   );
   const startingPriceInr = Number(summary.starting_price_inr ?? 0);
   const isAccepting = summary.is_accepting_orders !== false;
-  const allowDelivery = summary.allow_pick_n_drop !== false;
+  const allowDelivery = resolveListingLiveCapabilities(item).supportsPickNDrop;
   const prepTimeMins = Math.max(5, Number(summary.prep_time_mins ?? 15));
   const storeVerified = Boolean(
     summary.store_verified ||

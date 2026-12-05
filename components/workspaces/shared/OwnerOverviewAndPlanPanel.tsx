@@ -57,6 +57,16 @@ export interface ExpiringPayPerItem {
   listing_vertical?: string;
 }
 
+export interface ActiveAddonSubscriptionSummary {
+  subscription_id: string;
+  plan_id: string;
+  plan_slug: string;
+  plan_name: string;
+  addon_type?: string | null;
+  ends_at?: string | null;
+  days_remaining?: number | null;
+}
+
 export interface OwnerWorkspaceSummaryData {
   owner_id: string;
   caller_id: string;
@@ -82,10 +92,29 @@ export interface OwnerWorkspaceSummaryData {
     ends_at: string | null;
     days_remaining: number | null;
   };
+  active_addons?: ActiveAddonSubscriptionSummary[];
   quota_usage: {
-    listings: { used: number; limit: number | null };
-    marketplace_items: { used: number; limit: number | null };
-    active_staff: { used: number; limit: number | null; enabled: boolean };
+    listings: {
+      used: number;
+      limit: number | null;
+      plan_paused_count?: number;
+    };
+    real_estate?: {
+      used: number;
+      limit: number | null;
+      plan_paused_count?: number;
+    };
+    marketplace_items: {
+      used: number;
+      limit: number | null;
+      saved_count?: number;
+    };
+    active_staff: {
+      used: number;
+      limit: number | null;
+      enabled: boolean;
+      paused_plan_expired_count?: number;
+    };
     bulletins_this_month: {
       used: number;
       limit: number | null;
@@ -149,6 +178,8 @@ export function OwnerOverviewAndPlanPanel({
   const [renewTarget, setRenewTarget] = useState<ExpiringPayPerItem | null>(
     null
   );
+  const [expiryBannerDismissed, setExpiryBannerDismissed] =
+    useState<boolean>(false);
 
   // Also hydrate feature capabilities from the Owner's ID (Staff inherit Owner capabilities)
   const {
@@ -172,15 +203,57 @@ export function OwnerOverviewAndPlanPanel({
 
     setIsLoading(true);
     try {
-      const { data, error } = await supabase.rpc(
-        'get_owner_workspace_summary',
-        {
-          p_target_owner_id: targetOwnerId,
-        }
-      );
+      const [rpcRes, pausedListingsRes, pausedStaffRes, savedItemsRes] =
+        await Promise.allSettled([
+          supabase.rpc('get_owner_workspace_summary', {
+            p_target_owner_id: targetOwnerId,
+          }),
+          supabase
+            .from('listings')
+            .select('id, listing_vertical, category, lifecycle_status')
+            .eq('owner_id', targetOwnerId)
+            .eq('lifecycle_status', 'plan_paused'),
+          supabase
+            .from('staff_delegations')
+            .select('id, status')
+            .eq('owner_id', targetOwnerId)
+            .eq('status', 'paused_plan_expired'),
+          supabase
+            .from('marketplace_products')
+            .select('id, is_active')
+            .eq('owner_id', targetOwnerId),
+        ]);
 
-      if (!error && data && typeof data === 'object') {
-        const raw = data as Record<string, unknown>;
+      const pausedListingRows =
+        pausedListingsRes.status === 'fulfilled' &&
+        Array.isArray(pausedListingsRes.value.data)
+          ? (pausedListingsRes.value.data as Array<Record<string, unknown>>)
+          : [];
+      const pausedPropertyCountFallback = pausedListingRows.filter(
+        (r) =>
+          String(r.listing_vertical || '').toLowerCase() === 'real_estate' ||
+          String(r.category || '').toLowerCase() === 'real_estate'
+      ).length;
+      const pausedStorefrontCountFallback = Math.max(
+        0,
+        pausedListingRows.length - pausedPropertyCountFallback
+      );
+      const pausedStaffCountFallback =
+        pausedStaffRes.status === 'fulfilled' &&
+        Array.isArray(pausedStaffRes.value.data)
+          ? pausedStaffRes.value.data.length
+          : 0;
+      const savedItemsCountFallback =
+        savedItemsRes.status === 'fulfilled' &&
+        Array.isArray(savedItemsRes.value.data)
+          ? savedItemsRes.value.data.length
+          : 0;
+
+      const rpcValue =
+        rpcRes.status === 'fulfilled' ? rpcRes.value : { data: null, error: true };
+
+      if (!rpcValue.error && rpcValue.data && typeof rpcValue.data === 'object') {
+        const raw = rpcValue.data as Record<string, unknown>;
         const activeSub = (raw.active_subscription || {}) as Record<
           string,
           unknown
@@ -190,6 +263,9 @@ export function OwnerOverviewAndPlanPanel({
           string,
           Record<string, unknown>
         >;
+        const rawAddons = Array.isArray(raw.active_addons)
+          ? (raw.active_addons as Array<Record<string, unknown>>)
+          : [];
 
         setSummary({
           owner_id: String(raw.owner_id || targetOwnerId),
@@ -235,6 +311,16 @@ export function OwnerOverviewAndPlanPanel({
                 ? activeSub.days_remaining
                 : null,
           },
+          active_addons: rawAddons.map((a) => ({
+            subscription_id: String(a.subscription_id || ''),
+            plan_id: String(a.plan_id || ''),
+            plan_slug: String(a.plan_slug || ''),
+            plan_name: String(a.plan_name || 'Add-On'),
+            addon_type: typeof a.addon_type === 'string' ? a.addon_type : null,
+            ends_at: typeof a.ends_at === 'string' ? a.ends_at : null,
+            days_remaining:
+              typeof a.days_remaining === 'number' ? a.days_remaining : null,
+          })),
           quota_usage: {
             listings: {
               used: Number(quotas.listings?.used ?? fallbackListingsUsed),
@@ -242,6 +328,21 @@ export function OwnerOverviewAndPlanPanel({
                 typeof quotas.listings?.limit === 'number'
                   ? quotas.listings.limit
                   : null,
+              plan_paused_count: Math.max(
+                Number(quotas.listings?.plan_paused_count ?? 0),
+                pausedStorefrontCountFallback
+              ),
+            },
+            real_estate: {
+              used: Number(quotas.real_estate?.used ?? 0),
+              limit:
+                typeof quotas.real_estate?.limit === 'number'
+                  ? quotas.real_estate.limit
+                  : 0,
+              plan_paused_count: Math.max(
+                Number(quotas.real_estate?.plan_paused_count ?? 0),
+                pausedPropertyCountFallback
+              ),
             },
             marketplace_items: {
               used: Number(
@@ -251,6 +352,10 @@ export function OwnerOverviewAndPlanPanel({
                 typeof quotas.marketplace_items?.limit === 'number'
                   ? quotas.marketplace_items.limit
                   : null,
+              saved_count: Math.max(
+                Number(quotas.marketplace_items?.saved_count ?? 0),
+                savedItemsCountFallback
+              ),
             },
             active_staff: {
               used: Number(quotas.active_staff?.used ?? fallbackStaffUsed),
@@ -259,6 +364,10 @@ export function OwnerOverviewAndPlanPanel({
                   ? quotas.active_staff.limit
                   : null,
               enabled: Boolean(quotas.active_staff?.enabled ?? true),
+              paused_plan_expired_count: Math.max(
+                Number(quotas.active_staff?.paused_plan_expired_count ?? 0),
+                pausedStaffCountFallback
+              ),
             },
             bulletins_this_month: {
               used: Number(
@@ -643,11 +752,195 @@ export function OwnerOverviewAndPlanPanel({
   const targetedVipPlans = summary?.targeted_vip_plans || [];
   const expiringItems = summary?.expiring_pay_per_items || [];
 
+  const expiringSoonSubscription = useMemo(() => {
+    const activeAddons = summary?.active_addons || [];
+    if (
+      activeSub &&
+      !activeSub.is_default_free &&
+      typeof activeSub.days_remaining === 'number' &&
+      activeSub.days_remaining >= 0 &&
+      activeSub.days_remaining <= 3
+    ) {
+      return {
+        label: activeSub.plan_name,
+        daysRemaining: activeSub.days_remaining,
+        slug: activeSub.plan_slug,
+      };
+    }
+    const expiringAddon = activeAddons.find(
+      (a) =>
+        typeof a.days_remaining === 'number' &&
+        a.days_remaining >= 0 &&
+        a.days_remaining <= 3
+    );
+    if (expiringAddon) {
+      return {
+        label: expiringAddon.plan_name,
+        daysRemaining: expiringAddon.days_remaining ?? 0,
+        slug: expiringAddon.plan_slug,
+      };
+    }
+    return null;
+  }, [activeSub, summary?.active_addons]);
+
+  const pausedStorefrontsCount =
+    summary?.quota_usage.listings.plan_paused_count ?? 0;
+  const pausedPropertiesCount =
+    summary?.quota_usage.real_estate?.plan_paused_count ?? 0;
+  const pausedStaffCount =
+    summary?.quota_usage.active_staff.paused_plan_expired_count ?? 0;
+  const savedProductsCount =
+    summary?.quota_usage.marketplace_items.saved_count ??
+    summary?.quota_usage.marketplace_items.used ??
+    0;
+
+  const hasPausedAssetsOrLockedFeatures = Boolean(
+    !isStaffMode &&
+      (activeSub?.is_default_free ?? true) &&
+      (pausedStorefrontsCount > 0 ||
+        pausedPropertiesCount > 0 ||
+        pausedStaffCount > 0 ||
+        lockedFeatures.length > 0)
+  );
+
+  const preservedAssetsSummaryParts = useMemo(() => {
+    const parts: string[] = [];
+    if (pausedStorefrontsCount > 0) {
+      parts.push(
+        `${pausedStorefrontsCount} paused storefront${pausedStorefrontsCount === 1 ? '' : 's'}`
+      );
+    }
+    if (pausedPropertiesCount > 0) {
+      parts.push(
+        `${pausedPropertiesCount} paused propert${pausedPropertiesCount === 1 ? 'y' : 'ies'}`
+      );
+    }
+    if (pausedStaffCount > 0) {
+      parts.push(
+        `${pausedStaffCount} paused staff member${pausedStaffCount === 1 ? '' : 's'}`
+      );
+    }
+    if (savedProductsCount > 0) {
+      parts.push(
+        `${savedProductsCount} saved product${savedProductsCount === 1 ? '' : 's'}`
+      );
+    }
+    if (!can('pos_counter' as SubscriptionFeatureKey)) {
+      parts.push('Counter POS locked');
+    } else if (lockedFeatures.length > 0) {
+      parts.push(`${lockedFeatures.length} advanced tools locked`);
+    }
+    return parts;
+  }, [
+    pausedStorefrontsCount,
+    pausedPropertiesCount,
+    pausedStaffCount,
+    savedProductsCount,
+    can,
+    lockedFeatures.length,
+  ]);
+
   return (
     <div
       data-testid={`owner-overview-plan-panel-${viewMode}`}
       className="space-y-4 text-xs"
     >
+      {/* 0A. 3-DAY EXPIRY WARNING BANNER (Dismissible) */}
+      {!isStaffMode &&
+        expiringSoonSubscription &&
+        !expiryBannerDismissed && (
+          <div
+            role="status"
+            data-testid="owner-expiry-warning-banner"
+            className="rounded-2xl border border-amber-500/40 bg-amber-500/12 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                <Clock className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="font-extrabold text-xs sm:text-sm text-[var(--ps-text)]">
+                  Your {expiringSoonSubscription.label} expires in{' '}
+                  {expiringSoonSubscription.daysRemaining} day
+                  {expiringSoonSubscription.daysRemaining === 1 ? '' : 's'}
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                  Renew anytime to keep all extra storefronts, properties, staff delegations, and POS tools active without interruption.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                href={
+                  expiringSoonSubscription.slug
+                    ? `/pricing?plan=${encodeURIComponent(expiringSoonSubscription.slug)}`
+                    : '/pricing'
+                }
+                data-testid="expiry-banner-renew-plan-link"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95"
+              >
+                <Crown className="h-3.5 w-3.5" />
+                <span>Renew Plan</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setExpiryBannerDismissed(true)}
+                data-testid="expiry-banner-dismiss-btn"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* 0B. ACCOUNT ON DEFAULT FREE TIER — UPGRADE TO UNLOCK SUMMARY CARD */}
+      {hasPausedAssetsOrLockedFeatures && (
+        <div
+          data-testid="owner-free-tier-downgrade-summary-card"
+          className="rounded-2xl border border-[var(--ps-accent)]/35 bg-[var(--ps-surface)] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 shadow-2xs"
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
+              <Lock className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
+                  Account on Default Free Tier — Upgrade to Unlock
+                </h4>
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  100% Data Preserved
+                </span>
+              </div>
+              <p className="text-xs font-semibold text-[var(--ps-accent)]">
+                {preservedAssetsSummaryParts.join(' · ')}
+              </p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Zero listings, products, or staff records are ever deleted on downgrade. Upgrade your Base Plan or stack an Add-On to restore all paused assets immediately, or choose which permanent business uses your active Free Tier slot inside My Businesses.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/pricing"
+              data-testid="downgrade-card-upgrade-plan-cta"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95"
+            >
+              <span>Upgrade Plan →</span>
+            </Link>
+            <Link
+              href="/pricing?focus=addons#addons"
+              data-testid="downgrade-card-browse-addons-cta"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+            >
+              <span>Browse Add-Ons</span>
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* 1. DELEGATED STAFF INHERITED CONTEXT PILL (When hat=staff) */}
       {isStaffMode && (
         <div

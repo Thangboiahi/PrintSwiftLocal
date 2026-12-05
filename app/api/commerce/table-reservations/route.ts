@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   assertCommerceModuleEnabledForHub,
+  assertListingHasCommerceEntitlement,
   authenticateCommerceRequest,
   CommerceApiError,
   generateCommerceOrderCode,
@@ -41,17 +42,58 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const { data: profileRow, error: profErr } = await actor.supabaseAdmin
-        .from('listing_restaurant_profiles')
-        .select('*')
-        .eq('listing_id', listingId)
-        .maybeSingle();
+      const [profileRes, listingRes] = await Promise.all([
+        actor.supabaseAdmin
+          .from('listing_restaurant_profiles')
+          .select('*')
+          .eq('listing_id', listingId)
+          .maybeSingle(),
+        actor.supabaseAdmin
+          .from('listings')
+          .select('id, status, lifecycle_status, feature_config')
+          .eq('id', listingId)
+          .maybeSingle(),
+      ]);
+
+      const profileRow = profileRes.data;
+      const profErr = profileRes.error;
 
       if (profErr || !profileRow) {
         return NextResponse.json(
           { error: 'Restaurant profile not found.' },
           { status: 404 }
         );
+      }
+
+      if (listingRes.data) {
+        const lc = String(listingRes.data.lifecycle_status || 'active').toLowerCase();
+        const st = String(listingRes.data.status || 'published').toLowerCase();
+        if (lc === 'plan_paused' || lc === 'stale_paused' || st !== 'published') {
+          return NextResponse.json(
+            {
+              error:
+                'This restaurant is currently paused and not accepting new table reservations.',
+              code: 'LISTING_PAUSED',
+            },
+            { status: 409 }
+          );
+        }
+        const fc =
+          listingRes.data.feature_config &&
+          typeof listingRes.data.feature_config === 'object' &&
+          !Array.isArray(listingRes.data.feature_config)
+            ? (listingRes.data.feature_config as Record<string, unknown>)
+            : {};
+        if (fc.table_booking === false) {
+          return NextResponse.json(
+            {
+              error:
+                'Table reservations are currently turned off by the restaurant owner.',
+              code: 'TABLE_BOOKING_TOGGLED_OFF',
+            },
+            { status: 403 }
+          );
+        }
       }
 
       const profile = normalizeRestaurantProfileRow(
@@ -61,6 +103,12 @@ export async function POST(req: NextRequest) {
       await assertCommerceModuleEnabledForHub(
         actor.supabaseAdmin,
         profile.hub_id,
+        'restaurant_food'
+      );
+
+      await assertListingHasCommerceEntitlement(
+        actor.supabaseAdmin,
+        listingId,
         'restaurant_food'
       );
 

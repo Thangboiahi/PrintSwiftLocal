@@ -6,31 +6,38 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
-  BadgePercent,
   CalendarDays,
-  Check,
   CheckCircle2,
   Crown,
   Gift,
-  HelpCircle,
+  Home,
   Image as ImageIcon,
   Layers,
   Loader2,
   Megaphone,
   Minus,
   Package,
+  Plus,
+  Printer,
   Receipt,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Star,
   Store,
+  Ticket,
   Truck,
   Users,
   Wallet,
 } from 'lucide-react';
 import { ScrollableTabRail } from '@/components/ui/ScrollableTabRail';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import {
+  DEFAULT_PAY_PER_CONFIGS,
+  fetchAllPayPerPricingConfigs,
+  type PayPerModuleKey,
+  type PayPerPricingConfig,
+} from '@/lib/monetization/pay-per';
 import {
   normalizePlanEntitlements,
   SUBSCRIPTION_ROLE_OPTIONS,
@@ -39,7 +46,7 @@ import {
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
-import type { PaymentIntentRecord } from '@/lib/payments/types';
+import { isUuid, type PaymentIntentRecord } from '@/lib/payments/types';
 
 const UniversalPaymentModal = dynamic(
   () =>
@@ -74,6 +81,9 @@ export interface PublicComparisonPlan {
   is_default_free: boolean;
   is_featured: boolean;
   is_public_comparison: boolean;
+  is_addon: boolean;
+  addon_type: string | null;
+  max_real_estate_listings: number | null;
   target_scope: string;
   trial_days: number;
   monthly_bulletin_posts: number;
@@ -95,6 +105,7 @@ export interface PricingComparisonClientProps {
   initialPlans?: PublicComparisonPlan[];
   initialPlanSlug?: string | null;
   initialBillingCycle?: PricingBillingCycle;
+  initialFocusAddons?: boolean;
 }
 
 function isRetiredStandaloneBulletinPlan(slug: string, name: string): boolean {
@@ -140,7 +151,8 @@ export function normalizePublicComparisonPlans(
       if (row.is_active === false || row.is_archived === true) return false;
       const scope = String(row.target_scope || 'public');
       if (scope !== 'public') return false;
-      if (row.is_public_comparison === false) return false;
+      const isAddon = Boolean(row.is_addon);
+      if (!isAddon && row.is_public_comparison === false) return false;
       const slug = String(row.slug || '');
       const name = String(row.name || row.title || '');
       if (isRetiredStandaloneBulletinPlan(slug, name)) return false;
@@ -149,6 +161,40 @@ export function normalizePublicComparisonPlans(
     .map((row) => {
       const id = String(row.id || '');
       const ent = normalizePlanEntitlements(row.entitlements);
+      const entRaw =
+        row.entitlements && typeof row.entitlements === 'object'
+          ? (row.entitlements as Record<string, unknown>)
+          : {};
+      const isDefaultFree = Boolean(row.is_default_free);
+      const isAddon = Boolean(row.is_addon);
+      const addonType =
+        typeof row.addon_type === 'string' && row.addon_type.trim()
+          ? row.addon_type.trim()
+          : null;
+
+      let maxRealEstateListings: number | null = 0;
+      if (isDefaultFree) {
+        maxRealEstateListings = 0;
+      } else if (
+        row.max_real_estate_listings === null ||
+        entRaw.max_real_estate_listings === null
+      ) {
+        maxRealEstateListings = null;
+      } else if (typeof row.max_real_estate_listings === 'number') {
+        maxRealEstateListings = Math.max(0, Number(row.max_real_estate_listings));
+      } else if (typeof entRaw.max_real_estate_listings === 'number') {
+        maxRealEstateListings = Math.max(
+          0,
+          Number(entRaw.max_real_estate_listings)
+        );
+      } else if (isAddon) {
+        maxRealEstateListings = addonType === 'real_estate_pack' ? 5 : 0;
+      } else if (ent.max_listings === null) {
+        maxRealEstateListings = null;
+      } else {
+        maxRealEstateListings = Math.max(0, Number(ent.max_listings ?? 2));
+      }
+
       const rawBulletinQuota = Math.max(
         0,
         Number(
@@ -209,9 +255,12 @@ export function normalizePublicComparisonPlans(
         ),
         price_inr: Math.max(0, Number(row.price_inr || 0)),
         duration_days: Math.max(1, Number(row.duration_days || 30)),
-        is_default_free: Boolean(row.is_default_free),
+        is_default_free: isDefaultFree,
         is_featured: Boolean(row.is_featured),
         is_public_comparison: row.is_public_comparison !== false,
+        is_addon: isAddon,
+        addon_type: addonType,
+        max_real_estate_listings: maxRealEstateListings,
         target_scope: 'public',
         trial_days: Math.max(0, Number(row.trial_days || 0)),
         monthly_bulletin_posts: bulletinQuota,
@@ -226,7 +275,7 @@ export function normalizePublicComparisonPlans(
             ? row.can_use_pos
             : typeof ent.can_use_pos === 'boolean'
               ? ent.can_use_pos
-              : !Boolean(row.is_default_free) && Number(row.price_inr || 0) > 0,
+              : !isDefaultFree && Number(row.price_inr || 0) > 0,
         applicable_roles: Array.isArray(row.applicable_roles)
           ? (row.applicable_roles as string[])
           : ['owner'],
@@ -268,6 +317,62 @@ export function normalizePublicComparisonPlans(
       return a.price_inr - b.price_inr;
     });
 }
+
+const SEEDED_FALLBACK_ADDONS: Array<{
+  slug: string;
+  title: string;
+  addon_type: string;
+  price_inr: number;
+  duration_days: number;
+  info: string;
+  badge: string;
+}> = [
+  {
+    slug: 'addon-extra-storefront',
+    title: '+1 Extra Business Storefront',
+    addon_type: 'extra_storefront',
+    price_inr: 199,
+    duration_days: 30,
+    info: 'Add 1 extra active permanent business storefront slot on top of any plan.',
+    badge: '+1 Storefront Slot',
+  },
+  {
+    slug: 'addon-counter-pos',
+    title: 'Counter POS Desk',
+    addon_type: 'counter_pos',
+    price_inr: 149,
+    duration_days: 30,
+    info: 'Unlock Counter POS billing & 80mm thermal receipts on any storefront.',
+    badge: 'POS Billing & Receipts',
+  },
+  {
+    slug: 'addon-extra-staff-3',
+    title: '+3 Extra Staff Seats',
+    addon_type: 'extra_staff',
+    price_inr: 149,
+    duration_days: 30,
+    info: 'Add 3 delegated staff member seats with role-based permissions.',
+    badge: '+3 Team Seats',
+  },
+  {
+    slug: 'addon-print-suite',
+    title: 'Online Print Ordering',
+    addon_type: 'print_suite',
+    price_inr: 149,
+    duration_days: 30,
+    info: 'Enable online document & custom print ordering for your business.',
+    badge: 'Print & Digital Suite',
+  },
+  {
+    slug: 'addon-property-pack-5',
+    title: 'Property Pack (+5 Real Estate Slots)',
+    addon_type: 'real_estate_pack',
+    price_inr: 499,
+    duration_days: 30,
+    info: 'Unlock 5 active Real Estate property slots (reusable when sold or rented).',
+    badge: '+5 Property Slots',
+  },
+];
 
 function resolvePriceForCycle(
   plan: PublicComparisonPlan,
@@ -368,6 +473,7 @@ export function PricingComparisonClient({
   initialPlans = [],
   initialPlanSlug = null,
   initialBillingCycle,
+  initialFocusAddons = false,
 }: PricingComparisonClientProps) {
   const { user, role } = useAuth();
   const router = useRouter();
@@ -394,9 +500,27 @@ export function PricingComparisonClient({
     upiId?: string;
     upiPayeeName?: string;
   } | null>(null);
+  const [payPerConfigs, setPayPerConfigs] = useState<
+    Record<PayPerModuleKey, PayPerPricingConfig>
+  >(DEFAULT_PAY_PER_CONFIGS);
 
   const canOpenOwnerPlansDesk =
     role === 'owner' || role === 'admin' || role === 'super_admin';
+
+  useEffect(() => {
+    let active = true;
+    fetchAllPayPerPricingConfigs()
+      .then((configs) => {
+        if (!active) return;
+        setPayPerConfigs(configs);
+      })
+      .catch(() => {
+        // Keep seeded fallback rates
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!user?.id || !isSupabaseConfigured()) {
@@ -429,7 +553,7 @@ export function PricingComparisonClient({
         supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, is_addon, addon_type, max_real_estate_listings, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -591,7 +715,7 @@ export function PricingComparisonClient({
 
   const roleFilterTabs = useMemo(
     () => [
-      { id: 'all', label: 'All Unified Plans' },
+      { id: 'all', label: 'All Unified Base Plans' },
       ...SUBSCRIPTION_ROLE_OPTIONS.map((r) => ({
         id: r.id,
         label: r.label,
@@ -600,20 +724,88 @@ export function PricingComparisonClient({
     []
   );
 
+  // Main comparison grid focuses strictly on Base Plans (is_addon !== true)
+  const basePlans = useMemo(
+    () => plans.filter((p) => !p.is_addon),
+    [plans]
+  );
+
   const filteredPlans = useMemo(() => {
-    if (selectedRoleFilter === 'all') return plans;
-    return plans.filter(
+    if (selectedRoleFilter === 'all') return basePlans;
+    return basePlans.filter(
       (p) =>
         p.is_default_free ||
         p.applicable_roles.includes('*') ||
         p.applicable_roles.includes(selectedRoleFilter)
     );
-  }, [plans, selectedRoleFilter]);
+  }, [basePlans, selectedRoleFilter]);
+
+  // Stackable Add-Ons (live DB is_addon = true plans merged with canonical seeded add-ons)
+  const stackableAddons = useMemo(() => {
+    const liveAddons = plans.filter((p) => p.is_addon);
+    const liveBySlug = new Map(
+      liveAddons.map((a) => [a.slug.toLowerCase(), a])
+    );
+    const liveByType = new Map(
+      liveAddons
+        .filter((a) => Boolean(a.addon_type))
+        .map((a) => [String(a.addon_type).toLowerCase(), a])
+    );
+
+    const merged: Array<{
+      id: string;
+      slug: string;
+      title: string;
+      addon_type: string;
+      price_inr: number;
+      duration_days: number;
+      info: string;
+      badge: string;
+      livePlan: PublicComparisonPlan | null;
+    }> = [];
+
+    const usedLiveIds = new Set<string>();
+    for (const seed of SEEDED_FALLBACK_ADDONS) {
+      const matched =
+        liveBySlug.get(seed.slug.toLowerCase()) ||
+        liveByType.get(seed.addon_type.toLowerCase()) ||
+        null;
+      if (matched) usedLiveIds.add(matched.id);
+      merged.push({
+        id: matched?.id || seed.slug,
+        slug: matched?.slug || seed.slug,
+        title: matched?.title || seed.title,
+        addon_type: matched?.addon_type || seed.addon_type,
+        price_inr: matched?.price_inr ?? seed.price_inr,
+        duration_days: matched?.duration_days ?? seed.duration_days,
+        info: matched?.info || seed.info,
+        badge: seed.badge,
+        livePlan: matched,
+      });
+    }
+
+    for (const extraLive of liveAddons) {
+      if (usedLiveIds.has(extraLive.id)) continue;
+      merged.push({
+        id: extraLive.id,
+        slug: extraLive.slug,
+        title: extraLive.title,
+        addon_type: extraLive.addon_type || 'custom_addon',
+        price_inr: extraLive.price_inr,
+        duration_days: extraLive.duration_days,
+        info: extraLive.info,
+        badge: 'Stackable Add-On',
+        livePlan: extraLive,
+      });
+    }
+
+    return merged;
+  }, [plans]);
 
   const maxSavingsByCycle = useMemo(() => {
     let maxQuarterly = 10;
     let maxYearly = 20;
-    for (const p of plans) {
+    for (const p of basePlans) {
       if (p.is_default_free) continue;
       const q = resolvePriceForCycle(p, 'quarterly');
       const y = resolvePriceForCycle(p, 'yearly');
@@ -621,7 +813,63 @@ export function PricingComparisonClient({
       if (y.savingsPercent > maxYearly) maxYearly = y.savingsPercent;
     }
     return { quarterly: maxQuarterly, yearly: maxYearly };
-  }, [plans]);
+  }, [basePlans]);
+
+  const payPerRateCards = useMemo(() => {
+    const saleCfg = payPerConfigs.real_estate_sale || DEFAULT_PAY_PER_CONFIGS.real_estate_sale;
+    const rentCfg = payPerConfigs.real_estate_rent || DEFAULT_PAY_PER_CONFIGS.real_estate_rent;
+    const bulletinCfg = payPerConfigs.bulletin_post || DEFAULT_PAY_PER_CONFIGS.bulletin_post;
+    const marketplaceCfg =
+      payPerConfigs.marketplace_item || DEFAULT_PAY_PER_CONFIGS.marketplace_item;
+
+    const minSlabPrice = (cfg: PayPerPricingConfig) => {
+      const prices = cfg.duration_slabs.map((s) => s.price_inr).filter((n) => n > 0);
+      return prices.length > 0 ? Math.min(...prices) : cfg.min_cap_inr;
+    };
+
+    return [
+      {
+        id: 'real_estate',
+        title: 'Real Estate (Sale / Rent)',
+        icon: Home,
+        startingLabel: `From ₹${minSlabPrice(rentCfg)} (Rent) · ₹${minSlabPrice(saleCfg)} (Sale)`,
+        detail:
+          'Single-property Pay-Per passes for 15, 30, 60, or 90 days — or unlock reusable slots via Paid Plans & Property Pack Add-On.',
+        slabs: [
+          ...rentCfg.duration_slabs.slice(0, 2).map((s) => `Rent ${s.days}d: ₹${s.price_inr}`),
+          ...saleCfg.duration_slabs.slice(0, 2).map((s) => `Sale ${s.days}d: ₹${s.price_inr}`),
+        ],
+        ctaHref: user ? '/workspace/owner?tab=listings' : '/explore',
+        ctaLabel: 'Post Property Pass',
+      },
+      {
+        id: 'bulletin_post',
+        title: 'Community Bulletins',
+        icon: Megaphone,
+        startingLabel: `From ₹${minSlabPrice(bulletinCfg)} / pass`,
+        detail:
+          'Publish local announcements, job openings, events, or business flyers on the Community Bulletin without changing plans.',
+        slabs: bulletinCfg.duration_slabs.map(
+          (s) => `${s.days} Days: ₹${s.price_inr}`
+        ),
+        ctaHref: '/bulletin',
+        ctaLabel: 'Open Bulletin Board',
+      },
+      {
+        id: 'marketplace_item',
+        title: 'Extra Marketplace Items',
+        icon: Package,
+        startingLabel: `From ₹${minSlabPrice(marketplaceCfg)} / item`,
+        detail:
+          'Keep extra Shop & Food items publicly visible beyond your active plan cap whenever you run seasonal promotions.',
+        slabs: marketplaceCfg.duration_slabs.map(
+          (s) => `${s.days} Days: ₹${s.price_inr}`
+        ),
+        ctaHref: user ? '/workspace/owner?tab=marketplace' : '/marketplace',
+        ctaLabel: 'Browse Marketplace',
+      },
+    ];
+  }, [payPerConfigs, user]);
 
   return (
     <div
@@ -634,15 +882,23 @@ export function PricingComparisonClient({
           <div className="space-y-2 max-w-2xl">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-3 py-1 text-xs font-extrabold text-[var(--ps-accent)]">
               <Crown className="h-3.5 w-3.5" />
-              <span>Unified Business, Shop &amp; Food &amp; Bulletin Plans</span>
+              <span>Base Plans + Stackable Add-Ons + Pay-Per Passes</span>
             </span>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--ps-text)]">
               Simple, Transparent Pricing for Local Growth
             </h1>
             <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] leading-relaxed">
-              Every plan powers your verified business storefronts,{' '}
-              <strong>Shop &amp; Food</strong> catalogues (active items plus extra saved drafts), photo galleries &amp; 360° views, and monthly{' '}
-              <strong>Community Bulletin</strong> posts — with zero hidden commissions.
+              Every plan powers your permanent business storefronts, dedicated{' '}
+              <strong>Real Estate slots</strong>,{' '}
+              <strong>Shop &amp; Food</strong> catalogues (active items plus extra saved drafts), and monthly{' '}
+              <strong>Community Bulletin</strong> posts — or stack modular{' '}
+              <a
+                href="#addons"
+                className="font-bold text-[var(--ps-accent)] underline underline-offset-2"
+              >
+                Add-Ons
+              </a>{' '}
+              on top of any tier.
             </p>
           </div>
 
@@ -722,7 +978,7 @@ export function PricingComparisonClient({
         </div>
       </section>
 
-      {/* Plan Cards Grid */}
+      {/* Base Plan Cards Grid */}
       {isLoading ? (
         <div
           data-testid="pricing-plans-skeleton"
@@ -837,7 +1093,7 @@ export function PricingComparisonClient({
                     )}
                   </div>
 
-                  {/* Key Quota Highlights */}
+                  {/* Key Quota Highlights (Separate Permanent Storefronts vs Real Estate Slots) */}
                   <ul className="space-y-2.5 text-xs text-[var(--ps-text)]">
                     <li className="flex items-center gap-2">
                       <Store className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
@@ -847,8 +1103,27 @@ export function PricingComparisonClient({
                             ? 'Unlimited'
                             : plan.entitlements.max_listings}
                         </strong>{' '}
-                        Verified Storefront Listing
+                        Permanent Storefront
                         {plan.entitlements.max_listings === 1 ? '' : 's'}
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Home className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                      <span>
+                        <strong>Real Estate Slots:</strong>{' '}
+                        {plan.is_default_free ||
+                        plan.max_real_estate_listings === 0 ? (
+                          <span className="font-semibold text-amber-700 dark:text-amber-300">
+                            Paid / Pay-Per Only
+                          </span>
+                        ) : plan.max_real_estate_listings === null ? (
+                          <strong>Unlimited Active Properties</strong>
+                        ) : (
+                          <strong>
+                            {plan.max_real_estate_listings} Active Propert
+                            {plan.max_real_estate_listings === 1 ? 'y' : 'ies'}
+                          </strong>
+                        )}
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
@@ -937,7 +1212,7 @@ export function PricingComparisonClient({
                       <span>
                         {plan.can_use_pos
                           ? 'POS Billing Counter & 80mm Thermal Receipts'
-                          : 'POS Counter Requires Paid Upgrade'}
+                          : 'POS Counter Requires Paid Plan or Add-On'}
                       </span>
                     </li>
                   </ul>
@@ -1006,7 +1281,7 @@ export function PricingComparisonClient({
         </section>
       )}
 
-      {/* Full Feature Comparison Matrix Table */}
+      {/* Full Feature Comparison Matrix Table (Base Plans) */}
       {!isLoading && filteredPlans.length > 0 && (
         <section
           data-testid="pricing-comparison-matrix"
@@ -1016,11 +1291,11 @@ export function PricingComparisonClient({
             <div className="flex items-center gap-2">
               <Layers className="h-4 w-4 text-[var(--ps-accent)]" />
               <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
-                Side-by-Side Feature Comparison Matrix
+                Side-by-Side Base Plan Comparison Matrix
               </h2>
             </div>
             <span className="text-xs text-[var(--ps-text-muted)]">
-              Includes Storefronts, Active &amp; Draft Items, Photos &amp; 360° Views, and Monthly Bulletins
+              Separate Permanent Storefront vs. Real Estate Quotas, Active &amp; Saved Items, and Monthly Bulletins
             </span>
           </div>
 
@@ -1058,13 +1333,31 @@ export function PricingComparisonClient({
               <tbody className="divide-y divide-[var(--ps-border)]/70">
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Max Storefront Listings
+                    Permanent Storefronts
                   </td>
                   {filteredPlans.map((p) => (
                     <td key={p.id} className="py-3 px-4 font-mono font-bold">
                       {p.entitlements.max_listings === null
                         ? 'Unlimited'
                         : p.entitlements.max_listings}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                    Real Estate Slots
+                  </td>
+                  {filteredPlans.map((p) => (
+                    <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                      {p.is_default_free || p.max_real_estate_listings === 0 ? (
+                        <span className="font-sans text-amber-700 dark:text-amber-300">
+                          Paid / Pay-Per Only
+                        </span>
+                      ) : p.max_real_estate_listings === null ? (
+                        'Unlimited'
+                      ) : (
+                        `${p.max_real_estate_listings} Active Slots`
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -1206,7 +1499,7 @@ export function PricingComparisonClient({
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
                           <Minus className="h-4 w-4" />
-                          <span>Upgrade Required</span>
+                          <span>Add-On or Paid Plan</span>
                         </span>
                       )}
                     </td>
@@ -1238,25 +1531,185 @@ export function PricingComparisonClient({
         </section>
       )}
 
-      {/* Pay-Per-Post / Pay-Per-Boost Footnote */}
-      <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5">
-          <Sparkles className="h-4 w-4 text-[var(--ps-accent)] shrink-0 mt-0.5" />
-          <div className="text-xs text-[var(--ps-text-muted)]">
-            <strong className="text-[var(--ps-text)]">
-              Need an extra bulletin post when your monthly plan quota is full?
-            </strong>{' '}
-            Every account can purchase an on-demand{' '}
-            <strong>Pay-Per Bulletin Pass</strong> directly from the Share-to-Bulletin modal or Bulletin Composer without changing plans.
+      {/* Dedicated Stackable Add-Ons Section */}
+      <section
+        id="addons"
+        data-testid="pricing-stackable-addons-section"
+        className={`rounded-3xl border p-5 sm:p-7 space-y-5 shadow-2xs transition-all ${
+          initialFocusAddons
+            ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/20'
+            : 'border-[var(--ps-border)] bg-[var(--ps-surface)]'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[var(--ps-border)] pb-4">
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2.5 py-0.5 text-[11px] font-extrabold text-[var(--ps-accent)]">
+              <Plus className="h-3.5 w-3.5" />
+              <span>Modular Capability Packs</span>
+            </span>
+            <h2 className="text-lg sm:text-xl font-extrabold text-[var(--ps-text)]">
+              Stackable Add-Ons
+            </h2>
+            <p className="text-xs sm:text-sm font-semibold text-[var(--ps-text-muted)]">
+              Stack on top of any plan — even Default Free Tier.
+            </p>
+          </div>
+          <span className="text-xs text-[var(--ps-text-muted)]">
+            Add extra storefronts, POS counter billing, staff seats, print ordering, or 5 reusable property slots anytime.
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+          {stackableAddons.map((addon) => {
+            const Icon =
+              addon.addon_type === 'extra_storefront'
+                ? Store
+                : addon.addon_type === 'counter_pos'
+                  ? Receipt
+                  : addon.addon_type === 'extra_staff'
+                    ? Users
+                    : addon.addon_type === 'print_suite'
+                      ? Printer
+                      : Home;
+            const isBusy =
+              addon.livePlan && checkingOutPlanId === addon.livePlan.id;
+
+            return (
+              <div
+                key={addon.slug}
+                data-testid={`pricing-addon-card-${addon.slug}`}
+                className="flex flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-4"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-accent)]">
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <span className="rounded-full border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)]">
+                      {addon.badge}
+                    </span>
+                  </div>
+
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
+                      {addon.title}
+                    </h3>
+                    <p className="mt-1 text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                      {addon.info}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-[var(--ps-border)]/70 space-y-2.5">
+                  <div className="flex items-baseline gap-1">
+                    <span className="font-mono text-lg font-extrabold text-[var(--ps-text)]">
+                      ₹{addon.price_inr.toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[11px] text-[var(--ps-text-muted)]">
+                      / {addon.duration_days} days
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={Boolean(isBusy)}
+                    data-testid={`pricing-addon-cta-${addon.slug}`}
+                    onClick={() => {
+                      if (addon.livePlan && isUuid(addon.livePlan.id)) {
+                        void handleSubscribeCheckout(addon.livePlan);
+                      } else if (!user) {
+                        router.push(
+                          `/login?next=${encodeURIComponent('/pricing?focus=addons#addons')}`
+                        );
+                      } else {
+                        router.push(
+                          `/workspace/owner?tab=plans_trials&plan=${encodeURIComponent(addon.slug)}`
+                        );
+                      }
+                    }}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 px-3 py-2 text-xs font-extrabold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                    <span>Stack Add-On</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Pay-Per Publish Rates Summary Card (Live from pay_per_pricing_configs) */}
+      <section
+        data-testid="pricing-pay-per-rates-card"
+        className="rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-7 space-y-5 shadow-2xs"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[var(--ps-border)] pb-4">
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
+              <Ticket className="h-3.5 w-3.5" />
+              <span>Single-Item On-Demand Passes</span>
+            </span>
+            <h2 className="text-lg sm:text-xl font-extrabold text-[var(--ps-text)]">
+              Pay-Per Publish Rates
+            </h2>
+            <p className="text-xs sm:text-sm text-[var(--ps-text-muted)]">
+              No monthly commitment required — purchase individual visibility passes directly when publishing a property, community bulletin, or extra marketplace item.
+            </p>
           </div>
         </div>
-        <Link
-          href="/bulletin"
-          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-        >
-          <span>Explore Community Bulletin</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {payPerRateCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <div
+                key={card.id}
+                data-testid={`pricing-pay-per-rate-${card.id}`}
+                className="flex flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-4"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-accent)]">
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <span className="font-mono text-xs font-extrabold text-[var(--ps-accent)]">
+                      {card.startingLabel}
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
+                    {card.title}
+                  </h3>
+                  <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                    {card.detail}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {card.slabs.map((slabLabel) => (
+                      <span
+                        key={slabLabel}
+                        className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--ps-text)]"
+                      >
+                        {slabLabel}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <Link
+                  href={card.ctaHref}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]"
+                >
+                  <span>{card.ctaLabel}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       {paymentIntent && paymentModalMeta && (

@@ -6,11 +6,15 @@ import {
   Clock,
   Info,
   Layers,
+  MessageSquare,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
-import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
+import {
+  resolveListingPrimaryAction,
+  toUniversalActionTarget,
+} from '@/lib/discovery/listing-actions';
 import {
   ListingSummarySheetActionsContext,
   ListingSummarySheetShell,
@@ -116,6 +120,19 @@ export function BookingSummaryModal({
       ? `From ${formatBookingInr(minRateInr)}/${unitLabel}`
       : null;
 
+  const primaryAction = useMemo(
+    () =>
+      resolveListingPrimaryAction({
+        ...listing,
+        vertical_summary: {
+          ...(listing.vertical_summary || {}),
+          resource_count: resourceCount,
+        },
+      }),
+    [listing, resourceCount]
+  );
+  const canBookLive = primaryAction.kind === 'booking';
+
   return (
     <ListingSummarySheetShell
       listing={listing}
@@ -153,31 +170,41 @@ export function BookingSummaryModal({
         ) : null
       }
       shortcuts={[
-        {
-          key: 'book_now',
-          label:
-            listing.booking_mode === 'per_seat_matrix' ||
-            listing.booking_mode === 'per_person'
-              ? 'Book Seat'
-              : 'Book Slot',
-          icon: CalendarDays,
-          onClick: () => {
-            if (onStartInlineBooking) {
-              onClose();
-              onStartInlineBooking({
-                listing,
-                initialResourceId: primaryResource?.resourceId || null,
-              });
-              return;
+        canBookLive
+          ? {
+              key: 'book_now',
+              label: primaryAction.label,
+              icon: CalendarDays,
+              onClick: () => {
+                if (onStartInlineBooking) {
+                  onClose();
+                  onStartInlineBooking({
+                    listing,
+                    initialResourceId: primaryResource?.resourceId || null,
+                  });
+                  return;
+                }
+                onClose();
+                const fallbackTarget = toUniversalActionTarget(listing, 'booking', {
+                  initialResourceId: primaryResource?.resourceId || null,
+                });
+                if (fallbackTarget) startAction(fallbackTarget);
+              },
+              tone: 'primary',
+              testId: 'booking-summary-primary-cta',
             }
-            // Pass 1: no inline host → shared UniversalActionHost
-            onClose();
-            const fallbackTarget = toUniversalActionTarget(listing, 'booking', { initialResourceId: primaryResource?.resourceId || null });
-            if (fallbackTarget) startAction(fallbackTarget);
-          },
-          tone: 'primary',
-          testId: 'booking-summary-primary-cta',
-        },
+          : {
+              key: 'enquire',
+              label: 'Enquire',
+              icon: MessageSquare,
+              onClick: () => {
+                onClose();
+                const fallbackTarget = toUniversalActionTarget(listing, 'enquiry');
+                if (fallbackTarget) startAction(fallbackTarget);
+              },
+              tone: 'primary',
+              testId: 'booking-summary-primary-cta',
+            },
       ]}
       onOpenFullDetails={() => {
         onClose();

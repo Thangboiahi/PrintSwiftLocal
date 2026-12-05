@@ -119,6 +119,20 @@ const ListingEditorModal = dynamic(
     ),
   { ssr: false }
 );
+const PropertyEditorModal = dynamic(
+  () =>
+    import('@/components/workspaces/owner/PropertyEditorModal').then(
+      (m) => m.PropertyEditorModal
+    ),
+  { ssr: false }
+);
+const ListingFeatureSwitchboardModal = dynamic(
+  () =>
+    import('@/components/workspaces/owner/ListingFeatureSwitchboardModal').then(
+      (m) => m.ListingFeatureSwitchboardModal
+    ),
+  { ssr: false }
+);
 const MarketplaceCatalogueManager = dynamic(
   () =>
     import('@/components/workspaces/MarketplaceCatalogueManager').then(
@@ -354,7 +368,13 @@ export default function OwnerStaffWorkspace({
           assigned_listing_ids?: unknown;
           status?: string | null;
         }>) {
-          if (row.status && row.status !== 'active') continue;
+          if (
+            row.status &&
+            row.status !== 'active' &&
+            row.status !== 'paused_plan_expired'
+          ) {
+            continue;
+          }
           if (row.listing_id) delegatedIds.add(String(row.listing_id));
           if (Array.isArray(row.assigned_listing_ids)) {
             row.assigned_listing_ids.forEach((id) => {
@@ -458,6 +478,12 @@ export default function OwnerStaffWorkspace({
   const [editingListing, setEditingListing] = useState<Listing | null>(null);
   const [isCreatingModalOpen, setIsCreatingModalOpen] = useState(false);
   const [createModalDefaultVertical, setCreateModalDefaultVertical] = useState<'general' | 'real_estate'>('general');
+  const [editingPropertyListing, setEditingPropertyListing] =
+    useState<Listing | null>(null);
+  const [isPropertyModalOpen, setIsPropertyModalOpen] = useState(false);
+  const [switchboardListing, setSwitchboardListing] = useState<Listing | null>(
+    null
+  );
   const [staffTabListingId, setStaffTabListingId] = useState<string>('');
   const [editorSection, setEditorSection] = useState<
     'basics' | 'category' | 'media' | 'versions'
@@ -801,138 +827,16 @@ export default function OwnerStaffWorkspace({
   }, [accessibleListings, ownerEnquiries]);
 
   // Create New Listing Template (id remains empty until first Supabase insert)
-  const handleStartNewListing = (category: ListingCategory = 'business') => { setEditorError(null); setEditingListing(null); setCreateModalDefaultVertical(category === 'real_estate' ? 'real_estate' : 'general'); setIsCreatingModalOpen(true); if (Boolean(true)) return;
-    const id = '';
-    const newListing: Listing = {
-      id,
-      title: '',
-      category,
-      subcategory:
-        category === 'real_estate'
-          ? 'Residential Property'
-          : category === 'business'
-            ? 'Local Retail & Services'
-            : 'Community Facility',
-      status: 'draft',
-      verificationStatus: 'unverified_sample',
-      description: '',
-      shortDescription: '',
-      locality: 'New Lamka, Churachandpur',
-      address: 'Tedim Road, New Lamka, Churachandpur',
-      coordinates: { lat: 24.3335, lng: 93.6978 },
-      contactPhone: '+91 98620 00000',
-      contactEmail: currentUser.email,
-      coverImage: generateCoverImageDataUri(
-        'New Sample Listing',
-        category,
-        'New Lamka',
-        1
-      ),
-      galleryImages: [
-        generateCoverImageDataUri(
-          'New Sample Listing — Exterior',
-          category,
-          'New Lamka',
-          2
-        ),
-      ],
-      ownerId: currentUser.roleType === 'owner' ? currentUser.id : 'owner-1',
-      ownerName:
-        currentUser.roleType === 'owner' ? currentUser.name : 'Zorinpuia Sailo',
-      assignedStaffIds: [],
-      createdAt: new Date().toISOString().slice(0, 10),
-      updatedAt: new Date().toISOString(),
-      isFeaturedDemo: false,
-      rating: 4.5,
-      reviewCount: 0,
-      viewsCount: 0,
-      mapImpressionsCount: 0,
-      detailVisitsCount: 0,
-      directionClicksCount: 0,
-      followsCount: 0,
-      enquiriesCount: 0,
-      versionHistory: [],
-      businessDetails:
-        category === 'business'
-          ? {
-              subcategory: 'Retail & Supplies',
-              openingHours: 'Mon–Sat: 09:00 AM – 07:00 PM',
-              priceRange: '₹₹',
-              deliveryInfo: 'Local delivery available in Churachandpur',
-              establishedYear: 2021,
-              highlights: ['Sample Business', 'Verified Demo'],
-              catalogue: [],
-            }
-          : undefined,
-      realEstateDetails:
-        category === 'real_estate'
-          ? {
-              propertyType: 'house_with_plot',
-              hasAssociatedPlot: true,
-              availability: 'available',
-              askingPrice: 4500000,
-              priceLabel: '₹45.0 Lakhs (Sample)',
-              builtUpAreaSqm: 165,
-              plotAreaSqm: 280,
-              bedrooms: 3,
-              bathrooms: 2,
-              floors: 2,
-              furnishingStatus: 'Semi-Furnished',
-              roadFrontageMeters: 12,
-              utilities: ['Grid Electricity', 'Water Tank'],
-              amenities: ['Parking', 'Fenced Compound'],
-              boundaryPolygon: [
-                { lat: 24.3338, lng: 93.6975 },
-                { lat: 24.3338, lng: 93.6981 },
-                { lat: 24.3333, lng: 93.6981 },
-                { lat: 24.3333, lng: 93.6975 },
-              ],
-              panoramas: [],
-              streetViewAvailable: false,
-            }
-          : undefined,
-      serviceDetails:
-        category === 'service'
-          ? {
-              serviceType: 'Professional & Technical Service',
-              areasServed: ['New Lamka', 'Tuibong', 'Rengkai'],
-              workingHours: '09:00 AM – 06:00 PM',
-              availabilityStatus: 'Available Today',
-              startingPrice: 300,
-              priceRangeText: '₹300 – ₹2,500 (Sample)',
-              experienceYears: 5,
-              workSamples: ['Sample Residential Project'],
-              certificationsLabel: 'Sample Trade Certificate',
-            }
-          : undefined,
-      publicPlaceDetails:
-        category === 'public_place'
-          ? {
-              placeType: 'Community Landmark',
-              publicInfo: 'Open to community visitors',
-              facilities: ['Seating', 'Drinking Water'],
-              openingHours: '06:00 AM – 06:00 PM',
-              verificationSourceLabel: 'District Community Board (Sample)',
-              accessibilityNotes: 'Ramp access available at main gate',
-            }
-          : undefined,
-      sportsDetails:
-        category === 'sports'
-          ? {
-              sportActivity: 'Football & Futsal',
-              venueCategory: 'Turf Court',
-              facilities: ['Floodlights', 'Changing Rooms'],
-              capacity: 150,
-              openingHours: '06:00 AM – 10:00 PM',
-              surfaceType: 'FIFA-Grade Synthetic Turf',
-              accessNotes: 'Slot enquiry available via demonstration form',
-            }
-          : undefined,
-    };
-
+  const handleStartNewListing = (category: ListingCategory = 'business') => {
     setEditorError(null);
-    setEditorSection('basics');
-    setEditingListing(newListing);
+    if (category === 'real_estate') {
+      setEditingPropertyListing(null);
+      setIsPropertyModalOpen(true);
+      return;
+    }
+    setEditingListing(null);
+    setCreateModalDefaultVertical('general');
+    setIsCreatingModalOpen(true);
   };
 
   const handleOpenEditListing = useCallback(
@@ -946,7 +850,17 @@ export default function OwnerStaffWorkspace({
       }
       setEditorError(null);
       setEditorSection('basics');
-      setEditingListing(JSON.parse(JSON.stringify(listing)));
+      const cloned = JSON.parse(JSON.stringify(listing)) as Listing;
+      const isProperty =
+        cloned.category === 'real_estate' ||
+        cloned.listing_vertical === 'real_estate' ||
+        cloned.root_key === 'real_estate';
+      if (isProperty) {
+        setEditingPropertyListing(cloned);
+        setIsPropertyModalOpen(true);
+      } else {
+        setEditingListing(cloned);
+      }
     },
     [isStaffMode, hasStaffPermission, setStatusBanner]
   );
@@ -1540,7 +1454,7 @@ export default function OwnerStaffWorkspace({
             'id, listing_id, status, vertical_scopes, permissions, listings!inner(id, owner_id, title, listing_vertical, lifecycle_status)'
           )
           .eq('staff_id', authUser.id)
-          .eq('status', 'active');
+          .in('status', ['active', 'paused_plan_expired']);
         if (!active || error || !Array.isArray(data)) return;
         const mapped: StaffAssignmentEntry[] = [];
         for (const row of data as Array<Record<string, unknown>>) {
@@ -1606,9 +1520,16 @@ export default function OwnerStaffWorkspace({
     staffAssignments.find((a) => a.listingId === selectedStaffListingId) ||
     staffAssignments[0] ||
     null;
+  const isStaffDelegationPlanExpired = Boolean(
+    isStaffMode &&
+      activeStaffAssignment &&
+      (activeStaffAssignment.status === 'paused_plan_expired' ||
+        activeStaffAssignment.parentLifecycleStatus === 'plan_paused')
+  );
   const isStaffParentArchived = Boolean(
     isStaffMode &&
       activeStaffAssignment &&
+      !isStaffDelegationPlanExpired &&
       activeStaffAssignment.parentLifecycleStatus !== 'active' &&
       activeStaffAssignment.parentLifecycleStatus !== 'draining'
   );
@@ -1994,22 +1915,54 @@ export default function OwnerStaffWorkspace({
   ) : undefined;
 
   const ownerHeaderActionSlot = !isStaffMode ? (
-    <button
-      type="button"
-      disabled={isCreatingSupabaseListing}
-      onClick={() => {
-        void handleCreateNewListingViaSupabase();
-      }}
-      data-testid="create-new-listing-btn"
-      className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
-    >
-      <Plus className="h-4 w-4" />
-      <span>{isCreatingSupabaseListing ? 'Creating…' : '+ New Listing'}</span>
-    </button>
+    <div className="flex flex-col sm:flex-row lg:flex-col gap-1.5 w-full">
+      <button
+        type="button"
+        disabled={isCreatingSupabaseListing}
+        onClick={() => {
+          void handleCreateNewListingViaSupabase();
+        }}
+        data-testid="create-new-listing-btn"
+        className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
+      >
+        <Plus className="h-4 w-4 shrink-0" />
+        <span>
+          {isCreatingSupabaseListing ? 'Creating…' : '+ Add Business / Place'}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={() => handleStartNewListing('real_estate')}
+        data-testid="create-new-property-btn"
+        className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3.5 py-2 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+      >
+        <Home className="h-4 w-4 shrink-0" />
+        <span>+ Post Property</span>
+      </button>
+    </div>
   ) : undefined;
 
   return (
     <div className="w-full max-w-7xl mx-auto min-w-0 overflow-x-clip py-2">
+      {/* Staff Plan Expired / Paused Graceful Notice */}
+      {isStaffMode && isStaffDelegationPlanExpired && activeStaffAssignment && (
+        <div
+          role="status"
+          data-testid="staff-paused-plan-expired-notice"
+          className="mb-4 rounded-2xl border border-amber-500/40 bg-amber-500/12 p-4 text-xs text-amber-900 dark:text-amber-200 space-y-1"
+        >
+          <div className="font-extrabold text-sm">
+            Owner&apos;s business plan needs renewal to resume staff access
+          </div>
+          <p className="text-[11px] leading-relaxed opacity-90">
+            Your staff delegation and permissions for &ldquo;
+            {activeStaffAssignment.listingTitle}&rdquo; are safely preserved. As
+            soon as the business owner renews their Base Plan or adds a Staff
+            Seats Add-On, your operational access will resume automatically.
+          </p>
+        </div>
+      )}
+
       {/* Staff Parent Closed Alert */}
       {isStaffMode && isStaffParentArchived && activeStaffAssignment && (
         <div
@@ -2256,6 +2209,8 @@ export default function OwnerStaffWorkspace({
             !isStaffMode || hasStaffPermission(listingId, 'edit_details')
           }
           onCreateNew={() => handleStartNewListing('business')}
+          onPostProperty={() => handleStartNewListing('real_estate')}
+          onOpenFeatureSwitchboard={(listing) => setSwitchboardListing(listing)}
           onEditListing={handleOpenEditListing}
           onPreviewListing={(listing) => setPreviewListing(listing)}
           onLocateOnMap={onOpenListingOnMap}
@@ -3046,15 +3001,22 @@ export default function OwnerStaffWorkspace({
               ? activeStaffAssignment?.listingId || initialListingId || null
               : initialListingId || null
           }
-          listings={accessibleListings.map((l) => ({
-            id: l.id,
-            title: l.title,
-            locality: l.locality,
-            hubId: (l as unknown as { hubId?: string | null }).hubId ?? null,
-            listingVertical: l.listing_vertical ?? null,
-            phone: l.contactPhone ?? null,
-            ownerId: l.ownerId ?? null,
-          }))}
+          listings={accessibleListings
+            .filter(
+              (l) =>
+                l.category !== 'real_estate' &&
+                l.listing_vertical !== 'real_estate' &&
+                l.root_key !== 'real_estate'
+            )
+            .map((l) => ({
+              id: l.id,
+              title: l.title,
+              locality: l.locality,
+              hubId: (l as unknown as { hubId?: string | null }).hubId ?? null,
+              listingVertical: l.listing_vertical ?? null,
+              phone: l.contactPhone ?? null,
+              ownerId: l.ownerId ?? null,
+            }))}
         />
       )}
 
@@ -3216,7 +3178,7 @@ export default function OwnerStaffWorkspace({
         ))}
       </WorkspaceNavShell>
 
-      {/* RENOVATED MULTI-VERTICAL LISTING EDITOR MODAL */}
+      {/* RENOVATED 4-STEP HYBRID PERMANENT BUSINESS LISTING EDITOR MODAL */}
       <ListingEditorModal
         isOpen={Boolean(editingListing) || isCreatingModalOpen}
         mode={editingListing && isUuid(editingListing.id) ? 'edit' : 'create'}
@@ -3238,7 +3200,68 @@ export default function OwnerStaffWorkspace({
           }
           setStatusBanner({
             type: 'success',
-            text: `Listing saved (${savedStatus.replace(/_/g, ' ')}) and synced to Supabase.`,
+            text: `Business listing saved (${savedStatus.replace(/_/g, ' ')}) and synced to Supabase.`,
+          });
+        }}
+      />
+
+      {/* DEDICATED 3-STEP REAL ESTATE PROPERTY WIZARD MODAL */}
+      <PropertyEditorModal
+        isOpen={Boolean(editingPropertyListing) || isPropertyModalOpen}
+        mode={
+          editingPropertyListing && isUuid(editingPropertyListing.id)
+            ? 'edit'
+            : 'create'
+        }
+        initialListing={editingPropertyListing}
+        onClose={() => {
+          setEditingPropertyListing(null);
+          setIsPropertyModalOpen(false);
+        }}
+        onNavigateToPlans={() => {
+          setEditingPropertyListing(null);
+          setIsPropertyModalOpen(false);
+          setActiveTab('plans_trials');
+        }}
+        onSaved={async (_savedId, savedStatus) => {
+          setEditingPropertyListing(null);
+          setIsPropertyModalOpen(false);
+          try {
+            const refreshed = await fetchListings(effectiveOwnerId);
+            setSupabaseOwnerListings(refreshed);
+          } catch {
+            // Non-blocking refresh
+          }
+          setStatusBanner({
+            type: 'success',
+            text: `Property saved (${savedStatus.replace(/_/g, ' ')}) and synced to Supabase.`,
+          });
+        }}
+      />
+
+      {/* QUICK FEATURE SWITCHBOARD MODAL FOR PERMANENT BUSINESS CARDS */}
+      <ListingFeatureSwitchboardModal
+        isOpen={Boolean(switchboardListing)}
+        listing={switchboardListing}
+        onClose={() => setSwitchboardListing(null)}
+        onOpenFullSetup={(targetListing) => {
+          setSwitchboardListing(null);
+          handleOpenEditListing(targetListing);
+        }}
+        onNavigateToPlans={() => {
+          setSwitchboardListing(null);
+          setActiveTab('plans_trials');
+        }}
+        onSaved={async () => {
+          try {
+            const refreshed = await fetchListings(effectiveOwnerId);
+            setSupabaseOwnerListings(refreshed);
+          } catch {
+            // Non-blocking refresh
+          }
+          setStatusBanner({
+            type: 'success',
+            text: 'Hybrid feature switchboard saved immediately.',
           });
         }}
       />

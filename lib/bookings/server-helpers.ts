@@ -365,13 +365,46 @@ export async function assertBookingModuleEnabledForHub(
 }
 
 /**
- * Enforces `public.has_active_booking_entitlement(listing_id, vertical)` via DB RPC.
+ * Enforces `public.has_active_booking_entitlement(listing_id, vertical)` via DB RPC + listing lifecycle & feature_config gate.
  */
 export async function assertListingHasBookingEntitlement(
   supabaseAdmin: SupabaseClient,
   listingId: string,
   vertical: ResourceVertical
 ): Promise<void> {
+  const { data: listingRow } = await supabaseAdmin
+    .from('listings')
+    .select('id, status, lifecycle_status, feature_config, official_asset_type')
+    .eq('id', listingId)
+    .maybeSingle();
+
+  if (listingRow) {
+    const lifecycle = String(listingRow.lifecycle_status || 'active').toLowerCase();
+    const status = String(listingRow.status || 'published').toLowerCase();
+    if (lifecycle === 'plan_paused' || lifecycle === 'stale_paused' || status !== 'published') {
+      throw new BookingApiError(
+        vertical === 'hotel_stay'
+          ? 'This property is currently paused and not accepting new room bookings.'
+          : 'This venue is currently paused and not accepting new slot bookings.',
+        409,
+        'LISTING_PAUSED'
+      );
+    }
+    const fc = asPlainObject(listingRow.feature_config);
+    if (fc.bookings === false) {
+      throw new BookingApiError(
+        vertical === 'hotel_stay'
+          ? 'Online room booking is currently turned off by the host.'
+          : 'Online slot booking is currently turned off by the venue owner.',
+        403,
+        'BOOKING_FEATURE_TOGGLED_OFF'
+      );
+    }
+    if (listingRow.official_asset_type) {
+      return;
+    }
+  }
+
   const { data, error } = await supabaseAdmin.rpc(
     'has_active_booking_entitlement',
     {

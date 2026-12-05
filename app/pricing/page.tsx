@@ -34,7 +34,7 @@ async function fetchInitialPublicPlans(): Promise<PublicComparisonPlan[]> {
       supabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, is_addon, addon_type, max_real_estate_listings, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
         )
         .eq('is_active', true)
         .order('sort_order', { ascending: true }),
@@ -69,7 +69,7 @@ export default async function PricingPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = searchParams ? await searchParams : {};
+  const params = searchParams ? await await searchParams : {};
   const initialPlanSlug =
     typeof params?.plan === 'string' && params.plan.trim()
       ? params.plan.trim()
@@ -80,6 +80,9 @@ export default async function PricingPage({
     rawCycle === 'quarterly' || rawCycle === 'yearly' || rawCycle === 'monthly'
       ? rawCycle
       : undefined;
+  const initialFocusAddons =
+    typeof params?.focus === 'string' &&
+    params.focus.trim().toLowerCase() === 'addons';
 
   const initialPlans = await fetchInitialPublicPlans();
   return (
@@ -87,6 +90,7 @@ export default async function PricingPage({
       initialPlans={initialPlans}
       initialPlanSlug={initialPlanSlug}
       initialBillingCycle={initialBillingCycle}
+      initialFocusAddons={initialFocusAddons}
     />
   );
 }

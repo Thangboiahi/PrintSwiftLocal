@@ -26,6 +26,8 @@ import {
   Truck,
   UtensilsCrossed,
 } from 'lucide-react';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import type { ListingSecondaryAction } from '@/lib/discovery/listing-actions';
 import { ListingMediaGallery } from '@/components/discovery/ListingMediaGallery';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import type { PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
@@ -97,6 +99,8 @@ export interface ListingDetailHeroClientProps {
   }>;
   /** v38d: vertical primary CTA (Order Print / Book Slot / Request Site Visit / …). */
   primaryCta?: ListingHeroPrimaryCta | null;
+  /** v25c: additional live hybrid customer module chips launching UniversalActionHost */
+  secondaryActions?: ListingSecondaryAction[];
   /** Opens UnifiedBookingModal immediately on mount (e.g. from `/listing/[id]?book=1`). */
   autoOpenBookingModal?: boolean;
   initialBookingCheckIn?: string | null;
@@ -181,12 +185,14 @@ export function ListingDetailHeroClient({
   openStatus = null,
   quickFacts = [],
   primaryCta = null,
+  secondaryActions = [],
   autoOpenBookingModal = false,
   initialBookingCheckIn = null,
   initialBookingCheckOut = null,
   initialBookingResourceId = null,
   initialBookingScheduleId = null,
 }: ListingDetailHeroClientProps) {
+  const { startAction } = useUniversalAction();
   const { openShareSheet, openShareToBulletin } = useShare();
   const { isSaved, toggleSave } = useSavedInterests();
   const { hubLocalities } = useAppConfig();
@@ -605,12 +611,57 @@ export function ListingDetailHeroClient({
         )}
       </div>
 
-      {/* 3b. Secondary action strip (44px+): Pick N Drop · Save · Share · Post to Bulletin */}
+      {/* 3b. Secondary action strip (44px+): Hybrid Secondary Actions · Pick N Drop · Save · Share · Post to Bulletin */}
       <div
         data-testid="listing-detail-action-strip"
         className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar px-4 py-3 sm:flex-wrap sm:px-5"
       >
-        {showLegacyBookButton && (
+        {secondaryActions.map((act) => {
+          const IconComp =
+            act.kind === 'print'
+              ? Printer
+              : act.kind === 'shop'
+                ? ShoppingBag
+                : act.kind === 'restaurant'
+                  ? act.initialView === 'reserve'
+                    ? CalendarDays
+                    : UtensilsCrossed
+                  : act.kind === 'booking'
+                    ? CalendarDays
+                    : act.kind === 'visit'
+                      ? Home
+                      : MessageSquare;
+          return (
+            <button
+              key={`sec-${act.key}-${act.initialView || 'default'}`}
+              type="button"
+              onClick={() => {
+                if (act.kind === 'booking') {
+                  setBookingModalOpen(true);
+                  return;
+                }
+                startAction({
+                  kind: act.kind,
+                  listingId,
+                  listingTitle: title,
+                  listingVertical: verticalRootKey ?? null,
+                  listingLocality: locality ?? null,
+                  coordinates: coordinates ?? null,
+                  initialMode: bookingMode ?? null,
+                  initialView: act.initialView ?? null,
+                });
+              }}
+              data-testid={act.testId || `listing-detail-secondary-action-${act.key}`}
+              className="inline-flex shrink-0 min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 hover:bg-[var(--ps-accent)]/18 px-3.5 text-xs font-extrabold text-[var(--ps-accent)] shadow-2xs transition cursor-pointer"
+            >
+              <IconComp className="h-4 w-4" aria-hidden="true" />
+              <span>{act.label}</span>
+            </button>
+          );
+        })}
+
+        {showLegacyBookButton &&
+          !secondaryActions.some((a) => a.kind === 'booking') && (
           <button
             type="button"
             onClick={() => setBookingModalOpen(true)}

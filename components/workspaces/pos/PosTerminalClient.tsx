@@ -1407,20 +1407,30 @@ export function PosTerminalClient({
             </h1>
             <p className="text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
               {isStaffViewer
-                ? 'Managed by Business Owner — Contact owner to upgrade their subscription plan to unlock Point of Sale (POS) Counter billing, barcode scanning, and 80mm thermal receipts.'
-                : 'Point of Sale (POS) Counter billing, barcode scanner, cash register shifts, and 80mm thermal receipts require a subscription plan with POS Counter enabled.'}
+                ? 'Managed by Business Owner — Contact owner to enable Counter POS on their plan or add the Counter POS Desk Add-On.'
+                : 'Counter POS billing, barcode scanner, cash register shifts, and 80mm thermal receipts are available on Business Starter / Pro plans or by stacking the Counter POS Desk Add-On onto any plan (even Default Free Tier).'}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             {!isStaffViewer && (
-              <Link
-                href="/pricing"
-                data-testid="pos-upgrade-gate-pricing-link"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-4 text-sm font-extrabold shadow-xs hover:opacity-95"
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>Upgrade Plan or Start Free Trial</span>
-              </Link>
+              <>
+                <Link
+                  href="/pricing?focus=addons#addons"
+                  data-testid="pos-upgrade-gate-addon-link"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-4 text-sm font-extrabold shadow-xs hover:opacity-95"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span>Get Counter POS Desk Add-On</span>
+                </Link>
+                <Link
+                  href="/workspace/owner?tab=listings"
+                  data-testid="pos-upgrade-gate-features-link"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-sm font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+                >
+                  <Sliders className="h-4 w-4 text-[var(--ps-accent)]" />
+                  <span>Manage Listing Features</span>
+                </Link>
+              </>
             )}
             <Link
               href={backWorkspaceHref}
@@ -1435,28 +1445,48 @@ export function PosTerminalClient({
     );
   }
 
-  // Empty state if operator has zero listings
+  // Empty state if operator has zero POS-enabled permanent business listings
   if (listings.length === 0) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-10">
-        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-4">
+        <div
+          data-testid="pos-no-enabled-business-card"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-4"
+        >
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]">
             <Store className="h-6 w-6" />
           </div>
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <h1 className="text-lg font-extrabold text-[var(--ps-text)]">
-              No Business Linked to POS Yet
+              No POS-Enabled Permanent Business Active
             </h1>
             <p className="text-sm text-[var(--ps-text-muted)] max-w-md mx-auto">
-              Create a Shop, Restaurant, or Print Hub listing (or accept a staff
-              delegation invite) to start billing walk-in customers on the POS
-              terminal.
+              Counter POS is available exclusively for active permanent businesses
+              (Shops, Restaurants, Print &amp; Services — never Real Estate) with{' '}
+              <strong className="text-[var(--ps-text)]">Counter POS</strong> toggled ON
+              in your business card&apos;s <strong className="text-[var(--ps-text)]">Features</strong> switchboard.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             <Link
+              href="/workspace/owner?tab=listings"
+              data-testid="pos-empty-manage-features-link"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-4 text-sm font-extrabold"
+            >
+              <Sliders className="h-4 w-4" />
+              <span>Open My Businesses &amp; Features</span>
+            </Link>
+            <Link
+              href="/pricing?focus=addons#addons"
+              data-testid="pos-empty-addons-link"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-sm font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+            >
+              <Sparkles className="h-4 w-4 text-[var(--ps-accent)]" />
+              <span>Counter POS Desk Add-On</span>
+            </Link>
+            <Link
               href={backWorkspaceHref}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-4 text-sm font-bold"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-sm font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>Go to {backWorkspaceLabel}</span>

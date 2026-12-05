@@ -6,9 +6,13 @@ import {
   CheckCircle2,
   Clock,
   Info,
+  MessageSquare,
 } from 'lucide-react';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
-import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
+import {
+  resolveListingPrimaryAction,
+  toUniversalActionTarget,
+} from '@/lib/discovery/listing-actions';
 import {
   ListingSummarySheetActionsContext,
   ListingSummarySheetShell,
@@ -135,6 +139,21 @@ export function HotelSummaryModal({
       ? `From ${formatBookingInr(minNightlyRate)}/night`
       : null;
 
+  const resourceCount =
+    availability?.resources?.length || Number(summary.resource_count || 0);
+  const primaryAction = useMemo(
+    () =>
+      resolveListingPrimaryAction({
+        ...listing,
+        vertical_summary: {
+          ...(listing.vertical_summary || {}),
+          resource_count: resourceCount,
+        },
+      }),
+    [listing, resourceCount]
+  );
+  const canBookLive = primaryAction.kind === 'booking';
+
   return (
     <ListingSummarySheetShell
       listing={listing}
@@ -159,28 +178,44 @@ export function HotelSummaryModal({
         ) : null
       }
       shortcuts={[
-        {
-          key: 'book_now',
-          label: 'Book Room',
-          icon: BedDouble,
-          onClick: () => {
-            if (onStartInlineBooking) {
-              onClose();
-              onStartInlineBooking({
-                listing,
-                initialCheckIn: checkIn,
-                initialCheckOut: checkOut,
-              });
-              return;
+        canBookLive
+          ? {
+              key: 'book_now',
+              label: primaryAction.label || 'Book Room',
+              icon: BedDouble,
+              onClick: () => {
+                if (onStartInlineBooking) {
+                  onClose();
+                  onStartInlineBooking({
+                    listing,
+                    initialCheckIn: checkIn,
+                    initialCheckOut: checkOut,
+                  });
+                  return;
+                }
+                onClose();
+                const fallbackTarget = toUniversalActionTarget(listing, 'booking', {
+                  initialMode: 'nightly_stay',
+                  initialCheckIn: checkIn,
+                  initialCheckOut: checkOut,
+                });
+                if (fallbackTarget) startAction(fallbackTarget);
+              },
+              tone: 'primary',
+              testId: 'hotel-summary-primary-cta',
             }
-            // Pass 1: no inline host → shared UniversalActionHost
-            onClose();
-            const fallbackTarget = toUniversalActionTarget(listing, 'booking', { initialMode: 'nightly_stay', initialCheckIn: checkIn, initialCheckOut: checkOut });
-            if (fallbackTarget) startAction(fallbackTarget);
-          },
-          tone: 'primary',
-          testId: 'hotel-summary-primary-cta',
-        },
+          : {
+              key: 'enquire',
+              label: 'Enquire',
+              icon: MessageSquare,
+              onClick: () => {
+                onClose();
+                const fallbackTarget = toUniversalActionTarget(listing, 'enquiry');
+                if (fallbackTarget) startAction(fallbackTarget);
+              },
+              tone: 'primary',
+              testId: 'hotel-summary-primary-cta',
+            },
       ]}
       onOpenFullDetails={() => {
         onClose();

@@ -249,6 +249,10 @@ export interface Listing {
     height?: number;
   }> | null;
   boundary_geojson?: unknown;
+  feature_config?: Record<string, boolean> | null;
+  is_primary_free_listing?: boolean | null;
+  official_asset_type?: string | null;
+  attached_hub_ids?: string[] | null;
   title: string;
   category: ListingCategory;
   subcategory: string;

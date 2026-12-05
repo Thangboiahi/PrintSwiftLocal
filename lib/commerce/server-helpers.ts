@@ -200,6 +200,44 @@ export async function assertListingHasCommerceEntitlement(
   listingId: string,
   vertical: 'shop_catalogue' | 'restaurant_food'
 ): Promise<void> {
+  const { data: listingRow } = await supabaseAdmin
+    .from('listings')
+    .select('id, status, lifecycle_status, feature_config, official_asset_type')
+    .eq('id', listingId)
+    .maybeSingle();
+
+  if (listingRow) {
+    const lifecycle = String(listingRow.lifecycle_status || 'active').toLowerCase();
+    const status = String(listingRow.status || 'published').toLowerCase();
+    if (lifecycle === 'plan_paused' || lifecycle === 'stale_paused' || status !== 'published') {
+      throw new CommerceApiError(
+        vertical === 'restaurant_food'
+          ? 'This restaurant is currently paused and not accepting new online food orders.'
+          : 'This storefront is currently paused and not accepting new online orders.',
+        409,
+        'LISTING_PAUSED'
+      );
+    }
+    const fc =
+      listingRow.feature_config &&
+      typeof listingRow.feature_config === 'object' &&
+      !Array.isArray(listingRow.feature_config)
+        ? (listingRow.feature_config as Record<string, unknown>)
+        : {};
+    if (fc[vertical] === false) {
+      throw new CommerceApiError(
+        vertical === 'restaurant_food'
+          ? 'Online food ordering is currently turned off by the restaurant owner.'
+          : 'Online storefront ordering is currently turned off by the shop owner.',
+        403,
+        'COMMERCE_FEATURE_TOGGLED_OFF'
+      );
+    }
+    if (listingRow.official_asset_type) {
+      return;
+    }
+  }
+
   const { data, error } = await supabaseAdmin.rpc(
     'has_active_commerce_entitlement',
     {
