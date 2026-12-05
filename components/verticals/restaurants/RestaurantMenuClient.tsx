@@ -38,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { DietIndicatorSquare } from '@/components/verticals/restaurants/RestaurantSummaryModal';
 import { estimateLocalDeliveryFee } from '@/lib/commerce/pricing-engine';
 import type {
@@ -109,8 +110,9 @@ export function RestaurantMenuClient({
   initialView = null,
   embedded = false,
 }: RestaurantMenuClientProps) {
-  const { user, fullName } = useAuth();
+  const { user, fullName, phone: authPhone } = useAuth();
   const { setStatus } = useAppStatus();
+  const { setActionDirty } = useUniversalAction();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [dietFilter, setDietFilter] = useState<'all' | MenuDietType>('all');
@@ -229,17 +231,84 @@ export function RestaurantMenuClient({
     }
   }, [allowTableBooking, initialView]);
 
+  const prevRestaurantUserIdRef = React.useRef<string>(user?.id || '');
+
   useEffect(() => {
-    if (fullName && !guestName) {
+    if (fullName) {
       let active = true;
       queueMicrotask(() => {
-        if (active) setGuestName(fullName);
+        if (active) setGuestName((prev) => prev || fullName);
       });
       return () => {
         active = false;
       };
     }
-  }, [fullName, guestName]);
+  }, [fullName]);
+
+  useEffect(() => {
+    if (authPhone) {
+      let active = true;
+      queueMicrotask(() => {
+        if (active) setGuestPhone((prev) => prev || authPhone);
+      });
+      return () => {
+        active = false;
+      };
+    }
+  }, [authPhone]);
+
+  useEffect(() => {
+    const nextUserId = user?.id || '';
+    const prevUserId = prevRestaurantUserIdRef.current;
+    prevRestaurantUserIdRef.current = nextUserId;
+
+    if (!nextUserId) {
+      if (prevUserId) {
+        setIsCheckoutOpen(false);
+        setIsTableModalOpen(false);
+        setActiveIntent(null);
+        setPendingOrderDraft(null);
+        setConfirmedOrder(null);
+        setTableConfirmed(null);
+        setCartLines([]);
+        setCartCount(0);
+        setDropoffAddress('');
+        setDropoffCoords(null);
+        setCookingInstructions('');
+        setGuestName('');
+        setGuestPhone('');
+        setSpecialRequest('');
+        setErrorMsg(null);
+        setTableError(null);
+      }
+      return;
+    }
+
+    if (!prevUserId) {
+      setErrorMsg((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+      setTableError((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+    }
+
+    let active = true;
+    supabase
+      .from('profiles')
+      .select('full_name, phone')
+      .eq('id', nextUserId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        const row = data as { full_name?: string | null; phone?: string | null };
+        if (row.full_name) {
+          setGuestName((prev) => prev || row.full_name || '');
+        }
+        if (row.phone) {
+          setGuestPhone((prev) => prev || row.phone || '');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const isKitchenPaused = Boolean(
     mountNowMs > 0 &&
@@ -282,6 +351,20 @@ export function RestaurantMenuClient({
   useEffect(() => {
     setCartCount(totalItems);
   }, [totalItems]);
+
+  const isRestaurantDirty =
+    (!confirmedOrder &&
+      (totalItems > 0 ||
+        Boolean(pendingOrderDraft) ||
+        cookingInstructions.trim().length > 0 ||
+        dropoffAddress.trim().length > 0)) ||
+    (isTableModalOpen &&
+      !tableConfirmed &&
+      (guestPhone.trim().length > 0 || specialRequest.trim().length > 0));
+  useEffect(() => {
+    setActionDirty(isRestaurantDirty);
+    return () => setActionDirty(false);
+  }, [isRestaurantDirty, setActionDirty]);
 
   const subtotalInr = cartLines.reduce((s, l) => s + l.unitPriceInr * l.qty, 0);
   const packagingFeeInr = Math.max(0, Number(profile.packaging_fee_inr || 0));
@@ -1236,12 +1319,20 @@ export function RestaurantMenuClient({
               )}
 
               {!user ? (
-                <Link
-                  href={`/login?next=${encodeURIComponent(`/listing/${listingId}`)}`}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-orange-600 font-bold text-white"
+                <button
+                  type="button"
+                  data-testid="restaurant-checkout-signin-btn"
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('printswift:open-auth-modal')
+                      );
+                    }
+                  }}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white cursor-pointer"
                 >
                   Sign In to Order Food
-                </Link>
+                </button>
               ) : (
                 <button
                   type="submit"
@@ -1394,16 +1485,33 @@ export function RestaurantMenuClient({
                     </p>
                   )}
 
-                  <button
-                    type="submit"
-                    disabled={isSubmittingTable}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSubmittingTable && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    )}
-                    <span>Request Table Reservation</span>
-                  </button>
+                  {!user ? (
+                    <button
+                      type="button"
+                      data-testid="restaurant-table-signin-btn"
+                      onClick={() => {
+                        if (typeof window !== 'undefined') {
+                          window.dispatchEvent(
+                            new CustomEvent('printswift:open-auth-modal')
+                          );
+                        }
+                      }}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white cursor-pointer"
+                    >
+                      <span>Sign In to Reserve Table</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={isSubmittingTable}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSubmittingTable && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      <span>Request Table Reservation</span>
+                    </button>
+                  )}
                 </form>
               )}
             </div>

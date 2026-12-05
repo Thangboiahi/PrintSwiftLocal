@@ -29,6 +29,9 @@ export interface UniversalActionApi {
   startAction: (target: UniversalActionTarget) => void;
   /** 'explore' when the in-map host owns actions, 'modal' elsewhere. */
   host: 'explore' | 'modal' | 'none';
+  /** True when the currently active inline action form/cart has unsaved user edits. */
+  isActionDirty: boolean;
+  setActionDirty: (dirty: boolean) => void;
 }
 
 const UniversalActionContext = createContext<UniversalActionApi | null>(null);
@@ -54,16 +57,21 @@ export function UniversalActionProvider({ children }: { children: React.ReactNod
   const pathname = usePathname();
   const [target, setTarget] = useState<UniversalActionTarget | null>(null);
   const [openedOnPath, setOpenedOnPath] = useState<string | null>(null);
+  const [isActionDirty, setIsActionDirty] = useState(false);
 
   // Route change (e.g. "View full listing") dismisses the modal.
   useEffect(() => {
     if (target && openedOnPath !== null && pathname !== openedOnPath) {
-      queueMicrotask(() => setTarget(null));
+      queueMicrotask(() => {
+        setTarget(null);
+        setIsActionDirty(false);
+      });
     }
   }, [pathname, openedOnPath, target]);
 
   const startAction = useCallback(
     (next: UniversalActionTarget) => {
+      setIsActionDirty(false);
       if (next.kind === 'pnd') {
         setTarget(null);
         router.push(buildPickNDropHref(next));
@@ -75,11 +83,19 @@ export function UniversalActionProvider({ children }: { children: React.ReactNod
     [router, pathname]
   );
 
-  const close = useCallback(() => setTarget(null), []);
+  const close = useCallback(() => {
+    setIsActionDirty(false);
+    setTarget(null);
+  }, []);
 
   const api = useMemo<UniversalActionApi>(
-    () => ({ startAction, host: 'modal' }),
-    [startAction]
+    () => ({
+      startAction,
+      host: 'modal',
+      isActionDirty,
+      setActionDirty: setIsActionDirty,
+    }),
+    [startAction, isActionDirty]
   );
 
   return (
@@ -93,14 +109,36 @@ export function UniversalActionProvider({ children }: { children: React.ReactNod
 /** `/explore` override: routes `startAction` into the Explore panel state machine. */
 export function UniversalActionHostOverride({
   startAction,
+  isActionDirty,
+  onActionDirtyChange,
   children,
 }: {
   startAction: (target: UniversalActionTarget) => void;
+  isActionDirty?: boolean;
+  onActionDirtyChange?: (dirty: boolean) => void;
   children: React.ReactNode;
 }) {
+  const [internalDirty, setInternalDirty] = useState(false);
+  const resolvedDirty = isActionDirty ?? internalDirty;
+  const setActionDirty = useCallback(
+    (dirty: boolean) => {
+      if (onActionDirtyChange) {
+        onActionDirtyChange(dirty);
+      } else {
+        setInternalDirty(dirty);
+      }
+    },
+    [onActionDirtyChange]
+  );
+
   const api = useMemo<UniversalActionApi>(
-    () => ({ startAction, host: 'explore' }),
-    [startAction]
+    () => ({
+      startAction,
+      host: 'explore',
+      isActionDirty: resolvedDirty,
+      setActionDirty,
+    }),
+    [startAction, resolvedDirty, setActionDirty]
   );
   return (
     <UniversalActionContext.Provider value={api}>
@@ -111,6 +149,8 @@ export function UniversalActionHostOverride({
 
 const NAVIGATION_FALLBACK: UniversalActionApi = {
   host: 'none',
+  isActionDirty: false,
+  setActionDirty: () => {},
   startAction: (target) => {
     if (typeof window !== 'undefined') {
       window.location.assign(buildFallbackHref(target.kind, target.listingId));

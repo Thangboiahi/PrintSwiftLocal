@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -11,6 +11,7 @@ import {
   Send,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/ToastProvider';
 import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
@@ -36,6 +37,7 @@ export function EnquiryForm({
   listingTitle,
   embedded = false,
 }: EnquiryFormProps) {
+  const { setActionDirty } = useUniversalAction();
   const [senderName, setSenderName] = useState('');
   const [senderContact, setSenderContact] = useState('');
   const [message, setMessage] = useState('');
@@ -44,6 +46,17 @@ export function EnquiryForm({
   const [isSubmitted, setIsSubmitted] = useState(false);
   const { confirm: confirmEnquiry, dialog: confirmEnquiryDialog } =
     useConfirmDialogState();
+
+  const isDirty =
+    !isSubmitted &&
+    (senderName.trim().length > 0 ||
+      senderContact.trim().length > 0 ||
+      message.trim().length > 0);
+
+  useEffect(() => {
+    setActionDirty(isDirty);
+    return () => setActionDirty(false);
+  }, [isDirty, setActionDirty]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

@@ -47,7 +47,11 @@ import {
   inferFeatureAreaFromPath,
   trackAppEvent,
 } from '@/lib/analytics/track';
-import { setAuthStoreState, type SynchronizedRole } from '@/lib/auth';
+import {
+  isRestrictedOrAuthRoute,
+  setAuthStoreState,
+  type SynchronizedRole,
+} from '@/lib/auth';
 import { clearLegacySupabaseLocalStorage } from '@/lib/supabase/client';
 
 const DiscoveryWorkspace = dynamic(
@@ -158,6 +162,11 @@ function AppShellInner({
   const prevInitialUserIdRef = useRef<string | null | undefined>(initialUserId);
   const refreshDebounceTimerRef = useRef<number | null>(null);
   const lastRefreshAtRef = useRef<number>(0);
+  const pathnameRef = useRef<string>(pathname);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
 
   useEffect(() => {
     if (prevInitialUserIdRef.current !== initialUserId) {
@@ -397,13 +406,22 @@ function AppShellInner({
       if (eventName === 'INITIAL_SESSION' || eventName === 'TOKEN_REFRESHED') {
         return;
       }
-      if (nextUserId === lastSyncedUserIdRef.current) {
+      if (
+        nextUserId === lastSyncedUserIdRef.current &&
+        eventName !== 'USER_UPDATED'
+      ) {
         return;
       }
 
       lastSyncedUserIdRef.current = nextUserId;
       if (!nextUserId || nextUserId !== activeAuthUserId) {
         setOptimisticProfile(null);
+      }
+
+      // On public/interactive routes (/, /explore, /listing/*, /marketplace, /bookings,
+      // /bulletin, /civic), update user-dependent client state in place without refreshing.
+      if (!isRestrictedOrAuthRoute(pathnameRef.current)) {
+        return;
       }
 
       const now = Date.now();
@@ -671,13 +689,7 @@ function AppShellInner({
               void (async () => {
                 setOptimisticProfile(null);
                 clearLegacySupabaseLocalStorage();
-                try {
-                  await handleSignOut();
-                } finally {
-                  if (typeof window !== 'undefined') {
-                    window.location.replace('/');
-                  }
-                }
+                await handleSignOut();
               })();
             }}
             areaUnit={areaUnit}

@@ -92,6 +92,57 @@ export function canRoleAccessAdmin(role?: string | null): boolean {
   return ADMIN_AUTHORIZED_ROLES.has(String(role).trim().toLowerCase());
 }
 
+const RESTRICTED_ROUTE_PREFIXES = [
+  '/onboarding',
+  '/workspace',
+  '/admin',
+  '/profile',
+  '/activity',
+  '/saved',
+] as const;
+
+const AUTH_ROUTE_PREFIXES = ['/login', '/signup'] as const;
+
+function normalizeRoutePathname(pathname?: string | null): string {
+  if (!pathname) return '/';
+  const withoutQuery = pathname.split(/[?#]/)[0] || '/';
+  const trimmed = withoutQuery.trim().toLowerCase();
+  if (!trimmed || trimmed === '/') return '/';
+  return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+}
+
+function matchesRoutePrefixes(
+  pathname: string | null | undefined,
+  prefixes: readonly string[]
+): boolean {
+  const normalized = normalizeRoutePathname(pathname);
+  return prefixes.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`)
+  );
+}
+
+/**
+ * Returns true for authenticated/restricted routes (`/workspace/*`, `/admin*`,
+ * `/profile*`, `/activity*`, `/saved`, `/onboarding`) where signing out must
+ * redirect cleanly back to `/`.
+ */
+export function isRestrictedRoute(pathname?: string | null): boolean {
+  return matchesRoutePrefixes(pathname, RESTRICTED_ROUTE_PREFIXES);
+}
+
+/**
+ * Returns true for explicit auth routes (`/login`, `/signup`) and restricted routes
+ * (`/onboarding`, `/workspace`, `/admin`, `/profile`, `/activity`, `/saved`, including subpaths).
+ * Returns false for public/interactive routes (`/`, `/explore`, `/listing/*`, `/marketplace`,
+ * `/bookings`, `/bulletin`, `/civic`, etc.) where sign-in updates client state in place.
+ */
+export function isRestrictedOrAuthRoute(pathname?: string | null): boolean {
+  return (
+    matchesRoutePrefixes(pathname, AUTH_ROUTE_PREFIXES) ||
+    matchesRoutePrefixes(pathname, RESTRICTED_ROUTE_PREFIXES)
+  );
+}
+
 let serverViewAsRoleOverride: string | null = null;
 
 export function setServerViewAsRoleOverride(role?: string | null): void {
@@ -178,7 +229,9 @@ export interface AuthState {
   actual_role: SynchronizedRole;
   effective_role: SynchronizedRole;
   fullName: string | null;
+  phone: string | null;
   avatarUrl: string | null;
+  profile: Record<string, unknown> | null;
   defaultHubId: string | null;
   managedHubIds: string[];
   hubManagerPermissions: HubManagerPermissionsMap;
@@ -195,7 +248,9 @@ const DEFAULT_AUTH_STATE: AuthState = {
   actual_role: 'visitor',
   effective_role: 'visitor',
   fullName: null,
+  phone: null,
   avatarUrl: null,
+  profile: null,
   defaultHubId: null,
   managedHubIds: [],
   hubManagerPermissions: {},
@@ -311,7 +366,15 @@ function syncAuthSnapshotFromStorage(): void {
       );
       const nextFullName =
         parsed.fullName ?? extractFallbackNameFromUser(nextUser);
+      const nextPhone =
+        typeof parsed.phone === 'string' && parsed.phone.trim()
+          ? parsed.phone.trim()
+          : null;
       const nextAvatarUrl = parsed.avatarUrl ?? null;
+      const nextProfile =
+        parsed.profile && typeof parsed.profile === 'object'
+          ? (parsed.profile as Record<string, unknown>)
+          : null;
       const nextDefaultHubId =
         typeof parsed.defaultHubId === 'string' && parsed.defaultHubId.trim()
           ? parsed.defaultHubId.trim()
@@ -358,7 +421,9 @@ function syncAuthSnapshotFromStorage(): void {
           actual_role: resolvedRealRole,
           effective_role: effectiveRole,
           fullName: nextFullName,
+          phone: nextPhone,
           avatarUrl: nextAvatarUrl,
+          profile: nextProfile,
           defaultHubId: nextDefaultHubId,
           managedHubIds: nextManagedHubIds,
           hubManagerPermissions: nextHubManagerPermissions,
@@ -484,7 +549,9 @@ export function setAuthStoreState(
     fullName: resolvedRaw.user
       ? (resolvedRaw.fullName ?? extractFallbackNameFromUser(resolvedRaw.user))
       : null,
+    phone: resolvedRaw.user ? (resolvedRaw.phone ?? null) : null,
     avatarUrl: resolvedRaw.user ? (resolvedRaw.avatarUrl ?? null) : null,
+    profile: resolvedRaw.user ? (resolvedRaw.profile ?? null) : null,
     defaultHubId: resolvedRaw.user ? (resolvedRaw.defaultHubId ?? null) : null,
     managedHubIds: resolvedRaw.user
       ? Array.isArray(resolvedRaw.managedHubIds)
@@ -510,7 +577,9 @@ export function setAuthStoreState(
     prev.realRole === resolved.realRole &&
     prev.effective_role === resolved.effective_role &&
     prev.fullName === resolved.fullName &&
+    prev.phone === resolved.phone &&
     prev.avatarUrl === resolved.avatarUrl &&
+    prev.profile === resolved.profile &&
     prev.defaultHubId === resolved.defaultHubId &&
     JSON.stringify(prev.managedHubIds) ===
       JSON.stringify(resolved.managedHubIds) &&
@@ -553,6 +622,7 @@ export function setAuthStoreState(
           actual_role: resolved.actual_role,
           effective_role: resolved.effective_role,
           fullName: resolved.fullName,
+          phone: resolved.phone,
           avatarUrl: resolved.avatarUrl,
           defaultHubId: resolved.defaultHubId,
           managedHubIds: resolved.managedHubIds,
@@ -689,6 +759,7 @@ export async function syncAuthenticatedProfileRole(
         is_super_admin?: boolean | null;
         full_name?: string | null;
         name?: string | null;
+        phone?: string | null;
         avatar_url?: string | null;
         map_settings?: unknown;
         default_hub_id?: string | null;
@@ -738,6 +809,7 @@ export async function syncAuthenticatedProfileRole(
       const resolvedName =
         (enrichedProfile.full_name || enrichedProfile.name || fallbackName || '').trim() ||
         null;
+      const resolvedPhone = (enrichedProfile.phone || '').trim() || null;
       const resolvedAvatar = (enrichedProfile.avatar_url || '').trim() || null;
       const resolvedDefaultHubId =
         typeof row.default_hub_id === 'string' && row.default_hub_id.trim()
@@ -818,7 +890,9 @@ export async function syncAuthenticatedProfileRole(
         actual_role: enrichedProfile.actual_role,
         effective_role: enrichedProfile.effective_role,
         fullName: resolvedName,
+        phone: resolvedPhone,
         avatarUrl: resolvedAvatar,
+        profile: enrichedProfile as Record<string, unknown>,
         defaultHubId: resolvedDefaultHubId,
         managedHubIds,
         hubManagerPermissions,
@@ -837,6 +911,11 @@ export async function syncAuthenticatedProfileRole(
   }
 
   const fallbackAvatar = extractFallbackAvatarFromUser(user);
+  const fallbackPhone =
+    typeof user.user_metadata?.phone === 'string' &&
+    user.user_metadata.phone.trim()
+      ? user.user_metadata.phone.trim()
+      : user.phone?.trim() || null;
   setAuthStoreState((prev) => {
     const isSameUser = prev.user?.id === user.id;
     const realRole =
@@ -854,7 +933,9 @@ export async function syncAuthenticatedProfileRole(
       actual_role: realRole,
       effective_role: effectiveRole,
       fullName: (isSameUser ? prev.fullName : null) || fallbackName,
+      phone: (isSameUser ? prev.phone : null) || fallbackPhone,
       avatarUrl: (isSameUser ? prev.avatarUrl : null) || fallbackAvatar,
+      profile: isSameUser ? prev.profile : null,
       defaultHubId: isSameUser ? prev.defaultHubId : null,
       managedHubIds: isSameUser ? prev.managedHubIds : [],
       hubManagerPermissions: isSameUser ? prev.hubManagerPermissions : {},
@@ -916,6 +997,7 @@ export function useAuth(): UseAuthResult {
       const detail = (
         ev as CustomEvent<{
           fullName?: string;
+          phone?: string;
           avatarUrl?: string;
           role?: string;
         }>
@@ -934,7 +1016,18 @@ export function useAuth(): UseAuthResult {
         setAuthStoreState({
           ...snap,
           fullName: detail.fullName || snap.fullName,
+          phone: detail.phone !== undefined ? detail.phone || null : snap.phone,
           avatarUrl: detail.avatarUrl ?? snap.avatarUrl,
+          profile: snap.profile
+            ? {
+                ...snap.profile,
+                ...(detail.fullName ? { full_name: detail.fullName } : {}),
+                ...(detail.phone !== undefined ? { phone: detail.phone } : {}),
+                ...(detail.avatarUrl !== undefined
+                  ? { avatar_url: detail.avatarUrl }
+                  : {}),
+              }
+            : snap.profile,
           realRole,
           role: effectiveRole,
           effective_role: effectiveRole,
@@ -1126,17 +1219,22 @@ export function useAuth(): UseAuthResult {
 
           const isGenuineNewSignIn =
             event === 'SIGNED_IN' && lastDispatchedAuthUserId !== nextUser.id;
+          const isUserUpdated = event === 'USER_UPDATED';
 
           void syncAuthenticatedProfileRole(nextUser, session, true).then(() => {
-            if (
-              typeof window !== 'undefined' &&
-              isGenuineNewSignIn &&
-              lastDispatchedAuthUserId !== nextUser.id
-            ) {
+            if (typeof window === 'undefined') return;
+            if (isGenuineNewSignIn && lastDispatchedAuthUserId !== nextUser.id) {
               lastDispatchedAuthUserId = nextUser.id;
               window.dispatchEvent(
                 new CustomEvent('printswift:auth-changed', {
                   detail: { event, userId: nextUser.id },
+                })
+              );
+            } else if (isUserUpdated) {
+              lastDispatchedAuthUserId = nextUser.id;
+              window.dispatchEvent(
+                new CustomEvent('printswift:auth-changed', {
+                  detail: { event: 'USER_UPDATED', userId: nextUser.id },
                 })
               );
             }
@@ -1145,15 +1243,30 @@ export function useAuth(): UseAuthResult {
           const hadUser = Boolean(getAuthSnapshot().user);
           lastDispatchedAuthUserId = null;
           if (hadUser || event === 'SIGNED_OUT') {
-            void cleanOutStaleSessionOnce();
+            void cleanOutStaleSessionOnce().then(() => {
+              if (typeof window === 'undefined') return;
+              window.dispatchEvent(
+                new CustomEvent('printswift:auth-changed', {
+                  detail: { event: 'SIGNED_OUT', userId: null },
+                })
+              );
+              window.dispatchEvent(new CustomEvent('bookmarks_updated'));
+              window.dispatchEvent(
+                new CustomEvent('printswift:notifications-updated')
+              );
+              if (
+                event === 'SIGNED_OUT' &&
+                isRestrictedRoute(window.location.pathname)
+              ) {
+                hardReloadToHome();
+              }
+            });
           } else {
             clearLegacySupabaseLocalStorage();
             setAuthStoreState({ ...DEFAULT_AUTH_STATE, isLoading: false });
           }
-          // Do NOT call window.location.replace('/') or router.push('/') here:
-          // explicit user Sign Out actions handle navigation directly, while background
-          // token expiry or INITIAL_SESSION checks on public routes (/explore, /bookings, /guides, etc.)
-          // must never bounce the user back to / or trigger reload loops.
+          // Public routes stay in place with private client state cleared;
+          // restricted routes redirect cleanly to `/` on SIGNED_OUT above.
         }
       }
     );
@@ -1201,7 +1314,18 @@ export function useAuth(): UseAuthResult {
     await requestServerSignOut();
     wipeClientAuthStorage();
     setAuthStoreState({ ...DEFAULT_AUTH_STATE, isLoading: false });
-    hardReloadToHome();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('printswift:auth-changed', {
+          detail: { event: 'SIGNED_OUT', userId: null },
+        })
+      );
+      window.dispatchEvent(new CustomEvent('bookmarks_updated'));
+      window.dispatchEvent(new CustomEvent('printswift:notifications-updated'));
+      if (isRestrictedRoute(window.location.pathname)) {
+        hardReloadToHome();
+      }
+    }
   }, []);
 
   return useMemo(() => {
@@ -1216,7 +1340,9 @@ export function useAuth(): UseAuthResult {
       actual_role: state.realRole,
       effective_role: activeEffectiveRole,
       fullName: state.fullName,
+      phone: state.phone,
       avatarUrl: state.avatarUrl,
+      profile: state.profile,
       defaultHubId: state.defaultHubId,
       managedHubIds: state.managedHubIds,
       hubManagerPermissions: state.hubManagerPermissions,
@@ -1233,7 +1359,9 @@ export function useAuth(): UseAuthResult {
     state.role,
     state.realRole,
     state.fullName,
+    state.phone,
     state.avatarUrl,
+    state.profile,
     state.defaultHubId,
     state.managedHubIds,
     state.hubManagerPermissions,

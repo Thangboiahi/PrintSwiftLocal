@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import {
   User,
@@ -23,6 +23,7 @@ import {
   type DevTestAccount,
 } from '@/lib/auth/dev-test-accounts';
 import {
+  isRestrictedOrAuthRoute,
   setAuthStoreState,
   syncAuthenticatedProfileRole,
   type SynchronizedRole,
@@ -62,6 +63,8 @@ export function TestRoleShortcuts({
   compact = false,
 }: TestRoleShortcutsProps) {
   const router = useRouter();
+  const pathname = usePathname() || '';
+  const shouldStayInPlace = compact && !isRestrictedOrAuthRoute(pathname);
   const [loadingRoleId, setLoadingRoleId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -106,8 +109,10 @@ export function TestRoleShortcuts({
     onNotice?.('info', msg);
     onSuccess?.(account);
     onSignedIn?.(account);
-    router.push(account.targetRoute);
-    router.refresh();
+    if (!shouldStayInPlace) {
+      router.push(account.targetRoute);
+      router.refresh();
+    }
   };
 
   const handleQuickRoleSignIn = async (account: DevTestAccount) => {
@@ -166,8 +171,10 @@ export function TestRoleShortcuts({
       onSuccess?.(account);
       onSignedIn?.(account);
 
-      router.push(account.targetRoute);
-      router.refresh();
+      if (!shouldStayInPlace) {
+        router.push(account.targetRoute);
+        router.refresh();
+      }
     } catch (err) {
       const errMsg =
         err instanceof Error

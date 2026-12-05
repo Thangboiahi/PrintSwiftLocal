@@ -34,6 +34,7 @@ import {
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { useRealtimeTableRefresh } from '@/lib/hooks/useRealtimeTableRefresh';
 import {
@@ -190,10 +191,24 @@ export function RealEstateDetailClient({
     (user?.user_metadata?.phone as string) || ''
   );
   const [message, setMessage] = useState<string>('');
+  const [hasUserEditedVisit, setHasUserEditedVisit] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const { confirm: confirmVisit, dialog: confirmVisitDialog } =
     useConfirmDialog();
+  const { setActionDirty } = useUniversalAction();
+
+  const isVisitDirty =
+    isVisitModalOpen &&
+    hasUserEditedVisit &&
+    (!visitRecord ||
+      visitRecord.status === 'cancelled' ||
+      visitRecord.status === 'declined');
+
+  useEffect(() => {
+    setActionDirty(isVisitDirty);
+    return () => setActionDirty(false);
+  }, [isVisitDirty, setActionDirty]);
 
   const isBoosted = Boolean(
     mountNowMs > 0 &&
@@ -274,6 +289,7 @@ export function RealEstateDetailClient({
       }
 
       setVisitRecord(json.visitRequest);
+      setHasUserEditedVisit(false);
       setIsVisitModalOpen(false);
       setStatus(
         'success',
@@ -665,6 +681,7 @@ export function RealEstateDetailClient({
                   value={preferredDate}
                   onChange={(val) => {
                     if (!val) return;
+                    setHasUserEditedVisit(true);
                     setPreferredDate(
                       todayIso && val < todayIso ? todayIso : val
                     );
@@ -676,7 +693,10 @@ export function RealEstateDetailClient({
                 <CustomSelectModal
                   label="Preferred Slot *"
                   value={preferredSlot}
-                  onChange={(val) => setPreferredSlot(val as PropertyVisitSlot)}
+                  onChange={(val) => {
+                    setHasUserEditedVisit(true);
+                    setPreferredSlot(val as PropertyVisitSlot);
+                  }}
                   options={[
                     { value: 'morning', label: 'Morning (9 AM – 12 PM)' },
                     { value: 'afternoon', label: 'Afternoon (12 PM – 4 PM)' },
@@ -691,7 +711,10 @@ export function RealEstateDetailClient({
                   <input
                     required
                     value={requesterName}
-                    onChange={(e) => setRequesterName(e.target.value)}
+                    onChange={(e) => {
+                      setHasUserEditedVisit(true);
+                      setRequesterName(e.target.value);
+                    }}
                     placeholder="Full name"
                     className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
                   />
@@ -703,7 +726,10 @@ export function RealEstateDetailClient({
                     required
                     variant="sm"
                     value={requesterPhone}
-                    onChange={setRequesterPhone}
+                    onChange={(val) => {
+                      setHasUserEditedVisit(true);
+                      setRequesterPhone(val);
+                    }}
                     placeholder="98620 00000"
                   />
                 </div>
@@ -715,7 +741,10 @@ export function RealEstateDetailClient({
                   <textarea
                     rows={2}
                     value={message}
-                    onChange={(e) => setMessage(e.target.value)}
+                    onChange={(e) => {
+                      setHasUserEditedVisit(true);
+                      setMessage(e.target.value);
+                    }}
                     placeholder="Family size, move-in timeline, or questions…"
                     className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 text-xs text-[var(--ps-text)]"
                   />

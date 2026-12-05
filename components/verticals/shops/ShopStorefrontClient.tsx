@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { estimateLocalDeliveryFee } from '@/lib/commerce/pricing-engine';
 import type {
   CommercePaymentRail,
@@ -133,6 +134,7 @@ export function ShopStorefrontClient({
 }: ShopStorefrontClientProps) {
   const { user } = useAuth();
   const { setStatus } = useAppStatus();
+  const { setActionDirty } = useUniversalAction();
 
   const isHydrated = useHydrated();
   const [searchQuery, setSearchQuery] = useState('');
@@ -181,6 +183,28 @@ export function ShopStorefrontClient({
     shopUpi?: { upiId: string; payeeName: string; verified: boolean } | null;
   } | null>(null);
   const [copiedOtp, setCopiedOtp] = useState(false);
+
+  const prevShopUserIdRef = React.useRef<string>(user?.id || '');
+  useEffect(() => {
+    const nextUserId = user?.id || '';
+    const prevUserId = prevShopUserIdRef.current;
+    prevShopUserIdRef.current = nextUserId;
+
+    if (nextUserId && !prevUserId) {
+      setErrorMsg((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+    } else if (!nextUserId && prevUserId) {
+      setIsCheckoutOpen(false);
+      setActiveIntent(null);
+      setPendingOrderDraft(null);
+      setConfirmedOrder(null);
+      setCart({});
+      setCartCount(0);
+      setDropoffAddress('');
+      setDropoffCoords(null);
+      setCustomerNote('');
+      setErrorMsg(null);
+    }
+  }, [user?.id]);
 
   const isBusyPaused = Boolean(
     mountNowMs > 0 &&
@@ -275,6 +299,17 @@ export function ShopStorefrontClient({
   useEffect(() => {
     setCartCount(totalItems);
   }, [totalItems]);
+
+  const isStorefrontDirty =
+    !confirmedOrder &&
+    (totalItems > 0 ||
+      Boolean(pendingOrderDraft) ||
+      customerNote.trim().length > 0 ||
+      dropoffAddress.trim().length > 0);
+  useEffect(() => {
+    setActionDirty(isStorefrontDirty);
+    return () => setActionDirty(false);
+  }, [isStorefrontDirty, setActionDirty]);
 
   // v38d: while the floating cart bar is mounted, flag <html> so the AssistantWidget
   // launcher (z-[55], docks on either edge near the bottom) hides instead of covering it.
@@ -1058,12 +1093,20 @@ export function ShopStorefrontClient({
               )}
 
               {!user ? (
-                <Link
-                  href={`/login?next=${encodeURIComponent(`/listing/${listingId}`)}`}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-sky-600 font-bold text-white"
+                <button
+                  type="button"
+                  data-testid="shop-checkout-signin-btn"
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('printswift:open-auth-modal')
+                      );
+                    }
+                  }}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-sky-600 hover:bg-sky-700 font-bold text-white cursor-pointer"
                 >
                   Sign In to Place Order
-                </Link>
+                </button>
               ) : (
                 <button
                   type="submit"

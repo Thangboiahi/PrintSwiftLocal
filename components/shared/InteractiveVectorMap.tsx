@@ -119,6 +119,7 @@ interface InteractiveVectorMapProps {
   zoom?: number;
   onCameraChange?: (center: LatLngPoint, zoom: number, bounds: MapViewportBounds) => void;
   onViewportChange?: (bounds: MapViewportBounds) => void;
+  onMapIdle?: (center: LatLngPoint, zoom: number, bounds: MapViewportBounds) => void;
   drawnShapes?: DrawnShape[];
   inProgressPoints?: LatLngPoint[];
   selectedShapeId?: string | null;
@@ -154,6 +155,7 @@ export function InteractiveVectorMap({
   zoom: controlledZoom,
   onCameraChange,
   onViewportChange,
+  onMapIdle,
   drawnShapes = [],
   inProgressPoints = [],
   selectedShapeId = null,
@@ -262,6 +264,29 @@ export function InteractiveVectorMap({
     },
     []
   );
+
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleMapIdle = useCallback(
+    (nextCenter: LatLngPoint, nextZoom: number, nextBounds: MapViewportBounds) => {
+      if (!onMapIdle) return;
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+      }
+      idleTimerRef.current = setTimeout(() => {
+        idleTimerRef.current = null;
+        onMapIdle(nextCenter, nextZoom, nextBounds);
+      }, 150);
+    },
+    [onMapIdle]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+      }
+    };
+  }, []);
 
   const updateCamera = useCallback(
     (nextCenter: LatLngPoint, nextZoom: number) => {
@@ -380,6 +405,9 @@ export function InteractiveVectorMap({
       if (!moved && onMapClickLatLng) {
         const pt = clientToLatLng(e.clientX, e.clientY);
         if (pt) onMapClickLatLng(pt);
+      } else if (moved) {
+        const b = computeBounds(center, degPerPx);
+        scheduleMapIdle(center, zoom, b);
       }
     }
     setIsDragging(false);

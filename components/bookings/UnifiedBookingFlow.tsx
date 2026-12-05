@@ -35,6 +35,7 @@ import {
 import { CrossHubBanner } from '@/components/hub/CrossHubBanner';
 import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
 import { BusSeatBookingModal } from '@/components/verticals/bookings/BusSeatBookingModal';
@@ -207,8 +208,9 @@ export function UnifiedBookingFlow({
   onResolvedMetaChange,
   onLiveSummaryChange,
 }: UnifiedBookingFlowProps) {
-  const { user, fullName } = useAuth();
+  const { user, fullName, phone: authPhone } = useAuth();
   const { setStatus } = useAppStatus();
+  const { setActionDirty } = useUniversalAction();
 
   const effectiveListingId = preloadedListing?.id || propListingId || '';
   const hasPreloadedBundle = Boolean(
@@ -573,32 +575,76 @@ export function UnifiedBookingFlow({
     checkinOtp: string;
   } | null>(null);
   const [copiedOtp, setCopiedOtp] = useState(false);
+  const [hasUserEditedFields, setHasUserEditedFields] = useState(false);
 
-  // Pre-fill guest name & phone from signed-in profile
+  const isBookingDirty =
+    !confirmedState &&
+    (hasUserEditedFields ||
+      Boolean(selectedSlotRange) ||
+      selectedAddonKeys.length > 0 ||
+      venueDurationUnits > 1 ||
+      Boolean(pendingConfirmationDraft));
+
   useEffect(() => {
-    if (fullName && !guestName) {
-      setGuestName(fullName);
+    setActionDirty(isBookingDirty);
+    return () => setActionDirty(false);
+  }, [isBookingDirty, setActionDirty]);
+
+  // Pre-fill guest name & phone from signed-in profile in place (without overwriting user edits)
+  // and clear private booking drafts/OTPs cleanly on in-place sign-out.
+  const prevBookingUserIdRef = useRef<string>(user?.id || '');
+  useEffect(() => {
+    if (fullName) {
+      setGuestName((prev) => prev || fullName);
     }
-  }, [fullName, guestName]);
+  }, [fullName]);
 
   useEffect(() => {
-    if (!user?.id) return;
+    if (authPhone) {
+      setGuestPhone((prev) => prev || authPhone);
+    }
+  }, [authPhone]);
+
+  useEffect(() => {
+    const nextUserId = user?.id || '';
+    const prevUserId = prevBookingUserIdRef.current;
+    prevBookingUserIdRef.current = nextUserId;
+
+    if (!nextUserId) {
+      if (prevUserId) {
+        setActivePaymentIntent(null);
+        setPendingConfirmationDraft(null);
+        setConfirmedState(null);
+        setSubmitError(null);
+        setGuestName('');
+        setGuestPhone('');
+      }
+      return;
+    }
+
+    if (!prevUserId) {
+      setSubmitError((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+    }
+
     let active = true;
     supabase
       .from('profiles')
       .select('full_name, phone')
-      .eq('id', user.id)
+      .eq('id', nextUserId)
       .maybeSingle()
       .then(({ data }) => {
         if (!active || !data) return;
         const row = data as { full_name?: string | null; phone?: string | null };
-        if (row.full_name && !guestName) setGuestName(row.full_name);
-        if (row.phone && !guestPhone) setGuestPhone(row.phone);
+        if (row.full_name) {
+          setGuestName((prev) => prev || row.full_name || '');
+        }
+        if (row.phone) {
+          setGuestPhone((prev) => prev || row.phone || '');
+        }
       });
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   // Reset per-resource selections when switching resource
@@ -1812,6 +1858,7 @@ export function UnifiedBookingFlow({
                           value={venueDate}
                           onChange={(val) => {
                             if (!val) return;
+                            setHasUserEditedFields(true);
                             setVenueDate(val < todayYmd ? todayYmd : val);
                           }}
                           clearable={false}
@@ -1856,7 +1903,10 @@ export function UnifiedBookingFlow({
                               aria-checked={isSelected}
                               title={dayTooltip}
                               data-testid={`booking-date-chip-${day.ymd}`}
-                              onClick={() => setVenueDate(day.ymd)}
+                              onClick={() => {
+                                setHasUserEditedFields(true);
+                                setVenueDate(day.ymd);
+                              }}
                               className={`relative min-w-[58px] min-h-[64px] shrink-0 rounded-xl border px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
                                 isSelected
                                   ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
@@ -2058,7 +2108,10 @@ export function UnifiedBookingFlow({
                           <button
                             key={blk}
                             type="button"
-                            onClick={() => setHalfDayBlock(blk)}
+                            onClick={() => {
+                              setHasUserEditedFields(true);
+                              setHalfDayBlock(blk);
+                            }}
                             className={`min-h-[44px] h-11 rounded-xl border px-3 text-xs font-bold capitalize transition-all cursor-pointer ${
                               halfDayBlock === blk
                                 ? 'border-emerald-600 bg-emerald-600 text-white'
@@ -2171,6 +2224,7 @@ export function UnifiedBookingFlow({
                       value={checkIn}
                       onChange={(val) => {
                         if (!val) return;
+                        setHasUserEditedFields(true);
                         const next = val < todayYmd ? todayYmd : val;
                         setCheckIn(next);
                         if (next >= checkOut) {
@@ -2186,6 +2240,7 @@ export function UnifiedBookingFlow({
                       value={checkOut}
                       onChange={(val) => {
                         if (!val) return;
+                        setHasUserEditedFields(true);
                         setCheckOut(
                           val <= checkIn ? addDaysToYmd(checkIn, 1) : val
                         );
@@ -2200,9 +2255,10 @@ export function UnifiedBookingFlow({
                       <div className="flex min-h-[44px] h-11 items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5">
                         <button
                           type="button"
-                          onClick={() =>
-                            setRoomsCount((r) => Math.max(1, r - 1))
-                          }
+                          onClick={() => {
+                            setHasUserEditedFields(true);
+                            setRoomsCount((r) => Math.max(1, r - 1));
+                          }}
                           aria-label="Decrease rooms"
                           className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                         >
@@ -2213,14 +2269,15 @@ export function UnifiedBookingFlow({
                         </span>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            setHasUserEditedFields(true);
                             setRoomsCount((r) =>
                               Math.min(
                                 Math.max(1, remainingUnitsForSelected),
                                 r + 1
                               )
-                            )
-                          }
+                            );
+                          }}
                           aria-label="Increase rooms"
                           className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                         >
@@ -2235,9 +2292,10 @@ export function UnifiedBookingFlow({
                       <div className="flex min-h-[44px] h-11 items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5">
                         <button
                           type="button"
-                          onClick={() =>
-                            setGuestsCount((g) => Math.max(1, g - 1))
-                          }
+                          onClick={() => {
+                            setHasUserEditedFields(true);
+                            setGuestsCount((g) => Math.max(1, g - 1));
+                          }}
                           aria-label="Decrease guests"
                           className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                         >
@@ -2248,7 +2306,8 @@ export function UnifiedBookingFlow({
                         </span>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            setHasUserEditedFields(true);
                             setGuestsCount((g) =>
                               Math.min(
                                 Math.max(
@@ -2258,8 +2317,8 @@ export function UnifiedBookingFlow({
                                 ),
                                 g + 1
                               )
-                            )
-                          }
+                            );
+                          }}
                           aria-label="Increase guests"
                           className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                         >
@@ -2526,7 +2585,10 @@ export function UnifiedBookingFlow({
                     type="text"
                     required
                     value={guestName}
-                    onChange={(e) => setGuestName(e.target.value)}
+                    onChange={(e) => {
+                      setHasUserEditedFields(true);
+                      setGuestName(e.target.value);
+                    }}
                     placeholder="Your full name"
                     className="min-h-[44px] h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                   />
@@ -2537,7 +2599,10 @@ export function UnifiedBookingFlow({
                     label="Mobile / WhatsApp Number"
                     variant="sm"
                     value={guestPhone}
-                    onChange={setGuestPhone}
+                    onChange={(val) => {
+                      setHasUserEditedFields(true);
+                      setGuestPhone(val);
+                    }}
                     placeholder="98620 00000"
                   />
                 </div>
@@ -2551,7 +2616,10 @@ export function UnifiedBookingFlow({
                       <input
                         type="text"
                         value={teamName}
-                        onChange={(e) => setTeamName(e.target.value)}
+                        onChange={(e) => {
+                          setHasUserEditedFields(true);
+                          setTeamName(e.target.value);
+                        }}
                         placeholder="e.g. Lamka FC"
                         className="min-h-[44px] h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                       />
@@ -2565,7 +2633,10 @@ export function UnifiedBookingFlow({
                         min={1}
                         max={selectedResource?.max_guests || 40}
                         value={playerCount}
-                        onChange={(e) => setPlayerCount(e.target.value)}
+                        onChange={(e) => {
+                          setHasUserEditedFields(true);
+                          setPlayerCount(e.target.value);
+                        }}
                         placeholder={
                           selectedResource?.max_guests
                             ? `Up to ${selectedResource.max_guests}`
@@ -2584,7 +2655,10 @@ export function UnifiedBookingFlow({
                   <input
                     type="text"
                     value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
+                    onChange={(e) => {
+                      setHasUserEditedFields(true);
+                      setNotes(e.target.value);
+                    }}
                     placeholder={
                       flowType === 'hotel_stay'
                         ? 'e.g., Late arrival around 8 PM'
@@ -2642,7 +2716,10 @@ export function UnifiedBookingFlow({
                       <input
                         type="checkbox"
                         checked={payFullUpfront}
-                        onChange={(e) => setPayFullUpfront(e.target.checked)}
+                        onChange={(e) => {
+                          setHasUserEditedFields(true);
+                          setPayFullUpfront(e.target.checked);
+                        }}
                         className="h-4 w-4 accent-emerald-600"
                       />
                     </label>
@@ -2700,14 +2777,21 @@ export function UnifiedBookingFlow({
               )}
 
               {!user ? (
-                <Link
-                  href={`/login?next=${encodeURIComponent(loginNextHref)}`}
-                  onClick={onClose}
-                  className={`inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold shadow-xs transition ${primaryBtnClass}`}
+                <button
+                  type="button"
+                  data-testid="booking-signin-btn"
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('printswift:open-auth-modal')
+                      );
+                    }
+                  }}
+                  className={`inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold shadow-xs transition cursor-pointer ${primaryBtnClass}`}
                 >
                   <span>Sign In to Confirm Booking</span>
                   <ArrowRight className="h-4 w-4" />
-                </Link>
+                </button>
               ) : (
                 <button
                   type="submit"

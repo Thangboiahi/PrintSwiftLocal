@@ -192,6 +192,7 @@ import {
 } from '@/components/shared/ThemeSettingsModal';
 import { FloatingMapToolbar } from './FloatingMapToolbar';
 import { DraggablePickNDropHandle } from './DraggablePickNDropHandle';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { BrandStatusLogo } from '@/components/ui/BrandStatusLogo';
 import { ActiveDrawTool, DrawMeasureToolbox } from './DrawMeasureToolbox';
 import { MapActivityStatus } from '@/components/shared/GlobalStatusPill';
@@ -295,6 +296,7 @@ const DESKTOP_PANEL_OPEN_STORAGE_KEY =
 const SPLIT_PCT_STORAGE_KEY = 'printswift_local_split_pct_v1';
 const PSL_LISTINGS_CACHE_PREFIX = 'psl_listings_cache_';
 const PSL_MAP_STATE_PREFIX = 'psl_map_state_';
+const STORAGE_KEY_AUTO_SEARCH_AREA = 'ddoodle_explore_auto_search_area_v1';
 
 function getHubListingsCacheKey(hubSlug: string): string {
   return `${PSL_LISTINGS_CACHE_PREFIX}${(hubSlug || 'churachandpur').trim().toLowerCase()}`;
@@ -2529,6 +2531,39 @@ export function DiscoveryWorkspace({
   // Step 4B: Search Scope ('map_area' = Visible Map Area by default, 'global' = Entire Directory)
   const [searchScope, setSearchScope] =
     useState<DiscoverySearchScope>('map_area');
+  const [autoSearchArea, setAutoSearchArea] = useState<boolean>(false);
+  const autoSearchAreaRef = useRef<boolean>(false);
+  useEffect(() => {
+    autoSearchAreaRef.current = autoSearchArea;
+  }, [autoSearchArea]);
+  const [autoSearchFlashCount, setAutoSearchFlashCount] = useState<number | null>(
+    null
+  );
+  const autoSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSearchFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        if (window.localStorage.getItem(STORAGE_KEY_AUTO_SEARCH_AREA) === '1') {
+          setAutoSearchArea(true);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => {
+      if (autoSearchTimerRef.current) {
+        clearTimeout(autoSearchTimerRef.current);
+        autoSearchTimerRef.current = null;
+      }
+      if (autoSearchFlashTimerRef.current) {
+        clearTimeout(autoSearchFlashTimerRef.current);
+        autoSearchFlashTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Step 4F-B: Geolocation & Configurable Default Map Centre State
   const [isLocating, setIsLocating] = useState<boolean>(false);
@@ -2851,10 +2886,21 @@ export function DiscoveryWorkspace({
     'listings' | 'pick_n_drop' | 'action'
   >('listings');
   const isPickNDropOpen = panelMode === 'pick_n_drop';
+  const panelModeRef = useRef(panelMode);
+  useEffect(() => {
+    panelModeRef.current = panelMode;
+  }, [panelMode]);
   // UniversalActionHost (Pass 1): ONE target for booking / print / restaurant / shop /
   // visit / enquiry. Rendered inside ExploreUnifiedSheet in normal & fullscreen modes.
   const [activeActionTarget, setActiveActionTarget] =
     useState<UniversalActionTarget | null>(null);
+  const [isActionDirty, setIsActionDirty] = useState<boolean>(false);
+  const isActionDirtyRef = useRef<boolean>(false);
+  useEffect(() => {
+    isActionDirtyRef.current = isActionDirty;
+  }, [isActionDirty]);
+  const [pendingSwitchListing, setPendingSwitchListing] =
+    useState<Listing | null>(null);
   // Sheet state saved when an action or fullscreen mode overrides the list view.
   const sheetStateBeforeActionRef = useRef<MobileSheetState | null>(null);
   const sheetStateBeforeFullscreenRef = useRef<MobileSheetState | null>(null);
@@ -5333,6 +5379,122 @@ export function DiscoveryWorkspace({
     printProfilesByListingId,
   ]);
 
+  const computeMatchingListingIdsForBounds = useCallback(
+    (targetBounds: MapViewportBounds): string[] => {
+      if (selectedCategory === 'vehicles') return [];
+      const activeLifecyclePool = publishedListings.filter(
+        (l) => !l.lifecycle_status || l.lifecycle_status === 'active'
+      );
+      const base = filterDiscoveryListings(activeLifecyclePool, {
+        searchQuery: '',
+        searchScope: 'map_area',
+        appliedViewportBounds: targetBounds,
+        selectedCategory: isRealEstateMode ? 'real_estate' : selectedCategory,
+        selectedSubcategoryId,
+        categorySubtreeIdsOrSlugs: activeCategorySubtreeIdsOrSlugs,
+        hubId:
+          activeHubId && !activeHubId.startsWith('fallback-')
+            ? activeHubId
+            : null,
+        selectedPropertyType,
+        selectedLocality,
+        minRating,
+        verifiedOnly,
+        availableOnly,
+        has360Only,
+        hasCatalogueOnly,
+        priceRangeFilter,
+        activeFilterShape,
+        sortBy,
+        mapCenter,
+      });
+
+      const trimmedQuery = searchQuery.trim();
+      return base
+        .filter((l) => {
+          const printProf = printProfilesByListingId[l.id] ?? null;
+          const vertical = resolveListingVertical(l, Boolean(printProf));
+          if (trimmedQuery && !matchesCrossVerticalSearch(l, trimmedQuery)) {
+            return false;
+          }
+          if (selectedVertical !== 'all' && vertical !== selectedVertical) {
+            return false;
+          }
+          if (!showCivicPins && vertical === 'public_civic') {
+            return false;
+          }
+          if (verifiedBoostedOnly) {
+            const isBoostedOrVerified =
+              l.verificationStatus === 'verified_demo' ||
+              isRealEstateBoostActive(l.vertical_summary) ||
+              isOfficialPrintSwiftListing(l, printProf?.isFirstParty);
+            if (!isBoostedOrVerified) return false;
+          }
+          if (
+            selectedPrintCapability !== 'all' &&
+            !matchesPrintCapabilityFilter(printProf, selectedPrintCapability)
+          ) {
+            return false;
+          }
+          if (openNowOnly) {
+            if (l.vertical_summary?.is_kitchen_paused) return false;
+            const isOpen = isListingOpenNowIST(
+              l.daywise_hours,
+              l.opening_hours ||
+                l.businessDetails?.openingHours ||
+                l.sportsDetails?.openingHours ||
+                null,
+              Boolean(l.vertical_summary?.is_24x7)
+            );
+            if (!isOpen) return false;
+          }
+          if (selectedVertical !== 'all' && activeVerticalAttributes.length > 0) {
+            for (const attrKey of activeVerticalAttributes) {
+              if (
+                !matchesVerticalAttributeFilter(
+                  l,
+                  selectedVertical,
+                  attrKey,
+                  printProf
+                )
+              ) {
+                return false;
+              }
+            }
+          }
+          return true;
+        })
+        .map((l) => l.id);
+    },
+    [
+      selectedCategory,
+      publishedListings,
+      isRealEstateMode,
+      selectedSubcategoryId,
+      activeCategorySubtreeIdsOrSlugs,
+      activeHubId,
+      selectedPropertyType,
+      selectedLocality,
+      minRating,
+      verifiedOnly,
+      availableOnly,
+      has360Only,
+      hasCatalogueOnly,
+      priceRangeFilter,
+      activeFilterShape,
+      sortBy,
+      mapCenter,
+      searchQuery,
+      printProfilesByListingId,
+      selectedVertical,
+      showCivicPins,
+      verifiedBoostedOnly,
+      selectedPrintCapability,
+      openNowOnly,
+      activeVerticalAttributes,
+    ]
+  );
+
   const renderVehicleFeedSection = (gridClassName: string) => {
     if (isVehiclesLoading) {
       return (
@@ -5637,78 +5799,198 @@ export function DiscoveryWorkspace({
   ]);
 
   // Step 4B & Phase 57: Confirm "Search This Area" to update viewport-based results with 250ms debounce and guaranteed clearAppStatus() in finally
+  const applyAreaBoundsAndFetch = useCallback(
+    (
+      targetBounds: MapViewportBounds,
+      targetZoom: number,
+      targetCenter: LatLngPoint,
+      options?: { preserveSelection?: boolean; isAuto?: boolean }
+    ) => {
+      if (cameraDebounceRef.current) {
+        clearTimeout(cameraDebounceRef.current);
+        cameraDebounceRef.current = null;
+      }
+      if (searchAreaDebounceRef.current) {
+        clearTimeout(searchAreaDebounceRef.current);
+        searchAreaDebounceRef.current = null;
+      }
+
+      const isAuto = Boolean(options?.isAuto);
+      const preserveSelection = Boolean(options?.preserveSelection);
+
+      suppressNextCameraMoveRef.current = true;
+      setAppliedViewportBounds(targetBounds);
+      appliedBoundsRef.current = targetBounds;
+      setAppliedMapZoom(targetZoom);
+      appliedZoomRef.current = targetZoom;
+      lastFetchedCameraRef.current = {
+        lat: targetCenter.lat,
+        lng: targetCenter.lng,
+        zoom: targetZoom,
+      };
+      setSearchScope('map_area');
+      setHasCameraMoved(false);
+
+      if (
+        !preserveSelection &&
+        selectedListing &&
+        !isPointInViewport(selectedListing.coordinates, targetBounds)
+      ) {
+        setSelectedListingId(null);
+        setSummaryModalListing(null);
+      }
+
+      if (isAuto) {
+        const matchedCount =
+          selectedCategory === 'vehicles'
+            ? filteredVehicleListings.length
+            : computeMatchingListingIdsForBounds(targetBounds).length;
+        setAutoSearchFlashCount(matchedCount);
+        if (autoSearchFlashTimerRef.current) {
+          clearTimeout(autoSearchFlashTimerRef.current);
+        }
+        autoSearchFlashTimerRef.current = setTimeout(() => {
+          autoSearchFlashTimerRef.current = null;
+          setAutoSearchFlashCount(null);
+        }, 3000);
+      } else {
+        setIsLiveFetching(true);
+        setLiveFetchError(null);
+        setUniversalMapStatus('loading');
+        setAppStatus('updating_map');
+      }
+
+      const runFetch = () => {
+        void fetchPublishedListings(targetBounds, {
+          hubId: activeHub?.id || null,
+          hubSlug: activeHub?.slug || null,
+        })
+          .then((remoteData) => {
+            setLivePublishedPayload(remoteData);
+            setHasLoadedLivePayload(true);
+            const currentSlug = activeHub?.slug || activeHubSlug;
+            if (currentSlug) {
+              writeHubListingsCache(currentSlug, remoteData);
+            }
+          })
+          .catch((err) => {
+            if (!isAuto) {
+              setLiveFetchError(
+                err instanceof Error
+                  ? err.message
+                  : 'Failed to fetch published listings from Supabase.'
+              );
+            }
+          })
+          .finally(() => {
+            if (!isAuto) {
+              setIsLiveFetching(false);
+              setUniversalMapStatus('idle');
+              clearAppStatus();
+            }
+          });
+      };
+
+      if (isAuto) {
+        runFetch();
+      } else {
+        searchAreaDebounceRef.current = setTimeout(runFetch, 600);
+      }
+    },
+    [
+      selectedListing,
+      selectedCategory,
+      filteredVehicleListings.length,
+      computeMatchingListingIdsForBounds,
+      activeHub?.id,
+      activeHub?.slug,
+      activeHubSlug,
+    ]
+  );
+
   const handleSearchThisArea = useCallback(() => {
-    if (cameraDebounceRef.current) {
-      clearTimeout(cameraDebounceRef.current);
-      cameraDebounceRef.current = null;
-    }
-    if (searchAreaDebounceRef.current) {
-      clearTimeout(searchAreaDebounceRef.current);
-      searchAreaDebounceRef.current = null;
-    }
-
     const targetBounds = liveMapBoundsRef.current || liveViewportBounds;
-    suppressNextCameraMoveRef.current = true;
-    setAppliedViewportBounds(targetBounds);
-    appliedBoundsRef.current = targetBounds;
-    setAppliedMapZoom(mapZoomLevel);
-    appliedZoomRef.current = mapZoomLevel;
-    lastFetchedCameraRef.current = {
-      lat: mapCenter.lat,
-      lng: mapCenter.lng,
-      zoom: mapZoomLevel,
-    };
-    setSearchScope('map_area');
-    setHasCameraMoved(false);
-    if (
-      selectedListing &&
-      !isPointInViewport(selectedListing.coordinates, targetBounds)
-    ) {
-      setSelectedListingId(null);
-      setSummaryModalListing(null);
-    }
+    applyAreaBoundsAndFetch(targetBounds, mapZoomLevel, mapCenter, {
+      preserveSelection: false,
+      isAuto: false,
+    });
+  }, [applyAreaBoundsAndFetch, liveViewportBounds, mapZoomLevel, mapCenter]);
 
-    setIsLiveFetching(true);
-    setLiveFetchError(null);
-    setUniversalMapStatus('loading');
-    setAppStatus('updating_map');
-
-    searchAreaDebounceRef.current = setTimeout(() => {
-      void fetchPublishedListings(targetBounds, {
-        hubId: activeHub?.id || null,
-        hubSlug: activeHub?.slug || null,
-      })
-        .then((remoteData) => {
-          setLivePublishedPayload(remoteData);
-          setHasLoadedLivePayload(true);
-          const currentSlug = activeHub?.slug || activeHubSlug;
-          if (currentSlug) {
-            writeHubListingsCache(currentSlug, remoteData);
-          }
-        })
-        .catch((err) => {
-          setLiveFetchError(
-            err instanceof Error
-              ? err.message
-              : 'Failed to fetch published listings from Supabase.'
-          );
-        })
-        .finally(() => {
-          setIsLiveFetching(false);
-          setUniversalMapStatus('idle');
-          clearAppStatus();
+  const toggleAutoSearchArea = useCallback(
+    (next: boolean) => {
+      setAutoSearchArea(next);
+      autoSearchAreaRef.current = next;
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEY_AUTO_SEARCH_AREA,
+          next ? '1' : '0'
+        );
+      } catch {
+        // ignore storage errors
+      }
+      if (!next) {
+        if (autoSearchTimerRef.current) {
+          clearTimeout(autoSearchTimerRef.current);
+          autoSearchTimerRef.current = null;
+        }
+        if (autoSearchFlashTimerRef.current) {
+          clearTimeout(autoSearchFlashTimerRef.current);
+          autoSearchFlashTimerRef.current = null;
+        }
+        setAutoSearchFlashCount(null);
+        return;
+      }
+      if (hasCameraMoved && panelModeRef.current !== 'pick_n_drop') {
+        const targetBounds = liveMapBoundsRef.current || liveViewportBounds;
+        applyAreaBoundsAndFetch(targetBounds, mapZoomLevel, mapCenter, {
+          preserveSelection: true,
+          isAuto: true,
         });
-    }, 600);
-  }, [
-    liveViewportBounds,
-    mapCenter.lat,
-    mapCenter.lng,
-    mapZoomLevel,
-    selectedListing,
-    activeHub?.id,
-    activeHub?.slug,
-    activeHubSlug,
-  ]);
+      }
+    },
+    [
+      hasCameraMoved,
+      liveViewportBounds,
+      mapZoomLevel,
+      mapCenter,
+      applyAreaBoundsAndFetch,
+    ]
+  );
+
+  const evaluateAutoSearchOnIdle = useCallback(
+    (cam: { bounds: MapViewportBounds; center: LatLngPoint; zoom: number }) => {
+      if (!autoSearchAreaRef.current || panelModeRef.current === 'pick_n_drop') {
+        return;
+      }
+      if (autoSearchTimerRef.current) {
+        clearTimeout(autoSearchTimerRef.current);
+      }
+      autoSearchTimerRef.current = setTimeout(() => {
+        autoSearchTimerRef.current = null;
+        if (
+          !autoSearchAreaRef.current ||
+          panelModeRef.current === 'pick_n_drop'
+        ) {
+          return;
+        }
+        const prevIds = computeMatchingListingIdsForBounds(
+          appliedBoundsRef.current
+        );
+        const nextIds = computeMatchingListingIdsForBounds(cam.bounds);
+        const prevSet = new Set(prevIds);
+        const idsChanged =
+          prevIds.length !== nextIds.length ||
+          nextIds.some((id) => !prevSet.has(id));
+        if (idsChanged) {
+          applyAreaBoundsAndFetch(cam.bounds, cam.zoom, cam.center, {
+            preserveSelection: true,
+            isAuto: true,
+          });
+        }
+      }, 350);
+    },
+    [computeMatchingListingIdsForBounds, applyAreaBoundsAndFetch]
+  );
 
   // Step 4B Requirement 5 & 7: Switch between Visible Map Area and Entire Directory without clearing query or filters
   const handleSwitchSearchScope = useCallback(
@@ -5799,6 +6081,8 @@ export function DiscoveryWorkspace({
       setIsDrawToolboxOpen(false);
       setActiveDrawTool('none');
 
+      setIsActionDirty(false);
+      setPendingSwitchListing(null);
       setBookingLiveSummary(null);
       bookingLiveSummaryRef.current = null;
       setActiveActionTarget(target);
@@ -5840,6 +6124,8 @@ export function DiscoveryWorkspace({
   );
 
   const handleCloseExploreBooking = useCallback(() => {
+    setIsActionDirty(false);
+    setPendingSwitchListing(null);
     setPanelMode('listings');
     setActiveActionTarget(null);
     setBookingLiveSummary(null);
@@ -6113,11 +6399,12 @@ export function DiscoveryWorkspace({
     ]
   );
 
-  const handlePndDebouncedMapIdle = useCallback(
+  const handleExploreDebouncedMapIdle = useCallback(
     (cam: { bounds: MapViewportBounds; center: LatLngPoint; zoom: number }) => {
       syncCrosshairAtCenter(cam.center);
+      evaluateAutoSearchOnIdle(cam);
     },
-    [syncCrosshairAtCenter]
+    [syncCrosshairAtCenter, evaluateAutoSearchOnIdle]
   );
 
   useEffect(() => {
@@ -6152,6 +6439,31 @@ export function DiscoveryWorkspace({
     suppressNextCameraMoveRef.current = true;
   }, []);
 
+  const applySwitchToListing = useCallback(
+    (target: Listing) => {
+      selectedListingIdBeforeActionRef.current = null;
+      setIsActionDirty(false);
+      setPendingSwitchListing(null);
+      setPanelMode('listings');
+      setActiveActionTarget(null);
+      setBookingLiveSummary(null);
+      bookingLiveSummaryRef.current = null;
+      sheetStateBeforeActionRef.current = null;
+      setDiscoveryMode('map');
+      setSelectedListingId(target.id);
+      setActiveClusterSummary(null);
+      setMobileSheetState('collapsed');
+      recordListingInteraction(target.id, 'viewsCount');
+      handleCenterOnListing(target);
+      if (target.is_civic_record || target.listing_vertical === 'public_civic') {
+        setSummaryModalListing(target);
+      } else {
+        setSummaryModalListing(null);
+      }
+    },
+    [handleCenterOnListing, recordListingInteraction, setMobileSheetState]
+  );
+
   // Select Listing Handler (synchronizes selection + switches to map mode if needed + centers map + collapses mobile sheet to bar)
   // Phase 72-B: public_civic listings terminate directly at CivicSummaryModal (no /listing/[id] detail route)
   const handleSelectListing = useCallback(
@@ -6167,6 +6479,22 @@ export function DiscoveryWorkspace({
         setSummaryModalListing(null);
         handleCenterOnListing(target);
         applyPndListingSnap(target);
+        return;
+      }
+      // Guard active inline/HUD listing action when user taps another map pin
+      if (panelMode === 'action' && activeActionTarget) {
+        if (listingId === activeActionTarget.listingId) {
+          handleCenterOnListing(target);
+          return;
+        }
+        if (!isActionDirtyRef.current) {
+          applySwitchToListing(target);
+          return;
+        }
+        if (typeof document !== 'undefined' && document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => {});
+        }
+        setPendingSwitchListing(target);
         return;
       }
       setDiscoveryMode('map');
@@ -6186,6 +6514,9 @@ export function DiscoveryWorkspace({
       isPickNDropOpen,
       isPndPickerMode,
       pndPickerStep,
+      panelMode,
+      activeActionTarget,
+      applySwitchToListing,
       setMobileSheetState,
       applyPndListingSnap,
     ]
@@ -8321,7 +8652,11 @@ export function DiscoveryWorkspace({
     : 'Booking';
 
   return (
-    <UniversalActionHostOverride startAction={handleStartExploreAction}>
+    <UniversalActionHostOverride
+      startAction={handleStartExploreAction}
+      isActionDirty={isActionDirty}
+      onActionDirtyChange={setIsActionDirty}
+    >
     <div
       data-layout-profile={activeLayoutProfile.profile}
       className={`${
@@ -8943,28 +9278,133 @@ export function DiscoveryWorkspace({
                 </div>
               )}
 
-              {hasCameraMoved && (
+              {isPickNDropOpen ? (
+                !isPndPickerMode &&
+                mobileSheetState === 'collapsed' &&
+                pndPickup &&
+                pndDropoff &&
+                pndRouteMetrics ? (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={() => setMobileSheetState('partial')}
+                    data-testid="pnd-collapsed-route-summary-pill"
+                    style={
+                      isFullscreenMap
+                        ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
+                        : undefined
+                    }
+                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-8 px-3 rounded-full bg-slate-950/90 text-white border border-slate-700/80 shadow-lg backdrop-blur-md text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-slate-900"
+                  >
+                    <span className="tabular-nums">
+                      {pndRouteMetrics.distanceKm.toFixed(1)} km · ~
+                      {pndRouteMetrics.durationMin} min
+                    </span>
+                  </button>
+                ) : pndPinTarget && !isPndPickerMode ? (
+                  <div
+                    data-testid="pnd-map-pin-banner"
+                    style={
+                      isFullscreenMap
+                        ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
+                        : undefined
+                    }
+                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-112px)] flex items-center gap-2 rounded-full border border-emerald-500/50 bg-slate-950/90 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md whitespace-nowrap"
+                  >
+                    <span
+                      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-extrabold ${
+                        pndPinTarget === 'pickup'
+                          ? 'bg-emerald-500'
+                          : 'bg-indigo-500'
+                      }`}
+                    >
+                      {pndPinTarget === 'pickup' ? 'A' : 'B'}
+                    </span>
+                    <span className="truncate">
+                      Tap map for{' '}
+                      {pndPinTarget === 'pickup' ? 'Pickup' : 'Dropoff'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPndPinTarget(null);
+                        if (!isSplitScreen) {
+                          setMobileSheetState('expanded');
+                        }
+                      }}
+                      className="ml-0.5 rounded-full bg-white/15 px-2 py-0.5 text-[10px] hover:bg-white/25 shrink-0 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : null
+              ) : autoSearchArea ? (
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
                   onMouseDown={(e) => e.stopPropagation()}
-                  onClick={handleSearchThisArea}
-                  data-testid="search-this-area-btn"
+                  onClick={() => toggleAutoSearchArea(false)}
+                  data-testid="auto-search-area-pill"
+                  aria-label="Automatic area search is on. Tap to turn off."
+                  title="Automatic area search is on (tap to switch to manual)"
                   style={
                     isFullscreenMap
                       ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
                       : undefined
                   }
-                  className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-7 sm:h-8 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-7 sm:h-8 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-emerald-500/45 shadow-lg text-[var(--ps-text)] hover:border-emerald-500 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[var(--ps-accent)] shrink-0" />
-                  <span className="truncate">
-                    <span className="sm:hidden">Search area</span>
-                    <span className="hidden sm:inline">Search this area</span>
-                    {liveAreaMatchCount > 0 ? ` (${liveAreaMatchCount})` : ''}
+                  <span
+                    className="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate tabular-nums">
+                    {autoSearchFlashCount !== null
+                      ? `Auto · ${autoSearchFlashCount} ${
+                          autoSearchFlashCount === 1 ? 'place' : 'places'
+                        }`
+                      : 'Auto'}
                   </span>
                 </button>
-              )}
+              ) : hasCameraMoved ? (
+                <div
+                  style={
+                    isFullscreenMap
+                      ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
+                      : undefined
+                  }
+                  className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-7 sm:h-8 rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg flex items-center overflow-hidden divide-x divide-[var(--ps-border)]"
+                >
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={handleSearchThisArea}
+                    data-testid="search-this-area-btn"
+                    className="h-full px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-[var(--ps-text)] hover:text-[var(--ps-accent)] transition-colors flex items-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[var(--ps-accent)] shrink-0" />
+                    <span className="truncate">
+                      <span className="sm:hidden">Search area</span>
+                      <span className="hidden sm:inline">Search this area</span>
+                      {liveAreaMatchCount > 0 ? ` (${liveAreaMatchCount})` : ''}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={() => toggleAutoSearchArea(true)}
+                    data-testid="auto-search-area-enable-btn"
+                    aria-label="Enable automatic search as map moves"
+                    title="Enable Auto search when panning"
+                    className="h-full px-2.5 text-[11px] font-bold text-[var(--ps-text-muted)] hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-[var(--ps-surface-alt)]/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Auto
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             {/* Step 4F-B & B-26: Geolocation Status Notification Banner */}
@@ -8974,7 +9414,14 @@ export function DiscoveryWorkspace({
                 role="status"
                 aria-live="polite"
                 className={`absolute ${
-                  hasCameraMoved ? 'top-14' : 'top-2.5'
+                  (isPickNDropOpen
+                    ? (!isPndPickerMode &&
+                        mobileSheetState === 'collapsed' &&
+                        Boolean(pndPickup && pndDropoff && pndRouteMetrics)) ||
+                      (Boolean(pndPinTarget) && !isPndPickerMode)
+                    : autoSearchArea || hasCameraMoved)
+                    ? 'top-14'
+                    : 'top-2.5'
                 } left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-32px)] sm:max-w-md w-max px-3.5 py-2 rounded-xl text-xs shadow-xl backdrop-blur-md flex items-center gap-2.5 ${
                   locationStatus.type === 'success'
                     ? 'bg-emerald-950/90 text-emerald-100 border border-emerald-500/50'
@@ -9100,6 +9547,11 @@ export function DiscoveryWorkspace({
                 setLiveViewportBounds(nextB);
                 setHasCameraMoved(true);
                 setZoomCommand({ targetZoom: nextZ, seq: Date.now() });
+                evaluateAutoSearchOnIdle({
+                  center: mapCenter,
+                  zoom: nextZ,
+                  bounds: nextB,
+                });
               }}
               onZoomOut={() => {
                 if (cameraDebounceRef.current) {
@@ -9113,6 +9565,11 @@ export function DiscoveryWorkspace({
                 setLiveViewportBounds(nextB);
                 setHasCameraMoved(true);
                 setZoomCommand({ targetZoom: nextZ, seq: Date.now() });
+                evaluateAutoSearchOnIdle({
+                  center: mapCenter,
+                  zoom: nextZ,
+                  bounds: nextB,
+                });
               }}
               mobileBottomOffsetClass={mobileToolbarBottomOffsetClass}
               mobileSheetState={mobileSheetState}
@@ -9256,12 +9713,8 @@ export function DiscoveryWorkspace({
               </button>
             </div>
 
-            {/* Pass V7: Compact Horizontal Corner-Docking Pick N Drop Handle (Top-Right by default above Map Toolbox).
-                Hidden while the unified fullscreen PnD or Action sheet is expanded so floating chips never overlap. */}
-            {!(
-              (isFullscreenMap && isPickNDropOpen && mobileSheetState !== 'collapsed' && !isPndPickerMode) ||
-              (isFullscreenMap && isActionOpen && mobileSheetState !== 'collapsed')
-            ) && (
+            {/* Pass V7: Compact Horizontal Corner-Docking Pick N Drop Handle (hidden whenever Pick N Drop is open so bottom/sheet controls own the flow without top-pill clutter) */}
+            {!isPickNDropOpen && (
             <DraggablePickNDropHandle
               mapViewportRef={mapOverlayFrameRef}
               isOpen={isPickNDropOpen}
@@ -9281,7 +9734,7 @@ export function DiscoveryWorkspace({
               }
               onClear={handleResetAndClosePickNDrop}
               onToggle={() => {
-                const wasAlreadyOpen = panelMode === 'pick_n_drop';
+                const wasAlreadyOpen = false;
                 selectedListingIdBeforeActionRef.current = null;
                 setSelectedListingId(null);
                 setSummaryModalListing(null);
@@ -9328,38 +9781,6 @@ export function DiscoveryWorkspace({
                 }
               }}
             />
-            )}
-
-            {/* Phase 60-B/C: Fallback Tap-to-Pin Banner (only shown when crosshair picker is NOT active so dual Dropoff banners never stack) */}
-            {isPickNDropOpen && pndPinTarget && !isPndPickerMode && (
-              <div
-                data-testid="pnd-map-pin-banner"
-                className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-emerald-500/50 bg-slate-950/90 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md"
-              >
-                <span
-                  className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-extrabold ${
-                    pndPinTarget === 'pickup' ? 'bg-emerald-500' : 'bg-indigo-500'
-                  }`}
-                >
-                  {pndPinTarget === 'pickup' ? 'A' : 'B'}
-                </span>
-                <span>
-                  Tap anywhere on the map to place{' '}
-                  {pndPinTarget === 'pickup' ? 'Pickup' : 'Dropoff'} pin
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPndPinTarget(null);
-                    if (!isSplitScreen) {
-                      setMobileSheetState('expanded');
-                    }
-                  }}
-                  className="ml-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] hover:bg-white/25"
-                >
-                  Cancel
-                </button>
-              </div>
             )}
 
             {/* PART D: Contextual Draw & Measure Toolbox (Inside Map Viewport) */}
@@ -9667,7 +10088,7 @@ export function DiscoveryWorkspace({
                   onMapActivityStatusChange={setUniversalMapStatus}
                   onMapDragPanVisibilityChange={handleSetHeaderVisible}
                   suppressNextIdleRef={suppressNextIdleRef}
-                  onDebouncedMapIdle={handlePndDebouncedMapIdle}
+                  onDebouncedMapIdle={handleExploreDebouncedMapIdle}
                 />
 
                 {/* Step 4F-D2 & Phase 25-B: Zillow-Emulation Real Estate Mode Price Bubbles on Property Polygons */}
@@ -9832,6 +10253,10 @@ export function DiscoveryWorkspace({
                   zoom={mapZoomLevel}
                   onCameraChange={(c, z, b) => handleViewportSync(b, c, z)}
                   onViewportChange={handleBoundsOnlySync}
+                  onMapIdle={(c, z, b) => {
+                    handleViewportSync(b, c, z, true);
+                    evaluateAutoSearchOnIdle({ center: c, zoom: z, bounds: b });
+                  }}
                   drawnShapes={drawnShapes}
                   inProgressPoints={inProgressPoints}
                   selectedShapeId={selectedShapeId}
@@ -10278,7 +10703,6 @@ export function DiscoveryWorkspace({
                 panelMode === 'listings' &&
                 el.clientHeight > 0
               ) {
-                handleExploreFeedScroll(el);
                 unifiedSheetScrollTopRef.current = el.scrollTop;
               }
             }}
@@ -10695,6 +11119,31 @@ export function DiscoveryWorkspace({
             seq: Date.now() + Math.random(),
           });
           setShowFirstVisitLocationToast(false);
+        }}
+      />
+      <ConfirmDialog
+        isOpen={Boolean(pendingSwitchListing)}
+        title="Discard current progress?"
+        description={
+          pendingSwitchListing
+            ? `You have unsaved changes for "${
+                activeActionTarget?.listingTitle || 'this listing'
+              }". Switch to "${
+                splitSamplePrefix(pendingSwitchListing.title).title ||
+                pendingSwitchListing.title
+              }" and discard them?`
+            : ''
+        }
+        cancelLabel="Keep Editing"
+        confirmLabel="Discard & Switch"
+        variant="warning"
+        onCancel={() => setPendingSwitchListing(null)}
+        onConfirm={() => {
+          const nextTarget = pendingSwitchListing;
+          setPendingSwitchListing(null);
+          if (nextTarget) {
+            applySwitchToListing(nextTarget);
+          }
         }}
       />
       <Suspense fallback={null}>

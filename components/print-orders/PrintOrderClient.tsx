@@ -42,6 +42,7 @@ import {
 import { CrossHubBanner } from '@/components/hub/CrossHubBanner';
 import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { generateQrCodeDataUrl } from '@/lib/payments/qr-code';
@@ -273,6 +274,7 @@ export function PrintOrderClient({
 }: PrintOrderClientProps) {
   const { user: authUser, session: activeSession } = useAuth();
   const { paymentConfig } = useAppConfig();
+  const { setActionDirty } = useUniversalAction();
   const isAuthenticated = Boolean(authUser?.id || activeSession?.user?.id);
 
   // Determine mode availability
@@ -422,6 +424,54 @@ export function PrintOrderClient({
   const [customConfirmation, setCustomConfirmation] = useState<PrintOrder | null>(
     null
   );
+
+  const isPrintDirty =
+    (!instantConfirmation &&
+      (instantFiles.length > 0 ||
+        stagedInstantPreviews.length > 0 ||
+        instantInstructions.trim().length > 0 ||
+        stapleRequested ||
+        sealedEnvelope ||
+        Boolean(pendingEscrowOrder))) ||
+    (!customConfirmation &&
+      (customFiles.length > 0 ||
+        stagedCustomPreviews.length > 0 ||
+        customInstructions.trim().length > 0));
+
+  useEffect(() => {
+    setActionDirty(isPrintDirty);
+    return () => setActionDirty(false);
+  }, [isPrintDirty, setActionDirty]);
+
+  // In-place auth sync: clear guest auth prompts on sign-in (preserving locally staged files & quote),
+  // and clear user-private server drafts/confirmations on sign-out without page reload.
+  const prevPrintAuthRef = useRef<boolean>(isAuthenticated);
+  useEffect(() => {
+    const wasAuthenticated = prevPrintAuthRef.current;
+    prevPrintAuthRef.current = isAuthenticated;
+
+    if (isAuthenticated && !wasAuthenticated) {
+      setUploadError((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+      setSubmitError((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+      setCustomUploadError((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+      setCustomSubmitError((prev) => (prev && /sign in/i.test(prev) ? null : prev));
+    } else if (!isAuthenticated && wasAuthenticated) {
+      setInstantConfirmation(null);
+      setCustomConfirmation(null);
+      setPendingEscrowOrder(null);
+      setActivePaymentIntent(null);
+      setInstantOrderId(null);
+      setCustomOrderId(null);
+      setInstantFiles((prev) => prev.filter((f) => !f.storage_object_key));
+      setCustomFiles((prev) => prev.filter((f) => !f.storage_object_key));
+    }
+  }, [isAuthenticated]);
+
+  const openInPlaceAuthModal = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('printswift:open-auth-modal'));
+    }
+  }, []);
 
   // File input refs, staged local blobs, & object URL registry for leak-free revocation
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -1647,22 +1697,27 @@ export function PrintOrderClient({
           /* LIVE ORDERING EXPERIENCE (TAB A: INSTANT PRINT, TAB B: CUSTOM)    */
           /* ================================================================= */
           <div className="space-y-4">
-            {/* Sign-in Prompt if guest */}
+            {/* Sign-in Prompt if guest — opens AuthModal in-place so staged files & map state stay intact */}
             {!isAuthenticated && (
-              <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div
+                data-testid="print-signin-lock-banner"
+                className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
                 <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-medium">
                   <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>
                     Sign in to upload documents securely into the private print vault and receive your 4-digit Collection OTP.
                   </span>
                 </div>
-                <Link
-                  href="/login"
-                  className="inline-flex h-8 items-center gap-1 rounded-xl bg-theme-primary px-3 text-xs font-bold text-theme-primary-foreground hover:opacity-95 transition-opacity shrink-0"
+                <button
+                  type="button"
+                  onClick={openInPlaceAuthModal}
+                  data-testid="print-signin-banner-btn"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-theme-primary-foreground hover:opacity-95 transition-opacity shrink-0 cursor-pointer"
                 >
                   <span>Sign In</span>
                   <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+                </button>
               </div>
             )}
 
@@ -2045,12 +2100,6 @@ export function PrintOrderClient({
                                     type="button"
                                     data-testid="print-upload-pdf-btn"
                                     onClick={() => {
-                                      if (!isAuthenticated) {
-                                        setUploadError(
-                                          'Please sign in first to upload documents for printing.'
-                                        );
-                                        return;
-                                      }
                                       pdfInputRef.current?.click();
                                     }}
                                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
@@ -2062,12 +2111,6 @@ export function PrintOrderClient({
                                     type="button"
                                     data-testid="print-upload-photos-btn"
                                     onClick={() => {
-                                      if (!isAuthenticated) {
-                                        setUploadError(
-                                          'Please sign in first to upload documents for printing.'
-                                        );
-                                        return;
-                                      }
                                       photoInputRef.current?.click();
                                     }}
                                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 transition-colors cursor-pointer"
@@ -3242,29 +3285,42 @@ export function PrintOrderClient({
                               </div>
                             )}
 
-                            <button
-                              type="button"
-                              disabled={
-                                isSubmitting || isQuoting || !isAuthenticated
-                              }
-                              data-testid="print-submit-order-btn"
-                              onClick={() => void handleSubmitInstantOrder()}
-                              className="w-full min-h-[44px] rounded-xl bg-theme-primary text-theme-primary-foreground text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer shadow-xs"
-                            >
-                              {isSubmitting ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <Wallet className="h-4 w-4" />
-                              )}
-                              <span>
-                                {isSubmitting
-                                  ? uploadProgressText || 'Submitting Order...'
-                                  : (forcedEscrow ||
-                                        selectedRail === 'platform_escrow')
-                                    ? `Proceed to Payment · ${formatInr(quoteSnapshot.total_amount_inr)}`
-                                    : `Confirm Print Order · ${formatInr(quoteSnapshot.total_amount_inr)}`}
-                              </span>
-                            </button>
+                            {!isAuthenticated ? (
+                              <button
+                                type="button"
+                                data-testid="print-submit-signin-btn"
+                                onClick={openInPlaceAuthModal}
+                                className="w-full min-h-[44px] rounded-xl bg-theme-primary text-theme-primary-foreground text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity cursor-pointer shadow-xs"
+                              >
+                                <Lock className="h-4 w-4" />
+                                <span>
+                                  Sign In to Submit · {formatInr(quoteSnapshot.total_amount_inr)}
+                                </span>
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isSubmitting || isQuoting}
+                                data-testid="print-submit-order-btn"
+                                onClick={() => void handleSubmitInstantOrder()}
+                                className="w-full min-h-[44px] rounded-xl bg-theme-primary text-theme-primary-foreground text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer shadow-xs"
+                              >
+                                {isSubmitting ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <Wallet className="h-4 w-4" />
+                                )}
+                                <span>
+                                  {isSubmitting
+                                    ? uploadProgressText || 'Submitting Order...'
+                                    : (forcedEscrow ||
+                                          selectedRail === 'platform_escrow')
+                                      ? `Proceed to Payment · ${formatInr(quoteSnapshot.total_amount_inr)}`
+                                      : `Confirm Print Order · ${formatInr(quoteSnapshot.total_amount_inr)}`}
+                                </span>
+                              </button>
+                            )}
                           </div>
                         ) : null}
                       </aside>
@@ -3396,9 +3452,9 @@ export function PrintOrderClient({
                           />
                           <button
                             type="button"
-                            disabled={isUploadingCustom || !isAuthenticated}
+                            disabled={isUploadingCustom}
                             onClick={() => customFileInputRef.current?.click()}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
                           >
                             {isUploadingCustom ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin text-theme-primary" />
@@ -3559,23 +3615,36 @@ export function PrintOrderClient({
                         <span className="text-[11px] text-[var(--ps-text-muted)]">
                           Files auto-deleted 48h after completion.
                         </span>
-                        <button
-                          type="submit"
-                          disabled={isSubmittingCustom || !isAuthenticated}
-                          data-testid="custom-submit-quote-btn"
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
-                        >
-                          {isSubmittingCustom ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Sparkles className="h-4 w-4" />
-                          )}
-                          <span>
-                            {isSubmittingCustom
-                              ? 'Sending Request...'
-                              : 'Request Shop Quote'}
-                          </span>
-                        </button>
+                        {!isAuthenticated ? (
+                          <button
+                            type="button"
+                            onClick={openInPlaceAuthModal}
+                            data-testid="custom-submit-signin-btn"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground hover:opacity-95 transition-opacity cursor-pointer"
+                          >
+                            <Lock className="h-3.5 w-3.5" />
+                            <span>Sign In to Request Quote</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            type="submit"
+                            disabled={isSubmittingCustom}
+                            data-testid="custom-submit-quote-btn"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
+                          >
+                            {isSubmittingCustom ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-4 w-4" />
+                            )}
+                            <span>
+                              {isSubmittingCustom
+                                ? 'Sending Request...'
+                                : 'Request Shop Quote'}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     </form>
                   )}

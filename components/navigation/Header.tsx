@@ -361,6 +361,10 @@ export function Header({
     let active = true;
 
     const handleBookmarksUpdated = async () => {
+      if (!activeUserId) {
+        if (active) setSyncedBookmarkCount(null);
+        return;
+      }
       let localCount: number | null = null;
       try {
         const raw = window.localStorage.getItem('printswift_local_demo_state_v1');
@@ -397,6 +401,7 @@ export function Header({
       }
     };
 
+    void handleBookmarksUpdated();
     window.addEventListener('bookmarks_updated', handleBookmarksUpdated);
     return () => {
       active = false;
@@ -670,10 +675,10 @@ export function Header({
       }
 
       if (target instanceof HTMLElement) {
-        // v35a: Never let console sidebars, drawers, or horizontal tab rails toggle the global sticky header
+        // v35a: Never let console sidebars, drawers, horizontal tab rails, or ExploreUnifiedSheet scrollers toggle the global sticky header
         if (
           target.closest(
-            '[data-console-nav="true"], [data-console-drawer="true"], aside, [role="tablist"]'
+            '[data-console-nav="true"], [data-console-drawer="true"], [data-explore-sheet-scroll="true"], aside, [role="tablist"]'
           )
         ) {
           return;
@@ -751,7 +756,7 @@ export function Header({
       resolvedRealRole === 'super_admin' ||
       canRoleAccessAdmin(effectiveRole));
 
-  // Pass R2: Fetch and cache get_user_operational_hats RPC when signed in
+  // Pass R2: Fetch and cache get_user_operational_hats RPC when signed in (re-syncs on role/profile updates)
   useEffect(() => {
     let active = true;
     if (!activeUserId || !isSupabaseConfigured()) {
@@ -763,10 +768,12 @@ export function Header({
         active = false;
       };
     }
-    if (hatsCacheUserRef.current === activeUserId) {
-      return;
-    }
-    const loadHats = async () => {
+
+    const cacheKey = `${activeUserId}:${effectiveRole}`;
+    const loadHats = async (force = false) => {
+      if (!force && hatsCacheUserRef.current === cacheKey) {
+        return;
+      }
       try {
         const { data, error } = await supabase.rpc(
           'get_user_operational_hats',
@@ -776,7 +783,7 @@ export function Header({
           return;
         }
         const raw = data as Record<string, unknown>;
-        hatsCacheUserRef.current = activeUserId;
+        hatsCacheUserRef.current = cacheKey;
         setOperationalHats({
           platform_role: String(raw.platform_role || effectiveRole || 'visitor'),
           owned_listings_count: Number(raw.owned_listings_count ?? 0),
@@ -796,9 +803,18 @@ export function Header({
         // Non-blocking fallback to effectiveRole
       }
     };
-    void loadHats();
+
+    void loadHats(false);
+    const handleAuthOrProfileRefresh = () => {
+      hatsCacheUserRef.current = '';
+      void loadHats(true);
+    };
+    window.addEventListener('printswift:profile-updated', handleAuthOrProfileRefresh);
+    window.addEventListener('printswift:auth-changed', handleAuthOrProfileRefresh);
     return () => {
       active = false;
+      window.removeEventListener('printswift:profile-updated', handleAuthOrProfileRefresh);
+      window.removeEventListener('printswift:auth-changed', handleAuthOrProfileRefresh);
     };
   }, [activeUserId, effectiveRole]);
 
@@ -862,7 +878,14 @@ export function Header({
 
   // Realtime toast pop when a new notification inserts for the signed-in user
   useEffect(() => {
-    if (!activeUserId || !isSupabaseConfigured()) return;
+    if (!activeUserId || !isSupabaseConfigured()) {
+      queueMicrotask(() => {
+        setRealtimeToast(null);
+        setIsNotificationsOpen(false);
+        setIsRoleToggleOpen(false);
+      });
+      return;
+    }
     let dismissTimer: number | null = null;
     const unsubscribe = subscribeToMyNotifications(
       activeUserId,
@@ -993,8 +1016,9 @@ export function Header({
     };
   }, [activeUserId]);
 
-  const dropdownNotifications: LiveNotificationRecord[] =
-    hasLoadedNotifications && isSupabaseConfigured()
+  const dropdownNotifications: LiveNotificationRecord[] = !isAuthenticated
+    ? []
+    : hasLoadedNotifications && isSupabaseConfigured()
       ? liveNotifications
       : storeNotifications.slice(0, 20).map((item) => ({
           ...item,
@@ -1006,8 +1030,9 @@ export function Header({
           created_at: item.createdAt,
         }));
 
-  const resolvedUnreadNotificationsCount =
-    hasLoadedNotifications && isSupabaseConfigured()
+  const resolvedUnreadNotificationsCount = !isAuthenticated
+    ? 0
+    : hasLoadedNotifications && isSupabaseConfigured()
       ? Math.max(
           liveNotifications.filter((n) => n.is_read === false).length,
           liveBadges.unreadNotifications

@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -981,7 +982,11 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     const syncNotifications = () => {
-      fetchMyNotifications(activeAuthUser?.id)
+      if (!activeAuthUser?.id) {
+        setNotifications([]);
+        return;
+      }
+      fetchMyNotifications(activeAuthUser.id)
         .then((rows) => {
           if (!active) return;
           setNotifications(rows);
@@ -1156,9 +1161,21 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
 
   // Phase 49-P: Sync savedListingIds with Supabase profiles.saved_listing_ids
   const activeAuthUserId = activeAuthUser?.id || '';
+  const prevAuthUserIdRef = useRef<string>('');
 
   useEffect(() => {
-    if (!activeAuthUserId || !isSupabaseConfigured()) return;
+    const prevUserId = prevAuthUserIdRef.current;
+    prevAuthUserIdRef.current = activeAuthUserId;
+
+    if (!activeAuthUserId) {
+      if (prevUserId) {
+        setSavedListingIds([]);
+        queueMicrotask(() => emitBookmarkChange());
+      }
+      return;
+    }
+
+    if (!isSupabaseConfigured()) return;
     let active = true;
 
     const syncRemoteBookmarks = async () => {
@@ -1176,6 +1193,7 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
             (id): id is string => typeof id === 'string' && id.trim().length > 0
           );
           setSavedListingIds(validIds);
+          emitBookmarkChange();
         }
       } catch {
         // Ignore non-fatal bookmark fetch error
@@ -2645,6 +2663,8 @@ export {
   getEffectiveRoleWithOverride,
   getPreviewHubSlugCookie,
   getViewAsRoleCookie,
+  isRestrictedOrAuthRoute,
+  isRestrictedRoute,
   setAuthStoreState,
   setServerViewAsRoleOverride,
   syncAuthenticatedProfileRole,

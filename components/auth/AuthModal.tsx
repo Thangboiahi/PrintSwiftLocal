@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   AlertCircle,
@@ -19,7 +20,10 @@ import {
   isSupabaseConfigured,
   supabase,
 } from '@/lib/supabase/client';
-import { syncAuthenticatedProfileRole } from '@/lib/auth';
+import {
+  isRestrictedOrAuthRoute,
+  syncAuthenticatedProfileRole,
+} from '@/lib/auth';
 import { isDemoAuthEnabled, sanitizeRelativeNextPath } from '@/lib/env';
 import {
   EMAIL_REGEX,
@@ -50,9 +54,11 @@ export function AuthModal({
   const router = useRouter();
   const pathname = usePathname() || '';
   const isStandaloneAuthPage = pathname === '/login' || pathname === '/signup';
+  const isRestrictedOrAuth = isRestrictedOrAuthRoute(pathname);
 
   const [view, setView] = useState<AuthView>(initialView);
   const [nextPath, setNextPath] = useState<string>('/');
+  const [hasExplicitNextParam, setHasExplicitNextParam] = useState(false);
 
   // Form values
   const [fullName, setFullName] = useState('');
@@ -83,7 +89,18 @@ export function AuthModal({
     void Promise.resolve().then(() => {
       if (cancelled) return;
       const params = new URLSearchParams(window.location.search);
-      const safeNext = sanitizeRelativeNextPath(params.get('next'), '/');
+      const rawNext = params.get('next');
+      const hasExplicitNext = Boolean(rawNext && rawNext.trim().length > 0);
+      setHasExplicitNextParam(hasExplicitNext);
+      const currentFallback = isStandaloneAuthPage
+        ? '/'
+        : sanitizeRelativeNextPath(
+            `${window.location.pathname}${window.location.search}`,
+            '/'
+          );
+      const safeNext = hasExplicitNext
+        ? sanitizeRelativeNextPath(rawNext, currentFallback)
+        : currentFallback;
       setNextPath(safeNext);
       const oauthErr = params.get('error');
       if (oauthErr === 'access_denied') {
@@ -103,7 +120,7 @@ export function AuthModal({
     return () => {
       cancelled = true;
     };
-  }, [modalOpen]);
+  }, [modalOpen, isStandaloneAuthPage]);
 
   const markTouched = (field: string) => {
     setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
@@ -218,6 +235,14 @@ export function AuthModal({
   };
 
   const routeAfterEmailAuth = async (userId: string) => {
+    // Public/interactive routes (/, /explore, /listing/*, /marketplace, /bookings, /bulletin, /civic):
+    // Keep map camera, open ExploreUnifiedSheet, staged print files, and cart intact.
+    // Auth store & live profile are already synced in place — close modal without reload/refresh/redirect.
+    if (!isRestrictedOrAuth) {
+      onClose();
+      return;
+    }
+
     try {
       const { data: profileRow } = await supabase
         .from('profiles')
@@ -246,7 +271,7 @@ export function AuthModal({
             ? `/onboarding?next=${encodeURIComponent(nextPath)}`
             : '/onboarding';
         router.push(dest);
-      } else {
+      } else if (isStandaloneAuthPage || hasExplicitNextParam) {
         router.push(nextPath || '/');
       }
       router.refresh();
@@ -254,7 +279,9 @@ export function AuthModal({
       if (!isStandaloneAuthPage) {
         onClose();
       }
-      router.push(nextPath || '/');
+      if (isStandaloneAuthPage || hasExplicitNextParam) {
+        router.push(nextPath || '/');
+      }
       router.refresh();
     }
   };
@@ -292,7 +319,7 @@ export function AuthModal({
           );
         }
 
-        await syncAuthenticatedProfileRole(data.user, data.session ?? null);
+        await syncAuthenticatedProfileRole(data.user, data.session ?? null, true);
         await routeAfterEmailAuth(data.user.id);
         return;
       }
@@ -321,7 +348,7 @@ export function AuthModal({
         }
 
         if (data.session && data.user) {
-          await syncAuthenticatedProfileRole(data.user, data.session);
+          await syncAuthenticatedProfileRole(data.user, data.session, true);
           await routeAfterEmailAuth(data.user.id);
           return;
         }
@@ -358,9 +385,9 @@ export function AuthModal({
     }
   };
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4 overflow-y-auto overscroll-none"
+      className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4 overflow-y-auto overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="dd-auth-modal-title"
@@ -704,6 +731,12 @@ export function AuthModal({
       </div>
     </div>
   );
+
+  if (!isStandaloneAuthPage && typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+
+  return modalContent;
 }
 
 export default AuthModal;

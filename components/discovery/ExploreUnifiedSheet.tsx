@@ -857,8 +857,7 @@ export function ExploreUnifiedSheet({
 
       {/* Scrollable content body: stays mounted across collapsed/half/expanded and normal/fullscreen */}
       <div
-        id="explore-scroll-container"
-        data-explore-scroll="true"
+        data-explore-sheet-scroll="true"
         ref={scrollContainerRef}
         onScroll={(e) => {
           onScrollBody?.(e.currentTarget);

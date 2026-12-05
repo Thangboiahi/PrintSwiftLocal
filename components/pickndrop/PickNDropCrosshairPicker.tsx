@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -80,7 +80,7 @@ export function PickNDropCrosshairPicker({
   isRouting = false,
   routeError = null,
   verticalOffsetPx = 0,
-  topOffsetPx = 12,
+  topOffsetPx: _topOffsetPx = 12,
   routeMetrics = null,
   snappedListing = null,
   onSelectStep,
@@ -118,15 +118,15 @@ export function PickNDropCrosshairPicker({
   const isPickingDropoff = activeStep === 'dropoff';
   const isReady = activeStep === 'ready' && Boolean(pickup && dropoff);
 
-  const instructionText = isPickingPickup
+  const shortTipText = isPickingPickup
     ? dropoff
-      ? 'Pan to reposition Point A (Pickup) — Point B stays pinned on the map.'
-      : 'Pan the map so the green A crosshair tip sits on your Pickup spot, or tap any business pin.'
+      ? 'Pan map to adjust Pickup (A) · Point B stays pinned'
+      : 'Pan map or tap a business pin for Pickup (A)'
     : isPickingDropoff
       ? pickup
-        ? 'Pan to place Point B (Dropoff) — Point A stays visible on the map.'
-        : 'Pan the map so the blue B crosshair tip sits on your Dropoff spot.'
-      : 'Route ready! Tap A or B anytime to adjust either pin, or continue to booking.';
+        ? 'Pan map to place Dropoff (B) · Point A stays pinned'
+        : 'Pan map or tap a business pin for Dropoff (B)'
+      : 'Tap A or B anytime to adjust route';
 
   return (
     <>
@@ -194,76 +194,54 @@ export function PickNDropCrosshairPicker({
         </div>
       )}
 
-      {/* 2. Top-Layer Non-Blocking Guidance Hint (strictly contained inside map viewport, z-[32]) */}
-      <AnimatePresence>
-        {tipsVisible && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.16 }}
-            data-testid="pnd-picker-instructions-pill"
-            style={{
-              top:
-                topOffsetPx <= 64
-                  ? `calc(${topOffsetPx}px + env(safe-area-inset-top, 0px))`
-                  : `${topOffsetPx}px`,
-            }}
-            className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-[32] w-max max-w-[min(260px,calc(100%-96px))] px-1"
-          >
-            <div className="pointer-events-none rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md px-3 py-2 shadow-xl text-xs">
-              <div className="flex items-start gap-2">
-                <span
-                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold text-white ${
-                    isPickingPickup
-                      ? 'bg-emerald-600'
-                      : isPickingDropoff
-                        ? 'bg-indigo-600'
-                        : 'bg-teal-600'
-                  }`}
-                >
-                  {isPickingPickup ? 'A' : isPickingDropoff ? 'B' : '✓'}
-                </span>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-[11px] font-medium leading-snug text-[var(--ps-text)]">
-                    {instructionText}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="pnd-picker-tips-hide-perm-btn"
-                      onClick={() => {
-                        writePickerTipsPermanentlyHidden(true);
-                        setTipsVisible(false);
-                      }}
-                      className="pointer-events-auto text-[10px] font-bold text-[var(--ps-text-muted)] hover:text-rose-600 dark:hover:text-rose-400 underline cursor-pointer"
-                    >
-                      Don&apos;t show again
-                    </button>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  data-testid="pnd-picker-tips-hide-temp-btn"
-                  onClick={() => setTipsVisible(false)}
-                  aria-label="Dismiss hint"
-                  className="pointer-events-auto -mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-bg)] hover:text-[var(--ps-text)] cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 3. Bottom-of-Map Picker Action Dock (z-[30]) */}
+      {/* 2. Bottom-of-Map Picker Action Dock (z-[30]) */}
       <div
         data-testid="pnd-picker-action-dock"
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-[30] w-[min(94%,450px)] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/98 backdrop-blur-md p-3 shadow-2xl space-y-2.5 text-xs"
+        className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-[30] w-[min(94%,450px)] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/98 backdrop-blur-md p-3 shadow-2xl space-y-2 text-xs"
       >
+        {/* Slim Single-Line Dismissible Guidance Tip inside Dock Header */}
+        {tipsVisible && (
+          <div
+            data-testid="pnd-picker-instructions-pill"
+            className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/90 px-2.5 py-1 text-[11px]"
+          >
+            <span
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                isPickingPickup
+                  ? 'bg-emerald-500'
+                  : isPickingDropoff
+                    ? 'bg-indigo-500'
+                    : 'bg-teal-500'
+              }`}
+              aria-hidden="true"
+            />
+            <p className="min-w-0 flex-1 truncate font-medium text-[var(--ps-text)]">
+              {shortTipText}
+            </p>
+            <button
+              type="button"
+              data-testid="pnd-picker-tips-hide-perm-btn"
+              onClick={() => {
+                writePickerTipsPermanentlyHidden(true);
+                setTipsVisible(false);
+              }}
+              className="shrink-0 text-[10px] font-bold text-[var(--ps-text-muted)] hover:text-rose-600 dark:hover:text-rose-400 underline whitespace-nowrap cursor-pointer"
+            >
+              Don&apos;t show again
+            </button>
+            <button
+              type="button"
+              data-testid="pnd-picker-tips-hide-temp-btn"
+              onClick={() => setTipsVisible(false)}
+              aria-label="Dismiss hint"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         {/* Optional Listing-Pin Snap Chip */}
         {snappedListing && !isReady && (
           <div
