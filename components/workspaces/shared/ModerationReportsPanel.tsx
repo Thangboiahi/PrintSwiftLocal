@@ -262,11 +262,11 @@ export function ModerationReportsPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1 text-xs font-semibold">
+          <div className="inline-flex h-8 items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setStatusFilter('pending')}
-              className={`min-h-[36px] rounded-lg px-2.5 cursor-pointer ${
+              className={`h-7 rounded-md px-2.5 cursor-pointer ${
                 statusFilter === 'pending'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                   : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -277,7 +277,7 @@ export function ModerationReportsPanel({
             <button
               type="button"
               onClick={() => setStatusFilter('all')}
-              className={`min-h-[36px] rounded-lg px-2.5 cursor-pointer ${
+              className={`h-7 rounded-md px-2.5 cursor-pointer ${
                 statusFilter === 'all'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                   : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -289,7 +289,7 @@ export function ModerationReportsPanel({
           <button
             type="button"
             onClick={() => void loadReports()}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -302,7 +302,7 @@ export function ModerationReportsPanel({
         <button
           type="button"
           onClick={() => setSubTab('listing_issues')}
-          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold cursor-pointer ${
+          className={`inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold cursor-pointer ${
             subTab === 'listing_issues'
               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
               : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
@@ -319,7 +319,7 @@ export function ModerationReportsPanel({
         <button
           type="button"
           onClick={() => setSubTab('review_reports')}
-          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold cursor-pointer ${
+          className={`inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold cursor-pointer ${
             subTab === 'review_reports'
               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
               : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
@@ -358,7 +358,7 @@ export function ModerationReportsPanel({
               <div
                 key={rep.id}
                 data-testid={`listing-issue-report-${rep.id}`}
-                className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
@@ -386,7 +386,7 @@ export function ModerationReportsPanel({
                   </div>
                   <Link
                     href={`/listing/${encodeURIComponent(rep.listing_id)}`}
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-accent)] hover:border-[var(--ps-accent)]"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-accent)] hover:border-[var(--ps-accent)]"
                   >
                     <span>Inspect</span>
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -405,14 +405,14 @@ export function ModerationReportsPanel({
                         }))
                       }
                       placeholder="Optional note for submitter…"
-                      className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                      className="h-9 flex-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
                     />
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         disabled={busyId === rep.id}
                         onClick={() => void handleResolveListingIssue(rep.id, 'resolved')}
-                        className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                        className="inline-flex h-8 sm:h-9 flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>Mark Resolved</span>
@@ -421,7 +421,7 @@ export function ModerationReportsPanel({
                         type="button"
                         disabled={busyId === rep.id}
                         onClick={() => void handleResolveListingIssue(rep.id, 'rejected')}
-                        className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 text-xs font-bold text-rose-700 dark:text-rose-300 cursor-pointer disabled:opacity-50"
+                        className="inline-flex h-8 sm:h-9 flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 cursor-pointer disabled:opacity-50"
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         <span>Reject</span>
@@ -447,7 +447,7 @@ export function ModerationReportsPanel({
             <div
               key={rep.id}
               data-testid={`review-report-${rep.id}`}
-              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+              className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
@@ -486,7 +486,7 @@ export function ModerationReportsPanel({
                     type="button"
                     disabled={busyId === rep.id}
                     onClick={() => void handleResolveReviewReport(rep, 'remove_review')}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                    className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 px-3 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
                   >
                     <XCircle className="h-3.5 w-3.5" />
                     <span>Remove Review</span>
@@ -495,7 +495,7 @@ export function ModerationReportsPanel({
                     type="button"
                     disabled={busyId === rep.id}
                     onClick={() => void handleResolveReviewReport(rep, 'dismiss')}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-bold text-[var(--ps-text)] cursor-pointer disabled:opacity-50"
+                    className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer disabled:opacity-50"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
                     <span>Keep Review &amp; Dismiss</span>

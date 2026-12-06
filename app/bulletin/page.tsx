@@ -1182,7 +1182,7 @@ export default function BulletinPage() {
     <ModulePausedGuard module="bulletin">
     <div
       data-testid="bulletin-route-page"
-      className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-5 sm:py-6 space-y-5 bg-[var(--ps-bg)] text-[var(--ps-text)]"
+      className="mx-auto w-full max-w-6xl px-3 sm:px-6 py-4 sm:py-5 space-y-4 bg-[var(--ps-bg)] text-[var(--ps-text)]"
     >
       {/* Header + Dense Search & Category Pills */}
       <section className="space-y-3 border-b border-[var(--ps-border)] pb-4">
@@ -1230,7 +1230,7 @@ export default function BulletinPage() {
               disabled={isInitialLoading}
               aria-label="Refresh bulletin feed"
               title="Refresh feed"
-              className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
+              className="h-9 w-9 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
             >
               <RotateCcw
                 className={`w-4 h-4 ${isInitialLoading ? 'animate-spin' : ''}`}
@@ -1245,7 +1245,7 @@ export default function BulletinPage() {
             <Link
               href="/pricing"
               data-testid="bulletin-plans-link"
-              className="min-h-[44px] min-w-0 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)]/50 transition-colors whitespace-nowrap"
+              className="h-9 min-w-0 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)]/50 transition-colors whitespace-nowrap"
             >
               <span>Plans &amp; Pricing</span>
             </Link>
@@ -1256,9 +1256,9 @@ export default function BulletinPage() {
                 setIsComposerOpen(true);
               }}
               data-testid="bulletin-post-btn"
-              className="min-h-[44px] min-w-0 px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shadow-2xs cursor-pointer"
+              className="h-9 min-w-0 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shadow-2xs cursor-pointer"
             >
-              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="sm:hidden">Post</span>
               <span className="hidden sm:inline">Post Bulletin</span>
             </button>
@@ -1266,7 +1266,7 @@ export default function BulletinPage() {
           </div>
         </div>
 
-        {/* Horizontal Category Filter Pills (44px touch targets) */}
+        {/* Horizontal Category Filter Pills */}
         <div
           role="tablist"
           aria-label="Filter bulletins by category"
@@ -1285,7 +1285,7 @@ export default function BulletinPage() {
                   setSelectedCategory(opt.id);
                   setSelectedSubcategoryId('all');
                 }}
-                className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors border cursor-pointer ${
+                className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors border cursor-pointer ${
                   isActive
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
                     : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1298,7 +1298,7 @@ export default function BulletinPage() {
 
           <span
             aria-hidden="true"
-            className="mx-0.5 h-5 w-px shrink-0 bg-[var(--ps-border)]"
+            className="mx-0.5 h-4 w-px shrink-0 bg-[var(--ps-border)]"
           />
 
           <button
@@ -1313,13 +1313,13 @@ export default function BulletinPage() {
                 void fetchBulletinsPage(0, false);
               }
             }}
-            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors border cursor-pointer ${
+            className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors border cursor-pointer ${
               followingOnly
                 ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
                 : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
             }`}
           >
-            <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <UserCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span>Following</span>
           </button>
 
@@ -1336,13 +1336,13 @@ export default function BulletinPage() {
               }
               setMyAreaOnly((prev) => !prev);
             }}
-            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors border cursor-pointer ${
+            className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors border cursor-pointer ${
               myAreaOnly
                 ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
                 : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
             }`}
           >
-            <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span>
               My Area
               {favoriteLocalities.length > 0
@@ -1361,7 +1361,7 @@ export default function BulletinPage() {
             <button
               type="button"
               onClick={() => setSelectedSubcategoryId('all')}
-              className={`h-7 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 selectedSubcategoryId === 'all'
                   ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/40'
                   : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
@@ -1378,7 +1378,7 @@ export default function BulletinPage() {
                   onClick={() =>
                     setSelectedSubcategoryId(isSubActive ? 'all' : sub.id)
                   }
-                  className={`h-7 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isSubActive
                       ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/40'
                       : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
@@ -1481,7 +1481,7 @@ export default function BulletinPage() {
               type="button"
               onClick={() => setIsComposerOpen(true)}
               data-testid="bulletin-zero-data-cta"
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity cursor-pointer"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity cursor-pointer"
             >
               Post the first bulletin
             </button>
@@ -1500,7 +1500,7 @@ export default function BulletinPage() {
                 setFollowingOnly(false);
                 setMyAreaOnly(false);
               }}
-              className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
+              className="h-9 px-3.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
             >
               Reset Filters
             </button>
@@ -1509,7 +1509,7 @@ export default function BulletinPage() {
       ) : (
         /* Live Bulletin Feed Grid */
         <section className="space-y-4 min-w-0">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 min-w-0">
             {displayedBulletins.map((item) => {
               const catMeta = CATEGORY_META[item.category] || CATEGORY_META.notice;
               const CatIcon = catMeta.icon;
@@ -1534,7 +1534,7 @@ export default function BulletinPage() {
                       void handleOpenDetail(item);
                     }
                   }}
-                  className={`group rounded-2xl border bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3 cursor-pointer transition-all hover:border-[var(--ps-accent)]/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+                  className={`group rounded-2xl border bg-[var(--ps-surface)] p-3 sm:p-3.5 min-w-0 flex flex-col justify-between gap-2.5 cursor-pointer transition-all hover:border-[var(--ps-accent)]/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
                     item.is_pinned
                       ? 'border-[var(--ps-accent)]/45 ring-1 ring-[var(--ps-accent)]/15'
                       : 'border-[var(--ps-border)]'
@@ -1593,7 +1593,7 @@ export default function BulletinPage() {
                           }
                           title={isSaved('bulletin', item.id) ? 'Saved' : 'Save bulletin'}
                           data-testid={`bulletin-save-card-${item.id}`}
-                          className={`min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                          className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
                             isSaved('bulletin', item.id)
                               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                               : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/60'
@@ -1717,7 +1717,7 @@ export default function BulletinPage() {
                                     );
                                   }}
                                   data-testid={`bulletin-quick-book-btn-${item.id}`}
-                                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[#047857] px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs hover:bg-[#065f46] transition cursor-pointer"
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#047857] px-2.5 text-[11px] font-bold text-white shadow-2xs hover:bg-[#065f46] transition cursor-pointer"
                                 >
                                   <CalendarDays className="h-3.5 w-3.5" />
                                   <span>Book Now →</span>
@@ -1727,7 +1727,7 @@ export default function BulletinPage() {
                               href={ctaHref}
                               onClick={(e) => e.stopPropagation()}
                               data-testid={`bulletin-linked-entity-cta-${item.id}`}
-                              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+                              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[11px] font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
                             >
                               <span>{ctaLabel}</span>
                             </Link>
@@ -1787,7 +1787,7 @@ export default function BulletinPage() {
                             void toggleFollow('author', item.author_id);
                           }}
                           data-testid={`bulletin-follow-author-card-${item.id}`}
-                          className={`min-h-[40px] sm:min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
+                          className={`h-7 px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
                             isFollowing('author', item.author_id)
                               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                               : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/60'
@@ -1856,9 +1856,9 @@ export default function BulletinPage() {
                         aria-label={`Share ${item.title}`}
                         title="Share bulletin"
                         data-testid={`bulletin-card-share-${item.id}`}
-                        className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
                       >
-                        <Share2 className="w-4 h-4" aria-hidden="true" />
+                        <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -2000,7 +2000,7 @@ export default function BulletinPage() {
                           void toggleFollow('author', activeBulletin.author_id)
                         }
                         data-testid="bulletin-modal-follow-author"
-                        className={`min-h-[40px] sm:min-h-[36px] px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                        className={`h-7 px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
                           isFollowing('author', activeBulletin.author_id)
                             ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                             : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -2035,14 +2035,14 @@ export default function BulletinPage() {
                     }
                     title={isSaved('bulletin', activeBulletin.id) ? 'Saved' : 'Save bulletin'}
                     data-testid="bulletin-modal-save-btn"
-                    className={`min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
                       isSaved('bulletin', activeBulletin.id)
                         ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)]'
                     }`}
                   >
                     <Bookmark
-                      className={`w-4 h-4 ${
+                      className={`w-3.5 h-3.5 ${
                         isSaved('bulletin', activeBulletin.id) ? 'fill-current' : ''
                       }`}
                       aria-hidden="true"
@@ -2053,7 +2053,7 @@ export default function BulletinPage() {
                     onClick={() => setActiveBulletin(null)}
                     aria-label="Close bulletin details"
                     data-testid="bulletin-modal-close-btn"
-                    className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    className="h-8 w-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -2205,7 +2205,7 @@ export default function BulletinPage() {
                                 setActiveBookingListing(target);
                               }}
                               data-testid="bulletin-detail-book-now-btn"
-                              className="min-h-[40px] px-3.5 rounded-xl bg-[#047857] hover:bg-[#065f46] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              className="h-8 sm:h-9 px-3 rounded-lg bg-[#047857] hover:bg-[#065f46] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <CalendarDays className="w-3.5 h-3.5" />
                               <span>Book Now →</span>
@@ -2215,7 +2215,7 @@ export default function BulletinPage() {
                           href={ctaHref}
                           data-testid="bulletin-view-linked-listing"
                           onClick={() => setActiveBulletin(null)}
-                          className="min-h-[40px] px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity shrink-0"
+                          className="h-8 sm:h-9 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity shrink-0"
                         >
                           <span>{ctaLabel}</span>
                         </Link>
@@ -2276,7 +2276,7 @@ export default function BulletinPage() {
                         type="submit"
                         disabled={isSubmittingReport}
                         data-testid="bulletin-submit-report-btn"
-                        className="min-h-[44px] h-11 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                        className="h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
                       >
                         {isSubmittingReport && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2383,7 +2383,7 @@ export default function BulletinPage() {
                           setActiveBookingListing(activeBulletin.linkedListing || null)
                         }
                         data-testid="bulletin-detail-book-now-btn"
-                        className="min-h-[40px] px-3.5 rounded-xl bg-[#047857] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#065f46] transition cursor-pointer"
+                        className="h-8 px-3 rounded-lg bg-[#047857] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#065f46] transition cursor-pointer"
                       >
                         <CalendarDays className="w-3.5 h-3.5" />
                         <span>Book Now</span>
@@ -2421,7 +2421,7 @@ export default function BulletinPage() {
                       });
                     }}
                     data-testid="bulletin-modal-share-btn"
-                    className="min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-8 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>Share</span>
@@ -2434,7 +2434,7 @@ export default function BulletinPage() {
                       setReportFeedback(null);
                     }}
                     data-testid="bulletin-report-btn"
-                    className="min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text-muted)] hover:text-rose-600 hover:border-rose-500/40 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-8 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text-muted)] hover:text-rose-600 hover:border-rose-500/40 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Flag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>Report</span>

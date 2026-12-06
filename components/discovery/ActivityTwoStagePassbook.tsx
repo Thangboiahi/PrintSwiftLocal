@@ -847,7 +847,7 @@ export function ActivityTwoStagePassbook({
                 onClick={() =>
                   setDraftStars((prev) => ({ ...prev, [item.key]: star }))
                 }
-                className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border transition cursor-pointer ${
+                className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border transition cursor-pointer ${
                   filled
                     ? 'border-amber-400 bg-amber-500/15'
                     : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-amber-400/70'
@@ -875,7 +875,7 @@ export function ActivityTwoStagePassbook({
                   key={tag}
                   type="button"
                   onClick={() => togglePndTag(item.key, tag)}
-                  className={`min-h-[44px] rounded-xl border px-3 text-[11px] font-bold transition cursor-pointer ${
+                  className={`h-7 rounded-full border px-2.5 text-[11px] font-bold transition cursor-pointer ${
                     active
                       ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
@@ -903,13 +903,13 @@ export function ActivityTwoStagePassbook({
                   ? 'Optional delivery note...'
                   : 'Add a quick note (optional)...'
               }
-              className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+              className="h-8 sm:h-9 flex-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
             />
             <button
               type="button"
               disabled={isBusy}
               onClick={() => void handleSubmitQuickRating(item, selectedStars)}
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-60 cursor-pointer shrink-0"
+              className="h-8 sm:h-9 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-60 cursor-pointer shrink-0"
             >
               {isBusy ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -972,13 +972,13 @@ export function ActivityTwoStagePassbook({
           aria-selected={stage === 'active'}
           data-testid="passbook-tab-active"
           onClick={() => setStage('active')}
-          className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl border px-4 text-xs font-bold transition cursor-pointer ${
+          className={`h-9 inline-flex items-center gap-2 rounded-lg border px-3.5 text-xs font-bold transition cursor-pointer ${
             stage === 'active'
               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
               : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
           }`}
         >
-          <Clock className="h-4 w-4" />
+          <Clock className="h-3.5 w-3.5" />
           <span>Active Now</span>
           {activeItems.length > 0 && (
             <span
@@ -999,13 +999,13 @@ export function ActivityTwoStagePassbook({
           aria-selected={stage === 'past'}
           data-testid="passbook-tab-past"
           onClick={() => setStage('past')}
-          className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl border px-4 text-xs font-bold transition cursor-pointer ${
+          className={`h-9 inline-flex items-center gap-2 rounded-lg border px-3.5 text-xs font-bold transition cursor-pointer ${
             stage === 'past'
               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
               : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
           }`}
         >
-          <CheckCircle2 className="h-4 w-4" />
+          <CheckCircle2 className="h-3.5 w-3.5" />
           <span>Past &amp; Closed</span>
           <span
             className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
@@ -1040,7 +1040,7 @@ export function ActivityTwoStagePassbook({
                 return (
                   <article
                     key={item.key}
-                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3 shadow-2xs"
+                    className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-3.5 space-y-2.5 shadow-2xs"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1">
@@ -1093,7 +1093,7 @@ export function ActivityTwoStagePassbook({
                           <button
                             type="button"
                             onClick={item.onPrimaryAction}
-                            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
+                            className="h-8 sm:h-9 inline-flex items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
                           >
                             <span>{item.primaryActionLabel || 'Open'}</span>
                             <ArrowUpRight className="h-3.5 w-3.5" />
@@ -1101,7 +1101,7 @@ export function ActivityTwoStagePassbook({
                         ) : item.primaryActionHref ? (
                           <Link
                             href={item.primaryActionHref}
-                            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
+                            className="h-8 sm:h-9 inline-flex items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
                           >
                             <span>{item.primaryActionLabel || 'Open'}</span>
                             <ArrowUpRight className="h-3.5 w-3.5" />
@@ -1139,7 +1139,7 @@ export function ActivityTwoStagePassbook({
                   key={chip.id}
                   type="button"
                   onClick={() => setPastVerticalFilter(chip.id)}
-                  className={`min-h-[44px] shrink-0 rounded-xl border px-3 text-xs font-semibold transition cursor-pointer ${
+                  className={`h-7 shrink-0 rounded-full border px-2.5 text-[11px] font-semibold transition cursor-pointer ${
                     active
                       ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1163,7 +1163,7 @@ export function ActivityTwoStagePassbook({
                 return (
                   <article
                     key={item.key}
-                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3 shadow-2xs"
+                    className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-3.5 space-y-2.5 shadow-2xs"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1">
@@ -1214,7 +1214,7 @@ export function ActivityTwoStagePassbook({
                               toast.success(`Opening ${item.title || 'store'} to reorder in 1-tap…`);
                             }
                           }}
-                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                          className="h-8 sm:h-9 inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>{item.reorderLabel || 'Reorder / Book Again'}</span>

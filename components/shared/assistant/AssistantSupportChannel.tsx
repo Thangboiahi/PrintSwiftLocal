@@ -260,7 +260,8 @@ export function AssistantSupportChannel({
       <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1">
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
             setMode('support');
             setTopic(SUPPORT_TOPICS[0].value);
             setCreatedTicket(null);
@@ -277,7 +278,8 @@ export function AssistantSupportChannel({
         </button>
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
             setMode('suggestion');
             setTopic(SUGGESTION_TOPICS[0].value);
             setCreatedTicket(null);
@@ -340,14 +342,20 @@ export function AssistantSupportChannel({
           />
         </div>
 
-        <CustomSelectModal
-          id="assistant-support-topic"
-          testId="assistant-support-topic-select"
-          label={mode === 'suggestion' ? 'Suggestion Category' : 'Issue Category'}
-          value={topic}
-          onChange={setTopic}
-          options={mode === 'suggestion' ? SUGGESTION_TOPICS : SUPPORT_TOPICS}
-        />
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <CustomSelectModal
+            id="assistant-support-topic"
+            testId="assistant-support-topic-select"
+            label={mode === 'suggestion' ? 'Suggestion Category' : 'Issue Category'}
+            value={topic}
+            onChange={setTopic}
+            options={mode === 'suggestion' ? SUGGESTION_TOPICS : SUPPORT_TOPICS}
+          />
+        </div>
 
         <textarea
           rows={3}

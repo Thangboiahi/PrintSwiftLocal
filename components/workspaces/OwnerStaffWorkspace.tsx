@@ -2030,7 +2030,7 @@ export default function OwnerStaffWorkspace({
             disabled={isLeavingBusiness}
             onClick={() => void handleStaffLeaveBusiness()}
             data-testid="staff-leave-business-btn"
-            className="w-full min-h-[44px] px-3 py-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 text-[11px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
+            className="w-full h-8 px-3 rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 text-[11px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
           >
             {isLeavingBusiness ? 'Leaving…' : 'Leave This Business'}
           </button>
@@ -2058,9 +2058,9 @@ export default function OwnerStaffWorkspace({
           void handleCreateNewListingViaSupabase();
         }}
         data-testid="create-new-listing-btn"
-        className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
+        className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
       >
-        <Plus className="h-4 w-4 shrink-0" />
+        <Plus className="h-3.5 w-3.5 shrink-0" />
         <span>
           {isCreatingSupabaseListing ? 'Creating…' : '+ Add Business / Place'}
         </span>
@@ -2069,9 +2069,9 @@ export default function OwnerStaffWorkspace({
         type="button"
         onClick={() => handleStartNewListing('real_estate')}
         data-testid="create-new-property-btn"
-        className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3.5 py-2 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+        className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
       >
-        <Home className="h-4 w-4 shrink-0" />
+        <Home className="h-3.5 w-3.5 shrink-0" />
         <span>+ Post Property</span>
       </button>
     </div>
@@ -2448,20 +2448,20 @@ export default function OwnerStaffWorkspace({
                     ),
                   });
                 }}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shrink-0 cursor-pointer"
+                className="inline-flex h-8 sm:h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shrink-0 cursor-pointer"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" />
                 Add Product
               </button>
             </div>
           </div>
 
           {/* Product Grid */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {filteredCatalogueProducts.map((prod) => (
               <div
                 key={prod.id}
-                className="flex flex-col justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-xs"
+                className="min-w-0 flex flex-col justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-3.5 shadow-xs"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">
@@ -2504,7 +2504,7 @@ export default function OwnerStaffWorkspace({
                         setEditingProductTouched({});
                         setEditingProduct({ ...prod });
                       }}
-                      className="min-h-[36px] rounded-lg border border-[var(--ps-border)] px-2.5 py-1 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                      className="h-8 rounded-lg border border-[var(--ps-border)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                     >
                       Edit
                     </button>
@@ -2518,7 +2518,7 @@ export default function OwnerStaffWorkspace({
                           name: `${prod.name} (Copy)`,
                         });
                       }}
-                      className="min-h-[36px] rounded-lg border border-[var(--ps-border)] px-2.5 py-1 text-xs font-semibold text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                      className="h-8 rounded-lg border border-[var(--ps-border)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                     >
                       Duplicate
                     </button>
@@ -2546,7 +2546,7 @@ export default function OwnerStaffWorkspace({
                             });
                           })();
                         }}
-                        className="min-h-[36px] rounded-lg border border-rose-500/30 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                        className="h-8 rounded-lg border border-rose-500/30 px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 cursor-pointer"
                       >
                         Delete
                       </button>
@@ -2659,7 +2659,7 @@ export default function OwnerStaffWorkspace({
                       }))
                     }
                     placeholder="e.g. Premium Glossy Business Cards (100 pcs)"
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-sm text-[var(--ps-text)]"
+                    className="mt-1 h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs sm:text-sm text-[var(--ps-text)]"
                   />
                   {(editingProductSubmitted || editingProductTouched.name) &&
                     !editingProduct.name.trim() && (
@@ -2683,7 +2683,7 @@ export default function OwnerStaffWorkspace({
                           category: e.target.value,
                         });
                       }}
-                      className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-sm text-[var(--ps-text)]"
+                      className="mt-1 h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs sm:text-sm text-[var(--ps-text)]"
                     />
                   </div>
                   <div>
@@ -2711,7 +2711,7 @@ export default function OwnerStaffWorkspace({
                           price: true,
                         }))
                       }
-                      className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-sm text-[var(--ps-text)]"
+                      className="mt-1 h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs sm:text-sm text-[var(--ps-text)]"
                     />
                     {(editingProductSubmitted || editingProductTouched.price) &&
                       (!Number.isFinite(editingProduct.price) ||

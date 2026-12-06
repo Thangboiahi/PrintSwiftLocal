@@ -309,7 +309,7 @@ export function BusinessClaimsTab({
           type="button"
           onClick={() => void loadClaims()}
           disabled={isLoading}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface)] cursor-pointer disabled:opacity-50"
+          className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface)] cursor-pointer disabled:opacity-50"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -333,7 +333,7 @@ export function BusinessClaimsTab({
               key={pill.id}
               type="button"
               onClick={() => setStatusFilter(pill.id)}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold transition cursor-pointer ${
                 statusFilter === pill.id
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-sm'
                   : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -353,14 +353,14 @@ export function BusinessClaimsTab({
           ))}
         </div>
 
-        <div className="relative min-w-[240px] max-w-sm w-full">
+        <div className="relative min-w-0 sm:min-w-[240px] max-w-sm w-full">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--ps-text-muted)] pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search business, applicant, phone…"
-            className="w-full min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ps-ring)]"
+            className="w-full h-9 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ps-ring)]"
           />
         </div>
       </div>
@@ -397,7 +397,7 @@ export function BusinessClaimsTab({
             return (
               <div
                 key={claim.id}
-                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs space-y-3.5"
+                className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-3.5 shadow-xs space-y-3"
               >
                 {/* Top row: Business info & status */}
                 <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
@@ -505,7 +505,7 @@ export function BusinessClaimsTab({
                             href={resolvedProof}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-sky-50 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300 border border-sky-500/20 px-3 text-xs font-semibold hover:underline"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-sky-50 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300 border border-sky-500/20 px-2.5 text-xs font-semibold hover:underline"
                           >
                             <ExternalLink className="h-3 w-3" />
                             View Attached Document
@@ -515,7 +515,7 @@ export function BusinessClaimsTab({
                             type="button"
                             onClick={() => void handleResolveProofUrl(claim)}
                             disabled={fetchingProofId === claim.id}
-                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-medium text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-medium text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                           >
                             {fetchingProofId === claim.id ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
@@ -569,7 +569,7 @@ export function BusinessClaimsTab({
                         }))
                       }
                       placeholder="e.g. Verified via shop board photo and trade license…"
-                      className="w-full min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ps-ring)]"
+                      className="w-full h-9 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ps-ring)]"
                     />
 
                     <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -577,7 +577,7 @@ export function BusinessClaimsTab({
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleDecision(claim, 'reject')}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-50 dark:bg-rose-950/20 px-4 text-xs font-semibold text-rose-700 dark:text-rose-300 transition hover:bg-rose-100 cursor-pointer disabled:opacity-40"
+                        className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-50 dark:bg-rose-950/20 px-3.5 text-xs font-semibold text-rose-700 dark:text-rose-300 transition hover:bg-rose-100 cursor-pointer disabled:opacity-40"
                       >
                         {isBusy ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -591,7 +591,7 @@ export function BusinessClaimsTab({
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleDecision(claim, 'approve')}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)] transition shadow-sm cursor-pointer disabled:opacity-40"
+                        className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] transition shadow-sm cursor-pointer disabled:opacity-40"
                       >
                         {isBusy ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />

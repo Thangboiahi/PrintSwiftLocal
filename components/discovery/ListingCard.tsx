@@ -227,8 +227,8 @@ export function ListingCard({
         onSelect();
         onExpandDetails();
       }}
-      className={`group relative w-full max-w-[440px] mx-auto rounded-2xl border bg-[var(--ps-surface)] transition-all duration-150 ease-out cursor-pointer flex flex-col justify-between ${
-        isMobileLandscape ? 'p-2.5 gap-2' : 'p-3 sm:p-3.5 gap-2.5'
+      className={`group relative w-full min-w-0 max-w-[440px] mx-auto rounded-2xl border bg-[var(--ps-surface)] transition-all duration-150 ease-out cursor-pointer flex flex-col justify-between ${
+        isMobileLandscape ? 'p-2.5 gap-2' : 'p-2.5 sm:p-3 gap-2'
       } ${
         isSelected
           ? 'border-[var(--ps-accent)] ring-1 ring-[var(--ps-accent)]/35 shadow-sm bg-[var(--ps-surface-alt)]/30'
@@ -417,7 +417,7 @@ export function ListingCard({
           printProfile={printProfile}
           onBook={onBook}
           onCivicFallback={onExpandDetails}
-          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-3.5 text-xs font-bold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
+          className="inline-flex h-8 sm:h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg,var(--ps-accent))] px-3 text-xs font-semibold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
         />
       </div>
     </div>

@@ -86,9 +86,9 @@ export function ShareButton({
         title={label}
         aria-label={label}
         data-testid={testId}
-        className={`inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer shrink-0 ${className}`}
+        className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer shrink-0 ${className}`}
       >
-        <Share2 className="h-4 w-4" aria-hidden="true" />
+        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
     );
   }
@@ -99,9 +99,9 @@ export function ShareButton({
       onClick={handleClick}
       aria-label={label}
       data-testid={testId}
-      className={`inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer shrink-0 ${className}`}
+      className={`inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer shrink-0 ${className}`}
     >
-      <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <Share2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span>{label}</span>
     </button>
   );

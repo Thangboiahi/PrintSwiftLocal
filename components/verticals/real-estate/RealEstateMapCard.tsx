@@ -204,8 +204,8 @@ export function RealEstateMapCard({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={onOpenSummary}
-      className={`group relative w-full max-w-[440px] mx-auto rounded-2xl border transition-all duration-150 ease-out cursor-pointer ${
-        isMobileLandscape ? 'p-2.5 gap-2' : 'p-3 gap-2.5'
+      className={`group relative w-full min-w-0 max-w-[440px] mx-auto rounded-2xl border transition-all duration-150 ease-out cursor-pointer ${
+        isMobileLandscape ? 'p-2.5 gap-2' : 'p-2.5 sm:p-3 gap-2'
       } flex flex-col justify-between bg-[var(--ps-surface)] ${
         isSelected
           ? 'border-violet-600 dark:border-violet-400 ring-1 ring-violet-500/30 shadow-sm'
@@ -324,7 +324,7 @@ export function RealEstateMapCard({
         <ListingPrimaryActionButton
           listing={item}
           testId={`real-estate-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#6d28d9] px-3.5 text-xs font-bold text-white hover:bg-[#5b21b6] shadow-2xs transition whitespace-nowrap"
+          className="inline-flex h-8 sm:h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#6d28d9] px-3 text-xs font-semibold text-white hover:bg-[#5b21b6] shadow-2xs transition whitespace-nowrap"
         />
       </div>
     </div>

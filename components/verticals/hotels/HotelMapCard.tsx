@@ -73,8 +73,8 @@ export function HotelMapCard({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={onOpenSummary}
-      className={`group relative w-full max-w-[440px] mx-auto rounded-2xl border transition-all duration-150 ease-out cursor-pointer ${
-        isMobileLandscape ? 'p-2.5 gap-2' : 'p-3 gap-2.5'
+      className={`group relative w-full min-w-0 max-w-[440px] mx-auto rounded-2xl border transition-all duration-150 ease-out cursor-pointer ${
+        isMobileLandscape ? 'p-2.5 gap-2' : 'p-2.5 sm:p-3 gap-2'
       } flex flex-col justify-between bg-[var(--ps-surface)] ${
         isSelected
           ? 'border-indigo-600 dark:border-indigo-400 ring-1 ring-indigo-500/30 shadow-sm'
@@ -175,7 +175,7 @@ export function HotelMapCard({
           listing={item}
           onBook={onBook}
           testId={`hotel-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
+          className="inline-flex h-8 sm:h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
         />
       </div>
     </div>

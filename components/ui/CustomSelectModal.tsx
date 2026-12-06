@@ -97,7 +97,10 @@ export function CustomSelectModal({
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-label={label || placeholder}
-        onClick={() => {
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
           if (!disabled) setIsOpen(true);
         }}
         className={`w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${triggerClassName}`.trim()}
@@ -123,6 +126,7 @@ export function CustomSelectModal({
           <AnimatePresence>
             {isOpen && (
               <motion.div
+                data-custom-select-portal="true"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -131,6 +135,7 @@ export function CustomSelectModal({
                   e.stopPropagation();
                   setIsOpen(false);
                 }}
+                onMouseDown={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
                 data-testid={testId ? `${testId}-backdrop` : 'custom-select-backdrop'}
                 onWheel={(e) => e.preventDefault()}
@@ -140,12 +145,15 @@ export function CustomSelectModal({
                   role="dialog"
                   aria-modal="true"
                   aria-label={label || placeholder}
+                  data-custom-select-portal="true"
+                  data-portal-modal="true"
                   data-testid={testId ? `${testId}-modal` : 'custom-select-modal'}
                   initial={{ opacity: 0, y: 16, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 16, scale: 0.96 }}
                   transition={{ type: 'spring', damping: 26, stiffness: 320 }}
                   onClick={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onPointerDown={(e) => e.stopPropagation()}
                   onWheel={(e) => e.stopPropagation()}
                   className="relative z-[131] pointer-events-auto w-full max-w-sm max-h-[80dvh] overflow-hidden bg-[var(--ps-surface)] text-[var(--ps-text)] rounded-2xl shadow-2xl border border-[var(--ps-border)] flex flex-col"
@@ -159,7 +167,10 @@ export function CustomSelectModal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsOpen(false)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsOpen(false);
+                  }}
                   aria-label="Close selection modal"
                   data-testid="custom-select-close-btn"
                   className="min-w-[44px] min-h-[44px] -mr-1.5 inline-flex items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
@@ -183,7 +194,12 @@ export function CustomSelectModal({
                       role="radio"
                       aria-checked={isSelected}
                       data-testid={`custom-select-option-${opt.value}`}
-                      onClick={() => handleSelectOption(opt.value)}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectOption(opt.value);
+                      }}
                       className={`w-full min-h-[44px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                         isSelected
                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] font-bold'

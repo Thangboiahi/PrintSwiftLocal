@@ -270,7 +270,7 @@ export function SupportAndIdeasTab() {
           type="button"
           onClick={() => void loadMessages()}
           disabled={isLoading}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface)] cursor-pointer disabled:opacity-50"
+          className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface)] cursor-pointer disabled:opacity-50"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -284,7 +284,7 @@ export function SupportAndIdeasTab() {
         <button
           type="button"
           onClick={() => setTypeFilter('all')}
-          className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition cursor-pointer ${
+          className={`inline-flex h-8 sm:h-9 items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition cursor-pointer ${
             typeFilter === 'all'
               ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-sm'
               : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -305,7 +305,7 @@ export function SupportAndIdeasTab() {
         <button
           type="button"
           onClick={() => setTypeFilter('support')}
-          className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition cursor-pointer ${
+          className={`inline-flex h-8 sm:h-9 items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition cursor-pointer ${
             typeFilter === 'support'
               ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-sm'
               : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -327,7 +327,7 @@ export function SupportAndIdeasTab() {
         <button
           type="button"
           onClick={() => setTypeFilter('suggestion')}
-          className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition cursor-pointer ${
+          className={`inline-flex h-8 sm:h-9 items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition cursor-pointer ${
             typeFilter === 'suggestion'
               ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-sm'
               : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -363,7 +363,7 @@ export function SupportAndIdeasTab() {
               key={pill.id}
               type="button"
               onClick={() => setStatusFilter(pill.id)}
-              className={`inline-flex min-h-[38px] items-center rounded-lg px-3 text-xs font-medium transition cursor-pointer ${
+              className={`inline-flex h-7 items-center rounded-full px-2.5 text-[11px] font-medium transition cursor-pointer ${
                 statusFilter === pill.id
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-semibold'
                   : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -374,14 +374,14 @@ export function SupportAndIdeasTab() {
           ))}
         </div>
 
-        <div className="relative min-w-[240px] max-w-sm w-full">
+        <div className="relative min-w-0 sm:min-w-[240px] max-w-sm w-full">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--ps-text-muted)] pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search code, sender, email, msg…"
-            className="w-full min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ps-ring)]"
+            className="w-full h-9 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ps-ring)]"
           />
         </div>
       </div>
@@ -414,7 +414,7 @@ export function SupportAndIdeasTab() {
             return (
               <div
                 key={item.id}
-                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs space-y-3.5"
+                className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-3.5 shadow-xs space-y-3"
               >
                 {/* Header row: Ticket Code, Type Badge, Status Badge, Timestamp */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
@@ -553,7 +553,7 @@ export function SupportAndIdeasTab() {
                       type="button"
                       disabled={isSubmitting || !draft.trim()}
                       onClick={() => void handleSendReply(item.id, 'replied')}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-4 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface)] cursor-pointer disabled:opacity-40"
+                      className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface)] cursor-pointer disabled:opacity-40"
                     >
                       {isSubmitting ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -567,7 +567,7 @@ export function SupportAndIdeasTab() {
                       type="button"
                       disabled={isSubmitting || !draft.trim()}
                       onClick={() => void handleSendReply(item.id, 'resolved')}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)] transition shadow-sm cursor-pointer disabled:opacity-40"
+                      className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] transition shadow-sm cursor-pointer disabled:opacity-40"
                     >
                       {isSubmitting ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

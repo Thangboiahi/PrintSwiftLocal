@@ -2359,7 +2359,7 @@ export default function HubManagerWorkspace({
   const hubContextSlot = (
     <div
       data-testid="hub-manager-nav-hub-badge"
-      className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5"
+      className="flex min-h-[36px] items-center gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5"
     >
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-theme-primary text-theme-primary-foreground">
         <MapPin className="h-3.5 w-3.5" />
@@ -2534,68 +2534,68 @@ export default function HubManagerWorkspace({
           )}
 
           {/* 6 Hub KPI Tiles */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5 space-y-1">
-              <div className="flex items-center justify-between text-xs text-[var(--ps-text-muted)]">
-                <span className="font-semibold">Listings in Hub</span>
-                <Store className="h-4 w-4 text-theme-primary" />
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+            <div className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3 space-y-1">
+              <div className="flex items-center justify-between gap-1 text-xs text-[var(--ps-text-muted)]">
+                <span className="font-semibold truncate">Listings in Hub</span>
+                <Store className="h-4 w-4 text-theme-primary shrink-0" />
               </div>
               <p
                 data-testid="hub-kpi-listings"
-                className="text-xl font-extrabold text-[var(--ps-text)]"
+                className="text-xl font-extrabold text-[var(--ps-text)] tabular-nums"
               >
                 {hubListings.length}
               </p>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
+              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                 +{hubProducts.length} Marketplace Products
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5 space-y-1">
-              <div className="flex items-center justify-between text-xs text-[var(--ps-text-muted)]">
-                <span className="font-semibold">Pending Localities</span>
-                <MapPin className="h-4 w-4 text-amber-500" />
+            <div className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3 space-y-1">
+              <div className="flex items-center justify-between gap-1 text-xs text-[var(--ps-text-muted)]">
+                <span className="font-semibold truncate">Pending Localities</span>
+                <MapPin className="h-4 w-4 text-amber-500 shrink-0" />
               </div>
               <p
                 data-testid="hub-kpi-pending-localities"
-                className="text-xl font-extrabold text-[var(--ps-text)]"
+                className="text-xl font-extrabold text-[var(--ps-text)] tabular-nums"
               >
                 {pendingLocalitiesCount}
               </p>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
+              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                 {hubLocalitiesList.filter((l) => l.status === 'verified').length}{' '}
                 verified vengs in pool
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5 space-y-1">
-              <div className="flex items-center justify-between text-xs text-[var(--ps-text-muted)]">
-                <span className="font-semibold">Active Pick N Drop</span>
-                <Truck className="h-4 w-4 text-emerald-500" />
+            <div className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3 space-y-1">
+              <div className="flex items-center justify-between gap-1 text-xs text-[var(--ps-text-muted)]">
+                <span className="font-semibold truncate">Active Pick N Drop</span>
+                <Truck className="h-4 w-4 text-emerald-500 shrink-0" />
               </div>
               <p
                 data-testid="hub-kpi-active-orders"
-                className="text-xl font-extrabold text-[var(--ps-text)]"
+                className="text-xl font-extrabold text-[var(--ps-text)] tabular-nums"
               >
                 {activeOrdersCount}
               </p>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
+              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                 {hubDrivers.filter((d) => d.is_available).length} drivers online
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5 space-y-1">
-              <div className="flex items-center justify-between text-xs text-[var(--ps-text-muted)]">
-                <span className="font-semibold">Hub Bookings</span>
-                <Calendar className="h-4 w-4 text-blue-500" />
+            <div className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3 space-y-1">
+              <div className="flex items-center justify-between gap-1 text-xs text-[var(--ps-text-muted)]">
+                <span className="font-semibold truncate">Hub Bookings</span>
+                <Calendar className="h-4 w-4 text-blue-500 shrink-0" />
               </div>
               <p
                 data-testid="hub-kpi-bookings"
-                className="text-xl font-extrabold text-[var(--ps-text)]"
+                className="text-xl font-extrabold text-[var(--ps-text)] tabular-nums"
               >
                 {hubBookings.length}
               </p>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
+              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                 Scheduled trips in {selectedHub?.name}
               </p>
             </div>
@@ -2603,11 +2603,11 @@ export default function HubManagerWorkspace({
             <button
               type="button"
               onClick={() => setActiveTab('print_digital')}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5 space-y-1 text-left hover:border-theme-primary/50 transition-colors cursor-pointer"
+              className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3 space-y-1 text-left hover:border-theme-primary/50 transition-colors cursor-pointer"
             >
-              <div className="flex items-center justify-between text-xs text-[var(--ps-text-muted)]">
-                <span className="font-semibold">Active Print Orders (Hub)</span>
-                <Printer className="h-4 w-4 text-theme-primary" />
+              <div className="flex items-center justify-between gap-1 text-xs text-[var(--ps-text-muted)]">
+                <span className="font-semibold truncate">Active Print Orders (Hub)</span>
+                <Printer className="h-4 w-4 text-theme-primary shrink-0" />
               </div>
               <p
                 data-testid="hub-kpi-active-print-orders"
@@ -2615,7 +2615,7 @@ export default function HubManagerWorkspace({
               >
                 {hubActivePrintOrdersCount}
               </p>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
+              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                 {moduleSwitchesDraft.print_orders?.enabled
                   ? 'Print & Digital live'
                   : 'Paused in hub'}
@@ -2625,11 +2625,11 @@ export default function HubManagerWorkspace({
             <button
               type="button"
               onClick={() => setActiveTab('public_civic')}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5 space-y-1 text-left hover:border-theme-primary/50 transition-colors cursor-pointer"
+              className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3 space-y-1 text-left hover:border-theme-primary/50 transition-colors cursor-pointer"
             >
-              <div className="flex items-center justify-between text-xs text-[var(--ps-text-muted)]">
-                <span className="font-semibold">Pending Civic Reports</span>
-                <Landmark className="h-4 w-4 text-slate-600 dark:text-slate-300" />
+              <div className="flex items-center justify-between gap-1 text-xs text-[var(--ps-text-muted)]">
+                <span className="font-semibold truncate">Pending Civic Reports</span>
+                <Landmark className="h-4 w-4 text-slate-600 dark:text-slate-300 shrink-0" />
               </div>
               <p
                 data-testid="hub-kpi-pending-civic-reports"
@@ -2637,7 +2637,7 @@ export default function HubManagerWorkspace({
               >
                 {hubPendingCivicReportsCount}
               </p>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
+              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                 Official public &amp; govt desk
               </p>
             </button>

@@ -7623,8 +7623,8 @@ export function DiscoveryWorkspace({
                   data-testid="main-search-bar-container"
                   data-search-focused={isSearchFocused ? 'true' : 'false'}
                   className={`relative flex-1 lg:max-w-[480px] min-w-0 flex items-center transition-all duration-200 ${
-                    isMobileLandscape ? 'h-8' : 'h-9 lg:h-10'
-                  } rounded-xl bg-[var(--ps-bg)] border ${
+                    isMobileLandscape ? 'h-8' : 'h-8 sm:h-9'
+                  } rounded-lg bg-[var(--ps-bg)] border ${
                     isSearchFocused
                       ? 'border-[var(--ps-accent)] ring-2 ring-[var(--ps-ring)] shadow-sm'
                       : 'border-[var(--ps-border)]'
@@ -7863,7 +7863,7 @@ export function DiscoveryWorkspace({
               >
                 {/* Map / List Segmented Toggle */}
                 <div
-                  className="inline-flex items-center p-0.5 rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)]/80 shrink-0"
+                  className="inline-flex items-center p-0.5 rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)] shrink-0"
                   role="group"
                   aria-label="Discovery view mode"
                 >
@@ -7874,7 +7874,7 @@ export function DiscoveryWorkspace({
                     aria-label="Map View"
                     title="Map View"
                     data-testid="desktop-mode-map-btn"
-                    className={`h-9 px-3 text-xs leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`h-7 px-2.5 text-xs leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 rounded-md font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       discoveryMode === 'map'
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -7890,7 +7890,7 @@ export function DiscoveryWorkspace({
                     aria-label="List View"
                     title="List View"
                     data-testid="desktop-mode-list-btn"
-                    className={`h-9 px-3 text-xs leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`h-7 px-2.5 text-xs leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 rounded-md font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       discoveryMode === 'list'
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -7910,10 +7910,10 @@ export function DiscoveryWorkspace({
                   aria-label={`Sort discovery results (currently ${activeSortOption.label})`}
                   title={`Sort: ${activeSortOption.label}`}
                   data-testid="desktop-explore-sort-trigger"
-                  className={`h-10 px-3 text-xs font-bold rounded-xl leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`h-8 sm:h-9 px-2.5 text-xs font-semibold rounded-lg leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
                     isSortPopoverOpen || sortBy !== 'relevance'
                       ? 'bg-[var(--ps-surface-alt)] border-[var(--ps-accent)] text-[var(--ps-text)]'
-                      : 'bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                      : 'bg-[var(--ps-bg)] border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                   }`}
                 >
                   <ArrowUpDown className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
@@ -7935,10 +7935,10 @@ export function DiscoveryWorkspace({
                   }
                   title="Toggle secondary filters tray"
                   data-testid="desktop-open-filter-modal-btn"
-                  className={`h-10 px-3.5 text-xs font-bold rounded-xl leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`h-8 sm:h-9 px-3 text-xs font-semibold rounded-lg leading-tight flex-shrink-0 flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
                     isDesktopCategoriesExpanded || activeFilterCount > 0
                       ? 'bg-[var(--ps-accent)]/10 border-[var(--ps-accent)] text-[var(--ps-text)]'
-                      : 'bg-[var(--ps-bg)] border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                      : 'bg-[var(--ps-bg)] border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                   }`}
                 >
                   <Filter className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
@@ -7987,7 +7987,7 @@ export function DiscoveryWorkspace({
                           : 'Collapse filters & categories'
                       }
                       data-testid="toggle-discovery-controls-btn"
-                      className={`h-9 px-2.5 rounded-xl border flex items-center justify-center gap-1.5 shrink-0 shadow-2xs transition-colors cursor-pointer ${
+                      className={`h-8 sm:h-9 px-2.5 rounded-lg border flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
                         !isDiscoveryCollapsed || mobileUnifiedBadgeCount > 0
                           ? 'border-[var(--ps-accent)]/60 bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
                           : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -8026,9 +8026,9 @@ export function DiscoveryWorkspace({
                 aria-selected={selectedCategory === 'all'}
                 data-testid="desktop-category-chip-all"
                 onClick={() => handleSelectDiscoveryCategory('all')}
-                className={`h-8 px-3 text-xs font-bold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`h-7 px-2.5 text-[11px] font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                   selectedCategory === 'all'
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs font-semibold'
                     : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                 }`}
               >
@@ -8047,9 +8047,9 @@ export function DiscoveryWorkspace({
               {isCategoriesLoading ? (
                 <div
                   data-testid="desktop-category-chips-loading"
-                  className="h-8 px-3 text-xs font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 bg-[var(--ps-bg)] border border-[var(--ps-border)]/80 text-[var(--ps-text-muted)]"
+                  className="h-7 px-2.5 text-[11px] font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 bg-[var(--ps-bg)] border border-[var(--ps-border)]/80 text-[var(--ps-text-muted)]"
                 >
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ps-accent)]" />
+                  <Loader2 className="w-3 h-3 animate-spin text-[var(--ps-accent)]" />
                   <span>Loading...</span>
                 </div>
               ) : (
@@ -8066,13 +8066,13 @@ export function DiscoveryWorkspace({
                         data-testid={`desktop-category-chip-${catKey}`}
                         data-category-count={count}
                         onClick={() => handleSelectDiscoveryCategory(catKey)}
-                        className={`h-8 px-3 text-xs font-bold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`h-7 px-2.5 text-[11px] font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                           isActive
-                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs font-semibold'
                             : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                         }`}
                       >
-                        <CategoryPillIcon category={catKey} className="w-3.5 h-3.5" />
+                        <CategoryPillIcon category={catKey} className="w-3 h-3" />
                         <span>{catLabel}</span>
                         <span
                           className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
@@ -8093,13 +8093,13 @@ export function DiscoveryWorkspace({
                     data-testid="desktop-category-chip-vehicles"
                     data-category-count={filteredVehicleListings.length}
                     onClick={() => handleSelectDiscoveryCategory('vehicles')}
-                    className={`h-8 px-3 text-xs font-bold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`h-7 px-2.5 text-[11px] font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                       selectedCategory === 'vehicles'
-                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs font-semibold'
                         : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                     }`}
                   >
-                    <Car className="w-3.5 h-3.5" />
+                    <Car className="w-3 h-3" />
                     <span>Vehicles &amp; Rentals</span>
                     <span
                       className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
@@ -8254,13 +8254,13 @@ export function DiscoveryWorkspace({
                             }
                             setMyAreaOnly((prev) => !prev);
                           }}
-                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          className={`h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                             myAreaOnly
-                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs font-semibold'
                               : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60'
                           }`}
                         >
-                          <Compass className="w-3.5 h-3.5 shrink-0" />
+                          <Compass className="w-3 h-3 shrink-0" />
                           <span>My Area</span>
                         </button>
 
@@ -8269,13 +8269,13 @@ export function DiscoveryWorkspace({
                           aria-pressed={openNowOnly}
                           data-testid="desktop-filter-open-now"
                           onClick={() => setOpenNowOnly((prev) => !prev)}
-                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          className={`h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                             openNowOnly
-                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs font-semibold'
                               : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-emerald-500/60'
                           }`}
                         >
-                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <Clock className="w-3 h-3 shrink-0" />
                           <span>Open Now</span>
                         </button>
 
@@ -8284,13 +8284,13 @@ export function DiscoveryWorkspace({
                           aria-pressed={verifiedOnly}
                           data-testid="desktop-filter-verified"
                           onClick={() => setVerifiedOnly((prev) => !prev)}
-                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          className={`h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                             verifiedOnly
-                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs font-semibold'
                               : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60'
                           }`}
                         >
-                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          <ShieldCheck className="w-3 h-3 shrink-0" />
                           <span>Verified Only</span>
                         </button>
 
@@ -8299,13 +8299,13 @@ export function DiscoveryWorkspace({
                           aria-pressed={pickNDropReadyOnly}
                           data-testid="desktop-filter-pnd-ready"
                           onClick={() => setPickNDropReadyOnly((prev) => !prev)}
-                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          className={`h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                             pickNDropReadyOnly
-                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs font-semibold'
                               : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60'
                           }`}
                         >
-                          <Truck className="w-3.5 h-3.5 shrink-0" />
+                          <Truck className="w-3 h-3 shrink-0" />
                           <span>Pick N Drop Ready</span>
                         </button>
 
@@ -8314,22 +8314,22 @@ export function DiscoveryWorkspace({
                           aria-pressed={followingOnly}
                           data-testid="desktop-filter-following"
                           onClick={() => setFollowingOnly((prev) => !prev)}
-                          className={`h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          className={`h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                             followingOnly
-                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
+                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs font-semibold'
                               : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60'
                           }`}
                         >
-                          <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                          <UserCheck className="w-3 h-3 shrink-0" />
                           <span>Following</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => setIsFilterModalOpen(true)}
-                          className="h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
+                          className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
                         >
-                          <Sliders className="w-3.5 h-3.5 shrink-0" />
+                          <Sliders className="w-3 h-3 shrink-0" />
                           <span>More Filters</span>
                         </button>
                       </div>
@@ -8339,9 +8339,9 @@ export function DiscoveryWorkspace({
                           type="button"
                           onClick={resetAllFilters}
                           data-testid="desktop-reset-filters-btn"
-                          className="h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 transition-colors cursor-pointer"
+                          className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 transition-colors cursor-pointer"
                         >
-                          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                          <RotateCcw className="w-3 h-3 shrink-0" />
                           <span>Reset Filters</span>
                         </button>
                       )}
@@ -8991,7 +8991,7 @@ export function DiscoveryWorkspace({
             <button
               type="button"
               onClick={() => setDiscoveryMode('map')}
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold shadow-xs"
+              className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold shadow-xs cursor-pointer"
             >
               <MapIcon className="w-3.5 h-3.5" />
               <span>Switch to Map View</span>
@@ -9002,18 +9002,18 @@ export function DiscoveryWorkspace({
             fallback={
               <SkeletonCardList
                 count={6}
-                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 items-start"
+                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-start"
               />
             }
           >
             {selectedCategory === 'vehicles' ? (
               renderVehicleFeedSection(
-                'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 items-start'
+                'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-start'
               )
             ) : effectiveIsLoading ? (
               <SkeletonCardList
                 count={6}
-                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 items-start"
+                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-start"
               />
             ) : effectiveError !== null ? (
               <ErrorState
@@ -9036,7 +9036,7 @@ export function DiscoveryWorkspace({
                         type="button"
                         onClick={() => handleSwitchSearchScope('global')}
                         data-testid="empty-state-search-global-btn"
-                        className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold"
+                        className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold cursor-pointer"
                       >
                         <Globe className="w-3.5 h-3.5" />
                         <span>Search Entire Directory</span>
@@ -9046,7 +9046,7 @@ export function DiscoveryWorkspace({
                       type="button"
                       onClick={resetAllFilters}
                       data-testid="empty-state-reset-filters-btn"
-                      className="min-h-[44px] inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] text-xs font-semibold"
+                      className="h-9 inline-flex items-center justify-center px-3.5 rounded-lg bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] text-xs font-semibold cursor-pointer"
                     >
                       Reset All Filters
                     </button>
@@ -10669,7 +10669,7 @@ export function DiscoveryWorkspace({
                 aria-label="Expand contextual listing panel"
                 title="Expand Contextual Listing Panel"
                 data-testid="desktop-sidebar-expand-edge-btn"
-                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 absolute right-3 z-30 px-3 py-2 rounded-xl bg-[var(--ps-surface)]/95 backdrop-blur-md border border-[var(--ps-border)]/80 shadow-md text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface)] transition-colors cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 absolute right-3 z-30 px-2.5 rounded-lg bg-[var(--ps-surface)]/95 backdrop-blur-md border border-[var(--ps-border)] shadow-md text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface)] transition-colors cursor-pointer"
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
@@ -10861,7 +10861,7 @@ export function DiscoveryWorkspace({
                                   handleSwitchSearchScope('global')
                                 }
                                 data-testid="empty-state-search-global-btn"
-                                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold"
+                                className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold cursor-pointer"
                               >
                                 <Globe className="w-3.5 h-3.5" />
                                 <span>Search Entire Directory</span>
@@ -10871,7 +10871,7 @@ export function DiscoveryWorkspace({
                               type="button"
                               onClick={resetAllFilters}
                               data-testid="empty-state-reset-filters-btn"
-                              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] text-xs font-semibold"
+                              className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[var(--ps-text)] text-xs font-semibold cursor-pointer"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               <span>Reset All Filters</span>

@@ -353,7 +353,9 @@ export function LocalityTreeSelect({
         onClick={() => {
           if (!disabled) setIsOpen(true);
         }}
-        className={`w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${triggerClassName}`.trim()}
+        className={`w-full ${
+          _compact ? 'h-8 sm:h-9 px-2.5' : 'h-9 px-3'
+        } flex items-center justify-between gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-medium text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${triggerClassName}`.trim()}
       >
         <span className="min-w-0 flex items-center gap-2 truncate text-left">
           {showPinIcon && (

@@ -1144,7 +1144,7 @@ export function Header({
             : ''
         }`}
       >
-        <div className="max-w-[1600px] mx-auto flex flex-row flex-nowrap items-center justify-between gap-1.5 sm:gap-2 xl:gap-4 px-2.5 sm:px-3.5 py-1.5">
+        <div className="max-w-[1600px] mx-auto flex flex-row flex-nowrap items-center justify-between gap-1.5 sm:gap-2 xl:gap-4 h-12 sm:h-[52px] px-2.5 sm:px-3.5">
           {/* Left: DD oodle Identity with Integrated Idle Hub Dropdown */}
           <div
             data-tour="home-hub-switcher"
@@ -1194,7 +1194,7 @@ export function Header({
                     : item.id === 'bulletin'
                       ? liveBadges.newBulletinsCount
                       : 0;
-              const itemClasses = `relative min-h-[36px] lg:min-h-[38px] px-2 xl:px-2.5 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+              const itemClasses = `relative h-8 px-2.5 xl:px-3 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
                 isActive
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold shadow-2xs'
                   : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] font-medium'
@@ -1269,7 +1269,7 @@ export function Header({
                   title={`Profile (${resolvedUserLabel})`}
                   aria-label={`Open profile (${resolvedUserLabel})`}
                   data-testid="header-profile-btn"
-                  className="min-h-[44px] sm:min-h-[36px] h-11 sm:h-9 px-1.5 sm:px-2 flex items-center justify-center gap-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0"
+                  className="h-8 px-1.5 sm:px-2 flex items-center justify-center gap-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0"
                 >
                   {resolvedAvatarUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -1277,10 +1277,10 @@ export function Header({
                       src={resolvedAvatarUrl}
                       alt={resolvedUserLabel}
                       referrerPolicy="no-referrer"
-                      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover shrink-0"
+                      className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover shrink-0"
                     />
                   ) : (
-                    <div className="flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-blue-100 text-blue-600 text-xs font-bold uppercase shrink-0">
+                    <div className="flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-blue-100 text-blue-600 text-[11px] font-bold uppercase shrink-0">
                       {resolvedUserLabel?.charAt(0) || 'U'}
                     </div>
                   )}
@@ -1294,9 +1294,9 @@ export function Header({
                 type="button"
                 onClick={onOpenAuthModal}
                 data-testid="header-sign-in-btn"
-                className="min-h-[44px] sm:min-h-[36px] h-11 sm:h-9 px-3 sm:px-3.5 flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-8 px-3.5 flex items-center justify-center gap-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>Sign In</span>
               </button>
             )}
@@ -1317,7 +1317,7 @@ export function Header({
                   ? 'header-hamburger-btn'
                   : 'header-guest-menu-btn'
               }
-              className="relative min-h-[44px] min-w-[44px] h-11 w-11 sm:min-h-[36px] sm:min-w-[36px] sm:h-9 sm:w-9 flex items-center justify-center rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+              className="relative w-8 h-8 flex items-center justify-center rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
             >
               <Menu className="w-4 h-4 shrink-0" aria-hidden="true" />
               {hydratedHasHamburgerIndicator && (

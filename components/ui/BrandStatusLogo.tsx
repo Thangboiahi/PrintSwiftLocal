@@ -232,14 +232,20 @@ function BrandStatusLogoInner({
   return (
     <div className={containerClasses}>
       {!hideTextOnIdle ? (
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 select-none">
+        <div className="flex items-center gap-2 min-w-0 select-none">
           <Link
             href="/"
             aria-label={`${brandFullName} Home`}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 shrink-0 outline-none cursor-pointer"
+            className="inline-flex items-center justify-center shrink-0 w-7 h-7 outline-none cursor-pointer"
           >
             {logoIcon}
-            <span className="whitespace-nowrap font-extrabold tracking-tight text-sm sm:text-base leading-none hover:opacity-90 transition-opacity select-none">
+          </Link>
+
+          <div className="flex flex-col leading-none gap-0.5 min-w-0">
+            <Link
+              href="/"
+              className="whitespace-nowrap text-[15px] font-bold tracking-tight leading-none hover:opacity-90 transition-opacity select-none outline-none"
+            >
               {brandShortName.toLowerCase() !== 'dd oodle' ? (
                 <span className="text-slate-900 dark:text-white">
                   {brandShortName}
@@ -250,66 +256,78 @@ function BrandStatusLogoInner({
                   <span className="text-slate-900 dark:text-white">oodle</span>
                 </>
               )}
-            </span>
-          </Link>
+            </Link>
 
-          {/* Status Pill when Active, OR Hub Switcher Dropdown Trigger when Idle */}
-          {mounted && (
-            <AnimatePresence mode="wait" initial={false}>
-              {isActiveStatus && effectiveLabel ? (
-                <motion.span
-                  key={`status-pill-${effectiveStatus}`}
-                  data-testid="brand-status-pill"
-                  data-status={effectiveStatus}
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  className={`pointer-events-none inline-flex items-center gap-1 px-2 py-1 min-h-[32px] rounded-full border text-[10px] leading-none font-semibold whitespace-nowrap max-w-[115px] sm:max-w-[165px] shadow-2xs ${pillTheme.pillClass}`}
-                >
-                  {pillTheme.icon === 'check' && (
-                    <Check className="w-3 h-3 shrink-0" />
-                  )}
-                  {pillTheme.icon === 'offline' && (
-                    <WifiOff className="w-3 h-3 shrink-0" />
-                  )}
-                  {pillTheme.icon === 'error' && (
-                    <AlertCircle className="w-3 h-3 shrink-0" />
-                  )}
+            {/* Borderless inline Status text when Active, OR Hub Switcher Dropdown Trigger when Idle */}
+            {mounted ? (
+              <AnimatePresence mode="wait" initial={false}>
+                {isActiveStatus && effectiveLabel ? (
                   <motion.span
-                    animate={
-                      pillTheme.icon === 'spinner'
-                        ? { opacity: [0.4, 1, 0.4] }
-                        : { opacity: 1 }
-                    }
-                    transition={
-                      pillTheme.icon === 'spinner'
-                        ? {
-                            duration: 1.4,
-                            repeat: Infinity,
-                            ease: 'easeInOut',
-                          }
-                        : { duration: 0.15 }
-                    }
-                    className="truncate"
+                    key={`status-pill-${effectiveStatus}`}
+                    data-testid="brand-status-pill"
+                    data-status={effectiveStatus}
+                    initial={{ opacity: 0, y: -2 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -2 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    className={`pointer-events-none inline-flex items-center gap-1 text-[11px] font-medium leading-none whitespace-nowrap max-w-[140px] sm:max-w-[180px] ${
+                      effectiveStatus === 'offline'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : effectiveStatus === 'error'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : effectiveStatus === 'success'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-[var(--ps-accent)]'
+                    }`}
                   >
-                    {effectiveLabel}
+                    {pillTheme.icon === 'check' && (
+                      <Check className="w-2.5 h-2.5 shrink-0" />
+                    )}
+                    {pillTheme.icon === 'offline' && (
+                      <WifiOff className="w-2.5 h-2.5 shrink-0" />
+                    )}
+                    {pillTheme.icon === 'error' && (
+                      <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+                    )}
+                    <motion.span
+                      animate={
+                        pillTheme.icon === 'spinner'
+                          ? { opacity: [0.45, 1, 0.45] }
+                          : { opacity: 1 }
+                      }
+                      transition={
+                        pillTheme.icon === 'spinner'
+                          ? {
+                              duration: 1.4,
+                              repeat: Infinity,
+                              ease: 'easeInOut',
+                            }
+                          : { duration: 0.15 }
+                      }
+                      className="truncate"
+                    >
+                      {effectiveLabel}
+                    </motion.span>
                   </motion.span>
-                </motion.span>
-              ) : (
-                <motion.div
-                  key="brand-hub-idle-pill"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.15 }}
-                  className="z-20 flex items-center min-w-0 shrink-0"
-                >
-                  <HubSwitcherPill variant="logo-pill" />
-                </motion.div>
-              )}
-            </AnimatePresence>
-          )}
+                ) : (
+                  <motion.div
+                    key="brand-hub-idle-pill"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.15 }}
+                    className="z-20 flex items-center min-w-0 shrink-0"
+                  >
+                    <HubSwitcherPill variant="logo-pill" />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            ) : (
+              <div className="z-20 flex items-center min-w-0 shrink-0">
+                <HubSwitcherPill variant="logo-pill" />
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         /* On-Map Floating Logo */
@@ -317,7 +335,7 @@ function BrandStatusLogoInner({
           <Link
             href="/"
             aria-label={`${brandFullName} Home`}
-            className="min-h-[44px] sm:min-h-[36px] outline-none flex items-center justify-center cursor-pointer"
+            className="w-7 h-7 outline-none flex items-center justify-center cursor-pointer"
           >
             {logoIcon}
           </Link>

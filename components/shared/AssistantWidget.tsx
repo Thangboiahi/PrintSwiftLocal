@@ -413,25 +413,62 @@ function resolveAssistantReply(
   };
 }
 
+function isCustomPortalActiveOrTargeted(target?: EventTarget | null): boolean {
+  if (typeof document !== 'undefined') {
+    if (document.querySelector('[data-custom-select-portal="true"]')) {
+      return true;
+    }
+  }
+  if (typeof Element !== 'undefined' && target instanceof Element) {
+    return Boolean(
+      target.closest(
+        '[data-custom-select-portal="true"], [role="dialog"][data-portal-modal="true"], [role="listbox"]'
+      )
+    );
+  }
+  return false;
+}
+
 function detectExternalOverlayOpen(isSelfMobileModalLocked: boolean): boolean {
   if (typeof document === 'undefined') return false;
   const activeCount = getActiveModalLockCount();
+  const isAssistantPanelOpen = Boolean(
+    document.querySelector('[data-testid="assistant-widget-panel"]')
+  );
   // GlobalOverlayScrollGuard holds one extra lock whenever any aria-modal /
-  // data-scroll-lock element is mounted. When the only such element is our own
-  // mobile sheet, that lock is ours too and must not count as external —
-  // otherwise the sheet closes itself ~1 frame after opening.
+  // data-scroll-lock element is mounted. When the only such elements are our own
+  // mobile sheet or a portaled CustomSelectModal opened inside the Assistant,
+  // those locks must not count as external — otherwise the sheet closes immediately.
   const overlayEls = Array.from(
     document.querySelectorAll('[aria-modal="true"], [data-scroll-lock="true"]')
   );
   const guardLockIsSelf =
     overlayEls.length > 0 &&
-    overlayEls.every((el) => el.closest('[data-testid="assistant-widget-root"]'));
+    overlayEls.every(
+      (el) =>
+        Boolean(el.closest('[data-testid="assistant-widget-root"]')) ||
+        (isAssistantPanelOpen &&
+          Boolean(
+            el.closest(
+              '[data-custom-select-portal="true"], [role="dialog"][data-portal-modal="true"]'
+            )
+          ))
+    );
+  const customPortalLockCount = isAssistantPanelOpen
+    ? document.querySelectorAll(
+        '[data-custom-select-portal="true"][role="dialog"], [role="dialog"][data-portal-modal="true"]'
+      ).length
+    : 0;
   const selfLockCount =
-    (isSelfMobileModalLocked ? 1 : 0) + (guardLockIsSelf ? 1 : 0);
+    (isSelfMobileModalLocked ? 1 : 0) +
+    (guardLockIsSelf ? 1 : 0) +
+    customPortalLockCount;
   const externalLockCount = Math.max(0, activeCount - selfLockCount);
   if (externalLockCount > 0) return true;
   const externalDialogs = document.querySelectorAll(
-    '[role="dialog"][aria-modal="true"]:not([data-testid="assistant-widget-panel"])'
+    isAssistantPanelOpen
+      ? '[role="dialog"][aria-modal="true"]:not([data-testid="assistant-widget-panel"]):not([data-custom-select-portal="true"]):not([data-portal-modal="true"])'
+      : '[role="dialog"][aria-modal="true"]:not([data-testid="assistant-widget-panel"])'
   );
   return externalDialogs.length > 0;
 }
@@ -939,6 +976,7 @@ export function AssistantWidget() {
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (isCustomPortalActiveOrTargeted(event.target)) return;
       if (event.key === 'Escape' && !event.defaultPrevented) {
         setIsOpen(false);
       }
@@ -1055,7 +1093,7 @@ export function AssistantWidget() {
       setIsOverlayOpen(next);
       // Both bottom surfaces hide the closed launcher (see isLauncherHidden).
       setIsPndDrawerOpen(detectPndDrawerOpen() || detectFloatingCartOpen());
-      if (next) {
+      if (next && !isCustomPortalActiveOrTargeted(null)) {
         setIsOpen(false);
       }
     };
@@ -1472,7 +1510,10 @@ export function AssistantWidget() {
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                onClick={() => setIsOpen(false)}
+                onClick={(e) => {
+                  if (isCustomPortalActiveOrTargeted(e.target)) return;
+                  setIsOpen(false);
+                }}
                 aria-hidden="true"
                 data-testid="assistant-mobile-backdrop"
                 className="pointer-events-auto fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-[99]"

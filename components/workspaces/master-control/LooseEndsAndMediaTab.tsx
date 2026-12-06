@@ -548,8 +548,8 @@ export function LooseEndsAndMediaTab({
                   </tr>
                 ) : (
                   filteredActiveListings.map((item) => (
-                    <tr key={item.id}>
-                      <td className="py-2.5 px-3">
+                    <tr key={item.id} className="text-xs">
+                      <td className="py-2 px-3">
                         <div className="font-bold text-[var(--ps-text)]">
                           {item.title}
                         </div>
@@ -557,21 +557,21 @@ export function LooseEndsAndMediaTab({
                           {item.locality}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 capitalize text-[var(--ps-text-muted)]">
+                      <td className="py-2 px-3 capitalize text-[var(--ps-text-muted)]">
                         {item.listing_vertical.replace(/_/g, ' ')}
                       </td>
-                      <td className="py-2.5 px-3 text-[var(--ps-text-muted)]">
+                      <td className="py-2 px-3 text-[var(--ps-text-muted)]">
                         {item.owner_name ||
                           (item.owner_id
                             ? item.owner_id.slice(0, 8)
                             : 'Unassigned')}
                       </td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-2 px-3 text-right">
                         <button
                           type="button"
                           onClick={() => setTransferTarget(item)}
                           data-testid={`superadmin-transfer-btn-${item.id}`}
-                          className="min-h-[38px] px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-8 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <UserCheck className="w-3.5 h-3.5" />
                           <span>Transfer Ownership</span>
@@ -619,8 +619,8 @@ export function LooseEndsAndMediaTab({
                   </tr>
                 ) : (
                   filteredCustody.map((item) => (
-                    <tr key={item.id}>
-                      <td className="py-2.5 px-3">
+                    <tr key={item.id} className="text-xs">
+                      <td className="py-2 px-3">
                         <div className="font-bold text-[var(--ps-text)]">
                           {item.title}
                         </div>
@@ -629,15 +629,15 @@ export function LooseEndsAndMediaTab({
                           {!item.owner_id ? ' · NO OWNER' : ''}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 capitalize text-[var(--ps-text-muted)]">
+                      <td className="py-2 px-3 capitalize text-[var(--ps-text-muted)]">
                         {item.listing_vertical.replace(/_/g, ' ')}
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2 px-3">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/15 text-amber-700 dark:text-amber-300">
                           {item.lifecycle_status.replace(/_/g, ' ')}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-2 px-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -698,19 +698,19 @@ export function LooseEndsAndMediaTab({
                   </tr>
                 ) : (
                   suspendedStaff.map((row) => (
-                    <tr key={row.id}>
-                      <td className="py-2.5 px-3 font-mono text-[11px]">
+                    <tr key={row.id} className="text-xs">
+                      <td className="py-2 px-3 font-mono text-[11px]">
                         {row.staff_user_id}
                       </td>
-                      <td className="py-2.5 px-3 font-semibold">
+                      <td className="py-2 px-3 font-semibold">
                         {row.listingTitle} ({row.parentLifecycle})
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2 px-3">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-rose-500/12 text-rose-700 dark:text-rose-300">
                           {row.status.replace(/_/g, ' ')}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-2 px-3 text-right">
                         <button
                           type="button"
                           onClick={() => void handleRevokeStaff(row.id)}
@@ -859,7 +859,7 @@ export function LooseEndsAndMediaTab({
                   type="button"
                   onClick={closeTransferModal}
                   aria-label="Close transfer modal"
-                  className="w-11 h-11 min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-lg border border-[var(--ps-border)] flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -881,13 +881,13 @@ export function LooseEndsAndMediaTab({
                         }
                       }}
                       placeholder="e.g. owner@example.com or @username"
-                      className="min-h-[44px] flex-1 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]"
+                      className="h-9 flex-1 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)]"
                     />
                     <button
                       type="button"
                       onClick={() => void handleSearchOwnerCandidates()}
                       disabled={isSearchingOwners || !ownerLookupQuery.trim()}
-                      className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      className="h-9 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       {isSearchingOwners ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -939,7 +939,7 @@ export function LooseEndsAndMediaTab({
                     value={newOwnerId}
                     onChange={(e) => setNewOwnerId(e.target.value)}
                     placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-mono"
+                    className="w-full h-9 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] font-mono"
                   />
                 </div>
 
@@ -953,7 +953,7 @@ export function LooseEndsAndMediaTab({
                     value={transferNote}
                     onChange={(e) => setTransferNote(e.target.value)}
                     placeholder="e.g. Verified sale of business to new proprietor"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]"
+                    className="w-full h-9 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)]"
                   />
                 </div>
 
@@ -978,7 +978,7 @@ export function LooseEndsAndMediaTab({
                 <button
                   type="button"
                   onClick={closeTransferModal}
-                  className="min-h-[44px] px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-semibold cursor-pointer"
+                  className="h-9 px-3.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -986,7 +986,7 @@ export function LooseEndsAndMediaTab({
                   type="button"
                   disabled={isTransferring || !newOwnerId.trim()}
                   onClick={() => void handleConfirmTransfer()}
-                  className="min-h-[44px] px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  className="h-9 px-3.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   {isTransferring ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

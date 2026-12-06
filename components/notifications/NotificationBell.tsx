@@ -59,7 +59,7 @@ export function NotificationBell({
         aria-expanded={isOpen}
         aria-haspopup="dialog"
         data-testid="header-activity-btn"
-        className={`min-h-[44px] min-w-[44px] h-11 w-11 relative flex items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
+        className={`w-8 h-8 relative flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
           isOpen
             ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
             : 'bg-[var(--ps-bg)] border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'

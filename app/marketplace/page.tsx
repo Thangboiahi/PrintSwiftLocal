@@ -1075,16 +1075,16 @@ export default function MarketplacePage() {
               }
               aria-label="Search Shop & Food"
               data-testid="marketplace-search-input"
-              className="w-full min-h-[44px] h-11 pl-9 pr-11 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] focus:border-[var(--ps-accent)] transition-colors"
+              className="w-full h-9 pl-9 pr-9 rounded-lg bg-[var(--ps-surface)] border border-[var(--ps-border)] text-xs sm:text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] focus:border-[var(--ps-accent)] transition-colors"
             />
             {searchInput && (
               <button
                 type="button"
                 onClick={() => setSearchInput('')}
                 aria-label="Clear search"
-                className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                className="absolute right-0 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
               >
-                <X className="w-4 h-4" aria-hidden="true" />
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -1122,13 +1122,13 @@ export default function MarketplacePage() {
                 aria-selected={active}
                 data-testid={`marketplace-tab-${tab.id}`}
                 onClick={() => setActiveTopTab(tab.id)}
-                className={`min-h-[44px] h-11 px-3.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                     : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{tab.label}</span>
               </button>
             );
@@ -1155,7 +1155,7 @@ export default function MarketplacePage() {
                   setSelectedCategory(category);
                   setSelectedSubcategoryId('all');
                 }}
-                className={`h-8 px-3 rounded-full text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                   isActive
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                     : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1170,13 +1170,13 @@ export default function MarketplacePage() {
             aria-pressed={followingOnly}
             data-testid="marketplace-filter-following"
             onClick={() => setFollowingOnly((prev) => !prev)}
-            className={`h-8 px-3 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors cursor-pointer ${
               followingOnly
                 ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                 : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
             }`}
           >
-            <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <UserCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span>Following</span>
           </button>
         </div>
@@ -1199,7 +1199,7 @@ export default function MarketplacePage() {
                   key={opt.id}
                   type="button"
                   onClick={() => setFoodDietaryFilter(opt.id)}
-                  className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
                       ? 'bg-emerald-600 text-white shadow-2xs'
                       : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
@@ -1214,13 +1214,13 @@ export default function MarketplacePage() {
               aria-pressed={followingOnly}
               data-testid="marketplace-food-filter-following"
               onClick={() => setFollowingOnly((prev) => !prev)}
-              className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors cursor-pointer ${
                 followingOnly
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                   : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
               }`}
             >
-              <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <UserCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
               <span>Following</span>
             </button>
           </div>
@@ -1235,7 +1235,7 @@ export default function MarketplacePage() {
             <button
               type="button"
               onClick={() => setSelectedSubcategoryId('all')}
-              className={`h-7 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 selectedSubcategoryId === 'all'
                   ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/40'
                   : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
@@ -1252,7 +1252,7 @@ export default function MarketplacePage() {
                   onClick={() =>
                     setSelectedSubcategoryId(isSubActive ? 'all' : sub.id)
                   }
-                  className={`h-7 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isSubActive
                       ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/40'
                       : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
@@ -1284,7 +1284,7 @@ export default function MarketplacePage() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
               {filteredFoodDishes.map((dish) => {
                 const dishSaved = isSaved('dish', dish.id);
                 const dietDotClass =
@@ -1303,7 +1303,7 @@ export default function MarketplacePage() {
                   <article
                     key={dish.id}
                     data-testid={`marketplace-dish-card-${dish.id}`}
-                    className="group rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden flex flex-col justify-between hover:border-[var(--ps-accent)]/60 transition-colors"
+                    className="min-w-0 group rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden flex flex-col justify-between hover:border-[var(--ps-accent)]/60 transition-colors"
                   >
                     <div>
                       <div className="relative">
@@ -1332,7 +1332,7 @@ export default function MarketplacePage() {
                           />
                         </button>
                       </div>
-                      <div className="p-3.5 space-y-2">
+                      <div className="p-3 space-y-2">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text-muted)]">
                             <span
@@ -1390,10 +1390,10 @@ export default function MarketplacePage() {
                         </div>
                       </div>
                     </div>
-                    <div className="px-3.5 pb-3.5">
+                    <div className="px-3 pb-3">
                       <Link
                         href={`/listing/${encodeURIComponent(dish.listingId)}?tab=menu&dish=${encodeURIComponent(dish.id)}&item=${encodeURIComponent(dish.id)}#dish-${encodeURIComponent(dish.id)}`}
-                        className="min-h-[44px] h-11 w-full rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity"
+                        className="h-8 sm:h-9 w-full rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity"
                       >
                         <span>Order from Kitchen</span>
                         <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1423,12 +1423,12 @@ export default function MarketplacePage() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
               {filteredPrintShops.map((shop) => (
                 <article
                   key={shop.listingId}
                   data-testid={`marketplace-print-card-${shop.listingId}`}
-                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3 hover:border-[var(--ps-accent)]/60 transition-colors"
+                  className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-3.5 flex flex-col justify-between gap-2.5 hover:border-[var(--ps-accent)]/60 transition-colors"
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -1482,13 +1482,13 @@ export default function MarketplacePage() {
                   <div className="grid grid-cols-2 gap-2">
                     <Link
                       href={`/listing/${encodeURIComponent(shop.listingId)}`}
-                      className="min-h-[44px] h-11 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center hover:bg-[var(--ps-surface-alt)]"
+                      className="h-8 sm:h-9 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center hover:bg-[var(--ps-surface-alt)]"
                     >
                       Storefront
                     </Link>
                     <Link
                       href={`/listing/${encodeURIComponent(shop.listingId)}?action=print`}
-                      className="min-h-[44px] h-11 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1 hover:opacity-95"
+                      className="h-8 sm:h-9 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1 hover:opacity-95"
                     >
                       <span>Upload &amp; Print</span>
                       <ArrowRight className="w-3 h-3" aria-hidden="true" />
@@ -1517,7 +1517,7 @@ export default function MarketplacePage() {
           <button
             type="button"
             onClick={() => void fetchMarketplacePage(0, false)}
-            className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-9 px-3.5 rounded-lg bg-[var(--ps-surface)] border border-[var(--ps-border)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Retry</span>
@@ -1562,7 +1562,7 @@ export default function MarketplacePage() {
             <Link
               href="/onboarding?track=business"
               data-testid="marketplace-zero-data-cta"
-              className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
             >
               Open your shop
             </Link>
@@ -1579,7 +1579,7 @@ export default function MarketplacePage() {
                 setSearchInput('');
                 setFollowingOnly(false);
               }}
-              className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
+              className="h-9 px-4 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
             >
               Reset Filters
             </button>
@@ -1604,7 +1604,7 @@ export default function MarketplacePage() {
           {/* Uniform 4-Column Product Grid */}
           <div
             data-testid="marketplace-product-grid"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4"
           >
             {displayedProducts.map((product) => {
               const whatsappHref = buildWhatsAppEnquiryHref(
@@ -1620,7 +1620,7 @@ export default function MarketplacePage() {
                 <article
                   key={product.id}
                   data-testid={`marketplace-product-card-${product.id}`}
-                  className="group relative rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 hover:border-[var(--ps-accent)]/60 hover:shadow-sm"
+                  className="min-w-0 group relative rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 hover:border-[var(--ps-accent)]/60 hover:shadow-sm"
                 >
                   <div>
                     <div className="relative">
@@ -1650,7 +1650,7 @@ export default function MarketplacePage() {
                       </button>
                     </div>
 
-                    <div className="p-3.5 space-y-2">
+                    <div className="p-3 space-y-2">
                       {/* Clean Unboxed Category + Stock Row */}
                       <div className="flex items-center justify-between gap-2 text-[11px] leading-tight">
                         <span className="font-medium text-[var(--ps-text-muted)] truncate">
@@ -1785,7 +1785,7 @@ export default function MarketplacePage() {
                     const canPayUpi = Boolean(shopCaps?.can_pay_upi);
                     const canPayManual = shopCaps ? shopCaps.can_pay_manual : true;
                     return (
-                      <div className="px-3.5 pb-3.5 pt-1 space-y-1.5">
+                      <div className="px-3 pb-3 pt-1 space-y-1.5">
                         <div className="flex items-center justify-between gap-1 text-[10px]">
                           <span
                             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold ${
@@ -1812,7 +1812,7 @@ export default function MarketplacePage() {
                           <Link
                             href={`/listing/${encodeURIComponent(product.listingId)}`}
                             data-testid={`marketplace-view-shop-${product.id}`}
-                            className="min-h-[44px] px-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                            className="h-8 sm:h-9 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                           >
                             <Store className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>View Shop</span>
@@ -1822,7 +1822,7 @@ export default function MarketplacePage() {
                             <Link
                               href={`/listing/${encodeURIComponent(product.listingId)}?item=${encodeURIComponent(product.id)}&checkout=upi`}
                               data-testid={`marketplace-upi-checkout-${product.id}`}
-                              className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity"
+                              className="h-8 sm:h-9 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity"
                             >
                               <CreditCard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               <span>Order / UPI</span>
@@ -1833,7 +1833,7 @@ export default function MarketplacePage() {
                               target="_blank"
                               rel="noopener noreferrer"
                               data-testid={`marketplace-enquire-${product.id}`}
-                              className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold hover:opacity-95 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity"
+                              className="h-8 sm:h-9 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold hover:opacity-95 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity"
                             >
                               <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               <span>WhatsApp</span>
@@ -1842,7 +1842,7 @@ export default function MarketplacePage() {
                             <Link
                               href={`/listing/${encodeURIComponent(product.listingId)}`}
                               data-testid={`marketplace-enquire-${product.id}`}
-                              className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold hover:opacity-95 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity"
+                              className="h-8 sm:h-9 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-semibold hover:opacity-95 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity"
                             >
                               <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               <span>Enquire</span>
@@ -1853,7 +1853,7 @@ export default function MarketplacePage() {
                         <Link
                           href={pickNDropHref}
                           data-testid={`marketplace-pnd-${product.id}`}
-                          className="min-h-[44px] w-full px-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                          className="h-8 sm:h-9 w-full px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                         >
                           <Truck className="w-3.5 h-3.5 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
                           <span>Deliver via Pick N Drop</span>
@@ -1863,7 +1863,7 @@ export default function MarketplacePage() {
                           <Link
                             href={`/listing/${encodeURIComponent(product.listingId)}?action=print`}
                             data-testid={`marketplace-print-counter-${product.id}`}
-                            className="min-h-[44px] w-full px-2.5 rounded-xl border border-theme-primary/35 bg-theme-primary/10 text-xs font-semibold text-theme-primary hover:bg-theme-primary hover:text-[hsl(var(--color-primary-foreground))] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                            className="h-8 sm:h-9 w-full px-2.5 rounded-lg border border-theme-primary/35 bg-theme-primary/10 text-xs font-semibold text-theme-primary hover:bg-theme-primary hover:text-[hsl(var(--color-primary-foreground))] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                           >
                             <Printer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>Print Counter</span>
@@ -1886,7 +1886,7 @@ export default function MarketplacePage() {
                 onClick={handleLoadMore}
                 disabled={isLoadingMore}
                 data-testid="marketplace-load-more-btn"
-                className="h-9 px-5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs sm:text-sm font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                className="h-9 px-5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs sm:text-sm font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
               >
                 {isLoadingMore ? (
                   <>

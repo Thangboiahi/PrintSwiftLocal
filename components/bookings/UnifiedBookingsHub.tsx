@@ -1190,7 +1190,7 @@ export function UnifiedBookingsHub({
                   href="/activity?tab=bookings"
                   data-testid="bookings-active-count-pill"
                   title="Your own upcoming reservations (not the listings below)"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 transition-colors"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 transition-colors"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   <span className="tabular-nums">
@@ -1202,7 +1202,7 @@ export function UnifiedBookingsHub({
               <Link
                 href="/explore"
                 data-testid="bookings-switch-map-btn"
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap"
               >
                 <Compass className="h-3.5 w-3.5 shrink-0" />
                 <span>Switch to Map View →</span>
@@ -1374,7 +1374,7 @@ export function UnifiedBookingsHub({
                       key={vt.id}
                       type="button"
                       onClick={() => setVehicleSubFilter(vt.id)}
-                      className={`min-h-[36px] h-9 px-3 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`h-7 px-2.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#0369a1] text-white'
                           : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1401,7 +1401,7 @@ export function UnifiedBookingsHub({
               <button
                 type="button"
                 onClick={() => void loadBookingsData()}
-                className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>Retry</span>
@@ -1432,7 +1432,7 @@ export function UnifiedBookingsHub({
                   <Link
                     href="/bulletin"
                     data-testid="bookings-list-event-cta"
-                    className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
                   >
                     <span>List Your Event →</span>
                   </Link>
@@ -1446,7 +1446,7 @@ export function UnifiedBookingsHub({
                       setDateFilter('any');
                       setVehicleSubFilter('all');
                     }}
-                    className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                   >
                     <span>Reset All Filters</span>
                   </button>
@@ -1458,7 +1458,7 @@ export function UnifiedBookingsHub({
               initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.2 }}
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4"
             >
               {filteredItems.map((item) => {
                 const KindIcon =
@@ -1485,7 +1485,7 @@ export function UnifiedBookingsHub({
                   <article
                     key={item.id}
                     data-testid={`booking-card-${item.id}`}
-                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3 shadow-2xs hover:border-[var(--ps-accent)]/50 transition-colors"
+                    className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-3.5 flex flex-col justify-between gap-2.5 shadow-2xs hover:border-[var(--ps-accent)]/50 transition-colors"
                   >
                     <div className="space-y-2.5">
                       <div className="flex items-start gap-3">
@@ -1559,9 +1559,9 @@ export function UnifiedBookingsHub({
                             href={item.mapFocusHref}
                             title="View on Map"
                             aria-label={`View ${item.title} on map`}
-                            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors"
                           >
-                            <Navigation className="h-4 w-4" />
+                            <Navigation className="h-3.5 w-3.5" />
                           </Link>
                         )}
                         {item.pickNDropHref && (
@@ -1569,9 +1569,9 @@ export function UnifiedBookingsHub({
                             href={item.pickNDropHref}
                             title="Pick N Drop Here"
                             aria-label={`Book Pick N Drop to ${item.title}`}
-                            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-accent)] hover:border-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-accent)] hover:border-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors"
                           >
-                            <Truck className="h-4 w-4" />
+                            <Truck className="h-3.5 w-3.5" />
                           </Link>
                         )}
                         <ShareButton
@@ -1607,14 +1607,14 @@ export function UnifiedBookingsHub({
                             }
                             aria-label={saved ? 'Remove bookmark' : 'Save booking'}
                             title={saved ? 'Saved' : 'Save'}
-                            className={`inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                               saved
                                 ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                                 : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                             }`}
                           >
                             <Bookmark
-                              className={`h-4 w-4 ${saved ? 'fill-current' : ''}`}
+                              className={`h-3.5 w-3.5 ${saved ? 'fill-current' : ''}`}
                             />
                           </button>
                         )}
@@ -1625,7 +1625,7 @@ export function UnifiedBookingsHub({
                           type="button"
                           onClick={() => setQuickBookingTarget(item)}
                           data-testid={`booking-primary-cta-${item.id}`}
-                          className="flex-1 min-w-[116px] inline-flex min-h-[44px] h-11 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3.5 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap cursor-pointer"
+                          className="flex-1 min-w-[116px] inline-flex h-8 sm:h-9 items-center justify-center rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap cursor-pointer"
                         >
                           {item.primaryCtaLabel}
                         </button>
@@ -1633,7 +1633,7 @@ export function UnifiedBookingsHub({
                         <Link
                           href={item.primaryHref}
                           data-testid={`booking-primary-cta-${item.id}`}
-                          className="flex-1 min-w-[116px] inline-flex min-h-[44px] h-11 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3.5 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap"
+                          className="flex-1 min-w-[116px] inline-flex h-8 sm:h-9 items-center justify-center rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap"
                         >
                           {item.primaryCtaLabel}
                         </Link>

@@ -156,8 +156,8 @@ export function CivicMapCard({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={onOpenCivicSummary}
-      className={`group relative w-full max-w-[440px] mx-auto rounded-xl border transition-all duration-150 ease-out cursor-pointer ${
-        isMobileLandscape ? 'p-2.5 gap-2' : 'p-3 gap-2.5'
+      className={`group relative w-full min-w-0 max-w-[440px] mx-auto rounded-xl border transition-all duration-150 ease-out cursor-pointer ${
+        isMobileLandscape ? 'p-2.5 gap-2' : 'p-2.5 sm:p-3 gap-2'
       } flex flex-col justify-between bg-slate-50/90 dark:bg-slate-900/95 ${
         isSelected
           ? 'border-slate-700 dark:border-teal-400 ring-1 ring-slate-700/30 dark:ring-teal-400/30 shadow-sm'
@@ -325,14 +325,14 @@ export function CivicMapCard({
             }}
             aria-label={effectiveSaved ? 'Remove from saved' : 'Save public service'}
             title={effectiveSaved ? 'Saved' : 'Save'}
-            className={`inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
               effectiveSaved
                 ? 'border-teal-600 bg-teal-500/10 text-teal-600 dark:text-teal-300'
                 : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
             }`}
           >
             <Bookmark
-              className={`h-4 w-4 ${effectiveSaved ? 'fill-current' : ''}`}
+              className={`h-3.5 w-3.5 ${effectiveSaved ? 'fill-current' : ''}`}
               aria-hidden="true"
             />
           </button>
@@ -345,9 +345,9 @@ export function CivicMapCard({
             }}
             aria-label={`Locate ${item.title} on map`}
             title="Locate on Map"
-            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
           >
-            <Crosshair className="h-4 w-4" aria-hidden="true" />
+            <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
 
@@ -357,13 +357,13 @@ export function CivicMapCard({
             onClick={(e) => e.stopPropagation()}
             aria-label={`Call ${item.title} at ${primaryPhone}`}
             data-testid={`civic-quick-call-${item.id}`}
-            className={`inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold shadow-2xs transition whitespace-nowrap ${
+            className={`inline-flex h-8 sm:h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold shadow-2xs transition whitespace-nowrap ${
               deptType === 'emergency_medical' || deptType === 'police_fire'
                 ? 'bg-rose-600 text-white hover:bg-rose-700'
                 : 'bg-slate-800 text-white hover:bg-slate-900 dark:bg-teal-700 dark:hover:bg-teal-600'
             }`}
           >
-            <Phone className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <Phone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Call</span>
           </a>
         ) : (
@@ -374,9 +374,9 @@ export function CivicMapCard({
               onOpenCivicSummary();
             }}
             data-testid={`civic-view-info-${item.id}`}
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-slate-900 dark:bg-teal-700 dark:hover:bg-teal-600 cursor-pointer whitespace-nowrap"
+            className="inline-flex h-8 sm:h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-slate-900 dark:bg-teal-700 dark:hover:bg-teal-600 cursor-pointer whitespace-nowrap"
           >
-            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">Enquire</span>
           </button>
         )}

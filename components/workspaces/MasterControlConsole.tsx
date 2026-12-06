@@ -428,7 +428,7 @@ export function MasterControlConsole({
               setVerifiedSuperAdmin(null);
               setVerifyNonce((n) => n + 1);
             }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-4 text-xs font-semibold text-[var(--btn-primary-fg)] hover:opacity-90 cursor-pointer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg)] px-4 text-xs font-semibold text-[var(--btn-primary-fg)] hover:opacity-90 cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Retry Verification</span>
@@ -472,7 +472,7 @@ export function MasterControlConsole({
               type="button"
               disabled={isRefreshing || configLoading}
               onClick={() => void handleRefreshGlobal()}
-              className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 cursor-pointer"
+              className="inline-flex h-8 sm:h-9 w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${
@@ -520,7 +520,7 @@ export function MasterControlConsole({
                     }
                     setActiveSubTab(tab.id);
                   }}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition cursor-pointer ${
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition cursor-pointer ${
                     active
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'

@@ -302,7 +302,7 @@ export function UsersDriversManagersTab() {
           <button
             type="button"
             onClick={() => void loadData()}
-            className="min-h-[44px] px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-8 sm:h-9 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -325,7 +325,7 @@ export function UsersDriversManagersTab() {
                 key={r}
                 type="button"
                 onClick={() => setRoleFilter(r)}
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold capitalize whitespace-nowrap cursor-pointer ${
+                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize whitespace-nowrap cursor-pointer ${
                   roleFilter === r
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]'
@@ -361,7 +361,7 @@ export function UsersDriversManagersTab() {
                 return (
                   <div
                     key={u.id}
-                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                    className="min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -388,7 +388,7 @@ export function UsersDriversManagersTab() {
                       {u.role === 'super_admin' ? (
                         <span
                           title="Managed via SQL migration only"
-                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
+                          className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
                         >
                           <Lock className="h-3.5 w-3.5 shrink-0" />
                           <span>Super Admin · Locked</span>
@@ -398,7 +398,7 @@ export function UsersDriversManagersTab() {
                           options={ROLE_OPTIONS}
                           value={u.role}
                           onChange={(val) => void handleSetRole(u, val)}
-                          className="[&>button]:min-h-[44px]"
+                          className="[&>button]:min-h-[36px] [&>button]:h-9 [&>button]:rounded-lg [&>button]:text-xs"
                         />
                       )}
                       <button
@@ -415,7 +415,7 @@ export function UsersDriversManagersTab() {
                           })
                         }
                         data-testid={`assign-plan-user-mobile-${u.id}`}
-                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                        className="inline-flex h-8 sm:h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
                       >
                         <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                         <span>Assign Plan</span>
@@ -442,14 +442,14 @@ export function UsersDriversManagersTab() {
                     {filteredUsers.map((u) => {
                       const activePlan = userPlanMap[u.id];
                       return (
-                        <tr key={u.id}>
-                          <td className="py-2.5 px-3 font-semibold text-[var(--ps-text)]">
+                        <tr key={u.id} className="text-xs">
+                          <td className="py-2 px-3 font-semibold text-[var(--ps-text)]">
                             {u.full_name}
                           </td>
-                          <td className="py-2.5 px-3 text-[var(--ps-text-muted)]">
+                          <td className="py-2 px-3 text-[var(--ps-text-muted)]">
                             {u.email}
                           </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
+                          <td className="py-2 px-3 whitespace-nowrap">
                             <span
                               className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
                                 activePlan
@@ -474,7 +474,7 @@ export function UsersDriversManagersTab() {
                               </span>
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-right">
+                          <td className="py-2 px-3 text-right">
                             <div className="inline-flex items-center gap-2">
                               <button
                                 type="button"
@@ -492,7 +492,7 @@ export function UsersDriversManagersTab() {
                                   })
                                 }
                                 data-testid={`assign-plan-user-${u.id}`}
-                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
                               >
                                 <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                                 <span>Assign Plan</span>
@@ -500,7 +500,7 @@ export function UsersDriversManagersTab() {
                               {u.role === 'super_admin' ? (
                                 <span
                                   data-testid={`locked-superadmin-badge-${u.id}`}
-                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
                                   title="Managed via SQL migration only"
                                 >
                                   <Lock className="h-3.5 w-3.5 shrink-0" />
@@ -512,7 +512,7 @@ export function UsersDriversManagersTab() {
                                     options={ROLE_OPTIONS}
                                     value={u.role}
                                     onChange={(val) => void handleSetRole(u, val)}
-                                    className="[&>button]:min-h-[44px]"
+                                    className="[&>button]:min-h-[32px] [&>button]:h-8 [&>button]:rounded-lg [&>button]:text-xs"
                                   />
                                 </div>
                               )}
@@ -570,8 +570,8 @@ export function UsersDriversManagersTab() {
                   </tr>
                 ) : (
                   drivers.map((d) => (
-                    <tr key={d.id}>
-                      <td className="py-2.5 px-3 font-semibold text-[var(--ps-text)]">
+                    <tr key={d.id} className="text-xs">
+                      <td className="py-2 px-3 font-semibold text-[var(--ps-text)]">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span>{d.full_name}</span>
                           {d.rating_count > 0 && (
@@ -581,10 +581,10 @@ export function UsersDriversManagersTab() {
                           )}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-[var(--ps-text-muted)]">
+                      <td className="py-2 px-3 text-[var(--ps-text-muted)]">
                         {d.is_online ? 'Online' : 'Offline'}
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2 px-3">
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             d.kyc_verified
@@ -600,11 +600,11 @@ export function UsersDriversManagersTab() {
                           {d.kyc_verified ? 'Verified' : 'Pending KYC'}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-2 px-3 text-right">
                         <button
                           type="button"
                           onClick={() => void handleToggleDriverKyc(d)}
-                          className={`min-h-[44px] px-3.5 rounded-xl font-bold text-xs cursor-pointer ${
+                          className={`h-8 px-3 rounded-lg font-bold text-xs cursor-pointer ${
                             d.kyc_verified
                               ? 'border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
                               : 'bg-emerald-600 text-white'

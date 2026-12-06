@@ -845,10 +845,10 @@ export function ExploreUnifiedSheet({
     // list mode
     if (isSidebar) {
       return `flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain ${
-        isMobileLandscape ? 'p-2 space-y-2' : 'p-3.5 space-y-3'
+        isMobileLandscape ? 'p-2 space-y-2' : 'p-2.5 sm:p-3 space-y-2.5'
       }`;
     }
-    return 'flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start';
+    return 'flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-2.5 grid grid-cols-1 md:grid-cols-2 gap-2.5 content-start items-start';
   })();
 
   const innerSheetContent = (
@@ -938,7 +938,7 @@ export function ExploreUnifiedSheet({
             type="button"
             onClick={handlePinnedPndContinueClick}
             data-testid="pnd-fullscreen-hud-continue-btn"
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#047857] hover:bg-[#065f46] px-3.5 text-xs font-extrabold text-white shadow-sm transition-colors cursor-pointer"
+            className="inline-flex h-9 sm:h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#047857] hover:bg-[#065f46] px-3.5 text-xs font-extrabold text-white shadow-sm transition-colors cursor-pointer"
           >
             <span className="truncate">Continue to Pick N Drop Booking</span>
             <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -991,7 +991,7 @@ export function ExploreUnifiedSheet({
             onClick={handlePinnedBookingCheckoutClick}
             disabled={Boolean(bookingLiveSummary?.isSubmitting)}
             data-testid="booking-fullscreen-hud-confirm-btn"
-            className={`inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold shadow-sm transition-colors disabled:opacity-60 cursor-pointer ${bookingCtaClass}`}
+            className={`inline-flex h-9 sm:h-10 flex-1 items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-extrabold shadow-sm transition-colors disabled:opacity-60 cursor-pointer ${bookingCtaClass}`}
           >
             <span className="truncate">
               {bookingLiveSummary?.isSubmitting
@@ -1028,7 +1028,7 @@ export function ExploreUnifiedSheet({
             type="button"
             onClick={handlePinnedGenericActionClick}
             data-testid="explore-action-fullscreen-hud-cta"
-            className="inline-flex min-h-[44px] h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-3.5 text-xs font-bold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
+            className="inline-flex h-9 sm:h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg,var(--ps-accent))] px-3.5 text-xs font-bold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
           >
             <span>{genericStickyLabel}</span>
             <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
