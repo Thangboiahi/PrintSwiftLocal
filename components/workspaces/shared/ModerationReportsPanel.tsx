@@ -83,7 +83,7 @@ export function ModerationReportsPanel({
       let issueQuery = supabase
         .from('listing_issue_reports')
         .select(
-          'id, listing_id, hub_id, reporter_id, reason, note, status, resolution_note, created_at, listings(id, title, locality)'
+          'id, listing_id, hub_id, reporter_id, reason, note, status, reviewer_note, created_at, listings(id, title, locality)'
         )
         .order('created_at', { ascending: false })
         .limit(80);
@@ -97,7 +97,7 @@ export function ModerationReportsPanel({
       let revQuery = supabase
         .from('review_reports')
         .select(
-          'id, review_id, listing_id, reason, note, status, created_at, listings(id, title, hub_id), reviews(id, comment, rating)'
+          'id, review_id, listing_id, reason, details, status, reviewer_note, created_at, listings(id, title, hub_id), reviews(id, comment, rating)'
         )
         .order('created_at', { ascending: false })
         .limit(80);
@@ -122,7 +122,11 @@ export function ModerationReportsPanel({
               note: typeof row.note === 'string' ? row.note : null,
               status: String(row.status || 'pending'),
               resolution_note:
-                typeof row.resolution_note === 'string' ? row.resolution_note : null,
+                typeof row.reviewer_note === 'string'
+                  ? row.reviewer_note
+                  : typeof row.resolution_note === 'string'
+                    ? row.resolution_note
+                    : null,
               created_at: String(row.created_at || ''),
               listingTitle: String(listingRaw?.title || 'Local Listing'),
               listingLocality: String(listingRaw?.locality || ''),
@@ -148,7 +152,12 @@ export function ModerationReportsPanel({
             review_id: String(row.review_id || ''),
             listing_id: typeof row.listing_id === 'string' ? row.listing_id : null,
             reason: String(row.reason || 'spam_fake'),
-            note: typeof row.note === 'string' ? row.note : null,
+            note:
+              typeof row.details === 'string'
+                ? row.details
+                : typeof row.note === 'string'
+                  ? row.note
+                  : null,
             status: String(row.status || 'pending'),
             created_at: String(row.created_at || ''),
             listingTitle: String(listingRaw?.title || 'Local Listing'),
@@ -176,7 +185,7 @@ export function ModerationReportsPanel({
       const { data, error } = await supabase.rpc('resolve_listing_issue_report_i4', {
         p_report_id: reportId,
         p_status: status,
-        p_resolution_note: (resolutionNotes[reportId] || '').trim() || null,
+        p_reviewer_note: (resolutionNotes[reportId] || '').trim() || null,
       });
       const res = (data || {}) as { ok?: boolean; error?: string };
       if (error || res.ok === false) {
@@ -210,8 +219,9 @@ export function ModerationReportsPanel({
         .from('review_reports')
         .update({
           status: action === 'remove_review' ? 'resolved' : 'dismissed',
-          resolution_note: (resolutionNotes[report.id] || '').trim() || null,
-          resolved_at: new Date().toISOString(),
+          reviewer_note: (resolutionNotes[report.id] || '').trim() || null,
+          reviewed_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
         })
         .eq('id', report.id);
       if (error) {

@@ -15,8 +15,8 @@ test('generateQrCodeMatrix produces valid square matrix for short UPI string', (
   assert.equal(matrix.length, matrix[0].length, 'Matrix should be square');
 });
 
-test('generateQrCodeMatrix handles full PrintSwift Local UPI URI', () => {
-  const upi = 'upi://pay?pa=printswift@icici&pn=PrintSwift%20Local&am=450.00&cu=INR&tn=PSL-987654';
+test('generateQrCodeMatrix handles full DD oodle UPI URI', () => {
+  const upi = 'upi://pay?pa=ddoodle@icici&pn=DD%20oodle&am=450.00&cu=INR&tn=DDL-987654';
   const matrix = generateQrCodeMatrix(upi);
   assert.ok(matrix !== null);
   assert.ok(matrix.length >= 29);
@@ -28,7 +28,7 @@ test('generateQrCodeMatrix handles full PrintSwift Local UPI URI', () => {
 });
 
 test('generateQrCodeSvg produces valid SVG string with XML namespaces and rect/path', () => {
-  const upi = 'upi://pay?pa=printswift@icici&pn=PrintSwift&am=10';
+  const upi = 'upi://pay?pa=ddoodle@icici&pn=DD%20oodle&am=10';
   const svg = generateQrCodeSvg(upi);
   assert.ok(svg !== null);
   assert.ok(svg.includes('<svg xmlns="http://www.w3.org/2000/svg"'));
@@ -37,7 +37,7 @@ test('generateQrCodeSvg produces valid SVG string with XML namespaces and rect/p
 });
 
 test('generateQrCodeDataUrl produces valid data URI', () => {
-  const upi = 'upi://pay?pa=printswift@icici&pn=PrintSwift&am=10';
+  const upi = 'upi://pay?pa=ddoodle@icici&pn=DD%20oodle&am=10';
   const dataUrl = generateQrCodeDataUrl(upi);
   assert.ok(dataUrl !== null);
   assert.ok(dataUrl.startsWith('data:image/svg+xml;utf8,'));

@@ -576,13 +576,108 @@ export const DEFAULT_PRICING_SURCHARGES: PricingSurchargesConfig = {
 };
 
 export const DEFAULT_LEGAL_PAGES: LegalPagesConfig = {
-  terms_md:
-    '# Terms & Conditions\n\nWelcome to DD oodle — Your Daily Discovery.',
-  privacy_md:
-    '# Privacy Policy\n\nDD oodle protects user data and purges delivery proof automatically.',
-  refund_policy_md:
-    '# Refund & Cancellation Policy\n\nEligible cancellations and escrow disputes are refunded to the original payment source.',
-  updated_at: '2026-11-20T00:00:00Z',
+  terms_md: `# Terms & Conditions
+
+**Effective Date:** December 2026  
+**Platform:** DD oodle ("Your Daily Discovery") — Churachandpur & Manipur Multi-Hub Local Super-App
+
+Welcome to **DD oodle**. By accessing or using our website, Progressive Web App (PWA), local directory, marketplace storefronts, Pick N Drop dispatch, vehicle charters, bookings, or community bulletin services, you agree to be bound by these Terms & Conditions.
+
+---
+
+## 1. Platform Scope & Eligibility
+- **Local Multi-Hub Platform:** DD oodle connects residents, visitors, local merchants, print hubs, venue hosts, fleet operators, drivers, and community advertisers across Churachandpur (Lamka) and connected Manipur hubs.
+- **Eligibility & Account Integrity:** You must provide accurate registration information and maintain an active account. Accounts flagged for fraud, impersonation, or deactivated by platform administrators (\`is_active = false\`) are barred from sign-in and workspace operations.
+- **Role Separation:** Owner, Staff, Driver, Mediator, Hub Manager, Advertiser, and Admin workspaces are strictly provisioned via verified role grants, KYC review, or owner-approved delegations.
+
+## 2. Directory Listings, Real Estate & Ownership Claims
+- **Accuracy of Information:** Business owners, service providers, and real estate listers must publish truthful pricing, operating hours, locality details, and media.
+- **Ownership Claims & Moderation:** Unclaimed listings may be claimed through our verification workflow with supporting proof. Platform admins and hub managers reserve the right to pause, drain, or unpublish listings that violate safety or accuracy standards.
+- **Listing Lifecycle & Paid Visibility:** Monetized featured placements, vehicle listings, and plans obey active validity windows (\`paid_until\`). Expired or paused listings remain hidden from public discovery feeds until renewed.
+
+## 3. Marketplace Shops, Restaurants, Express Print & Bookings
+- **Merchant Fulfillment:** Retail shops, restaurants, and Express Print Hubs are solely responsible for product quality, food hygiene, inventory counts, tax compliance, and timely preparation.
+- **Express Print Vault:** Print documents (PDFs/images) uploaded for counter or delivery fulfillment must not contain illegal or copyright-infringing material. Files are stored privately and automatically purged **48 hours** after order completion or cancellation.
+- **Bookings & Vehicle Charters:** Venue slots, hotel stays, and commuter/charter vehicle seats are subject to operator availability and displayed cancellation cutoffs.
+
+## 4. Pick N Drop Delivery, Escrow & Zero-Trust OTP Handover
+- **Transparent Quotes:** Delivery fares are calculated transparently by hub vehicle class, route distance, round-trip multipliers, and declared surcharges (fragile, bulk, or extra cylinder).
+- **In-Person OTP Verification:** Pickup and drop-off confirmation codes (OTPs) are confidential handover secrets. **Never share your Delivery or Handover OTP over phone/chat before physically inspecting your parcel or completing handover.** Repeated invalid OTP attempts trigger automatic security lockout.
+- **Prohibited Cargo:** Cash, narcotics, weapons, explosives, stolen property, or hazardous materials are strictly prohibited in Pick N Drop parcels.
+
+## 5. Manual UPI Payments, Escrow & Anti-Replay Policy
+- **Verified UTR Submissions:** Payments made via Manual UPI require submitting an authentic, unique 12-digit UTR / transaction reference.
+- **Zero UTR Replay:** Reusing, fabricating, or altering UTR references across orders, subscriptions, or passes is strictly enforced by database uniqueness locks and will result in immediate rejection and account suspension.
+
+## 6. Community Bulletins & Civic Submissions
+- Community notices, job openings, events, deals, and civic reports must remain lawful, respectful, and relevant to the local hub. Duplicate spam, hate speech, or unverified financial solicitations are removed without refund.
+
+## 7. Limitation of Liability & Governing Law
+- DD oodle acts as a local discovery, dispatch coordination, and escrow facilitation platform. To the maximum extent permitted by Indian law, DD oodle is not liable for indirect losses arising from third-party merchant goods or force majeure road/weather disruptions.
+- These Terms are governed by the laws of **India**, with local dispute jurisdiction in **Churachandpur, Manipur**.`,
+  privacy_md: `# Privacy Policy
+
+**Effective Date:** December 2026  
+**Platform:** DD oodle — Your Daily Discovery
+
+DD oodle respects your privacy and follows data minimization, private-bucket isolation, and automated 48-hour document/proof purging across all local services.
+
+---
+
+## 1. Information We Collect
+- **Account & Profile Data:** Full name, email address, phone number (with country code), selected local hub, theme/accessibility preferences, and saved interests/bookmarks.
+- **Transaction & Order Records:** Marketplace carts, restaurant orders, Express Print jobs, slot/hotel/vehicle bookings, Pick N Drop routes, and Manual UPI payment reference codes (UTRs) needed for fulfillment and accounting.
+- **Location & Map Coordinates:** When you grant browser GPS permission or select a pickup/drop-off/property pin on Google Maps, we store those coordinates strictly to calculate delivery distance, show nearby places, and guide assigned riders.
+
+## 2. How We Use Your Information
+- Coordinate active deliveries, print pickups, table/venue bookings, and property site visits.
+- Verify merchant/driver KYC onboarding and prevent duplicate UTR payment fraud.
+- Deliver in-app notifications, booking updates, and support ticket replies from our Lamka Hub desk.
+- **We never sell, rent, or broker your personal phone number, location history, or order data to third-party ad networks.**
+
+## 3. Private Storage Buckets & Automated 48-Hour Purge
+- **Express Print Documents (\`print-documents\`):** Stored in a private, non-public storage bucket accessible only via short-lived signed URLs during fulfillment. All uploaded files are **automatically purged 48 hours** after order collection/cancellation (and abandoned drafts within 24 hours).
+- **Proof of Delivery Photos (\`delivery-pods\`):** Stored privately for dispute protection and **automatically purged 48 hours** after delivery completion (unless frozen under an active, open dispute until resolved).
+- **KYC & Payment Receipts (\`kyc-documents\`):** Verification documents and UPI receipts are stored privately and reviewed strictly by authorized hub managers and platform administrators via time-limited signed URLs.
+
+## 4. Data Sharing Boundaries
+- Contact numbers and pickup/drop-off coordinates for an active order are shared solely with the assigned merchant, driver, or hub mediator during active fulfillment.
+- Infrastructure providers (Supabase for authenticated database/storage and Google Maps for interactive mapping) process requests strictly to operate DD oodle features.
+
+## 5. Security, Cookies & Account Rights
+- Authentication uses HTTP-only/secure session cookies (\`@supabase/ssr\`) and asymmetric handover OTP verification.
+- You may update your profile details, clear saved interests, or request account deactivation/data assistance at any time through **Profile & Settings** or our **Contact & Support Desk**.`,
+  refund_policy_md: `# Refund & Cancellation Policy
+
+**Effective Date:** December 2026  
+**Platform:** DD oodle — Your Daily Discovery
+
+This policy governs cancellations, escrow holds, and refunds across Pick N Drop deliveries, Marketplace & Food orders, Express Print jobs, Bookings, Vehicle Charters, and Subscriptions on DD oodle.
+
+---
+
+## 1. Pick N Drop Deliveries & Escrow Disputes
+- **Before Driver Assignment:** Orders cancelled before a driver accepts or begins pickup are eligible for a **100% refund** to the original UPI/payment source.
+- **After Pickup / In-Transit:** Once a parcel is picked up via Pickup OTP verification, delivery fees are non-refundable unless the order is undelivered due to driver/platform failure.
+- **Escrow Disputes:** If you raise a dispute before handover completion or within the dispute window, escrow settlement is **frozen** and Proof of Delivery (POD) retention is preserved while our Churachandpur Hub Manager / Admin team reviews evidence before releasing payout or issuing a refund.
+
+## 2. Shop, Restaurant & Express Print Orders
+- **Shop & Restaurant Orders:** Cancellations requested **before** the merchant accepts or starts preparing/packing are eligible for a full refund. Once prepared, perishable food and packed orders are non-refundable unless items are missing, spoiled, or incorrect upon verified handover.
+- **Express Print Hub:** Orders cancelled or rejected **before printing starts** receive a full refund. Once documents are printed or bound, custom print jobs are non-refundable unless there is a verified print/binding defect caused by the counter.
+
+## 3. Venue Slots, Hotels & Vehicle Bookings
+- **Vehicle Charters & Commuter Seats:** Cancellations made at least **12 hours** prior to scheduled departure qualify for a full refund of the advance deposit/fare. Operator-initiated cancellations always receive a **100% refund**.
+- **Venue & Hotel Bookings:** Refunds follow the cancellation notice window shown at checkout; no-shows after the scheduled check-in/slot time are non-refundable.
+
+## 4. Subscriptions, Featured Boosts & Bulletin Passes
+- **Single-Post Bulletin Passes:** Unused passes whose posts are rejected during pre-publication moderation are eligible for a **full refund**.
+- **Creator/Business Plans & Add-Ons:** Active subscription cycles and activated featured boosts are non-refundable once published quota or visibility benefits are consumed, except in verified cases of duplicate payment or technical billing failure.
+- **Free Trial Integrity:** One-time trial eligibility applies once per account (\`trial_used_at\`).
+
+## 5. Refund Timelines & Support Escalation
+- Approved UPI/gateway refunds are processed within **3 to 7 business days** to the original payment method.
+- To request a cancellation review or raise a payment/UTR dispute, submit a ticket via **[/contact](/contact)** or reach the **Lamka Hub Support Desk** with your order code and transaction UTR.`,
+  updated_at: '2026-12-05T00:00:00Z',
 };
 
 export const DEFAULT_ONBOARDING_AND_REFERRALS: OnboardingAndReferralsConfig = {

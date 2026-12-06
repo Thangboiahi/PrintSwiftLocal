@@ -307,12 +307,12 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         category: 'Bookings',
         flowBadges: ['Pick Date & Slot', 'Check Deposit', 'Pay & Confirm', 'Check-In OTP'],
         summary:
-          'Reserve futsal turfs, community halls, homestays, and hotel rooms with clear slot pricing, protected booking escrow, and private Check-In OTPs.',
+          'Reserve futsal turfs, community halls, homestays, and hotel rooms with clear slot pricing, Protected UPI booking payments, and private Check-In OTPs.',
         steps: [
           'Open Bookings to browse verified futsal turfs, event halls, and local stays in your town.',
           'Pick your date and available time slot (or check-in and check-out dates for rooms).',
-          'Review the total price and advance deposit required to lock the slot. For escrow bookings, your payment stays Locked in protection until you check in.',
-          'At arrival, read your private Check-In OTP from My Orders & Activity so the host or staff can mark you Checked In (escrow automatically unlocks to Eligible once verified; up to 5 attempts are allowed before a 15-minute lockout).',
+          'Review the total price and advance deposit required to lock the slot. For Protected UPI bookings, your payment stays safely held until you check in.',
+          'At arrival, read your private Check-In OTP from My Orders & Activity so the host or staff can mark you Checked In (your Protected UPI booking automatically completes check-in verification; up to 5 attempts are allowed before a 15-minute lockout).',
         ],
         caution:
           'Hosts and staff cannot reset or overwrite your Check-In OTP. Keep it private until arrival, and check the venue cancellation note before confirming.',
@@ -333,7 +333,8 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'advance',
           'check-in',
           'otp',
-          'escrow',
+          'protected payment',
+          'protected upi',
         ],
       },
       {
@@ -462,7 +463,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'Save money with 1-tap checkout promos, review every shop’s payment and refund rules before paying, and earn milestone rewards by inviting friends.',
         steps: [
           'Before confirming checkout, open Available Offers to apply active shop discounts or promo codes in a single tap.',
-          'Check the clear Payment, Cancellation & Refund policy shown on the item or checkout screen—and look for the Protected UPI Escrow badge when your payment is held safely until handover.',
+          'Check the clear Payment, Cancellation & Refund policy shown on the item or checkout screen—and look for the Protected UPI badge when your protected payment is held safely until handover.',
           'Open your Profile page to find your personal referral code and tap Share Invite Link on WhatsApp to invite friends or local shop owners.',
           'Track every friend’s progress (Signed Up → First Completed Order or Partner Launch) right inside your Profile Invite & Track card.',
         ],
@@ -478,7 +479,8 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'policy',
           'refund policy',
           'cancellation policy',
-          'escrow',
+          'protected payment',
+          'protected upi',
           'referral',
           'invite',
           'milestones',

@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import React, { useState, useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Check,
@@ -72,7 +72,6 @@ function BrandStatusLogoInner({
   const [mounted, setMounted] = useState(false);
   const [isRouteLoading, setIsRouteLoading] = useState(false);
   const pathname = usePathname();
-  const searchParams = useSearchParams();
   const { status: appStatus, label: appLabel } = useAppStatus();
 
   useEffect(() => {
@@ -87,7 +86,7 @@ function BrandStatusLogoInner({
       setIsRouteLoading(false);
     }, 0);
     return () => clearTimeout(timer);
-  }, [pathname, searchParams]);
+  }, [pathname]);
 
   // Intercept internal link clicks to provide instant route transition feedback
   useEffect(() => {
@@ -232,33 +231,15 @@ function BrandStatusLogoInner({
 
   return (
     <div className={containerClasses}>
-      {/* Icon links to Home */}
-      <Link
-        href="/"
-        aria-label={`${brandFullName} Home`}
-        className="outline-none flex items-center justify-center cursor-pointer"
-      >
-        {logoIcon}
-      </Link>
-
-      {/* Brand Text & Status / Hub Dropdown Pill Column */}
       {!hideTextOnIdle ? (
-        <div className="relative flex flex-col justify-center h-9 min-w-0 text-left pl-0.5 pr-1.5 select-none">
-          {/* Brand Name links to Home */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 select-none">
           <Link
             href="/"
             aria-label={`${brandFullName} Home`}
-            className="outline-none block leading-none"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 shrink-0 outline-none cursor-pointer"
           >
-            <motion.div
-              initial={false}
-              animate={{
-                y: -6,
-                scale: 0.88,
-              }}
-              style={{ transformOrigin: 'left center' }}
-              className="whitespace-nowrap font-extrabold tracking-tight text-base sm:text-lg leading-none block hover:opacity-90 transition-opacity select-none"
-            >
+            {logoIcon}
+            <span className="whitespace-nowrap font-extrabold tracking-tight text-sm sm:text-base leading-none hover:opacity-90 transition-opacity select-none">
               {brandShortName.toLowerCase() !== 'dd oodle' ? (
                 <span className="text-slate-900 dark:text-white">
                   {brandShortName}
@@ -269,7 +250,7 @@ function BrandStatusLogoInner({
                   <span className="text-slate-900 dark:text-white">oodle</span>
                 </>
               )}
-            </motion.div>
+            </span>
           </Link>
 
           {/* Status Pill when Active, OR Hub Switcher Dropdown Trigger when Idle */}
@@ -284,16 +265,16 @@ function BrandStatusLogoInner({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
                   transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  className={`pointer-events-none absolute left-0.5 bottom-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[9px] leading-none font-semibold whitespace-nowrap max-w-[140px] sm:max-w-[175px] shadow-2xs ${pillTheme.pillClass}`}
+                  className={`pointer-events-none inline-flex items-center gap-1 px-2 py-1 min-h-[32px] rounded-full border text-[10px] leading-none font-semibold whitespace-nowrap max-w-[115px] sm:max-w-[165px] shadow-2xs ${pillTheme.pillClass}`}
                 >
                   {pillTheme.icon === 'check' && (
-                    <Check className="w-2.5 h-2.5 shrink-0" />
+                    <Check className="w-3 h-3 shrink-0" />
                   )}
                   {pillTheme.icon === 'offline' && (
-                    <WifiOff className="w-2.5 h-2.5 shrink-0" />
+                    <WifiOff className="w-3 h-3 shrink-0" />
                   )}
                   {pillTheme.icon === 'error' && (
-                    <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+                    <AlertCircle className="w-3 h-3 shrink-0" />
                   )}
                   <motion.span
                     animate={
@@ -322,7 +303,7 @@ function BrandStatusLogoInner({
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.15 }}
-                  className="absolute left-0.5 bottom-0 z-20 flex items-center min-w-0"
+                  className="z-20 flex items-center min-w-0 shrink-0"
                 >
                   <HubSwitcherPill variant="logo-pill" />
                 </motion.div>
@@ -332,84 +313,67 @@ function BrandStatusLogoInner({
         </div>
       ) : (
         /* On-Map Floating Logo */
-        mounted && (
-          <AnimatePresence initial={false}>
-            {isActiveStatus && effectiveLabel && (
-              <motion.span
-                key={`map-status-pill-${effectiveStatus}`}
-                data-testid="brand-status-pill"
-                data-status={effectiveStatus}
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className={`inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 rounded-full border text-[10px] leading-none font-semibold whitespace-nowrap max-w-[120px] ${pillTheme.pillClass}`}
-              >
-                {pillTheme.icon === 'check' && (
-                  <Check className="w-3 h-3 shrink-0" />
-                )}
-                {pillTheme.icon === 'offline' && (
-                  <WifiOff className="w-3 h-3 shrink-0" />
-                )}
-                {pillTheme.icon === 'error' && (
-                  <AlertCircle className="w-3 h-3 shrink-0" />
-                )}
+        <>
+          <Link
+            href="/"
+            aria-label={`${brandFullName} Home`}
+            className="min-h-[44px] sm:min-h-[36px] outline-none flex items-center justify-center cursor-pointer"
+          >
+            {logoIcon}
+          </Link>
+          {mounted && (
+            <AnimatePresence initial={false}>
+              {isActiveStatus && effectiveLabel && (
                 <motion.span
-                  animate={
-                    pillTheme.icon === 'spinner'
-                      ? { opacity: [0.4, 1, 0.4] }
-                      : { opacity: 1 }
-                  }
-                  transition={
-                    pillTheme.icon === 'spinner'
-                      ? {
-                          duration: 1.4,
-                          repeat: Infinity,
-                          ease: 'easeInOut',
-                        }
-                      : { duration: 0.15 }
-                  }
-                  className="truncate"
+                  key={`map-status-pill-${effectiveStatus}`}
+                  data-testid="brand-status-pill"
+                  data-status={effectiveStatus}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className={`inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 rounded-full border text-[10px] leading-none font-semibold whitespace-nowrap max-w-[120px] ${pillTheme.pillClass}`}
                 >
-                  {effectiveLabel}
+                  {pillTheme.icon === 'check' && (
+                    <Check className="w-3 h-3 shrink-0" />
+                  )}
+                  {pillTheme.icon === 'offline' && (
+                    <WifiOff className="w-3 h-3 shrink-0" />
+                  )}
+                  {pillTheme.icon === 'error' && (
+                    <AlertCircle className="w-3 h-3 shrink-0" />
+                  )}
+                  <motion.span
+                    animate={
+                      pillTheme.icon === 'spinner'
+                        ? { opacity: [0.4, 1, 0.4] }
+                        : { opacity: 1 }
+                    }
+                    transition={
+                      pillTheme.icon === 'spinner'
+                        ? {
+                            duration: 1.4,
+                            repeat: Infinity,
+                            ease: 'easeInOut',
+                          }
+                        : { duration: 0.15 }
+                    }
+                    className="truncate"
+                  >
+                    {effectiveLabel}
+                  </motion.span>
                 </motion.span>
-              </motion.span>
-            )}
-          </AnimatePresence>
-        )
-      )}
-    </div>
-  );
-}
-
-function BrandStatusLogoFallback({
-  hideTextOnIdle,
-}: {
-  hideTextOnIdle?: boolean;
-}) {
-  return (
-    <div className="flex items-center gap-1.5 sm:gap-2">
-      <DDoodleLogo variant="icon" size={28} forceDefault />
-      {!hideTextOnIdle && (
-        <span className="font-extrabold text-base sm:text-lg tracking-tight leading-none">
-          <span className="text-[#C89B32] dark:text-[#E5BD57]">DD</span>{' '}
-          <span className="text-[var(--ps-text)]">oodle</span>
-        </span>
+              )}
+            </AnimatePresence>
+          )}
+        </>
       )}
     </div>
   );
 }
 
 export function BrandStatusLogo(props: BrandStatusLogoProps) {
-  return (
-    <Suspense
-      fallback={
-        <BrandStatusLogoFallback hideTextOnIdle={props.hideTextOnIdle} />
-      }
-    >
-      <BrandStatusLogoInner {...props} />
-    </Suspense>
-  );
+  return <BrandStatusLogoInner {...props} />;
 }
 
 export { BrandStatusLogo as BrandLogoStatus };

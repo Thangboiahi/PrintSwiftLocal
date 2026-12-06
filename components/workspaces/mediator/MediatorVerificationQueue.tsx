@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Car,
@@ -13,10 +14,13 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FormModal } from '@/components/ui/FormModal';
+import { useModalLock } from '@/hooks/useModalLock';
+import { useHydrated } from '@/hooks/useHydrated';
 import { supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import {
@@ -96,15 +100,30 @@ export function MediatorVerificationQueue({
 
   // v21a (P0-17): UPI receipts live in the PRIVATE `payment-proofs` bucket — mint a
   // short-lived (120s) signed URL; legacy absolute URLs still resolve through the media helper.
+  const hydrated = useHydrated();
   const [proofLinkError, setProofLinkError] = useState<string | null>(null);
   const [openingProofKey, setOpeningProofKey] = useState<string | null>(null);
-  const handleOpenProof = async (key: string, proofPath: string) => {
+  const [proofPreview, setProofPreview] = useState<{
+    url: string;
+    code: string;
+    utrRef: string | null;
+  } | null>(null);
+  useModalLock(Boolean(proofPreview), () => setProofPreview(null));
+
+  const handleOpenProof = async (
+    item: MediatorPaymentQueueItem,
+    proofPath: string
+  ) => {
     setProofLinkError(null);
     if (/^https?:\/\//i.test(proofPath)) {
-      window.open(resolveRemoteMediaUrl(proofPath), '_blank', 'noopener,noreferrer');
+      setProofPreview({
+        url: resolveRemoteMediaUrl(proofPath),
+        code: item.code,
+        utrRef: item.utrRef,
+      });
       return;
     }
-    setOpeningProofKey(key);
+    setOpeningProofKey(item.id);
     try {
       const cleanPath = proofPath.replace(/^payment-proofs\//, '');
       const { data, error } = await supabase.storage
@@ -113,7 +132,11 @@ export function MediatorVerificationQueue({
       if (error || !data?.signedUrl) {
         throw new Error(error?.message || 'Receipt link could not be generated.');
       }
-      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+      setProofPreview({
+        url: data.signedUrl,
+        code: item.code,
+        utrRef: item.utrRef,
+      });
     } catch (err) {
       setProofLinkError(
         err instanceof Error ? err.message : 'Receipt link could not be generated.'
@@ -355,7 +378,7 @@ export function MediatorVerificationQueue({
                       <button
                         type="button"
                         disabled={openingProofKey === item.id}
-                        onClick={() => void handleOpenProof(item.id, item.proofPath!)}
+                        onClick={() => void handleOpenProof(item, item.proofPath!)}
                         className="inline-flex min-h-[44px] items-center gap-1 pt-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer disabled:opacity-60"
                       >
                         <span>
@@ -574,6 +597,73 @@ export function MediatorVerificationQueue({
           </div>
         )}
       </FormModal>
+
+      {proofPreview &&
+        hydrated &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`UPI receipt screenshot for ${proofPreview.code}`}
+            onClick={() => setProofPreview(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3 shrink-0">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-[var(--ps-text)] truncate">
+                    UPI Receipt — {proofPreview.code}
+                  </h3>
+                  {proofPreview.utrRef && (
+                    <p className="text-[11px] font-mono text-[var(--ps-text-muted)] truncate">
+                      UTR: {proofPreview.utrRef}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProofPreview(null)}
+                  aria-label="Close receipt preview"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto overscroll-contain p-4 bg-[var(--ps-bg)] flex items-center justify-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={proofPreview.url}
+                  alt={`UPI receipt proof for ${proofPreview.code}`}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[65dvh] w-auto max-w-full rounded-xl border border-[var(--ps-border)] object-contain"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--ps-border)] px-4 py-3 shrink-0 bg-[var(--ps-surface)]">
+                <a
+                  href={proofPreview.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open Original File</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setProofPreview(null)}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

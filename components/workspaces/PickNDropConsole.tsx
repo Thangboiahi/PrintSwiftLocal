@@ -23,7 +23,11 @@ import {
 import { useAuth } from '@/lib/store';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
-import { getSignedPodUrl, uploadDeliveryPod } from '@/lib/supabase/storage';
+import {
+  DELIVERY_PODS_BUCKET,
+  getSignedPodUrl,
+  uploadDeliveryPod,
+} from '@/lib/supabase/storage';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
   CustomSelectModal,
@@ -499,6 +503,22 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
     }
 
     let podPath: string | null = null;
+    let otpVerified = false;
+
+    const removeOrphanPod = async () => {
+      if (!podPath) return;
+      const pathToRemove = podPath;
+      podPath = null;
+      await Promise.allSettled([
+        supabase.storage.from(DELIVERY_PODS_BUCKET).remove([pathToRemove]),
+        fetch('/api/media/discard-temp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ storagePaths: [pathToRemove] }),
+        }),
+      ]).catch(() => {});
+    };
+
     const requiresPod = order.pod_required !== false;
     if (stage === 'dropoff') {
       const podFile = podFileMap[order.id];
@@ -550,6 +570,7 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
       } | null;
 
       if (!result?.ok) {
+        await removeOrphanPod();
         const extra =
           typeof result?.attempts_remaining === 'number'
             ? ` (${result.attempts_remaining} attempts remaining)`
@@ -557,6 +578,7 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
         throw new Error((result?.error || 'Invalid OTP.') + extra);
       }
 
+      otpVerified = true;
       setOtpInputMap((prev) => ({ ...prev, [order.id]: '' }));
       setPodFileMap((prev) => ({ ...prev, [order.id]: null }));
       setAppStatus('success', `${stage} verified`);
@@ -566,6 +588,9 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
       );
       await loadConsoleData();
     } catch (err) {
+      if (!otpVerified) {
+        await removeOrphanPod();
+      }
       setAppStatus('error', 'OTP rejected');
       emitNotice(
         'error',

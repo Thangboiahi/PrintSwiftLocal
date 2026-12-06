@@ -7,9 +7,9 @@ import {
 } from '@/lib/pick-n-drop/fare';
 
 function safeSecretMatch(provided: string, expected: string): boolean {
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length || a.length === 0) return false;
   return timingSafeEqual(a, b);
 }
 
@@ -64,8 +64,8 @@ export async function POST(req: NextRequest) {
     const authorized = await isAuthorizedMediaSweeper(req);
     if (!authorized) {
       return NextResponse.json(
-        { error: 'Forbidden: CRON_SECRET or Super-Admin session required.' },
-        { status: 403 }
+        { error: 'Unauthorized: Valid CRON_SECRET or Super-Admin session required.' },
+        { status: 401 }
       );
     }
 

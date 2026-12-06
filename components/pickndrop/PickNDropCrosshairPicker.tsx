@@ -277,12 +277,12 @@ export function PickNDropCrosshairPicker({
               type="button"
               data-testid="pnd-picker-step-pickup"
               onClick={() => onSelectStep('pickup')}
-              className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`min-h-[40px] px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
                 isPickingPickup
-                  ? 'bg-emerald-600 text-white shadow-xs'
+                  ? 'bg-[#047857] text-white shadow-xs'
                   : pickup
-                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/20'
-                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                    ? 'bg-[#ecfdf5] text-[#065f46] dark:bg-[#064e3b] dark:text-[#ecfdf5] border border-[#047857]/40 hover:bg-[#d1fae5] dark:hover:bg-[#065f46]'
+                    : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border border-[var(--ps-border)] hover:bg-[var(--ps-surface-alt)]'
               }`}
             >
               <span>A: Pickup</span>
@@ -292,12 +292,12 @@ export function PickNDropCrosshairPicker({
               type="button"
               data-testid="pnd-picker-step-dropoff"
               onClick={() => onSelectStep('dropoff')}
-              className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`min-h-[40px] px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
                 isPickingDropoff
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-[#4338ca] text-white shadow-xs'
                   : dropoff
-                    ? 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border border-indigo-500/35 hover:bg-indigo-500/20'
-                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                    ? 'bg-[#eef2ff] text-[#3730a3] dark:bg-[#312e81] dark:text-[#eef2ff] border border-[#4338ca]/40 hover:bg-[#e0e7ff] dark:hover:bg-[#3730a3]'
+                    : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border border-[var(--ps-border)] hover:bg-[var(--ps-surface-alt)]'
               }`}
             >
               <span>B: Dropoff</span>
@@ -397,7 +397,7 @@ export function PickNDropCrosshairPicker({
               type="button"
               data-testid="pnd-picker-continue-booking-btn"
               onClick={onContinueToBooking}
-              className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full min-h-[44px] rounded-xl bg-[#047857] hover:bg-[#065f46] text-white text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <span>Continue to Pick N Drop Booking</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -424,8 +424,8 @@ export function PickNDropCrosshairPicker({
               onClick={onConfirmCurrentCenter}
               className={`w-full min-h-[44px] rounded-xl text-white text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                 isPickingPickup
-                  ? 'bg-emerald-600 hover:bg-emerald-500'
-                  : 'bg-indigo-600 hover:bg-indigo-500'
+                  ? 'bg-[#047857] hover:bg-[#065f46]'
+                  : 'bg-[#4338ca] hover:bg-[#3730a3]'
               }`}
             >
               <Check className="w-4 h-4" />

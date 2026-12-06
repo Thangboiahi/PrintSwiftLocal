@@ -57,7 +57,7 @@ import {
 } from '@/components/workspaces/shared/WorkspaceNavShell';
 import { HubFleetModesPanel } from '@/components/workspaces/hub/HubFleetModesPanel';
 import { ModerationReportsPanel } from '@/components/workspaces/shared/ModerationReportsPanel';
-import { BusinessClaimsQueuePanel } from '@/components/workspaces/shared/BusinessClaimsQueuePanel';
+import { BusinessClaimsTab } from '@/components/workspaces/master-control/BusinessClaimsTab';
 import {
   getPreviewHubSlugCookie,
   useAuth,
@@ -174,6 +174,7 @@ export interface HubManagerWorkspaceProps {
 type HubWorkspaceTab =
   | 'overview'
   | 'applications'
+  | 'claims'
   | 'referrals'
   | 'featured'
   | 'listings'
@@ -2237,6 +2238,11 @@ export default function HubManagerWorkspace({
       ).length,
     },
     {
+      id: 'claims',
+      label: 'Business Claims',
+      icon: ShieldCheck,
+    },
+    {
       id: 'shops_food',
       label: 'Shops & Food',
       icon: ShoppingBag,
@@ -2330,7 +2336,7 @@ export default function HubManagerWorkspace({
     items: HubWorkspaceTab[];
   }> = [
     { id: 'hub-ops', label: 'Hub Operations', shortLabel: 'Operations', icon: Building2, items: ['overview', 'fleet', 'fleet_modes', 'payments'] },
-    { id: 'hub-moderation', label: 'Moderation Queues', shortLabel: 'Moderation', icon: ShieldCheck, items: ['listings', 'bulletins', 'applications', 'localities'] },
+    { id: 'hub-moderation', label: 'Moderation Queues', shortLabel: 'Moderation', icon: ShieldCheck, items: ['listings', 'claims', 'bulletins', 'applications', 'localities'] },
     { id: 'hub-verticals', label: 'Verticals', shortLabel: 'Verticals', icon: Layers, items: ['shops_food', 'real_estate', 'bookings_stays', 'print_digital', 'public_civic'] },
     { id: 'hub-growth', label: 'Growth & Governance', shortLabel: 'Governance', icon: Sparkles, items: ['referrals', 'featured', 'audit_logs'] },
   ];
@@ -2870,12 +2876,24 @@ export default function HubManagerWorkspace({
       )}
 
       {/* =====================================================================
+          TAB: BUSINESS CLAIMS
+          ===================================================================== */}
+      {activeTab === 'claims' && (
+        <div className="space-y-4">
+          <BusinessClaimsTab
+            hubId={selectedHub?.id || activeSelectedHubId || null}
+            onClaimProcessed={() => void loadHubWorkspaceData()}
+          />
+        </div>
+      )}
+
+      {/* =====================================================================
           TAB 2: LISTINGS & PRODUCTS
           ===================================================================== */}
       {activeTab === 'listings' && (
         <div className="space-y-4">
-          <BusinessClaimsQueuePanel
-            hubId={selectedHub?.id || null}
+          <BusinessClaimsTab
+            hubId={selectedHub?.id || activeSelectedHubId || null}
             onClaimProcessed={() => void loadHubWorkspaceData()}
           />
           <ModerationReportsPanel

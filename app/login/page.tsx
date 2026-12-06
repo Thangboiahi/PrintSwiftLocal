@@ -12,6 +12,7 @@ export default function LoginPage() {
       <AuthModal
         open={true}
         initialView="login"
+        standalone={true}
         onClose={() => router.push('/')}
       />
     </main>

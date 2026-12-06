@@ -20,6 +20,7 @@ import {
   isSupabaseConfigured,
   supabase,
 } from '@/lib/supabase/client';
+import { toast } from '@/components/ui/ToastProvider';
 import {
   isRestrictedOrAuthRoute,
   syncAuthenticatedProfileRole,
@@ -32,6 +33,7 @@ import {
 } from '@/lib/validators';
 import { TestRoleShortcuts } from '@/components/auth/TestRoleShortcuts';
 import { useModalLock } from '@/hooks/useModalLock';
+import { useHydrated } from '@/hooks/useHydrated';
 import { GoogleGIcon } from '@/components/ui/GoogleGIcon';
 
 export interface AuthModalProps {
@@ -39,6 +41,7 @@ export interface AuthModalProps {
   isOpen?: boolean;
   onClose: () => void;
   initialView?: 'login' | 'signup';
+  standalone?: boolean;
 }
 
 type AuthView = 'login' | 'signup' | 'recovery';
@@ -48,12 +51,15 @@ export function AuthModal({
   isOpen,
   onClose,
   initialView = 'login',
+  standalone = false,
 }: AuthModalProps) {
   const modalOpen = open ?? isOpen ?? false;
-  useModalLock(modalOpen, onClose);
-  const router = useRouter();
+  const hydrated = useHydrated();
   const pathname = usePathname() || '';
-  const isStandaloneAuthPage = pathname === '/login' || pathname === '/signup';
+  const isStandaloneAuthPage =
+    Boolean(standalone) || pathname === '/login' || pathname === '/signup';
+  useModalLock(modalOpen && !isStandaloneAuthPage, onClose);
+  const router = useRouter();
   const isRestrictedOrAuth = isRestrictedOrAuthRoute(pathname);
 
   const [view, setView] = useState<AuthView>(initialView);
@@ -103,7 +109,13 @@ export function AuthModal({
         : currentFallback;
       setNextPath(safeNext);
       const oauthErr = params.get('error');
-      if (oauthErr === 'access_denied') {
+      const isDeactivatedParam = params.get('deactivated');
+      if (isDeactivatedParam === '1' || isDeactivatedParam === 'true') {
+        const deactMsg =
+          'This account has been deactivated. Contact DD oodle Support to reactivate.';
+        setErrorMessage(deactMsg);
+        toast.error(deactMsg);
+      } else if (oauthErr === 'access_denied') {
         setErrorMessage(
           'Google sign-in was cancelled. Try again or sign in with your email and password.'
         );
@@ -317,6 +329,21 @@ export function AuthModal({
           throw new Error(
             error ? mapSupabaseAuthError(error) : 'Invalid email or password.'
           );
+        }
+
+        const { data: profileCheck } = await supabase
+          .from('profiles')
+          .select('is_active')
+          .eq('id', data.user.id)
+          .maybeSingle();
+
+        if (profileCheck && profileCheck.is_active === false) {
+          await supabase.auth.signOut();
+          const deactMsg =
+            'This account has been deactivated. Contact DD oodle Support to reactivate.';
+          setErrorMessage(deactMsg);
+          toast.error(deactMsg);
+          return;
         }
 
         await syncAuthenticatedProfileRole(data.user, data.session ?? null, true);
@@ -732,7 +759,7 @@ export function AuthModal({
     </div>
   );
 
-  if (!isStandaloneAuthPage && typeof document !== 'undefined') {
+  if (!isStandaloneAuthPage && hydrated && typeof document !== 'undefined') {
     return createPortal(modalContent, document.body);
   }
 

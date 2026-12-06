@@ -784,7 +784,7 @@ export function ListingDetailHeroClient({
             type="button"
             onClick={() => setBookingModalOpen(true)}
             data-testid="listing-detail-book-now-btn"
-            className="inline-flex shrink-0 min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-black text-white shadow-xs transition cursor-pointer"
+            className="inline-flex shrink-0 min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[#047857] hover:bg-[#065f46] px-4 text-xs font-black text-white shadow-xs transition cursor-pointer"
           >
             <CalendarDays className="h-4 w-4" aria-hidden="true" />
             <span>

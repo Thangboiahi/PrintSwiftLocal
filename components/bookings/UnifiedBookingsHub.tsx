@@ -1374,10 +1374,10 @@ export function UnifiedBookingsHub({
                       key={vt.id}
                       type="button"
                       onClick={() => setVehicleSubFilter(vt.id)}
-                      className={`h-7 px-2.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`min-h-[36px] h-9 px-3 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
                         active
-                          ? 'bg-sky-600 text-white'
-                          : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          ? 'bg-[#0369a1] text-white'
+                          : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                       }`}
                     >
                       {vt.label}

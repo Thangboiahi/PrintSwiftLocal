@@ -11288,7 +11288,7 @@ export function DiscoveryWorkspace({
                       setShowFirstVisitLocationToast(false);
                       setIsLocationPickerModalOpen(true);
                     }}
-                    className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                    className="min-h-[36px] rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1e40af] transition-colors cursor-pointer"
                   >
                     Set Location
                   </button>

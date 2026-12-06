@@ -77,9 +77,11 @@ export function OfflineBanner() {
         hostname.endsWith('.ai.studio') ||
         hostname.includes('preview');
 
+      const isProduction = process.env.NODE_ENV === 'production';
+
       let onControllerChange: (() => void) | null = null;
 
-      if (isPreview) {
+      if (isPreview || !isProduction) {
         window.navigator.serviceWorker
           .getRegistrations()
           .then((registrations) => {
@@ -123,9 +125,11 @@ export function OfflineBanner() {
           'controllerchange',
           onControllerChange
         );
-        window.navigator.serviceWorker.register('/sw.js').catch(() => {
-          // Ignore service worker registration errors in restricted preview frames
-        });
+        window.navigator.serviceWorker
+          .register('/sw.js', { scope: '/' })
+          .catch(() => {
+            // Ignore service worker registration errors in restricted frames
+          });
       }
 
       cleanupServiceWorkerListener = () => {

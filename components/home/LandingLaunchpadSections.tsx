@@ -1818,7 +1818,7 @@ export function HubVerticalSpotlights({
                       )}
                       <div className="absolute top-2 left-2 flex flex-wrap gap-1 max-w-[72%]">
                         {dealLabel && (
-                          <span className="px-2 py-0.5 rounded-full bg-violet-700/95 text-white text-[10px] font-extrabold uppercase">
+                          <span className="px-2 py-0.5 rounded-full bg-[#6d28d9] text-white text-[10px] font-extrabold uppercase">
                             {dealLabel}
                           </span>
                         )}

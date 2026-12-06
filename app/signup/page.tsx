@@ -12,6 +12,7 @@ export default function SignUpPage() {
       <AuthModal
         open={true}
         initialView="signup"
+        standalone={true}
         onClose={() => router.push('/')}
       />
     </main>

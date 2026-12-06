@@ -1269,7 +1269,7 @@ export function Header({
                   title={`Profile (${resolvedUserLabel})`}
                   aria-label={`Open profile (${resolvedUserLabel})`}
                   data-testid="header-profile-btn"
-                  className="h-8 sm:h-9 px-1 sm:px-2 flex items-center justify-center gap-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0"
+                  className="min-h-[44px] sm:min-h-[36px] h-11 sm:h-9 px-1.5 sm:px-2 flex items-center justify-center gap-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0"
                 >
                   {resolvedAvatarUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -1294,7 +1294,7 @@ export function Header({
                 type="button"
                 onClick={onOpenAuthModal}
                 data-testid="header-sign-in-btn"
-                className="h-8 sm:h-9 px-3 sm:px-3.5 flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[36px] h-11 sm:h-9 px-3 sm:px-3.5 flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Sign In</span>
@@ -1317,7 +1317,7 @@ export function Header({
                   ? 'header-hamburger-btn'
                   : 'header-guest-menu-btn'
               }
-              className="relative h-8 w-8 sm:h-9 sm:w-9 flex items-center justify-center rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+              className="relative min-h-[44px] min-w-[44px] h-11 w-11 sm:min-h-[36px] sm:min-w-[36px] sm:h-9 sm:w-9 flex items-center justify-center rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
             >
               <Menu className="w-4 h-4 shrink-0" aria-hidden="true" />
               {hydratedHasHamburgerIndicator && (

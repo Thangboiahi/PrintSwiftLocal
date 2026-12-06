@@ -101,8 +101,44 @@ export function CommerceQrPosterModal({
 
         {/* Printable Poster Card */}
         <div className="p-5">
+          <style
+            dangerouslySetInnerHTML={{
+              __html: `
+                @page {
+                  size: A5 portrait;
+                  margin: 10mm;
+                }
+                @media print {
+                  body {
+                    visibility: hidden !important;
+                    background: #ffffff !important;
+                  }
+                  .dd-a5-poster-print,
+                  .dd-a5-poster-print * {
+                    visibility: visible !important;
+                  }
+                  .dd-a5-poster-print {
+                    position: fixed !important;
+                    left: 0 !important;
+                    top: 0 !important;
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    margin: 0 !important;
+                    box-shadow: none !important;
+                    border: 1px solid #cbd5e1 !important;
+                    background: #ffffff !important;
+                    color: #0f172a !important;
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
+                    -webkit-print-color-adjust: exact !important;
+                    print-color-adjust: exact !important;
+                  }
+                }
+              `,
+            }}
+          />
           <div
-            className={`rounded-2xl border-2 bg-white p-6 text-center text-slate-900 shadow-sm ${
+            className={`dd-a5-poster-print rounded-2xl border-2 bg-white p-6 text-center text-slate-900 shadow-sm ${
               isRestaurant ? 'border-orange-500/70' : 'border-sky-500/70'
             }`}
           >

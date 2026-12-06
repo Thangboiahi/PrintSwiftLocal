@@ -80,23 +80,35 @@ function withPWA(config: NextConfig): NextConfig {
     outputFileTracingRoot: process.cwd(),
     headers: async () => {
       const existingHeaders = config.headers ? await config.headers() : [];
+      const isProd = process.env.NODE_ENV === 'production';
+      const securityHeaders = [
+        {
+          key: 'Content-Security-Policy',
+          value: isProd
+            ? "frame-ancestors 'self';"
+            : "frame-ancestors 'self' https://aistudio.google.com https://*.google.com http://localhost:*;",
+        },
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+        { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        {
+          key: 'Permissions-Policy',
+          value: 'camera=(self), microphone=(), geolocation=(self)',
+        },
+        { key: 'X-Frame-Options', value: 'DENY' },
+        ...(isProd
+          ? [
+              {
+                key: 'Strict-Transport-Security',
+                value: 'max-age=63072000; includeSubDomains; preload',
+              },
+            ]
+          : []),
+      ];
       return [
         ...existingHeaders,
         {
           source: '/:path*',
-          headers: [
-            {
-              // Clickjacking guard via CSP (supersedes X-Frame-Options, which can't express the
-              // AI Studio allowlist). localhost embedding is dropped on Vercel production.
-              key: 'Content-Security-Policy',
-              value:
-                process.env.VERCEL_ENV === 'production'
-                  ? "frame-ancestors 'self' https://aistudio.google.com https://*.google.com;"
-                  : "frame-ancestors 'self' https://aistudio.google.com https://*.google.com http://localhost:*;",
-            },
-            { key: 'X-Content-Type-Options', value: 'nosniff' },
-            { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          ],
+          headers: securityHeaders,
         },
         {
           source: '/sw.js',
@@ -136,8 +148,9 @@ function withPWA(config: NextConfig): NextConfig {
 export default function createNextConfig(phase: string): NextConfig {
   const nextConfig: NextConfig = {
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
+    poweredByHeader: false,
     reactStrictMode: true,
-  devIndicators: false,
+    devIndicators: false,
   eslint: {
     ignoreDuringBuilds: true,
   },

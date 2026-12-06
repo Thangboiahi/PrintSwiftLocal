@@ -184,7 +184,7 @@ export function RestaurantMapCard({
         <ListingPrimaryActionButton
           listing={item}
           testId={`restaurant-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-orange-700 whitespace-nowrap"
+          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#c2410c] px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#9a3412] whitespace-nowrap"
         />
       </div>
     </div>

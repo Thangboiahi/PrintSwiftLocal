@@ -1446,7 +1446,7 @@ function SettingsContent() {
                   type="button"
                   data-testid="settings-open-location-picker-btn"
                   onClick={() => setIsLocationPickerOpen(true)}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1d4ed8] px-3.5 py-2.5 text-xs font-bold text-white hover:bg-[#1e40af] transition-colors cursor-pointer"
                 >
                   <MapPin className="h-3.5 w-3.5" />
                   <span>Set Default Map Location</span>
@@ -1836,7 +1836,7 @@ function SettingsContent() {
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="settings-support-whatsapp-btn"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white transition-colors"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#047857] hover:bg-[#065f46] px-3.5 text-xs font-bold text-white transition-colors"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
                 <span>Support WhatsApp</span>

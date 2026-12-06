@@ -72,6 +72,7 @@ SET
   allowed_mime_types = ARRAY['image/webp', 'image/jpeg', 'image/png', 'image/gif'];
 
 -- Drop overly permissive legacy policies on `storage.objects` for `media`
+DROP POLICY IF EXISTS "media_public_select" ON storage.objects;
 DROP POLICY IF EXISTS "media_public_insert" ON storage.objects;
 DROP POLICY IF EXISTS "media_public_update" ON storage.objects;
 DROP POLICY IF EXISTS "media_authenticated_delete" ON storage.objects;
@@ -1702,67 +1703,37 @@ $$;
 --    STABLE helpers, (SELECT auth.uid()) initPlan wrapping & composite indexes
 -- =============================================================================
 
-CREATE OR REPLACE FUNCTION public.is_monetized_item_publicly_visible(
-  p_paid_until timestamptz
-)
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SET search_path = public, pg_temp
-AS $$
-  SELECT p_paid_until IS NULL OR p_paid_until > now();
+DO $$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN
+    SELECT p.oid::regprocedure AS sig
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.prokind = 'f'
+      AND p.proname = ANY (ARRAY[
+        'is_monetized_item_publicly_visible',
+        'is_active_listing_staff',
+        'is_pnd_admin',
+        'is_super_admin'
+      ])
+      AND NOT EXISTS (
+        SELECT 1
+        FROM pg_depend d
+        WHERE d.classid = 'pg_proc'::regclass
+          AND d.objid = p.oid
+          AND d.deptype = 'e'
+      )
+      AND pg_has_role(current_user, p.proowner, 'MEMBER')
+  LOOP
+    EXECUTE format('ALTER FUNCTION %s STABLE', r.sig);
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', r.sig);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO anon, authenticated, service_role', r.sig);
+  END LOOP;
+END;
 $$;
-
-REVOKE ALL ON FUNCTION public.is_monetized_item_publicly_visible(timestamptz) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_monetized_item_publicly_visible(timestamptz) TO anon, authenticated, service_role;
-
-CREATE OR REPLACE FUNCTION public.is_active_listing_staff(
-  p_listing_id uuid,
-  p_user_id uuid DEFAULT auth.uid()
-)
-RETURNS boolean
-LANGUAGE sql
-SECURITY DEFINER
-STABLE
-SET search_path = public, pg_temp
-AS $$
-  SELECT CASE
-    WHEN p_listing_id IS NULL OR p_user_id IS NULL THEN false
-    ELSE EXISTS (
-      SELECT 1
-      FROM public.staff_delegations sd
-      JOIN public.listings l ON l.id = sd.listing_id
-      WHERE sd.listing_id = p_listing_id
-        AND sd.staff_id = p_user_id
-        AND COALESCE(sd.status, 'active') = 'active'
-        AND COALESCE(l.lifecycle_status, 'active') IN ('active', 'draining')
-    )
-  END;
-$$;
-
-REVOKE ALL ON FUNCTION public.is_active_listing_staff(uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_active_listing_staff(uuid, uuid) TO anon, authenticated, service_role;
-
-CREATE OR REPLACE FUNCTION public.is_pnd_admin(p_uid uuid)
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT CASE
-    WHEN p_uid IS NULL THEN false
-    ELSE EXISTS (
-      SELECT 1
-      FROM public.profiles p
-      WHERE p.id = p_uid
-        AND (p.role IN ('admin', 'super_admin') OR COALESCE(p.is_super_admin, false) = true)
-    )
-  END;
-$$;
-
-REVOKE ALL ON FUNCTION public.is_pnd_admin(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_pnd_admin(uuid) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.is_super_admin()
 RETURNS boolean
@@ -1783,7 +1754,7 @@ AS $$
 $$;
 
 REVOKE ALL ON FUNCTION public.is_super_admin() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_super_admin() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_super_admin() TO anon, authenticated, service_role;
 
 -- Composite indexes for fast public bulletin queries & staff/owner joins
 CREATE INDEX IF NOT EXISTS idx_bulletins_status_expires_v39a
@@ -1884,6 +1855,7 @@ BEGIN
         'purge_old_app_analytics_events',
         'vault_resource_booking_checkin_otp_v37d',
         'vault_bus_ticket_boarding_otp_v37d',
+        'create_atomic_resource_booking',
         'sync_owner_plan_downgrade',
         'restore_owner_plan_assets'
       ])
@@ -1962,7 +1934,6 @@ BEGIN
         'mediator_confirm_delivery',
         'mediator_dispatch_driver',
         'mediator_verify_upi_payment',
-        'create_atomic_resource_booking',
         'create_turf_slot_booking',
         'create_bus_ticket_booking',
         'create_pos_counter_sale',

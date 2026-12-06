@@ -15,7 +15,27 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: '*',
-        allow: '/',
+        allow: [
+          '/',
+          '/explore',
+          '/marketplace',
+          '/bookings',
+          '/bulletin',
+          '/civic',
+          '/pricing',
+          '/guides',
+          '/listing/',
+        ],
+        disallow: [
+          '/workspace',
+          '/admin',
+          '/api',
+          '/messages',
+          '/activity',
+          '/profile',
+          '/settings',
+          '/onboarding',
+        ],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

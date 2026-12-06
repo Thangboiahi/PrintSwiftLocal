@@ -1299,12 +1299,12 @@ export function PickNDropPanel({
                     data-testid={`pnd-mode-${tab.id}`}
                     data-unavailable={unavailable ? 'true' : undefined}
                     onClick={() => handleSelectServiceMode(tab.id)}
-                    className={`flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold transition-colors ${
+                    className={`flex min-h-[40px] h-10 min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold transition-colors ${
                       unavailable
                         ? 'cursor-not-allowed text-[var(--ps-text-muted)] opacity-50 line-through'
                         : active
-                          ? 'bg-emerald-600 text-white shadow-xs'
-                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          ? 'bg-[#047857] text-white shadow-xs'
+                          : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -1982,7 +1982,7 @@ export function PickNDropPanel({
               type="submit"
               disabled={isSubmittingOrder}
               data-testid="pnd-create-order-btn"
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-60"
+              className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#047857] px-3 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#065f46] disabled:opacity-60"
             >
               {isSubmittingOrder ? (
                 <>

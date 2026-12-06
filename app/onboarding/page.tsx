@@ -950,11 +950,40 @@ function GuidedOnboardingInner() {
               {ROLE_INTENT_CARDS.map((card) => {
                 const Icon = card.icon;
                 const active = selectedIntent === card.id;
+                const normalizedRole = String(realRole || '').toLowerCase();
+                const isHatActive =
+                  card.id === 'owner'
+                    ? existingHats.hasOwner ||
+                      normalizedRole === 'owner' ||
+                      normalizedRole === 'admin' ||
+                      normalizedRole === 'super_admin'
+                    : card.id === 'driver'
+                      ? existingHats.hasDriver
+                      : card.id === 'advertiser'
+                        ? existingHats.hasAdvertiser ||
+                          normalizedRole === 'advertiser'
+                        : false;
+                const workspaceUrl =
+                  card.id === 'owner'
+                    ? '/workspace/owner'
+                    : card.id === 'driver'
+                      ? '/workspace/driver'
+                      : card.id === 'advertiser'
+                        ? '/workspace/advertiser'
+                        : null;
+
                 return (
-                  <button
+                  <div
                     key={card.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedIntent(card.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedIntent(card.id);
+                      }
+                    }}
                     data-testid={`onboarding-intent-${card.id}`}
                     className={`min-h-[110px] rounded-2xl border p-4 text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                       active
@@ -972,9 +1001,20 @@ function GuidedOnboardingInner() {
                       >
                         <Icon className="h-5 w-5" />
                       </div>
-                      {active && (
-                        <CheckCircle2 className="h-4 w-4 text-[var(--ps-accent)]" />
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {isHatActive && (
+                          <span
+                            data-testid={`onboarding-active-badge-${card.id}`}
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                          >
+                            <Check className="h-3 w-3" />
+                            <span>Active ✓</span>
+                          </span>
+                        )}
+                        {active && (
+                          <CheckCircle2 className="h-4 w-4 text-[var(--ps-accent)]" />
+                        )}
+                      </div>
                     </div>
                     <div>
                       <p className="text-sm font-extrabold text-[var(--ps-text)]">
@@ -983,8 +1023,23 @@ function GuidedOnboardingInner() {
                       <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
                         {card.subtitle}
                       </p>
+                      {isHatActive && workspaceUrl && (
+                        <div className="mt-2 pt-2 border-t border-[var(--ps-border)] flex items-center justify-between">
+                          <span className="text-[10px] text-[var(--ps-text-muted)] font-medium">
+                            Already unlocked
+                          </span>
+                          <Link
+                            href={workspaceUrl}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
+                          >
+                            <span>Open Workspace</span>
+                            <ArrowRight className="h-3 w-3" />
+                          </Link>
+                        </div>
+                      )}
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>

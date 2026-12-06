@@ -131,6 +131,7 @@ function AppShellInner({
 
   const pathname = usePathname() || '/';
   const router = useRouter();
+  const isStandaloneAuthPage = pathname === '/login' || pathname === '/signup';
   const isRouteOverlayActive = pathname !== '/explore';
 
   useEffect(() => {
@@ -251,8 +252,11 @@ function AppShellInner({
     }
     queueMicrotask(() => {
       setMobileScrollDirection('up', true);
+      if (isStandaloneAuthPage) {
+        setIsAuthModalOpen(false);
+      }
     });
-  }, [pathname, setMobileScrollDirection]);
+  }, [pathname, isStandaloneAuthPage, setMobileScrollDirection]);
 
   useLayoutEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -439,6 +443,9 @@ function AppShellInner({
     };
 
     const handleOpenAuthModalEvent = () => {
+      if (pathnameRef.current === '/login' || pathnameRef.current === '/signup') {
+        return;
+      }
       setIsAuthModalOpen(true);
     };
 
@@ -684,7 +691,11 @@ function AppShellInner({
               router.push('/settings');
             }}
             onOpenThemeModal={() => setIsThemeModalOpen(true)}
-            onOpenAuthModal={() => setIsAuthModalOpen(true)}
+            onOpenAuthModal={() => {
+              if (!isStandaloneAuthPage) {
+                setIsAuthModalOpen(true);
+              }
+            }}
             onSignOut={() => {
               void (async () => {
                 setOptimisticProfile(null);
@@ -750,7 +761,11 @@ function AppShellInner({
               activeNav={activeNav}
               fullPageListingId={fullPageListingId}
               onActivateNavDestination={handleActivateNavDestination}
-              onOpenAuthModal={() => setIsAuthModalOpen(true)}
+              onOpenAuthModal={() => {
+                if (!isStandaloneAuthPage) {
+                  setIsAuthModalOpen(true);
+                }
+              }}
               optimisticRole={optimisticProfile?.role}
               mobileScrollDirection={mobileScrollDirection}
               liveBadges={liveBadges}
@@ -804,7 +819,11 @@ function AppShellInner({
             activeNav={activeNav}
             fullPageListingId={fullPageListingId}
             onActivateNavDestination={handleActivateNavDestination}
-            onOpenAuthModal={() => setIsAuthModalOpen(true)}
+            onOpenAuthModal={() => {
+              if (!isStandaloneAuthPage) {
+                setIsAuthModalOpen(true);
+              }
+            }}
             optimisticRole={optimisticProfile?.role}
             mobileScrollDirection={mobileScrollDirection}
             liveBadges={liveBadges}
@@ -817,10 +836,12 @@ function AppShellInner({
         onClose={() => setIsThemeModalOpen(false)}
       />
 
-      <AuthModal
-        open={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-      />
+      {!isStandaloneAuthPage && (
+        <AuthModal
+          open={isAuthModalOpen}
+          onClose={() => setIsAuthModalOpen(false)}
+        />
+      )}
 
       <HubWelcomeModal />
     </div>

@@ -8,6 +8,8 @@ import {
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Crown,
   Gift,
   Home,
@@ -503,6 +505,10 @@ export function PricingComparisonClient({
   const [payPerConfigs, setPayPerConfigs] = useState<
     Record<PayPerModuleKey, PayPerPricingConfig>
   >(DEFAULT_PAY_PER_CONFIGS);
+  const [expandedPlanIds, setExpandedPlanIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [showMobileMatrix, setShowMobileMatrix] = useState(false);
 
   const canOpenOwnerPlansDesk =
     role === 'owner' || role === 'admin' || role === 'super_admin';
@@ -874,10 +880,10 @@ export function PricingComparisonClient({
   return (
     <div
       data-testid="public-pricing-comparison-page"
-      className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-10 space-y-8 bg-[var(--ps-bg)] text-[var(--ps-text)]"
+      className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-4 sm:py-10 space-y-5 sm:space-y-8 bg-[var(--ps-bg)] text-[var(--ps-text)]"
     >
       {/* Hero Header + Billing Cycle Toggle */}
-      <section className="rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 sm:p-8 shadow-2xs space-y-5">
+      <section className="rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-8 shadow-2xs space-y-4 sm:space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-3 py-1 text-xs font-extrabold text-[var(--ps-accent)]">
@@ -1022,12 +1028,13 @@ export function PricingComparisonClient({
             const isHighlightedFromUrl =
               Boolean(initialPlanSlug) &&
               plan.slug.toLowerCase() === initialPlanSlug?.toLowerCase();
+            const isPlanExpanded = Boolean(expandedPlanIds[plan.id]);
 
             return (
               <div
                 key={plan.id}
                 data-testid={`pricing-card-${plan.slug}`}
-                className={`relative flex flex-col justify-between rounded-2xl border p-5 sm:p-6 transition-all ${
+                className={`relative flex flex-col justify-between rounded-2xl border p-4 sm:p-6 transition-all ${
                   isHighlightedFromUrl
                     ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/25 shadow-md'
                     : plan.is_featured
@@ -1154,7 +1161,11 @@ export function PricingComparisonClient({
                         )}
                       </span>
                     </li>
-                    <li className="flex items-center gap-2">
+                    <li
+                      className={`${
+                        isPlanExpanded ? 'flex' : 'hidden md:flex'
+                      } items-center gap-2`}
+                    >
                       <CalendarDays className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         {plan.can_accept_bookings ? (
@@ -1171,14 +1182,22 @@ export function PricingComparisonClient({
                         )}
                       </span>
                     </li>
-                    <li className="flex items-center gap-2">
+                    <li
+                      className={`${
+                        isPlanExpanded ? 'flex' : 'hidden md:flex'
+                      } items-center gap-2`}
+                    >
                       <ImageIcon className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         Up to <strong>{plan.max_gallery_photos}</strong> Gallery Photos &amp;{' '}
                         <strong>{plan.max_360_views}</strong> 360° Views / listing
                       </span>
                     </li>
-                    <li className="flex items-center gap-2">
+                    <li
+                      className={`${
+                        isPlanExpanded ? 'flex' : 'hidden md:flex'
+                      } items-center gap-2`}
+                    >
                       <Users className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         <strong>
@@ -1191,7 +1210,11 @@ export function PricingComparisonClient({
                         with Role Permissions
                       </span>
                     </li>
-                    <li className="flex items-center gap-2">
+                    <li
+                      className={`${
+                        isPlanExpanded ? 'flex' : 'hidden md:flex'
+                      } items-center gap-2`}
+                    >
                       <Wallet className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         {plan.entitlements.online_payment.enabled
@@ -1199,7 +1222,11 @@ export function PricingComparisonClient({
                           : 'Walk-In / Direct Storefront Enquiries'}
                       </span>
                     </li>
-                    <li className="flex items-center gap-2">
+                    <li
+                      className={`${
+                        isPlanExpanded ? 'flex' : 'hidden md:flex'
+                      } items-center gap-2`}
+                    >
                       <Truck className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         {plan.entitlements.pnd_dispatch.enabled
@@ -1207,7 +1234,11 @@ export function PricingComparisonClient({
                           : 'Self-Delivery / Customer Pickup'}
                       </span>
                     </li>
-                    <li className="flex items-center gap-2">
+                    <li
+                      className={`${
+                        isPlanExpanded ? 'flex' : 'hidden md:flex'
+                      } items-center gap-2`}
+                    >
                       <Receipt className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         {plan.can_use_pos
@@ -1216,9 +1247,33 @@ export function PricingComparisonClient({
                       </span>
                     </li>
                   </ul>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedPlanIds((prev) => ({
+                        ...prev,
+                        [plan.id]: !prev[plan.id],
+                      }))
+                    }
+                    aria-expanded={isPlanExpanded}
+                    data-testid={`pricing-card-toggle-features-${plan.slug}`}
+                    className="md:hidden min-h-[44px] w-full flex items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+                  >
+                    <span>
+                      {isPlanExpanded
+                        ? 'Hide extra features'
+                        : 'Show all 6 extra features'}
+                    </span>
+                    {isPlanExpanded ? (
+                      <ChevronUp className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
+                    )}
+                  </button>
                 </div>
 
-                <div className="pt-5 mt-5 border-t border-[var(--ps-border)]/70 space-y-2">
+                <div className="pt-4 sm:pt-5 mt-4 sm:mt-5 border-t border-[var(--ps-border)]/70 space-y-2">
                   {!plan.is_default_free &&
                     plan.trial_days > 0 &&
                     (!user || isTrialEligible) && (
@@ -1287,19 +1342,43 @@ export function PricingComparisonClient({
           data-testid="pricing-comparison-matrix"
           className="rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden shadow-2xs"
         >
-          <div className="px-5 py-4 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2">
+          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Layers className="h-4 w-4 text-[var(--ps-accent)]" />
               <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
                 Side-by-Side Base Plan Comparison Matrix
               </h2>
             </div>
-            <span className="text-xs text-[var(--ps-text-muted)]">
-              Separate Permanent Storefront vs. Real Estate Quotas, Active &amp; Saved Items, and Monthly Bulletins
-            </span>
+            <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+              <span className="hidden md:inline text-xs text-[var(--ps-text-muted)]">
+                Separate Permanent Storefront vs. Real Estate Quotas, Active &amp; Saved Items, and Monthly Bulletins
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMobileMatrix((prev) => !prev)}
+                aria-expanded={showMobileMatrix}
+                data-testid="pricing-matrix-mobile-toggle"
+                className="md:hidden min-h-[44px] w-full flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+              >
+                <span>
+                  {showMobileMatrix
+                    ? 'Hide Full Comparison Matrix'
+                    : 'Compare All Features Side-by-Side'}
+                </span>
+                {showMobileMatrix ? (
+                  <ChevronUp className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
+                )}
+              </button>
+            </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div
+            className={`overflow-x-auto ${
+              showMobileMatrix ? 'block' : 'hidden md:block'
+            }`}
+          >
             <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60">

@@ -17,6 +17,8 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { buildContextualWhatsAppUrl, normalizeWhatsAppPhone } from '@/lib/utils/whatsapp';
 import { toast } from '@/components/ui/ToastProvider';
+import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 
 interface VisitRow {
   id: string;
@@ -228,7 +230,25 @@ export function AssistantVisitsChannel({
 
   useEffect(() => {
     void loadVisits();
-  }, [loadVisits]);
+    if (!isSupabaseConfigured() || !userId) return;
+
+    const channel = supabase
+      .channel(`assistant-visits-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'property_visit_requests' },
+        () => {
+          void loadVisits();
+          onBadgesChanged();
+          emitBadgesRefresh('visit_realtime_change');
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [userId, loadVisits, onBadgesChanged]);
 
   const handleOwnerAction = async (
     visit: VisitRow,
@@ -480,8 +500,8 @@ export function AssistantVisitsChannel({
                   </p>
                 )}
 
-                {/* BUYER VIEW: Approved -> 1-tap Call / WhatsApp / Directions */}
-                {!isOwnerSide && isApproved && (
+                {/* BUYER VIEW: Approved / Revealed -> 1-tap Call Owner / WhatsApp / Directions */}
+                {!isOwnerSide && (isApproved || visit.contact_revealed) && (
                   <div className="space-y-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-2.5">
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
@@ -493,10 +513,11 @@ export function AssistantVisitsChannel({
                       {unlockedPhone && (
                         <a
                           href={`tel:${unlockedPhone.replace(/[^+\d]/g, '')}`}
-                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] px-2.5 text-[11px] font-bold text-[var(--ps-text)]"
+                          data-testid={`call-owner-btn-${visit.id}`}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
                         >
                           <Phone className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                          <span>Call</span>
+                          <span>Call Owner</span>
                         </a>
                       )}
                       {waUrl && (
@@ -620,18 +641,34 @@ export function AssistantVisitsChannel({
 
                     {proposingId === visit.id && (
                       <div className="rounded-xl border border-sky-500/30 bg-[var(--ps-bg)] p-2.5 space-y-2">
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="date"
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <CustomDateTimeInput
+                            mode="date"
                             value={proposedDate}
-                            onChange={(e) => setProposedDate(e.target.value)}
-                            className="min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs text-[var(--ps-text)]"
+                            onChange={(val) => setProposedDate(val)}
+                            label="Alternate Date"
+                            placeholder="Select alternate date"
+                            hideLabel
+                            clearable={false}
+                            testId={`proposed-date-${visit.id}`}
                           />
-                          <input
-                            type="time"
+                          <CustomSelectModal
                             value={proposedTime}
-                            onChange={(e) => setProposedTime(e.target.value)}
-                            className="min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs text-[var(--ps-text)]"
+                            onChange={(val) => setProposedTime(val)}
+                            label="Alternate Time"
+                            hideLabel
+                            placeholder="Select time"
+                            options={[
+                              { value: '09:00', label: '09:00 AM' },
+                              { value: '10:00', label: '10:00 AM' },
+                              { value: '11:00', label: '11:00 AM' },
+                              { value: '12:00', label: '12:00 PM' },
+                              { value: '14:00', label: '02:00 PM' },
+                              { value: '15:00', label: '03:00 PM' },
+                              { value: '16:00', label: '04:00 PM' },
+                              { value: '17:00', label: '05:00 PM' },
+                              { value: '18:00', label: '06:00 PM' },
+                            ]}
                           />
                         </div>
                         <input

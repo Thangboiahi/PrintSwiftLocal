@@ -115,6 +115,7 @@ interface LinkedListingRef {
   booking_enabled?: boolean | null;
   booking_mode?: string | null;
   listing_vertical?: string | null;
+  owner_id?: string | null;
 }
 
 interface LinkedProductRef {
@@ -412,6 +413,7 @@ export default function BulletinPage() {
     isFollowing,
     toggleFollow,
     favoriteLocalities,
+    follows,
   } = useSavedInterests();
   const {
     activeHub,
@@ -428,6 +430,43 @@ export default function BulletinPage() {
   const [mountNowMs, setMountNowMs] = useState<number>(0);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string>('all');
+
+  const followedShopIds = useMemo(() => {
+    return (follows || [])
+      .filter((f) => f.target_type === 'shop_listing' && Boolean(f.target_id))
+      .map((f) => f.target_id.trim());
+  }, [follows]);
+
+  const [followedShopOwnerIds, setFollowedShopOwnerIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!followedShopIds.length || !isSupabaseConfigured()) {
+      setFollowedShopOwnerIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('listings')
+          .select('id, owner_id')
+          .in('id', followedShopIds);
+        if (cancelled || error || !Array.isArray(data)) return;
+        const ownerIds = new Set<string>();
+        for (const row of data) {
+          if (row.owner_id) {
+            ownerIds.add(row.owner_id);
+          }
+        }
+        setFollowedShopOwnerIds(ownerIds);
+      } catch {
+        // Non-blocking lookup
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [followedShopIds]);
   const [followingOnly, setFollowingOnly] = useState<boolean>(false);
   const [myAreaOnly, setMyAreaOnly] = useState<boolean>(false);
 
@@ -813,7 +852,7 @@ export default function BulletinPage() {
           listingIds.length > 0
             ? supabase
                 .from('listings')
-                .select('id, title, locality, booking_enabled, booking_mode, listing_vertical')
+                .select('id, title, locality, booking_enabled, booking_mode, listing_vertical, owner_id')
                 .in('id', listingIds)
                 .then(({ data: rows }) =>
                   new Map(
@@ -1077,10 +1116,17 @@ export default function BulletinPage() {
       if (followingOnly) {
         const followsAuthor =
           Boolean(item.author_id) && isFollowing('author', item.author_id);
+        const linkedShopId = item.linked_listing_id || item.linkedListing?.id;
         const followsShop =
-          Boolean(item.linked_listing_id) &&
-          isFollowing('shop_listing', item.linked_listing_id!);
-        if (!followsAuthor && !followsShop) {
+          Boolean(linkedShopId) &&
+          isFollowing('shop_listing', linkedShopId!);
+        const authorOwnsFollowedShop =
+          (Boolean(item.author_id) && followedShopOwnerIds.has(item.author_id)) ||
+          (Boolean(item.linkedListing?.owner_id) &&
+            (followedShopOwnerIds.has(item.linkedListing!.owner_id!) ||
+              isFollowing('author', item.linkedListing!.owner_id!)));
+
+        if (!followsAuthor && !followsShop && !authorOwnsFollowedShop) {
           return false;
         }
       }
@@ -1121,6 +1167,7 @@ export default function BulletinPage() {
     myAreaOnly,
     favoriteLocalities,
     isFollowing,
+    followedShopOwnerIds,
     hubLocalities,
   ]);
 
@@ -1532,7 +1579,7 @@ export default function BulletinPage() {
                           }
                           title={isSaved('bulletin', item.id) ? 'Saved' : 'Save bulletin'}
                           data-testid={`bulletin-save-card-${item.id}`}
-                          className={`w-7 h-7 rounded-lg border inline-flex items-center justify-center transition-colors ${
+                          className={`min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer ${
                             isSaved('bulletin', item.id)
                               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                               : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/60'
@@ -1656,7 +1703,7 @@ export default function BulletinPage() {
                                     );
                                   }}
                                   data-testid={`bulletin-quick-book-btn-${item.id}`}
-                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-emerald-700 transition cursor-pointer"
+                                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[#047857] px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs hover:bg-[#065f46] transition cursor-pointer"
                                 >
                                   <CalendarDays className="h-3.5 w-3.5" />
                                   <span>Book Now →</span>
@@ -1726,7 +1773,7 @@ export default function BulletinPage() {
                             void toggleFollow('author', item.author_id);
                           }}
                           data-testid={`bulletin-follow-author-card-${item.id}`}
-                          className={`h-5 px-1.5 rounded border text-[9px] font-bold inline-flex items-center gap-0.5 shrink-0 transition-colors ${
+                          className={`min-h-[40px] sm:min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
                             isFollowing('author', item.author_id)
                               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                               : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/60'
@@ -1939,7 +1986,7 @@ export default function BulletinPage() {
                           void toggleFollow('author', activeBulletin.author_id)
                         }
                         data-testid="bulletin-modal-follow-author"
-                        className={`h-6 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                        className={`min-h-[40px] sm:min-h-[36px] px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
                           isFollowing('author', activeBulletin.author_id)
                             ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                             : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1974,7 +2021,7 @@ export default function BulletinPage() {
                     }
                     title={isSaved('bulletin', activeBulletin.id) ? 'Saved' : 'Save bulletin'}
                     data-testid="bulletin-modal-save-btn"
-                    className={`w-8 h-8 rounded-xl border inline-flex items-center justify-center transition-colors ${
+                    className={`min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer ${
                       isSaved('bulletin', activeBulletin.id)
                         ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)]'
@@ -1992,7 +2039,7 @@ export default function BulletinPage() {
                     onClick={() => setActiveBulletin(null)}
                     aria-label="Close bulletin details"
                     data-testid="bulletin-modal-close-btn"
-                    className="w-8 h-8 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center shrink-0 transition-colors"
+                    className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -2144,7 +2191,7 @@ export default function BulletinPage() {
                                 setActiveBookingListing(target);
                               }}
                               data-testid="bulletin-detail-book-now-btn"
-                              className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              className="min-h-[40px] px-3.5 rounded-xl bg-[#047857] hover:bg-[#065f46] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <CalendarDays className="w-3.5 h-3.5" />
                               <span>Book Now →</span>
@@ -2322,7 +2369,7 @@ export default function BulletinPage() {
                           setActiveBookingListing(activeBulletin.linkedListing || null)
                         }
                         data-testid="bulletin-detail-book-now-btn"
-                        className="h-8 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-700 transition cursor-pointer"
+                        className="min-h-[40px] px-3.5 rounded-xl bg-[#047857] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#065f46] transition cursor-pointer"
                       >
                         <CalendarDays className="w-3.5 h-3.5" />
                         <span>Book Now</span>

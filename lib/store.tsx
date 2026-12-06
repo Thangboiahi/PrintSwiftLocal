@@ -26,7 +26,6 @@ import {
   useAuth as useSupabaseAuthStore,
 } from './auth';
 import { fetchPublishedListings } from './supabase/listings';
-import { fetchAppSettings } from './supabase/admin';
 import { isSupabaseConfigured, supabase } from './supabase/client';
 import { emitBookmarkChange } from './events';
 import {
@@ -734,20 +733,63 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
     };
   }, [loadLivePublishedListings]);
 
-  // Phase 32: Sync global app_settings (e.g., show_sample_data) from Supabase
+  // Phase 32: Sync global app_settings (e.g., show_sample_data) directly from Supabase client
   useEffect(() => {
     let active = true;
-    fetchAppSettings()
-      .then((remoteSettings) => {
-        if (!active) return;
-        setPlatformSettings((prev) => ({
-          ...prev,
-          show_sample_data: remoteSettings.show_sample_data !== false,
-        }));
-      })
-      .catch(() => {
+
+    const parseSampleFlag = (val: unknown): boolean | null => {
+      if (typeof val === 'boolean') return val;
+      if (typeof val === 'string') {
+        const lower = val.trim().toLowerCase();
+        if (lower === 'true') return true;
+        if (lower === 'false') return false;
+      }
+      return null;
+    };
+
+    const syncAppSettings = async () => {
+      if (typeof window !== 'undefined') {
+        try {
+          const raw = window.localStorage.getItem('printswift_local_app_settings_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw) as Record<string, unknown>;
+            const cachedSample = parseSampleFlag(parsed?.show_sample_data);
+            if (active && cachedSample !== null) {
+              setPlatformSettings((prev) => ({
+                ...prev,
+                show_sample_data: cachedSample,
+              }));
+            }
+          }
+        } catch {
+          // Ignore invalid localStorage cache
+        }
+      }
+
+      if (!isSupabaseConfigured()) return;
+
+      try {
+        const { data, error } = await supabase
+          .from('app_settings')
+          .select('setting_key, setting_value');
+        if (!active || error || !Array.isArray(data)) return;
+
+        const row = data.find(
+          (item) => item && item.setting_key === 'show_sample_data'
+        );
+        const remoteSample = parseSampleFlag(row?.setting_value);
+        if (remoteSample !== null) {
+          setPlatformSettings((prev) => ({
+            ...prev,
+            show_sample_data: remoteSample,
+          }));
+        }
+      } catch {
         // Fallback to local state
-      });
+      }
+    };
+
+    void syncAppSettings();
 
     if (typeof window === 'undefined') {
       return () => {

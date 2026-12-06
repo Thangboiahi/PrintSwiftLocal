@@ -27,6 +27,7 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  ShieldCheck,
   Sparkles,
   Truck,
   Upload,
@@ -139,6 +140,13 @@ const SystemAndSupportConsole = dynamic(
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
+const BusinessClaimsTab = dynamic(
+  () =>
+    import('@/components/workspaces/master-control/BusinessClaimsTab').then(
+      (m) => m.BusinessClaimsTab
+    ),
+  { ssr: false, loading: AdminSubTabSkeleton }
+);
 const TaxonomyAndFieldsConsole = dynamic(
   () =>
     import('@/components/workspaces/superadmin/TaxonomyAndFieldsConsole').then(
@@ -213,6 +221,7 @@ type AdminTab =
   | 'command'
   | 'official_assets'
   | 'listings'
+  | 'claims'
   | 'partner_applications'
   | 'bulletins'
   | 'moderation_civic'
@@ -2332,14 +2341,20 @@ export default function AdminWorkspace({
               items: [
                 {
                   id: 'moderation_civic',
-                  label: 'Approvals & Reviews',
-                  shortLabel: 'Approvals',
+                  label: 'Approvals & Reports',
+                  shortLabel: 'Reports',
                   icon: Flag,
                   badge:
                     (liveAdminBadges.adminBreakdown.civicReports > 0
                       ? liveAdminBadges.adminBreakdown.civicReports
                       : commandMetrics.openModeration) +
                     commandMetrics.pendingVerifications,
+                },
+                {
+                  id: 'claims',
+                  label: 'Business Claims',
+                  shortLabel: 'Claims',
+                  icon: ShieldCheck,
                 },
                 {
                   id: 'listings',
@@ -2371,8 +2386,8 @@ export default function AdminWorkspace({
                 },
                 {
                   id: 'escrow_disputes',
-                  label: 'Escrow & Disputes',
-                  shortLabel: 'Escrow',
+                  label: 'Treasury & Disputes',
+                  shortLabel: 'Treasury',
                   icon: Truck,
                   hidden: !['admin', 'super_admin'].includes(
                     String(adminRoleDisplay || '').toLowerCase()
@@ -2402,38 +2417,38 @@ export default function AdminWorkspace({
               items: [
                 {
                   id: 'homepage_builder',
-                  label: 'Homepage & Promos',
-                  shortLabel: 'Homepage & Promos',
+                  label: 'Brand & Homepage',
+                  shortLabel: 'Brand',
                   icon: LayoutGrid,
                   hidden: !isSuperAdminExclusive,
                   badge: liveAdminBadges.adminBreakdown.featuredRequests,
                 },
                 {
                   id: 'hubs_logistics',
-                  label: 'Hubs & Logistics',
-                  shortLabel: 'Hubs & Logistics',
+                  label: 'Localities & Hubs',
+                  shortLabel: 'Localities',
                   icon: Globe,
                   hidden: !isSuperAdminExclusive,
                 },
                 {
                   id: 'categories_icons',
-                  label: 'Taxonomy & Fields',
-                  shortLabel: 'Taxonomy & Fields',
+                  label: 'Categories & Fields',
+                  shortLabel: 'Categories',
                   icon: FolderTree,
                   badge: liveAdminBadges.adminBreakdown.categories,
                 },
                 {
                   id: 'monetization_billing',
-                  label: 'Monetization & Billing',
-                  shortLabel: 'Monetization & Billing',
+                  label: 'Plans & Monetization',
+                  shortLabel: 'Plans',
                   icon: BadgePercent,
                   hidden: !isSuperAdminExclusive,
                   badge: liveAdminBadges.adminBreakdown.payPerOrders,
                 },
                 {
                   id: 'system_support',
-                  label: 'System & Support',
-                  shortLabel: 'System & Support',
+                  label: 'Support & Ideas',
+                  shortLabel: 'Support & Ideas',
                   icon: Settings,
                   badge: liveAdminBadges.adminBreakdown.contactMessages,
                 },
@@ -2621,6 +2636,13 @@ export default function AdminWorkspace({
       {/* DEDICATED TOP-LEVEL OFFICIAL ASSETS CONSOLE */}
       {activeTab === 'official_assets' && isSuperAdminExclusive && (
         <OfficialAssetsTab onNotify={setAdminNotice} />
+      )}
+
+      {/* OPERATIONS: BUSINESS CLAIMS */}
+      {activeTab === 'claims' && (
+        <div className="space-y-4">
+          <BusinessClaimsTab />
+        </div>
       )}
 
       {/* OPERATIONS: LISTINGS QUEUE & REVIEWS */}

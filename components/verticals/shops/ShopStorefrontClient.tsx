@@ -30,6 +30,8 @@ import {
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { AvailableOffersPicker } from '@/components/payments/AvailableOffersPicker';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -159,8 +161,10 @@ export function ShopStorefrontClient({
   const { setStatus } = useAppStatus();
   const { setActionDirty } = useUniversalAction();
   const { isSaved, toggleSave } = useSavedInterests();
+  const { activeHub } = useAppConfig();
 
   const isHydrated = useHydrated();
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string>('all');
   const [inStockOnly, setInStockOnly] = useState(false);
@@ -584,6 +588,7 @@ export function ShopStorefrontClient({
           dropoffLat: dropoffCoords?.lat,
           dropoffLng: dropoffCoords?.lng,
           customerNote: customerNote.trim() || undefined,
+          promoCode: appliedPromoCode || undefined,
         }),
       });
 
@@ -1226,6 +1231,33 @@ export function ShopStorefrontClient({
                 placeholder="Optional note for shopkeeper…"
                 className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
               />
+
+              {/* Promo & Available Offers */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--ps-text)]">
+                    Offers &amp; Promo
+                  </span>
+                  {appliedPromoCode && (
+                    <button
+                      type="button"
+                      onClick={() => setAppliedPromoCode(null)}
+                      className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Remove ({appliedPromoCode})
+                    </button>
+                  )}
+                </div>
+                <AvailableOffersPicker
+                  hubId={activeHub?.id || null}
+                  listingId={listingId}
+                  amountInr={subtotalInr}
+                  appliedCode={appliedPromoCode}
+                  onApplyCode={(code) => {
+                    setAppliedPromoCode(code);
+                  }}
+                />
+              </div>
 
               {/* Totals */}
               <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-1.5">

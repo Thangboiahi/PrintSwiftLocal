@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { DEFAULT_LEGAL_PAGES } from '@/lib/config/types';
 
 export type LegalDocKey = 'terms' | 'privacy' | 'refund';
 
@@ -225,9 +226,26 @@ export function LegalMarkdownPage({ docKey }: LegalMarkdownPageProps) {
   const { legal, identity, office } = useAppConfig();
 
   const markdown = useMemo(() => {
-    if (docKey === 'terms') return legal.terms_md;
-    if (docKey === 'privacy') return legal.privacy_md;
-    return legal.refund_policy_md;
+    const raw =
+      docKey === 'terms'
+        ? legal.terms_md
+        : docKey === 'privacy'
+          ? legal.privacy_md
+          : legal.refund_policy_md;
+    const fallback =
+      docKey === 'terms'
+        ? DEFAULT_LEGAL_PAGES.terms_md
+        : docKey === 'privacy'
+          ? DEFAULT_LEGAL_PAGES.privacy_md
+          : DEFAULT_LEGAL_PAGES.refund_policy_md;
+
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    const isLegacyOrStub =
+      !trimmed ||
+      trimmed.length < 300 ||
+      /PrintSwift\s*Local/i.test(trimmed);
+
+    return isLegacyOrStub ? fallback : trimmed;
   }, [docKey, legal]);
 
   const blocks = useMemo(() => parseMarkdownBlocks(markdown), [markdown]);

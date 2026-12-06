@@ -286,16 +286,24 @@ export function DriverWorkspace() {
     setTogglingOnline(true);
     const nextOnline = !driver.is_online;
     try {
-      const { error: driverErr } = await guardWrite(supabase
-        .from('drivers')
-        .update({ is_online: nextOnline })
-        .eq('id', driver.id).select(), 'Drivers');
+      const { error: driverErr } = await guardWrite(
+        supabase
+          .from('drivers')
+          .update({ is_online: nextOnline })
+          .eq('id', driver.id)
+          .select('id, is_online'),
+        'Drivers'
+      );
       if (driverErr) throw driverErr;
 
-      // Sync vehicle availability if driver has a registered vehicle row
-      await supabase.rpc('driver_update_vehicle_status', {
-        p_is_available: nextOnline,
-      });
+      // Sync vehicle availability if driver has a registered vehicle row (non-blocking)
+      try {
+        await supabase.rpc('driver_update_vehicle_status', {
+          p_is_available: nextOnline,
+        });
+      } catch {
+        // Non-blocking: driver may not have a vehicles table entry yet
+      }
 
       setDriver((prev) => (prev ? { ...prev, is_online: nextOnline } : prev));
       setAppStatus(

@@ -30,11 +30,16 @@ export async function GET(request: NextRequest) {
   const safeNext = sanitizeRelativeNextPath(url.searchParams.get('next'), '/');
 
   const applyFrameHeaders = (res: NextResponse) => {
-    res.headers.delete('x-frame-options');
-    res.headers.set(
-      'Content-Security-Policy',
-      "frame-ancestors 'self' https://aistudio.google.com https://*.google.com http://localhost:*;"
-    );
+    if (process.env.NODE_ENV === 'production') {
+      res.headers.set('X-Frame-Options', 'DENY');
+      res.headers.set('Content-Security-Policy', "frame-ancestors 'self';");
+    } else {
+      res.headers.delete('x-frame-options');
+      res.headers.set(
+        'Content-Security-Policy',
+        "frame-ancestors 'self' https://aistudio.google.com https://*.google.com http://localhost:*;"
+      );
+    }
     return res;
   };
 

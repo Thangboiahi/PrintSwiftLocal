@@ -81,7 +81,7 @@ export function BookingServiceCard({
           type="button"
           onClick={() => openModal()}
           data-testid="booking-service-card-cta"
-          className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 cursor-pointer"
+          className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[#047857] px-4 text-xs font-bold text-white shadow-xs transition hover:bg-[#065f46] cursor-pointer"
         >
           <span>
             {hasActiveEntitlement ? 'Check Slots & Book' : 'View Spaces'}

@@ -491,7 +491,7 @@ export function PickNDropFullscreenHud({
             type="button"
             onClick={handlePinnedContinueClick}
             data-testid="pnd-fullscreen-hud-continue-btn"
-            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-extrabold text-white shadow-sm transition-colors cursor-pointer"
+            className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#047857] hover:bg-[#065f46] px-3.5 text-xs font-extrabold text-white shadow-sm transition-colors cursor-pointer"
           >
             <span className="truncate">Continue to Pick N Drop Booking</span>
             <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />

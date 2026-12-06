@@ -12,6 +12,7 @@ import {
   Gift,
   Globe,
   Landmark,
+  LifeBuoy,
   Megaphone,
   Power,
   Printer,
@@ -156,6 +157,20 @@ const ListingReviewsPanel = dynamic(
     import('./shared/ListingReviewsPanel').then((m) => m.ListingReviewsPanel),
   { ssr: false, loading: SubTabSkeleton }
 );
+const BusinessClaimsTab = dynamic(
+  () =>
+    import('./master-control/BusinessClaimsTab').then(
+      (m) => m.BusinessClaimsTab
+    ),
+  { ssr: false, loading: SubTabSkeleton }
+);
+const SupportAndIdeasTab = dynamic(
+  () =>
+    import('./master-control/SupportAndIdeasTab').then(
+      (m) => m.SupportAndIdeasTab
+    ),
+  { ssr: false, loading: SubTabSkeleton }
+);
 
 export type MasterControlSubTab =
   | 'official_assets'
@@ -174,7 +189,9 @@ export type MasterControlSubTab =
   | 'pricing_subs'
   | 'helpbot'
   | 'operations'
-  | 'banners_offers';
+  | 'banners_offers'
+  | 'claims'
+  | 'support_ideas';
 
 interface MasterControlConsoleProps {
   onNotice?: (notice: {
@@ -191,20 +208,22 @@ const SUB_TABS: Array<{
   label: string;
   icon: typeof CreditCard;
 }> = [
+  { id: 'brand_legal', label: 'Brand & Legal', icon: Building2 },
+  { id: 'hubs_rates', label: 'Localities & Hub Rates', icon: Globe },
+  { id: 'taxonomy', label: 'Categories & Fields', icon: Compass },
+  { id: 'pricing_subs', label: 'Plans & Pricing', icon: BadgePercent },
+  { id: 'payments', label: 'Treasury & Payments', icon: CreditCard },
+  { id: 'listing_reviews', label: 'Reports & Reviews', icon: ShieldCheck },
+  { id: 'claims', label: 'Claims', icon: ShieldAlert },
+  { id: 'support_ideas', label: 'Support & Ideas', icon: LifeBuoy },
   { id: 'official_assets', label: 'Official Assets', icon: Sparkles },
-  { id: 'hubs_rates', label: 'Hubs & Rates', icon: Globe },
   { id: 'partner_applications', label: 'Partner Apps & KYC', icon: UserCheck },
-  { id: 'listing_reviews', label: 'Listing Reviews', icon: ShieldCheck },
   { id: 'referrals', label: 'Referrals & Fees', icon: Gift },
   { id: 'featured_placements', label: 'Featured Slots', icon: Sparkles },
-  { id: 'payments', label: 'Payments & Gateway', icon: CreditCard },
   { id: 'print_settlements', label: 'Escrow Settlements', icon: Printer },
   { id: 'loose_ends_media', label: 'Loose-Ends & Media', icon: Archive },
   { id: 'users_drivers_managers', label: 'Users, Drivers & Managers', icon: Users },
   { id: 'public_civic', label: 'Public & Civic', icon: Landmark },
-  { id: 'brand_legal', label: 'Brand, Office & Legal', icon: Building2 },
-  { id: 'taxonomy', label: 'Taxonomy & Geofence', icon: Compass },
-  { id: 'pricing_subs', label: 'Pricing, Subs & Promos', icon: BadgePercent },
   { id: 'helpbot', label: 'Helpbot Q&A', icon: Bot },
   { id: 'operations', label: 'Operations & Switches', icon: Power },
   { id: 'banners_offers', label: 'Banners & Offers', icon: Megaphone },
@@ -655,6 +674,14 @@ export function MasterControlConsole({
               })
             }
           />
+        )}
+
+        {activeSubTab === 'claims' && (
+          <BusinessClaimsTab />
+        )}
+
+        {activeSubTab === 'support_ideas' && (
+          <SupportAndIdeasTab />
         )}
       </div>
     </div>

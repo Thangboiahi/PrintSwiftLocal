@@ -189,7 +189,7 @@ export function BookingMapCard({
           listing={item}
           onBook={onBook}
           testId={`booking-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 whitespace-nowrap"
+          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#047857] px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#065f46] whitespace-nowrap"
         />
       </div>
     </div>

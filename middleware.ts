@@ -37,11 +37,16 @@ export async function middleware(request: NextRequest) {
   }
 
   const applyFrameHeaders = (res: NextResponse) => {
-    res.headers.delete('x-frame-options');
-    res.headers.set(
-      'Content-Security-Policy',
-      "frame-ancestors 'self' https://aistudio.google.com https://*.google.com http://localhost:*;"
-    );
+    if (process.env.NODE_ENV === 'production') {
+      res.headers.set('X-Frame-Options', 'DENY');
+      res.headers.set('Content-Security-Policy', "frame-ancestors 'self';");
+    } else {
+      res.headers.delete('x-frame-options');
+      res.headers.set(
+        'Content-Security-Policy',
+        "frame-ancestors 'self' https://aistudio.google.com https://*.google.com http://localhost:*;"
+      );
+    }
     return res;
   };
 
@@ -55,11 +60,12 @@ export async function middleware(request: NextRequest) {
   );
 
   if (!hasAuthCookie) {
-    const publicOrigin = getPublicOrigin(request);
-    const loginUrl = new URL('/login', publicOrigin);
     const nextTarget = `${pathname}${search || ''}`;
-    loginUrl.searchParams.set('next', nextTarget);
-    const redirectRes = NextResponse.redirect(loginUrl);
+    const relativeLoginLocation = `/login?next=${encodeURIComponent(nextTarget)}`;
+    const redirectRes = new NextResponse(null, {
+      status: 307,
+      headers: { Location: relativeLoginLocation },
+    });
     return applyFrameHeaders(redirectRes);
   }
 
@@ -128,11 +134,12 @@ export async function middleware(request: NextRequest) {
           (c.name === 'sb-access-token' || c.name === 'supabase-auth-token')
       );
       if (!hasLegacyToken) {
-        const publicOrigin = getPublicOrigin(request);
-        const loginUrl = new URL('/login', publicOrigin);
         const nextTarget = `${pathname}${search || ''}`;
-        loginUrl.searchParams.set('next', nextTarget);
-        const redirectRes = NextResponse.redirect(loginUrl);
+        const relativeLoginLocation = `/login?next=${encodeURIComponent(nextTarget)}`;
+        const redirectRes = new NextResponse(null, {
+          status: 307,
+          headers: { Location: relativeLoginLocation },
+        });
         applyFrameHeaders(redirectRes);
         response.cookies.getAll().forEach((c) => {
           const finalOptions = isEmbedded

@@ -757,6 +757,7 @@ export async function syncAuthenticatedProfileRole(
 
     if (!profileError && profileData) {
       const row = profileData as {
+        is_active?: boolean | null;
         role?: string | null;
         role_type?: string | null;
         admin_role?: string | null;
@@ -768,6 +769,24 @@ export async function syncAuthenticatedProfileRole(
         map_settings?: unknown;
         default_hub_id?: string | null;
       };
+
+      if (row.is_active === false) {
+        await supabase.auth.signOut();
+        setAuthStoreState({ ...DEFAULT_AUTH_STATE, isLoading: false });
+        if (typeof window !== 'undefined') {
+          const deactMsg =
+            'This account has been deactivated. Contact DD oodle Support to reactivate.';
+          try {
+            const { toast } = await import('@/components/ui/ToastProvider');
+            toast.error(deactMsg);
+          } catch {
+            // fallback
+          }
+          window.dispatchEvent(new CustomEvent('printswift:account-deactivated'));
+        }
+        return;
+      }
+
       const rawDbRole = normalizeSynchronizedRole(
         row.admin_role ||
           row.role ||

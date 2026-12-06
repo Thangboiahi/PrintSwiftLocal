@@ -122,9 +122,45 @@ export function CounterQrPosterModal({
 
             {/* Printable A5 / A4 Poster Canvas */}
             <div className="p-4 sm:p-6 bg-slate-100/80 dark:bg-slate-900/70 print:bg-white print:p-0">
+              <style
+                dangerouslySetInnerHTML={{
+                  __html: `
+                    @page {
+                      size: A5 portrait;
+                      margin: 10mm;
+                    }
+                    @media print {
+                      body {
+                        visibility: hidden !important;
+                        background: #ffffff !important;
+                      }
+                      .dd-a5-poster-print,
+                      .dd-a5-poster-print * {
+                        visibility: visible !important;
+                      }
+                      .dd-a5-poster-print {
+                        position: fixed !important;
+                        left: 0 !important;
+                        top: 0 !important;
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        margin: 0 !important;
+                        box-shadow: none !important;
+                        border: 1px solid #cbd5e1 !important;
+                        background: #ffffff !important;
+                        color: #0f172a !important;
+                        page-break-inside: avoid !important;
+                        break-inside: avoid !important;
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                      }
+                    }
+                  `,
+                }}
+              />
               <div
                 id="ddoodle-printable-counter-poster"
-                className="mx-auto max-w-[420px] rounded-2xl border-2 border-slate-900/15 bg-white text-slate-900 p-6 sm:p-7 shadow-sm print:max-w-[148mm] print:min-h-[195mm] print:flex print:flex-col print:justify-between print:border print:border-slate-300 print:shadow-none"
+                className="dd-a5-poster-print mx-auto max-w-[420px] rounded-2xl border-2 border-slate-900/15 bg-white text-slate-900 p-6 sm:p-7 shadow-sm print:max-w-[148mm] print:min-h-[195mm] print:flex print:flex-col print:justify-between print:border print:border-slate-300 print:shadow-none"
               >
                 {/* Brand Lockup Header */}
                 <div className="flex flex-col items-center text-center border-b border-slate-200 pb-4">

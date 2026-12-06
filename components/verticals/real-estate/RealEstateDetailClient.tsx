@@ -35,6 +35,8 @@ import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { toast } from '@/components/ui/ToastProvider';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { useRealtimeTableRefresh } from '@/lib/hooks/useRealtimeTableRefresh';
 import {
@@ -284,17 +286,23 @@ export function RealEstateDetailClient({
         error?: string;
       };
       if (!res.ok || !json.visitRequest) {
-        setErrorMsg(json.error || 'Could not submit site visit request.');
+        const msg = json.error || 'Could not submit site visit request.';
+        setErrorMsg(msg);
+        toast.error(msg);
         return;
       }
 
       setVisitRecord(json.visitRequest);
       setHasUserEditedVisit(false);
       setIsVisitModalOpen(false);
+      toast.success(
+        `Site visit requested (${json.visitRequest.request_code})!`
+      );
       setStatus(
         'success',
         `Site visit requested (${json.visitRequest.request_code})!`
       );
+      emitBadgesRefresh('visit_created');
     } finally {
       setIsSubmitting(false);
     }
@@ -315,7 +323,7 @@ export function RealEstateDetailClient({
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ps-border)] pb-4">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded-md bg-violet-600 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+            <span className="rounded-md bg-[#6d28d9] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
               {DEAL_LABELS[profile.deal_type] || profile.deal_type}
             </span>
             {isBoosted && (
@@ -574,7 +582,7 @@ export function RealEstateDetailClient({
               {canRevealContact && resolvedContactPhone && (
                 <a
                   href={`tel:${resolvedContactPhone}`}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#047857] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#065f46]"
                 >
                   <Phone className="h-3.5 w-3.5" />
                   <span>Call {resolvedContactPhone}</span>
@@ -588,7 +596,7 @@ export function RealEstateDetailClient({
                   <button
                     type="button"
                     onClick={() => setIsVisitModalOpen(true)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-violet-700 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#6d28d9] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#5b21b6] cursor-pointer"
                   >
                     <CalendarDays className="h-3.5 w-3.5" />
                     <span>
@@ -762,7 +770,7 @@ export function RealEstateDetailClient({
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-700 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#6d28d9] px-4 text-xs font-bold text-white hover:bg-[#5b21b6] disabled:opacity-60 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

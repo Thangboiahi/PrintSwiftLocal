@@ -46,6 +46,7 @@ export interface WorkspaceAccessContext {
    * lookup into a login/denied redirect — see `requireWorkspaceAccess`.
    */
   lookupDegraded?: boolean;
+  isDeactivated?: boolean;
 }
 
 const ADMIN_ROLE_SET = new Set<string>([
@@ -379,8 +380,25 @@ export async function resolveServerWorkspaceContext(
           admin_role?: string | null;
           is_super_admin?: boolean | null;
           full_name?: string | null;
+          is_active?: boolean | null;
         })
       : null;
+
+  if (profileRow?.is_active === false) {
+    return {
+      isAuthenticated: false,
+      userId: user.id,
+      userEmail: user.email || null,
+      fullName: profileRow?.full_name || null,
+      actualRole: 'visitor',
+      effectiveRole: 'visitor',
+      isSuperAdmin: false,
+      authorizedHats: [],
+      hatCounts: {},
+      managedHubIds: [],
+      isDeactivated: true,
+    };
+  }
 
   const hatsPayload =
     hatsRes.status === 'fulfilled' &&
@@ -629,6 +647,10 @@ export async function requireWorkspaceAccess(
         'Workspace access check is temporarily unavailable. Please retry in a moment.'
       );
     }
+  }
+
+  if (ctx.isDeactivated) {
+    redirect('/login?deactivated=1');
   }
 
   if (!ctx.isAuthenticated || !ctx.userId) {

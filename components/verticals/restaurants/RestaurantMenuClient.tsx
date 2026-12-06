@@ -39,6 +39,8 @@ import {
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import { AvailableOffersPicker } from '@/components/payments/AvailableOffersPicker';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -200,6 +202,8 @@ export function RestaurantMenuClient({
     lat: number;
     lng: number;
   } | null>(null);
+  const { activeHub } = useAppConfig();
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
   const [cookingInstructions, setCookingInstructions] = useState('');
   const [fetchedListingPolicy, setFetchedListingPolicy] = useState<string | null>(
     null
@@ -751,6 +755,7 @@ export function RestaurantMenuClient({
           dropoffLat: dropoffCoords?.lat,
           dropoffLng: dropoffCoords?.lng,
           cookingInstructions: cookingInstructions.trim() || undefined,
+          promoCode: appliedPromoCode || undefined,
         }),
       });
 
@@ -996,10 +1001,10 @@ export function RestaurantMenuClient({
                 key={d.id}
                 type="button"
                 onClick={() => setDietFilter(d.id)}
-                className={`h-7 rounded-md px-2 text-[11px] font-bold ${
+                className={`min-h-[36px] h-9 rounded-md px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
                   dietFilter === d.id
-                    ? 'bg-orange-600 text-white'
-                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                    ? 'bg-[#c2410c] text-white'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                 }`}
               >
                 {d.label}
@@ -1021,10 +1026,10 @@ export function RestaurantMenuClient({
               key={m.id}
               type="button"
               onClick={() => setMealFilter(m.id)}
-              className={`h-6 rounded-md px-2 text-[10px] font-bold ${
+              className={`min-h-[32px] h-8 rounded-md px-2.5 text-[10px] font-bold transition-colors cursor-pointer ${
                 mealFilter === m.id
-                  ? 'bg-slate-900 text-white dark:bg-orange-500/25 dark:text-orange-200'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                  ? 'bg-[#0f172a] text-white dark:bg-[#c2410c] dark:text-white'
+                  : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
               }`}
             >
               {m.label}
@@ -1036,10 +1041,10 @@ export function RestaurantMenuClient({
               <button
                 type="button"
                 onClick={() => setCategoryFilter('all')}
-                className={`h-6 rounded-md px-2 text-[10px] font-bold ${
+                className={`min-h-[32px] h-8 rounded-md px-2.5 text-[10px] font-bold transition-colors cursor-pointer ${
                   categoryFilter === 'all'
-                    ? 'bg-orange-500/20 text-orange-800 dark:text-orange-200'
-                    : 'text-[var(--ps-text-muted)]'
+                    ? 'bg-[#c2410c] text-white'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                 }`}
               >
                 All Sections
@@ -1049,10 +1054,10 @@ export function RestaurantMenuClient({
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className={`h-6 rounded-md px-2 text-[10px] font-bold ${
+                  className={`min-h-[32px] h-8 rounded-md px-2.5 text-[10px] font-bold transition-colors cursor-pointer ${
                     categoryFilter === cat
-                      ? 'bg-orange-500/20 text-orange-800 dark:text-orange-200'
-                      : 'text-[var(--ps-text-muted)]'
+                      ? 'bg-[#c2410c] text-white'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                   }`}
                 >
                   {cat}
@@ -1176,7 +1181,7 @@ export function RestaurantMenuClient({
                     <button
                       type="button"
                       onClick={() => addSimpleOrCustomize(item)}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-orange-600 hover:bg-orange-700 px-3.5 text-xs font-bold text-white cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[#c2410c] hover:bg-[#9a3412] px-3.5 text-xs font-bold text-white cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>{itemCartQty > 0 ? `Add (${itemCartQty})` : 'Add'}</span>
@@ -1198,7 +1203,7 @@ export function RestaurantMenuClient({
           {contactPhone && (
             <a
               href={`tel:${contactPhone.replace(/[^+\d]/g, '')}`}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 text-xs font-bold text-white"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#c2410c] hover:bg-[#9a3412] px-3.5 text-xs font-bold text-white"
             >
               <Phone className="h-3.5 w-3.5" />
               <span>Call Kitchen</span>
@@ -1527,6 +1532,33 @@ export function RestaurantMenuClient({
                   Pay at Counter settlement is available for this kitchen.
                 </p>
               )}
+
+              {/* Offers & Promo */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--ps-text)]">
+                    Offers &amp; Promo
+                  </span>
+                  {appliedPromoCode && (
+                    <button
+                      type="button"
+                      onClick={() => setAppliedPromoCode(null)}
+                      className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Remove ({appliedPromoCode})
+                    </button>
+                  )}
+                </div>
+                <AvailableOffersPicker
+                  hubId={activeHub?.id || null}
+                  listingId={listingId}
+                  amountInr={subtotalInr}
+                  appliedCode={appliedPromoCode}
+                  onApplyCode={(code) => {
+                    setAppliedPromoCode(code);
+                  }}
+                />
+              </div>
 
               {/* Breakdown */}
               <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-1.5">

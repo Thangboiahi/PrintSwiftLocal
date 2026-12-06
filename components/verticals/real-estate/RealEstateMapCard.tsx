@@ -61,19 +61,19 @@ const DEAL_RIBBON_META: Record<
 > = {
   rent: {
     label: 'RENT',
-    cls: 'bg-violet-600 text-white',
+    cls: 'bg-[#6d28d9] text-white',
   },
   sale: {
     label: 'SALE',
-    cls: 'bg-emerald-600 text-white',
+    cls: 'bg-[#047857] text-white',
   },
   lease: {
     label: 'LEASE',
-    cls: 'bg-sky-600 text-white',
+    cls: 'bg-[#0369a1] text-white',
   },
   pg_hostel: {
     label: 'PG',
-    cls: 'bg-amber-600 text-white',
+    cls: 'bg-[#b45309] text-white',
   },
 };
 
@@ -324,7 +324,7 @@ export function RealEstateMapCard({
         <ListingPrimaryActionButton
           listing={item}
           testId={`real-estate-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-bold text-white hover:bg-violet-700 shadow-2xs transition whitespace-nowrap"
+          className="inline-flex min-h-[44px] h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#6d28d9] px-3.5 text-xs font-bold text-white hover:bg-[#5b21b6] shadow-2xs transition whitespace-nowrap"
         />
       </div>
     </div>

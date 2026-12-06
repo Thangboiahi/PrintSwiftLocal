@@ -33,17 +33,17 @@ export function HubSwitcherPill({
             onClick={handleOpen}
             data-testid="hub-switcher-logo-pill"
             aria-label={`Current service hub: ${activeHub?.name || 'Churachandpur'}. Click to switch hub.`}
-            className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] leading-none font-semibold text-slate-600 dark:text-slate-400 hover:text-theme-primary transition-colors cursor-pointer group/hub select-none py-0.5 outline-none"
+            className="min-h-[40px] sm:min-h-[36px] px-2 py-1 rounded-xl border border-[var(--ps-border)]/70 bg-[var(--ps-bg)] hover:border-theme-primary/50 inline-flex items-center gap-1 text-[10px] sm:text-[11px] leading-none font-semibold text-slate-700 dark:text-slate-300 hover:text-theme-primary transition-colors cursor-pointer group/hub select-none outline-none"
           >
             {isSwitchingHub ? (
-              <Loader2 className="w-2.5 h-2.5 text-theme-primary animate-spin shrink-0" />
+              <Loader2 className="w-3 h-3 text-theme-primary animate-spin shrink-0" />
             ) : (
-              <MapPin className="w-2.5 h-2.5 text-theme-primary shrink-0" />
+              <MapPin className="w-3 h-3 text-theme-primary shrink-0" />
             )}
-            <span className="max-w-[85px] sm:max-w-[125px] truncate">
+            <span className="max-w-[64px] sm:max-w-[120px] truncate">
               {activeHub?.name || 'Churachandpur'}
             </span>
-            <ChevronDown className="w-2.5 h-2.5 text-slate-400 dark:text-slate-500 group-hover/hub:text-theme-primary transition-colors shrink-0" />
+            <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400 group-hover/hub:text-theme-primary transition-colors shrink-0" />
           </button>
         ) : variant === 'drawer' ? (
           <button

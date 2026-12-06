@@ -1639,6 +1639,8 @@ export default function OwnerStaffWorkspace({
     else if (sectionKey === 'team_staff') setActiveTab('staff');
     else if (sectionKey === 'plans_bulletins') setActiveTab('bulletins');
     else if (sectionKey === 'plans_subscription') setActiveTab('plans_trials');
+    else if (sectionKey === 'reviews' || sectionKey === 'customer_reviews') setActiveTab('reviews');
+    else if (sectionKey === 'enquiries') setActiveTab('enquiries');
   }, []);
 
   const liveOwnerBadges = useLiveNavBadges({
@@ -1664,6 +1666,30 @@ export default function OwnerStaffWorkspace({
   const unrepliedReviewsCount = useMemo(
     () => ownerReviews.filter((r) => !r.ownerReply).length,
     [ownerReviews]
+  );
+
+  const staffHasCanReplyReviews = useMemo(
+    () =>
+      !isStaffMode ||
+      accessibleListings.some(
+        (l) =>
+          hasStaffPermission(l.id, 'can_reply_reviews') ||
+          hasStaffPermission(l.id, 'reply_reviews') ||
+          staffAllowsScope('reply_reviews')
+      ),
+    [isStaffMode, accessibleListings, hasStaffPermission, staffAllowsScope]
+  );
+
+  const staffHasCanReplyEnquiries = useMemo(
+    () =>
+      !isStaffMode ||
+      accessibleListings.some(
+        (l) =>
+          hasStaffPermission(l.id, 'can_reply_enquiries') ||
+          hasStaffPermission(l.id, 'reply_enquiries') ||
+          staffAllowsScope('enquiries')
+      ),
+    [isStaffMode, accessibleListings, hasStaffPermission, staffAllowsScope]
   );
 
   // 7 Canonical Nested Groups for WorkspaceNavShell
@@ -1808,12 +1834,17 @@ export default function OwnerStaffWorkspace({
         label: 'Enquiries & Reviews',
         shortLabel: 'Enquiries',
         icon: Inbox,
+        hidden:
+          isStaffMode &&
+          !staffHasCanReplyEnquiries &&
+          !staffHasCanReplyReviews,
         items: [
           {
             id: 'enquiries',
             label: 'Enquiry Inbox',
             shortLabel: 'Enquiries',
             icon: Inbox,
+            hidden: isStaffMode && !staffHasCanReplyEnquiries,
             badge: kpis.openEnquiries > 0 ? kpis.openEnquiries : undefined,
           },
           {
@@ -1821,6 +1852,7 @@ export default function OwnerStaffWorkspace({
             label: 'Customer Reviews',
             shortLabel: 'Reviews',
             icon: MessageSquare,
+            hidden: isStaffMode && !staffHasCanReplyReviews,
             badge:
               unrepliedReviewsCount > 0 ? unrepliedReviewsCount : undefined,
           },
@@ -1876,6 +1908,8 @@ export default function OwnerStaffWorkspace({
       liveOwnerBadges.ownerPrint,
       unrepliedReviewsCount,
       staffAllowsScope,
+      staffHasCanReplyReviews,
+      staffHasCanReplyEnquiries,
       canBulletins,
     ]
   );
@@ -2184,15 +2218,32 @@ export default function OwnerStaffWorkspace({
               </div>
             </div>
 
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-4 min-w-0">
-              <div className="text-[11px] sm:text-xs font-medium text-[var(--ps-text-muted)] truncate">
-                Open Enquiries
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => setActiveTab('reviews')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActiveTab('reviews');
+                }
+              }}
+              data-testid="owner-kpi-reviews-card"
+              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-4 min-w-0 cursor-pointer hover:border-[var(--ps-accent)]/50 transition-colors"
+            >
+              <div className="flex items-center justify-between">
+                <div className="text-[11px] sm:text-xs font-medium text-[var(--ps-text-muted)] truncate">
+                  Customer Reviews
+                </div>
+                <MessageSquare className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
               </div>
               <div className="mt-1 font-mono text-lg sm:text-2xl font-bold text-[var(--ps-accent)] truncate">
-                {kpis.openEnquiries}
+                {ownerReviews.length}
               </div>
               <div className="mt-1 text-[11px] text-[var(--ps-text-muted)] truncate">
-                {ownerReviews.length} total reviews
+                {unrepliedReviewsCount > 0
+                  ? `${unrepliedReviewsCount} unreplied`
+                  : `${kpis.openEnquiries} open enquiries`}
               </div>
             </div>
           </div>
@@ -2734,20 +2785,24 @@ export default function OwnerStaffWorkspace({
 
       {/* TAB 5: REVIEWS & REPLIES (v18b Renovated) */}
       {activeTab === 'reviews' && (
-        <OwnerEnquiriesAndReviewsPanel
-          view="reviews"
-          listings={accessibleListings}
-          fallbackEnquiries={ownerEnquiries}
-          fallbackReviews={ownerReviews}
-          isStaffMode={isStaffMode}
-          canReplyReview={(listingId) =>
-            !isStaffMode || hasStaffPermission(listingId, 'reply_reviews')
-          }
-          onReplyLocalEnquiry={handleReplyAndUpdateEnquiry}
-          onReplyLocalReview={replyToReview}
-          onReportLocalReview={reportReview}
-          onNotice={setStatusBanner}
-        />
+        <div data-testid="owner-reviews-panel-container">
+          <OwnerEnquiriesAndReviewsPanel
+            view="reviews"
+            listings={accessibleListings}
+            fallbackEnquiries={ownerEnquiries}
+            fallbackReviews={ownerReviews}
+            isStaffMode={isStaffMode}
+            canReplyReview={(listingId) =>
+              !isStaffMode ||
+              hasStaffPermission(listingId, 'can_reply_reviews') ||
+              hasStaffPermission(listingId, 'reply_reviews')
+            }
+            onReplyLocalEnquiry={handleReplyAndUpdateEnquiry}
+            onReplyLocalReview={replyToReview}
+            onReportLocalReview={reportReview}
+            onNotice={setStatusBanner}
+          />
+        </div>
       )}
 
       {/* TAB 6: OWNER ANALYTICS */}

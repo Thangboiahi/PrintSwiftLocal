@@ -1,5 +1,5 @@
 /**
- * PrintSwift Local - Zero-Dependency QR Code Generator
+ * DD oodle - Zero-Dependency QR Code Generator
  *
  * Implements ISO/IEC 18004 QR Code Byte Mode (Versions 1–10, Error Correction L/M).
  * Generates an SVG string, data URL, or 2D boolean matrix with zero external dependencies.

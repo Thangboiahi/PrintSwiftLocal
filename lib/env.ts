@@ -307,7 +307,22 @@ export function getPublicOrigin(request: Request): string {
     return `${proto}://${hostHeader}`;
   }
 
-  // 3. process.env.NEXT_PUBLIC_SITE_URL / process.env.VERCEL_URL
+  // 3. Derive origin from incoming request.url if it has a valid non-zero-bind host
+  try {
+    const parsedUrl = new URL(request.url);
+    if (
+      parsedUrl.hostname &&
+      parsedUrl.hostname !== '0.0.0.0' &&
+      parsedUrl.hostname !== '[::]' &&
+      parsedUrl.hostname !== '::'
+    ) {
+      return parsedUrl.origin;
+    }
+  } catch {
+    // fall through
+  }
+
+  // 4. process.env.NEXT_PUBLIC_SITE_URL / process.env.VERCEL_URL
   const envSiteUrl = readPublicString(process.env.NEXT_PUBLIC_SITE_URL);
   if (envSiteUrl) {
     try {
@@ -338,7 +353,7 @@ export function getPublicOrigin(request: Request): string {
     }
   }
 
-  // 4. Fallback to new URL(request.url).origin (replacing 0.0.0.0 with localhost)
+  // 5. Fallback replacing 0.0.0.0 with localhost
   try {
     const parsedUrl = new URL(request.url);
     if (

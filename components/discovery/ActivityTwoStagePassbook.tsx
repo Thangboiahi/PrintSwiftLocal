@@ -31,6 +31,8 @@ import type { VehicleBookingRecord } from '@/lib/payments/types';
 import { formatBookingInr, formatIstDateTime } from '@/lib/bookings/client-helpers';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { toast } from '@/components/ui/ToastProvider';
+import { writePersistedCart } from '@/lib/commerce/cart-store';
 
 export interface PassbookShopOrder extends ShopOrder {
   listingTitle: string;
@@ -104,6 +106,7 @@ interface PassbookItem {
   onPrimaryAction?: () => void;
   reorderHref?: string | null;
   reorderLabel?: string | null;
+  onReorder?: () => void;
   ratingTargetType: 'listing' | 'pnd' | 'vehicle';
   ratingTargetId: string;
 }
@@ -351,8 +354,27 @@ export function ActivityTwoStagePassbook({
           ? null
           : `/listing/${encodeURIComponent(o.listing_id)}`,
         onPrimaryAction: needsPay ? () => onPayShopOrder(o) : undefined,
-        reorderHref: `/listing/${encodeURIComponent(o.listing_id)}`,
+        reorderHref: `/listing/${encodeURIComponent(o.listing_id)}?reorder=1`,
         reorderLabel: 'Reorder',
+        onReorder: () => {
+          if (Array.isArray(o.items_snapshot) && o.items_snapshot.length > 0) {
+            const shopItems: Record<string, number> = {};
+            for (const it of o.items_snapshot) {
+              if (it.product_id && it.qty > 0) {
+                shopItems[it.product_id] = it.qty;
+              }
+            }
+            writePersistedCart(userId, {
+              kind: 'shop',
+              listingId: o.listing_id,
+              listingTitle: o.listingTitle,
+              shopItems,
+              restaurantLines: [],
+              note: '',
+            });
+          }
+          toast.success(`Opening ${o.listingTitle || 'store'} to reorder in 1-tap!`);
+        },
         ratingTargetType: 'listing',
         ratingTargetId: o.listing_id,
       });
@@ -387,8 +409,40 @@ export function ActivityTwoStagePassbook({
           ? null
           : `/listing/${encodeURIComponent(o.listing_id)}`,
         onPrimaryAction: needsPay ? () => onPayFoodOrder(o) : undefined,
-        reorderHref: `/listing/${encodeURIComponent(o.listing_id)}`,
+        reorderHref: `/listing/${encodeURIComponent(o.listing_id)}?reorder=1`,
         reorderLabel: 'Reorder',
+        onReorder: () => {
+          if (Array.isArray(o.items_snapshot) && o.items_snapshot.length > 0) {
+            const restaurantLines = (o.items_snapshot as Array<{
+              menu_item_id?: string;
+              product_id?: string;
+              variant_key?: string | null;
+              variant_label?: string | null;
+              addon_keys?: string[];
+              addon_labels?: string[];
+              unit_price_inr?: number;
+              qty?: number;
+            }>).map((it, idx) => ({
+              lineKey: `${it.menu_item_id || it.product_id || idx}:${it.variant_key || 'base'}`,
+              menuItemId: it.menu_item_id || it.product_id || '',
+              variantKey: it.variant_key || null,
+              variantLabel: it.variant_label || null,
+              addonKeys: Array.isArray(it.addon_keys) ? it.addon_keys : [],
+              addonLabels: Array.isArray(it.addon_labels) ? it.addon_labels : [],
+              unitPriceInr: Number(it.unit_price_inr || 0),
+              qty: Number(it.qty || 1),
+            }));
+            writePersistedCart(userId, {
+              kind: 'restaurant',
+              listingId: o.listing_id,
+              listingTitle: o.listingTitle,
+              shopItems: {},
+              restaurantLines,
+              note: '',
+            });
+          }
+          toast.success(`Opening ${o.listingTitle || 'kitchen'} to reorder in 1-tap!`);
+        },
         ratingTargetType: 'listing',
         ratingTargetId: o.listing_id,
       });
@@ -548,6 +602,7 @@ export function ActivityTwoStagePassbook({
     onPayResourceBooking,
     onPayShopOrder,
     onPayVehicleBooking,
+    userId,
   ]);
 
   const activeItems = useMemo(() => items.filter((i) => i.isActive), [items]);
@@ -1107,7 +1162,15 @@ export function ActivityTwoStagePassbook({
                       <div className="flex items-center justify-end">
                         <Link
                           href={item.reorderHref}
-                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors"
+                          data-testid="passbook-reorder-btn"
+                          onClick={() => {
+                            if (item.onReorder) {
+                              item.onReorder();
+                            } else if (item.vertical === 'shop' || item.vertical === 'food') {
+                              toast.success(`Opening ${item.title || 'store'} to reorder in 1-tap…`);
+                            }
+                          }}
+                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>{item.reorderLabel || 'Reorder / Book Again'}</span>

@@ -225,7 +225,7 @@ function buildEmptyDraft(hub: ServiceHubRecord | null | undefined): OfficialHubD
     ),
     lat: Number(hub?.center_lat ?? 24.3338),
     lng: Number(hub?.center_lng ?? 93.6836),
-    coverImage: `https://picsum.photos/seed/dd-print-official-${hub?.slug || 'hub'}/960/640`,
+    coverImage: '/icon.svg',
     logoUrl: '',
     isAcceptingOrders: true,
     expressEtaMins: 30,

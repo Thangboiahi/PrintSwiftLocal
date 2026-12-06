@@ -6,6 +6,7 @@ import {
   Activity,
   Bot,
   Languages,
+  LifeBuoy,
   SlidersHorizontal,
 } from 'lucide-react';
 import {
@@ -14,6 +15,7 @@ import {
 } from '@/components/workspaces/superadmin/ScrollableTabRail';
 
 export type SystemSupportSubTab =
+  | 'support_ideas'
   | 'settings'
   | 'helpbot'
   | 'translations'
@@ -63,6 +65,14 @@ const AuditAndHealthSubTab = dynamic(
   () =>
     import('@/components/workspaces/superadmin/AuditAndHealthSubTab').then(
       (m) => m.AuditAndHealthSubTab
+    ),
+  { ssr: false, loading: SystemSubTabSkeleton }
+);
+
+const SupportAndIdeasTab = dynamic(
+  () =>
+    import('@/components/workspaces/master-control/SupportAndIdeasTab').then(
+      (m) => m.SupportAndIdeasTab
     ),
   { ssr: false, loading: SystemSubTabSkeleton }
 );
@@ -124,6 +134,11 @@ export function SystemAndSupportConsole({
     }
     list.push(
       {
+        id: 'support_ideas',
+        label: 'Support & Ideas',
+        icon: LifeBuoy,
+      },
+      {
         id: 'translations',
         label: 'Translations',
         icon: Languages,
@@ -141,7 +156,7 @@ export function SystemAndSupportConsole({
     if (railItems.some((item) => item.id === initialSubTab)) {
       return initialSubTab;
     }
-    return railItems[0]?.id ?? 'audit_health';
+    return railItems[0]?.id ?? 'support_ideas';
   }, [initialSubTab, railItems]);
 
   const [activeSubTab, setActiveSubTab] =
@@ -160,6 +175,10 @@ export function SystemAndSupportConsole({
         onSelect={setActiveSubTab}
         items={railItems}
       />
+
+      {activeSubTab === 'support_ideas' && (
+        <SupportAndIdeasTab />
+      )}
 
       {activeSubTab === 'settings' && isSuperAdminExclusive && (
         <PlatformSettingsConsole

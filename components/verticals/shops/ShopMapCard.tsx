@@ -210,7 +210,7 @@ export function ShopMapCard({
         <ListingPrimaryActionButton
           listing={item}
           testId={`shop-quick-cta-${item.id}`}
-          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-sky-700 whitespace-nowrap"
+          className="inline-flex min-h-[44px] h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0369a1] px-3.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#075985] whitespace-nowrap"
         />
       </div>
     </div>

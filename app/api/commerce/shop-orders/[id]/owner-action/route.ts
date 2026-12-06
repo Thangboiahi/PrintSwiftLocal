@@ -145,6 +145,27 @@ export async function POST(
       );
     }
 
+    const TERMINAL_ORDER_STATUSES = [
+      'completed',
+      'cancelled',
+      'rejected',
+      'refunded',
+    ] as const;
+    const currentStatus = String(orderRow.order_status ?? '')
+      .trim()
+      .toLowerCase();
+
+    if (
+      TERMINAL_ORDER_STATUSES.includes(
+        currentStatus as (typeof TERMINAL_ORDER_STATUSES)[number]
+      )
+    ) {
+      return NextResponse.json(
+        { error: 'Order is already in a final state and cannot be modified.' },
+        { status: 400 }
+      );
+    }
+
     const nowIso = new Date().toISOString();
     const updatePayload: Record<string, unknown> = {
       order_status: nextStatus,
@@ -155,17 +176,26 @@ export async function POST(
       updatePayload.settlement_status = 'reversed';
     }
 
-    const { data: updated, error: updateErr } = await actor.supabaseAdmin
+    const updateQuery = actor.supabaseAdmin
       .from('shop_orders')
       .update(updatePayload)
       .eq('id', orderId)
-      .select('*')
-      .single();
+      .not('order_status', 'in', `(${TERMINAL_ORDER_STATUSES.join(',')})`);
 
-    if (updateErr || !updated) {
+    const { data: updatedRows, error: updateErr } = await updateQuery.select('*');
+
+    if (updateErr) {
       return NextResponse.json(
-        { error: updateErr?.message || 'Failed to update shop order status.' },
+        { error: updateErr.message || 'Failed to update shop order status.' },
         { status: 500 }
+      );
+    }
+
+    const updated = Array.isArray(updatedRows) ? updatedRows[0] : null;
+    if (!updated) {
+      return NextResponse.json(
+        { error: 'Order is already in a final state and cannot be modified.' },
+        { status: 400 }
       );
     }
 
@@ -175,13 +205,11 @@ export async function POST(
         .update({ status: 'reversed', updated_at: nowIso })
         .eq('shop_order_id', orderId)
         .in('status', ['locked', 'eligible']);
-      // v37d-part1: release inventory reserved at online order creation.
-      if (String(orderRow.order_status) !== 'cancelled') {
-        const snapshot = Array.isArray(orderRow.items_snapshot)
-          ? (orderRow.items_snapshot as Array<{ product_id: string; qty: number }>)
-          : [];
-        await adjustTrackedShopStock(actor.supabaseAdmin, snapshot, 1);
-      }
+      // v37d-part1: release inventory reserved at online order creation only because the atomic transition succeeded.
+      const snapshot = Array.isArray(orderRow.items_snapshot)
+        ? (orderRow.items_snapshot as Array<{ product_id: string; qty: number }>)
+        : [];
+      await adjustTrackedShopStock(actor.supabaseAdmin, snapshot, 1);
     }
 
     return NextResponse.json({ ok: true, order: stripOperatorSecrets(updated) });

@@ -246,7 +246,7 @@ export default function ContactPage() {
                       href={whatsappUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 h-7 px-2.5 mt-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 transition-colors"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 px-3 mt-1 rounded-lg bg-[#047857] text-white text-[11px] font-bold hover:bg-[#065f46] transition-colors"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
                       <span>Chat on WhatsApp</span>

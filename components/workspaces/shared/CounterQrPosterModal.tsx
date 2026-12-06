@@ -288,9 +288,45 @@ export function CounterQrPosterModal({
 
           {/* Printable A5 Standee Card Preview */}
           <div className="flex-1 overflow-y-auto overscroll-contain p-5 bg-[var(--ps-bg)] print:bg-white print:p-0">
+            <style
+              dangerouslySetInnerHTML={{
+                __html: `
+                  @page {
+                    size: A5 portrait;
+                    margin: 10mm;
+                  }
+                  @media print {
+                    body {
+                      visibility: hidden !important;
+                      background: #ffffff !important;
+                    }
+                    .dd-a5-poster-print,
+                    .dd-a5-poster-print * {
+                      visibility: visible !important;
+                    }
+                    .dd-a5-poster-print {
+                      position: fixed !important;
+                      left: 0 !important;
+                      top: 0 !important;
+                      width: 100% !important;
+                      max-width: 100% !important;
+                      margin: 0 !important;
+                      box-shadow: none !important;
+                      border: 1px solid #cbd5e1 !important;
+                      background: #ffffff !important;
+                      color: #0f172a !important;
+                      page-break-inside: avoid !important;
+                      break-inside: avoid !important;
+                      -webkit-print-color-adjust: exact !important;
+                      print-color-adjust: exact !important;
+                    }
+                  }
+                `,
+              }}
+            />
             <div
               data-testid="counter-qr-standee-card"
-              className="mx-auto max-w-sm overflow-hidden rounded-2xl border-2 border-slate-900/15 bg-white text-slate-900 shadow-lg print:max-w-none print:rounded-none print:border print:shadow-none"
+              className="dd-a5-poster-print mx-auto max-w-sm overflow-hidden rounded-2xl border-2 border-slate-900/15 bg-white text-slate-900 shadow-lg print:max-w-none print:rounded-none print:border print:shadow-none"
             >
               {/* Brand Strip */}
               <div className="bg-slate-900 px-5 py-4 text-center text-white">

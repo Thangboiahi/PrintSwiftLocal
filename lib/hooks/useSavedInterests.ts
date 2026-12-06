@@ -645,7 +645,7 @@ async function toggleSaveItem(
       }
     }
     return !isRemoving;
-  } catch {
+  } catch (err) {
     setStoreState({ savedItems: current });
     writeLocalPayload({
       savedItems: current,
@@ -653,7 +653,7 @@ async function toggleSaveItem(
       interests: storeSnapshot.interests,
     });
     notifyBookmarkBus();
-    return isRemoving;
+    throw err;
   }
 }
 
@@ -739,14 +739,14 @@ async function toggleFollowTarget(
       }
     }
     return !isRemoving;
-  } catch {
+  } catch (err) {
     setStoreState({ follows: current });
     writeLocalPayload({
       savedItems: storeSnapshot.savedItems,
       follows: current,
       interests: storeSnapshot.interests,
     });
-    return isRemoving;
+    throw err;
   }
 }
 
@@ -853,14 +853,14 @@ async function toggleInterestTag(
       }
     }
     return !isRemoving;
-  } catch {
+  } catch (err) {
     setStoreState({ interests: current });
     writeLocalPayload({
       savedItems: storeSnapshot.savedItems,
       follows: storeSnapshot.follows,
       interests: current,
     });
-    return isRemoving;
+    throw err;
   }
 }
 
@@ -950,14 +950,19 @@ export function useSavedInterests() {
 
   const toggleSave = useCallback(
     async (itemType: SavedItemType, itemId: string): Promise<boolean> => {
-      const nowSaved = await toggleSaveItem(authUserId, itemType, itemId);
-      setAppStatus(
-        'success',
-        nowSaved ? 'Saved to bookmarks' : 'Removed from saved'
-      );
-      return nowSaved;
+      try {
+        const nowSaved = await toggleSaveItem(authUserId, itemType, itemId);
+        setAppStatus(
+          'success',
+          nowSaved ? 'Saved to bookmarks' : 'Removed from saved'
+        );
+        return nowSaved;
+      } catch {
+        setAppStatus('error', 'Could not update saved item. Please try again.');
+        return isSaved(itemType, itemId);
+      }
     },
-    [authUserId]
+    [authUserId, isSaved]
   );
 
   const toggleFollow = useCallback(
@@ -965,18 +970,23 @@ export function useSavedInterests() {
       targetType: FollowTargetType,
       targetId: string
     ): Promise<boolean> => {
-      const nowFollowing = await toggleFollowTarget(
-        authUserId,
-        targetType,
-        targetId
-      );
-      setAppStatus(
-        'success',
-        nowFollowing ? 'Following updates' : 'Unfollowed'
-      );
-      return nowFollowing;
+      try {
+        const nowFollowing = await toggleFollowTarget(
+          authUserId,
+          targetType,
+          targetId
+        );
+        setAppStatus(
+          'success',
+          nowFollowing ? 'Following updates' : 'Unfollowed'
+        );
+        return nowFollowing;
+      } catch {
+        setAppStatus('error', 'Could not update follow status. Please try again.');
+        return isFollowing(targetType, targetId);
+      }
     },
-    [authUserId]
+    [authUserId, isFollowing]
   );
 
   const toggleInterest = useCallback(
@@ -984,14 +994,19 @@ export function useSavedInterests() {
       interestType: InterestType,
       interestValue: string
     ): Promise<boolean> => {
-      const nowSelected = await toggleInterestTag(
-        authUserId,
-        interestType,
-        interestValue
-      );
-      return nowSelected;
+      try {
+        const nowSelected = await toggleInterestTag(
+          authUserId,
+          interestType,
+          interestValue
+        );
+        return nowSelected;
+      } catch {
+        setAppStatus('error', 'Could not update interest. Please try again.');
+        return hasInterest(interestType, interestValue);
+      }
     },
-    [authUserId]
+    [authUserId, hasInterest]
   );
 
   const toggleFavoriteLocality = useCallback(
@@ -1008,18 +1023,23 @@ export function useSavedInterests() {
         );
         return { selected: false, limitReached: true };
       }
-      const nextSelected = await toggleInterestTag(
-        authUserId,
-        'locality',
-        cleanVal
-      );
-      setAppStatus(
-        'success',
-        nextSelected
-          ? `Added ${cleanVal} to My Area`
-          : `Removed ${cleanVal} from My Area`
-      );
-      return { selected: nextSelected, limitReached: false };
+      try {
+        const nextSelected = await toggleInterestTag(
+          authUserId,
+          'locality',
+          cleanVal
+        );
+        setAppStatus(
+          'success',
+          nextSelected
+            ? `Added ${cleanVal} to My Area`
+            : `Removed ${cleanVal} from My Area`
+        );
+        return { selected: nextSelected, limitReached: false };
+      } catch {
+        setAppStatus('error', 'Could not update favorite locality. Please try again.');
+        return { selected: alreadyHas, limitReached: false };
+      }
     },
     [authUserId, favoriteLocalities.length, hasInterest]
   );

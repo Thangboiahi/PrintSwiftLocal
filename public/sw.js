@@ -1,12 +1,14 @@
-const CACHE_NAME = 'ddoodle-pwa-v6';
-const STATIC_CACHE = 'ddoodle-static-v6';
+const CACHE_NAME = 'ddoodle-pwa-v7';
+const STATIC_CACHE = 'ddoodle-static-v7';
 const SUPABASE_MEDIA_CACHE = 'supabase-media-cache-v4';
 const SUPABASE_MEDIA_MAX_ENTRIES = 100;
 const SUPABASE_MEDIA_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
-// Only precache truly static assets — NEVER precache HTML navigation documents (/, /civic, /profile, etc.)
-// so auth state, RSC flight payloads, and deployment chunk hashes are never served stale.
+// Precache app shell, emergency /civic directory, manifest, and icon cleanly.
+// Resilient per-item add ensures one unavailable route never aborts SW install.
 const PRECACHE_URLS = [
+  '/',
+  '/civic',
   '/manifest.json',
   '/icon.svg',
 ];
@@ -56,11 +58,8 @@ function isStaticAssetRequest(url) {
   );
 }
 
-function isRscOrNavigationOrAuthRequest(request, url) {
+function isRscOrApiOrAuthRequest(request, url) {
   if (
-    request.mode === 'navigate' ||
-    request.destination === 'document' ||
-    (request.headers.get('accept') || '').includes('text/html') ||
     request.headers.get('RSC') === '1' ||
     request.headers.get('rsc') === '1' ||
     Boolean(request.headers.get('Next-Router-State-Tree')) ||
@@ -84,6 +83,15 @@ function isRscOrNavigationOrAuthRequest(request, url) {
   }
 
   return false;
+}
+
+function isNavigationDocumentRequest(request, url) {
+  return (
+    url.origin === self.location.origin &&
+    (request.mode === 'navigate' ||
+      request.destination === 'document' ||
+      (request.headers.get('accept') || '').includes('text/html'))
+  );
 }
 
 async function trimCache(cacheName, maxEntries) {
@@ -119,7 +127,9 @@ self.addEventListener('install', (event) => {
       .then((cache) =>
         Promise.allSettled(
           PRECACHE_URLS.map((path) =>
-            cache.add(new Request(path, { cache: 'reload' }))
+            cache
+              .add(new Request(path, { cache: 'reload' }))
+              .catch(() => undefined)
           )
         )
       )
@@ -169,9 +179,51 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never cache HTML navigation documents, Next.js RSC flight requests (RSC: 1 or ?_rsc=),
-  // /api/*, or Supabase auth/session requests — always pass straight to network (NetworkOnly).
-  if (isRscOrNavigationOrAuthRequest(request, url)) {
+  // Never cache Next.js RSC flight requests (RSC: 1 or ?_rsc=), /api/*, /auth/*,
+  // or Supabase auth/REST requests — always pass straight to network (NetworkOnly).
+  if (isRscOrApiOrAuthRequest(request, url)) {
+    return;
+  }
+
+  // NetworkFirst for HTML document navigations, refreshing / and /civic cache online
+  // and falling back cleanly to cached /civic or / shell when offline.
+  if (isNavigationDocumentRequest(request, url)) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        try {
+          const networkResponse = await fetch(request);
+          if (
+            networkResponse &&
+            networkResponse.status === 200 &&
+            networkResponse.type === 'basic' &&
+            (url.pathname === '/' || url.pathname === '/civic')
+          ) {
+            void cache.put(request, networkResponse.clone());
+          }
+          return networkResponse;
+        } catch {
+          const exactCached = await cache.match(request);
+          if (exactCached) return exactCached;
+
+          if (url.pathname.startsWith('/civic')) {
+            const civicFallback = await cache.match('/civic');
+            if (civicFallback) return civicFallback;
+          }
+
+          const shellFallback =
+            (await cache.match('/civic')) || (await cache.match('/'));
+          if (shellFallback) return shellFallback;
+
+          return new Response(
+            '<!doctype html><html><head><meta charset="utf-8"><title>Offline — DD oodle</title></head><body style="font-family:system-ui,sans-serif;padding:24px;"><h1>You are offline</h1><p>Check your connection and try again.</p></body></html>',
+            {
+              status: 503,
+              headers: { 'Content-Type': 'text/html; charset=utf-8' },
+            }
+          );
+        }
+      })
+    );
     return;
   }
 
