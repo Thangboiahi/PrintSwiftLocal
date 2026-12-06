@@ -128,7 +128,14 @@ function CenterPickerController({
     map.panTo(panRequest.coords);
   }, [map, panRequest]);
 
-  // Debounced A -> B route polyline rendering
+  const originLat = origin.lat;
+  const originLng = origin.lng;
+  const destLat = destination.lat;
+  const destLng = destination.lng;
+  const lastFetchedRouteKeyRef = useRef<string | null>(null);
+
+  // Debounced A -> B route polyline rendering using modern Routes API (Route.computeRoutes)
+  // Ref: https://developers.google.com/maps/documentation/javascript/routes/routes-js-migration?utm_campaign=gmp_mcp_codeassist_v1_aistudio
   useEffect(() => {
     const clearLines = () => {
       polylinesRef.current.forEach((p) => p.setMap(null));
@@ -139,7 +146,20 @@ function CenterPickerController({
       return;
     }
 
+    const requestKey = `${originLat},${originLng}->${destLat},${destLng}`;
+    if (
+      lastFetchedRouteKeyRef.current === requestKey &&
+      polylinesRef.current.length > 0
+    ) {
+      polylinesRef.current.forEach((p) => {
+        if (p.getMap() !== map) p.setMap(map);
+      });
+      return;
+    }
+
     let cancelled = false;
+    const originPt: LatLngPoint = { lat: originLat, lng: originLng };
+    const destPt: LatLngPoint = { lat: destLat, lng: destLng };
 
     const drawPath = (pts: LatLngPoint[]) => {
       if (cancelled || !map) return;
@@ -166,27 +186,65 @@ function CenterPickerController({
     };
 
     const timer = window.setTimeout(() => {
-      const fallbackRoadPath = buildLamkaRoadRoutePath(origin, destination);
+      const fallbackRoadPath = buildLamkaRoadRoutePath(originPt, destPt);
 
       const resolveRoute = async () => {
-        if (routesLibrary && typeof google.maps.DirectionsService === 'function') {
+        const routesLibAny = routesLibrary as unknown as {
+          Route?: {
+            computeRoutes?: (req: Record<string, unknown>) => Promise<{
+              routes?: Array<{
+                path?: Array<google.maps.LatLng | google.maps.LatLngLiteral>;
+                distanceMeters?: number;
+                createPolylines?: () => google.maps.Polyline[];
+              }>;
+            }>;
+          };
+        } | null;
+
+        if (routesLibAny?.Route?.computeRoutes) {
           try {
-            const svc = new google.maps.DirectionsService();
-            const result = await svc.route({
-              origin,
-              destination,
-              travelMode: google.maps.TravelMode.DRIVING,
+            const response = await routesLibAny.Route.computeRoutes({
+              origin: originPt,
+              destination: destPt,
+              travelMode: 'DRIVING',
+              fields: ['path', 'distanceMeters'],
             });
             if (cancelled) return;
-            const leg = result.routes?.[0]?.legs?.[0];
-            const overview = result.routes?.[0]?.overview_path;
-            if (overview && overview.length >= 2) {
-              const pts = overview.map((p) => ({
-                lat: roundCoord(p.lat(), 6),
-                lng: roundCoord(p.lng(), 6),
-              }));
-              drawPath(pts);
-              const distMeters = Number(leg?.distance?.value ?? 0);
+            const primaryRoute = response?.routes?.[0];
+            if (primaryRoute) {
+              const rawPath = primaryRoute.path;
+              if (Array.isArray(rawPath) && rawPath.length >= 2) {
+                const pts = rawPath.map((p) =>
+                  typeof (p as google.maps.LatLng).lat === 'function'
+                    ? {
+                        lat: roundCoord((p as google.maps.LatLng).lat(), 6),
+                        lng: roundCoord((p as google.maps.LatLng).lng(), 6),
+                      }
+                    : {
+                        lat: roundCoord((p as google.maps.LatLngLiteral).lat, 6),
+                        lng: roundCoord((p as google.maps.LatLngLiteral).lng, 6),
+                      }
+                );
+                drawPath(pts);
+              } else if (typeof primaryRoute.createPolylines === 'function') {
+                clearLines();
+                const nativeLines = primaryRoute.createPolylines();
+                nativeLines.forEach((line) => {
+                  line.setOptions({
+                    strokeColor: '#10b981',
+                    strokeOpacity: 0.95,
+                    strokeWeight: 4,
+                    zIndex: 45,
+                  });
+                  line.setMap(map);
+                });
+                polylinesRef.current = nativeLines;
+              } else {
+                drawPath(fallbackRoadPath);
+              }
+
+              lastFetchedRouteKeyRef.current = requestKey;
+              const distMeters = Number(primaryRoute.distanceMeters ?? 0);
               if (distMeters > 0) {
                 onRouteMetricsRef.current?.(
                   Math.round((distMeters / 1000) * 100) / 100
@@ -195,11 +253,12 @@ function CenterPickerController({
               return;
             }
           } catch {
-            // Fall back to road network spline cleanly
+            // Gracefully fall back to local road network spline without legacy DirectionsService calls
           }
         }
 
         if (!cancelled) {
+          lastFetchedRouteKeyRef.current = requestKey;
           drawPath(fallbackRoadPath);
           onRouteMetricsRef.current?.(null);
         }
@@ -213,7 +272,7 @@ function CenterPickerController({
       window.clearTimeout(timer);
       clearLines();
     };
-  }, [map, routesLibrary, origin, destination]);
+  }, [map, routesLibrary, originLat, originLng, destLat, destLng]);
 
   return null;
 }

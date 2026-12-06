@@ -247,7 +247,8 @@ export function PickNDropRouteLayer({
       const destPt = { lat: dropoffLat, lng: dropoffLng };
 
       try {
-        // 1. Prefer modern Routes API (Route.computeRoutes) when available on routesLibrary
+        // 1. Use modern Routes API (Route.computeRoutes) via routesLibrary
+        // Ref: https://developers.google.com/maps/documentation/javascript/routes/routes-js-migration?utm_campaign=gmp_mcp_codeassist_v1_aistudio
         const routesLibAny = routesLibrary as unknown as {
           Route?: {
             computeRoutes?: (req: Record<string, unknown>) => Promise<{
@@ -258,7 +259,9 @@ export function PickNDropRouteLayer({
                 legs?: Array<{
                   steps?: Array<{
                     instructions?: string;
-                    localizedValues?: { distance?: { text?: string } };
+                    localizedValues?: {
+                      distance?: string | { text?: string };
+                    };
                   }>;
                 }>;
               }>;
@@ -272,7 +275,7 @@ export function PickNDropRouteLayer({
               origin: originPt,
               destination: destPt,
               travelMode: travelMode === 'WALKING' ? 'WALKING' : 'DRIVING',
-              fields: ['path', 'distanceMeters', 'durationMillis'],
+              fields: ['path', 'distanceMeters', 'durationMillis', 'legs'],
             });
             const route = response?.routes?.[0];
             if (!cancelled && Array.isArray(route?.path) && route.path.length >= 2) {
@@ -295,77 +298,36 @@ export function PickNDropRouteLayer({
                 typeof route.durationMillis === 'number' && route.durationMillis > 0
                   ? Math.max(1, Math.round(route.durationMillis / 60000))
                   : Math.max(2, Math.round((distKm / 24) * 60));
-              onRouteStepsRef.current?.([]);
+              const rawSteps = Array.isArray(route.legs?.[0]?.steps)
+                ? route.legs[0].steps
+                : [];
+              const parsedSteps: PickNDropRouteStep[] = rawSteps
+                .slice(0, 14)
+                .map((st) => {
+                  const distVal = st.localizedValues?.distance;
+                  const distanceText =
+                    typeof distVal === 'string'
+                      ? distVal
+                      : distVal?.text || undefined;
+                  return {
+                    instruction: String(st.instructions || '')
+                      .replace(/<[^>]+>/g, ' ')
+                      .replace(/\s+/g, ' ')
+                      .trim(),
+                    distanceText,
+                  };
+                })
+                .filter((s) => s.instruction.length > 0);
+              onRouteStepsRef.current?.(parsedSteps);
               drawPolylinePath(pts, distKm, durMin, false, null);
               return;
             }
           } catch {
-            // Fall through cleanly to DirectionsService / local road path
+            // Fall through cleanly to local road network path (never call legacy DirectionsService)
           }
         }
 
-        // 2. Fallback to DirectionsService if available
-        if (
-          routesLibrary &&
-          typeof google.maps.DirectionsService === 'function'
-        ) {
-          const service = new google.maps.DirectionsService();
-          const result = await new Promise<google.maps.DirectionsResult | null>(
-            (resolve) => {
-              service.route(
-                {
-                  origin: originPt,
-                  destination: destPt,
-                  travelMode:
-                    travelMode === 'WALKING'
-                      ? google.maps.TravelMode.WALKING
-                      : google.maps.TravelMode.DRIVING,
-                },
-                (res, status) => {
-                  if (status === google.maps.DirectionsStatus.OK && res) {
-                    resolve(res);
-                  } else {
-                    resolve(null);
-                  }
-                }
-              );
-            }
-          );
-
-          const firstRoute = result?.routes?.[0];
-          const overview = firstRoute?.overview_path;
-          if (!cancelled && overview && overview.length >= 2) {
-            const pts = overview.map((pt) => ({
-              lat: pt.lat(),
-              lng: pt.lng(),
-            }));
-            const leg = firstRoute?.legs?.[0];
-            const distKm =
-              typeof leg?.distance?.value === 'number' && leg.distance.value > 0
-                ? Number((leg.distance.value / 1000).toFixed(2))
-                : computePathDistanceKm(pts);
-            const durMin =
-              typeof leg?.duration?.value === 'number' && leg.duration.value > 0
-                ? Math.max(1, Math.round(leg.duration.value / 60))
-                : Math.max(2, Math.round((distKm / 24) * 60));
-            const rawSteps = Array.isArray(leg?.steps) ? leg.steps : [];
-            const parsedSteps: PickNDropRouteStep[] = rawSteps
-              .slice(0, 14)
-              .map((st) => ({
-                instruction: String(st.instructions || '')
-                  .replace(/<[^>]+>/g, ' ')
-                  .replace(/\s+/g, ' ')
-                  .trim(),
-                distanceText: st.distance?.text || undefined,
-              }))
-              .filter((s) => s.instruction.length > 0);
-            onRouteStepsRef.current?.(parsedSteps);
-            drawPolylinePath(pts, distKm, durMin, false, null);
-            return;
-          }
-        }
-
-        // 3. Graceful fallback to local Lamka road network path with retry recovery
+        // 2. Graceful fallback to local Lamka road network path with retry recovery
         const fallbackPath = buildLamkaRoadRoutePath(originPt, destPt);
         const distKm = computePathDistanceKm(fallbackPath);
         const durMin = Math.max(2, Math.round((distKm / 24) * 60));
