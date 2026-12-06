@@ -79,40 +79,40 @@ const TYPE_STYLES: Record<
 > = {
   festive: {
     wrapper:
-      'bg-gradient-to-r from-amber-50 via-amber-100/90 to-orange-50 text-amber-950 border-b border-amber-300/70 dark:from-amber-950/85 dark:via-amber-900/75 dark:to-orange-950/85 dark:text-amber-50 dark:border-amber-700/60',
+      'bg-gradient-to-r from-amber-50 via-amber-100 to-orange-50 text-amber-950 border-b border-amber-300 dark:from-amber-950 dark:via-amber-900 dark:to-orange-950 dark:text-amber-50 dark:border-amber-800',
     badge:
-      'bg-amber-500/20 text-amber-900 border border-amber-500/35 dark:bg-amber-400/20 dark:text-amber-200 dark:border-amber-400/35',
+      'bg-amber-200 text-amber-950 border border-amber-400 dark:bg-amber-800 dark:text-amber-100 dark:border-amber-600',
     promoBtn:
-      'bg-amber-900/10 hover:bg-amber-900/20 text-amber-950 border border-amber-700/30 dark:bg-amber-300/15 dark:hover:bg-amber-300/25 dark:text-amber-100 dark:border-amber-300/35',
+      'bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 dark:bg-amber-900 dark:hover:bg-amber-800 dark:text-amber-100 dark:border-amber-700',
     ctaLink:
       'text-amber-900 hover:text-amber-700 dark:text-amber-200 dark:hover:text-white underline underline-offset-2',
     icon: Sparkles,
   },
   offer: {
     wrapper:
-      'bg-[color-mix(in_srgb,hsl(var(--color-primary))_12%,white)] text-slate-900 border-b border-[color-mix(in_srgb,hsl(var(--color-primary))_26%,transparent)] dark:bg-[color-mix(in_srgb,hsl(var(--color-primary))_22%,#020617)] dark:text-slate-50 dark:border-[color-mix(in_srgb,hsl(var(--color-primary))_38%,transparent)]',
+      'bg-[color-mix(in_srgb,hsl(var(--color-primary))_14%,white)] text-slate-900 border-b border-[color-mix(in_srgb,hsl(var(--color-primary))_28%,white)] dark:bg-[color-mix(in_srgb,hsl(var(--color-primary))_24%,#020617)] dark:text-slate-50 dark:border-[color-mix(in_srgb,hsl(var(--color-primary))_38%,#020617)]',
     badge:
       'bg-theme-primary text-theme-primary-foreground border border-transparent',
     promoBtn:
-      'bg-white/80 hover:bg-white text-slate-900 border border-[color-mix(in_srgb,hsl(var(--color-primary))_35%,transparent)] dark:bg-slate-900/75 dark:hover:bg-slate-900 dark:text-white dark:border-white/20',
+      'bg-white hover:bg-slate-50 text-slate-900 border border-[color-mix(in_srgb,hsl(var(--color-primary))_35%,white)] dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-white dark:border-slate-700',
     ctaLink:
       'text-theme-primary hover:opacity-85 dark:text-sky-300 dark:hover:text-white underline underline-offset-2',
     icon: Gift,
   },
   alert: {
     wrapper:
-      'bg-rose-50 text-rose-950 border-b border-rose-200 dark:bg-rose-950/90 dark:text-rose-50 dark:border-rose-800/70',
+      'bg-rose-50 text-rose-950 border-b border-rose-200 dark:bg-rose-950 dark:text-rose-50 dark:border-rose-800',
     badge:
-      'bg-rose-600 text-white border border-rose-700/40',
+      'bg-rose-600 text-white border border-rose-700',
     promoBtn:
-      'bg-rose-900/10 hover:bg-rose-900/20 text-rose-950 border border-rose-400/40 dark:bg-rose-400/15 dark:hover:bg-rose-400/25 dark:text-rose-100 dark:border-rose-400/35',
+      'bg-rose-100 hover:bg-rose-200 text-rose-950 border border-rose-300 dark:bg-rose-900 dark:hover:bg-rose-800 dark:text-rose-100 dark:border-rose-700',
     ctaLink:
       'text-rose-800 hover:text-rose-950 dark:text-rose-200 dark:hover:text-white underline underline-offset-2',
     icon: AlertTriangle,
   },
   announcement: {
     wrapper:
-      'bg-slate-100 text-slate-900 border-b border-slate-200/90 dark:bg-slate-900 dark:text-slate-100 dark:border-slate-800',
+      'bg-slate-100 text-slate-900 border-b border-slate-200 dark:bg-slate-900 dark:text-slate-100 dark:border-slate-800',
     badge:
       'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 border border-transparent',
     promoBtn:
@@ -123,9 +123,9 @@ const TYPE_STYLES: Record<
   },
   info: {
     wrapper:
-      'bg-slate-100 text-slate-900 border-b border-slate-200/90 dark:bg-slate-900 dark:text-slate-100 dark:border-slate-800',
+      'bg-slate-100 text-slate-900 border-b border-slate-200 dark:bg-slate-900 dark:text-slate-100 dark:border-slate-800',
     badge:
-      'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200 border border-slate-300/70 dark:border-slate-700',
+      'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700',
     promoBtn:
       'bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700',
     ctaLink:

@@ -48,7 +48,10 @@ function loadImageElement(file: File): Promise<HTMLImageElement> {
   });
 }
 
-async function compressImageToJpeg(file: File): Promise<CompressedPageImage> {
+async function compressImageToJpeg(
+  file: File,
+  rotationDeg = 0
+): Promise<CompressedPageImage> {
   const img = await loadImageElement(file);
   const naturalW = img.naturalWidth || img.width;
   const naturalH = img.naturalHeight || img.height;
@@ -57,10 +60,15 @@ async function compressImageToJpeg(file: File): Promise<CompressedPageImage> {
     throw new Error(`Image "${file.name}" has invalid dimensions.`);
   }
 
+  const normalizedRot = (((Math.round(rotationDeg / 90) * 90) % 360) + 360) % 360;
+  const isQuarterTurn = normalizedRot === 90 || normalizedRot === 270;
+
   const longest = Math.max(naturalW, naturalH);
   const scale = longest > MAX_EDGE_PX ? MAX_EDGE_PX / longest : 1;
-  const targetW = Math.max(1, Math.round(naturalW * scale));
-  const targetH = Math.max(1, Math.round(naturalH * scale));
+  const drawnW = Math.max(1, Math.round(naturalW * scale));
+  const drawnH = Math.max(1, Math.round(naturalH * scale));
+  const targetW = isQuarterTurn ? drawnH : drawnW;
+  const targetH = isQuarterTurn ? drawnW : drawnH;
 
   const canvas = document.createElement('canvas');
   canvas.width = targetW;
@@ -76,7 +84,16 @@ async function compressImageToJpeg(file: File): Promise<CompressedPageImage> {
   ctx.fillRect(0, 0, targetW, targetH);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  if (normalizedRot !== 0) {
+    ctx.save();
+    ctx.translate(targetW / 2, targetH / 2);
+    ctx.rotate((normalizedRot * Math.PI) / 180);
+    ctx.drawImage(img, -drawnW / 2, -drawnH / 2, drawnW, drawnH);
+    ctx.restore();
+  } else {
+    ctx.drawImage(img, 0, 0, drawnW, drawnH);
+  }
 
   const jpegBlob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -124,20 +141,29 @@ function concatByteChunks(chunks: Uint8Array[]): Uint8Array {
  */
 export async function convertImagesToPdfFile(
   files: File[],
-  outputName = 'photos-document.pdf'
+  outputName = 'photos-document.pdf',
+  rotationsDeg?: number[]
 ): Promise<File> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     throw new Error('Photo-to-PDF conversion requires a browser environment.');
   }
 
-  const imageFiles = files.filter((f) => f && f.size > 0);
-  if (imageFiles.length === 0) {
+  const indexedEntries = files
+    .map((file, idx) => ({
+      file,
+      rotationDeg: Array.isArray(rotationsDeg) ? Number(rotationsDeg[idx] ?? 0) : 0,
+    }))
+    .filter((entry) => entry.file && entry.file.size > 0);
+
+  if (indexedEntries.length === 0) {
     throw new Error('Select at least one photo to convert into a PDF.');
   }
 
   const compressedPages: CompressedPageImage[] = [];
-  for (const file of imageFiles) {
-    compressedPages.push(await compressImageToJpeg(file));
+  for (const entry of indexedEntries) {
+    compressedPages.push(
+      await compressImageToJpeg(entry.file, entry.rotationDeg)
+    );
   }
 
   const pageCount = compressedPages.length;

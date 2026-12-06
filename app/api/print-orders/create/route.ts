@@ -25,6 +25,7 @@ import type {
   PrintJobMode,
   PrintOrderFile,
   PrintPaymentRail,
+  PrintPndDeliveryPreview,
 } from '@/lib/print-orders/types';
 
 function isValidPaymentRail(val: unknown): val is PrintPaymentRail {
@@ -33,6 +34,56 @@ function isValidPaymentRail(val: unknown): val is PrintPaymentRail {
     val === 'direct_shop_upi' ||
     val === 'platform_escrow'
   );
+}
+
+function sanitizePndDeliveryPreview(
+  raw: unknown,
+  handoverMode: PrintHandoverMode
+): PrintPndDeliveryPreview | null {
+  if (handoverMode !== 'pick_n_drop' || !raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const lat = Number(obj.dropoff_lat ?? obj.dropoffLat);
+  const lng = Number(obj.dropoff_lng ?? obj.dropoffLng);
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    throw new PrintQuoteError(
+      'Invalid Pick N Drop delivery dropoff coordinates.',
+      'INVALID_PND_PREVIEW'
+    );
+  }
+  const distanceKmRaw = Number(obj.distance_km ?? obj.distanceKm ?? 0);
+  const estimatedFeeRaw = Number(obj.estimated_fee_inr ?? obj.estimatedFeeInr ?? 0);
+  const distanceKm =
+    Number.isFinite(distanceKmRaw) && distanceKmRaw >= 0 && distanceKmRaw <= 500
+      ? Math.round(distanceKmRaw * 100) / 100
+      : 0;
+  const estimatedFeeInr =
+    Number.isFinite(estimatedFeeRaw) && estimatedFeeRaw >= 0 && estimatedFeeRaw <= 10000
+      ? Math.round(estimatedFeeRaw * 100) / 100
+      : 0;
+  const dropoffLabel = String(
+    obj.dropoff_label ?? obj.dropoffLabel ?? `${lat.toFixed(4)}°, ${lng.toFixed(4)}°`
+  )
+    .trim()
+    .slice(0, 200);
+  const landmarkRaw = String(obj.landmark ?? '').trim().slice(0, 200);
+
+  return {
+    dropoff_lat: Math.round(lat * 1e6) / 1e6,
+    dropoff_lng: Math.round(lng * 1e6) / 1e6,
+    dropoff_label: dropoffLabel || `${lat.toFixed(4)}°, ${lng.toFixed(4)}°`,
+    landmark: landmarkRaw || null,
+    distance_km: distanceKm,
+    estimated_fee_inr: estimatedFeeInr,
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -71,6 +122,11 @@ export async function POST(req: NextRequest) {
     ).trim();
     const handoverMode: PrintHandoverMode =
       rawHandover === 'pick_n_drop' ? 'pick_n_drop' : 'walk_in_pickup';
+
+    const pndDeliveryPreview = sanitizePndDeliveryPreview(
+      body.pndDeliveryPreview ?? body.pnd_delivery_preview,
+      handoverMode
+    );
 
     const sealedEnvelopeRequested = Boolean(
       body.sealedEnvelopeRequested ?? body.sealed_envelope_requested ?? false
@@ -398,6 +454,11 @@ export async function POST(req: NextRequest) {
       let savedOrder: Record<string, unknown>;
 
       if (existingOrder) {
+        const existingCustomSnapshot =
+          existingOrder.quote_snapshot &&
+          typeof existingOrder.quote_snapshot === 'object'
+            ? (existingOrder.quote_snapshot as Record<string, unknown>)
+            : {};
         const { data: updated, error: updateErr } = await actor.supabaseAdmin
           .from('print_orders')
           .update({
@@ -406,6 +467,14 @@ export async function POST(req: NextRequest) {
             customer_instructions: customerInstructions,
             handover_mode: handoverMode,
             sealed_envelope_requested: sealedEnvelopeRequested,
+            ...(pndDeliveryPreview
+              ? {
+                  quote_snapshot: {
+                    ...existingCustomSnapshot,
+                    pnd_delivery_preview: pndDeliveryPreview,
+                  },
+                }
+              : {}),
             phone_otp_verified_at: actor.profile.phone_verified_at,
             collection_otp_hash: collectionOtpHash,
             collection_otp_display_for_customer: collectionOtp,
@@ -444,6 +513,13 @@ export async function POST(req: NextRequest) {
             customer_instructions: customerInstructions,
             handover_mode: handoverMode,
             sealed_envelope_requested: sealedEnvelopeRequested,
+            ...(pndDeliveryPreview
+              ? {
+                  quote_snapshot: {
+                    pnd_delivery_preview: pndDeliveryPreview,
+                  },
+                }
+              : {}),
             phone_otp_verified_at: actor.profile.phone_verified_at,
             collection_otp_hash: collectionOtpHash,
             collection_otp_display_for_customer: collectionOtp,
@@ -553,6 +629,10 @@ export async function POST(req: NextRequest) {
       customerNoShowCount: actor.profile.print_no_show_count,
       jobMode: 'instant_print',
     });
+
+    if (pndDeliveryPreview) {
+      quoteResult.quoteSnapshot.pnd_delivery_preview = pndDeliveryPreview;
+    }
 
     const requestedRailRaw = body.paymentRail ?? body.payment_rail;
     let resolvedRail: PrintPaymentRail;

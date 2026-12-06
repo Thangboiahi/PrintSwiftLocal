@@ -26,6 +26,7 @@ import type {
   ShopOrder,
 } from '@/lib/commerce/types';
 import type { HydratedPrintOrderRow } from '@/components/print-orders/ActivityPrintOrdersSection';
+import type { PrintQuoteSnapshot } from '@/lib/print-orders/types';
 import type { DeliveryOrderRecord } from '@/lib/pick-n-drop/types';
 import type { VehicleBookingRecord } from '@/lib/payments/types';
 import { formatBookingInr, formatIstDateTime } from '@/lib/bookings/client-helpers';
@@ -501,6 +502,52 @@ export function ActivityTwoStagePassbook({
         st !== 'completed' &&
         st !== 'cancelled';
       const isCompleted = st === 'collected' || st === 'completed';
+
+      let explorePndHref: string | null = null;
+      if (
+        st === 'ready_for_pickup' &&
+        !o.linked_delivery_order_id &&
+        typeof o.listingLat === 'number' &&
+        Number.isFinite(o.listingLat) &&
+        typeof o.listingLng === 'number' &&
+        Number.isFinite(o.listingLng)
+      ) {
+        const params = new URLSearchParams();
+        params.set('mode', 'pick_n_drop');
+        params.set('serviceType', 'parcel');
+        params.set('pickupLat', String(o.listingLat));
+        params.set('pickupLng', String(o.listingLng));
+        params.set(
+          'pickupLabel',
+          o.listingLocality
+            ? `${o.listingTitle || 'Print Studio'} (${o.listingLocality})`
+            : o.listingTitle || 'Print Studio'
+        );
+        const printSnapshot = (o.quote_snapshot || {}) as Partial<PrintQuoteSnapshot>;
+        const savedPnd = printSnapshot.pnd_delivery_preview;
+        if (
+          savedPnd &&
+          typeof savedPnd.dropoff_lat === 'number' &&
+          Number.isFinite(savedPnd.dropoff_lat) &&
+          typeof savedPnd.dropoff_lng === 'number' &&
+          Number.isFinite(savedPnd.dropoff_lng)
+        ) {
+          params.set('dropoffLat', String(savedPnd.dropoff_lat));
+          params.set('dropoffLng', String(savedPnd.dropoff_lng));
+          if (savedPnd.dropoff_label) {
+            params.set('dropoffLabel', savedPnd.dropoff_label);
+          }
+        }
+        const orderCode = o.order_code || o.id.slice(0, 8).toUpperCase();
+        params.set(
+          'notes',
+          savedPnd?.landmark
+            ? `Print Order ${orderCode} · Dropoff landmark: ${savedPnd.landmark}`
+            : `Print Order ${orderCode}`
+        );
+        explorePndHref = `/explore?${params.toString()}`;
+      }
+
       out.push({
         key: `print:${o.id}`,
         id: o.id,
@@ -515,10 +562,12 @@ export function ActivityTwoStagePassbook({
         createdAt: o.created_at,
         otpLabel: 'Collection Code',
         otpCode: isActive ? o.collection_otp_display_for_customer || null : null,
-        primaryActionLabel: 'Open Print Studio',
-        primaryActionHref: o.listing_id
-          ? `/listing/${encodeURIComponent(o.listing_id)}`
-          : '/print',
+        primaryActionLabel: explorePndHref
+          ? 'Deliver via Pick N Drop'
+          : 'Open Print Studio',
+        primaryActionHref:
+          explorePndHref ||
+          (o.listing_id ? `/listing/${encodeURIComponent(o.listing_id)}` : '/print'),
         reorderHref: o.listing_id
           ? `/listing/${encodeURIComponent(o.listing_id)}`
           : '/print',

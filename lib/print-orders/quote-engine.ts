@@ -7,6 +7,7 @@ import type {
   PrintFileOptions,
   PrintHandoverMode,
   PrintJobMode,
+  PrintLayoutMode,
   PrintOrderFile,
   PrintPaperSize,
   PrintPaymentRail,
@@ -90,21 +91,44 @@ function isCapabilitySupported(
 }
 
 /**
- * Parses a human-friendly page range string (e.g. "all", "1-5", "1-3, 7, 10-12")
- * and returns the unique count of selected pages within 1..totalPages.
+ * Parses a human-friendly page range string (e.g. "all", "odd", "even", "1-5", "1-3, 7, 10-12")
+ * and returns the normalized string + sorted unique page numbers within 1..totalPages.
  */
-export function parsePageRangeCount(
+export function resolveSelectedPageNumbers(
   pageRangeRaw: string | null | undefined,
   totalPages: number
-): { normalizedRange: string; selectedPages: number } {
+): { normalizedRange: string; pages: number[] } {
   const safeTotal = Math.max(1, Math.floor(totalPages));
   const raw = String(pageRangeRaw ?? '').trim();
+  const lower = raw.toLowerCase();
 
-  if (!raw || raw.toLowerCase() === 'all') {
+  if (!raw || lower === 'all') {
     return {
       normalizedRange: 'all',
-      selectedPages: safeTotal,
+      pages: Array.from({ length: safeTotal }, (_, i) => i + 1),
     };
+  }
+
+  if (lower === 'odd') {
+    const pages: number[] = [];
+    for (let p = 1; p <= safeTotal; p += 2) {
+      pages.push(p);
+    }
+    return { normalizedRange: 'odd', pages };
+  }
+
+  if (lower === 'even') {
+    if (safeTotal < 2) {
+      throw new PrintQuoteError(
+        'Page selection "even" requires at least 2 pages in the document.',
+        'INVALID_PAGE_RANGE'
+      );
+    }
+    const pages: number[] = [];
+    for (let p = 2; p <= safeTotal; p += 2) {
+      pages.push(p);
+    }
+    return { normalizedRange: 'even', pages };
   }
 
   const pageSet = new Set<number>();
@@ -116,7 +140,7 @@ export function parsePageRangeCount(
   if (tokens.length === 0) {
     return {
       normalizedRange: 'all',
-      selectedPages: safeTotal,
+      pages: Array.from({ length: safeTotal }, (_, i) => i + 1),
     };
   }
 
@@ -136,7 +160,7 @@ export function parsePageRangeCount(
     const rangeMatch = token.match(/^(\d+)\s*-\s*(\d+)$/);
     if (!rangeMatch) {
       throw new PrintQuoteError(
-        `Invalid page range syntax "${token}". Use formats like "all", "1-5", or "1-3, 7".`,
+        `Invalid page range syntax "${token}". Use formats like "all", "odd", "even", "1-5", or "1-3, 7".`,
         'INVALID_PAGE_RANGE'
       );
     }
@@ -164,7 +188,86 @@ export function parsePageRangeCount(
 
   return {
     normalizedRange: tokens.join(', '),
-    selectedPages: pageSet.size,
+    pages: Array.from(pageSet).sort((a, b) => a - b),
+  };
+}
+
+/**
+ * Formats an array of selected 1-based page numbers back into "all", "odd", "even",
+ * or compacted custom ranges like "1-3, 5".
+ */
+export function formatSelectedPageNumbers(
+  selectedPages: number[],
+  totalPages: number
+): string {
+  const safeTotal = Math.max(1, Math.floor(totalPages));
+  const sorted = Array.from(
+    new Set(
+      selectedPages
+        .map((n) => Math.floor(n))
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= safeTotal)
+    )
+  ).sort((a, b) => a - b);
+
+  if (sorted.length === 0 || sorted.length === safeTotal) {
+    return 'all';
+  }
+
+  if (safeTotal >= 2) {
+    const oddPages = Array.from(
+      { length: Math.ceil(safeTotal / 2) },
+      (_, i) => i * 2 + 1
+    );
+    if (
+      sorted.length === oddPages.length &&
+      sorted.every((v, idx) => v === oddPages[idx])
+    ) {
+      return 'odd';
+    }
+    const evenPages = Array.from(
+      { length: Math.floor(safeTotal / 2) },
+      (_, i) => (i + 1) * 2
+    );
+    if (
+      sorted.length === evenPages.length &&
+      sorted.every((v, idx) => v === evenPages[idx])
+    ) {
+      return 'even';
+    }
+  }
+
+  const parts: string[] = [];
+  let start = sorted[0];
+  let end = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const cur = sorted[i];
+    if (cur === end + 1) {
+      end = cur;
+    } else {
+      parts.push(start === end ? `${start}` : `${start}-${end}`);
+      start = cur;
+      end = cur;
+    }
+  }
+  parts.push(start === end ? `${start}` : `${start}-${end}`);
+  return parts.join(', ');
+}
+
+/**
+ * Parses a human-friendly page range string (e.g. "all", "odd", "even", "1-5", "1-3, 7, 10-12")
+ * and returns the unique count of selected pages within 1..totalPages.
+ */
+export function parsePageRangeCount(
+  pageRangeRaw: string | null | undefined,
+  totalPages: number
+): { normalizedRange: string; selectedPages: number } {
+  const { normalizedRange, pages } = resolveSelectedPageNumbers(
+    pageRangeRaw,
+    totalPages
+  );
+  return {
+    normalizedRange,
+    selectedPages: pages.length,
   };
 }
 
@@ -183,7 +286,14 @@ function normalizeFileOptions(
   const paperSize: PrintPaperSize =
     merged.paper_size === 'A3' || merged.a3 === true ? 'A3' : 'A4';
 
-  const rawNup = Number(merged.pages_per_sheet ?? 1);
+  const rawLayout = String(merged.layout_mode ?? '').trim().toLowerCase();
+  const rawPagesPerSheetValue = merged.pages_per_sheet as unknown;
+  const isBooklet =
+    rawLayout === 'booklet' ||
+    String(rawPagesPerSheetValue ?? '').trim().toLowerCase() === 'booklet';
+  const layoutMode: PrintLayoutMode = isBooklet ? 'booklet' : 'standard';
+
+  const rawNup = isBooklet ? 2 : Number(merged.pages_per_sheet ?? 1);
   if (![1, 2, 4].includes(rawNup)) {
     throw new PrintQuoteError(
       'pages_per_sheet must be 1, 2, or 4.',
@@ -201,16 +311,22 @@ function normalizeFileOptions(
   }
   const copies = Math.floor(rawCopies);
 
+  const rawNote =
+    typeof merged.file_note === 'string' ? merged.file_note.trim().slice(0, 300) : '';
+
   return {
     color_mode: colorMode,
-    duplex: Boolean(merged.duplex),
+    duplex: isBooklet ? true : Boolean(merged.duplex),
     paper_size: paperSize,
     page_range: String(merged.page_range ?? 'all').trim() || 'all',
+    selected_pages: Math.max(1, Math.floor(Number(merged.selected_pages || 1))),
     pages_per_sheet: pagesPerSheet,
+    layout_mode: layoutMode,
     copies,
     binding: Boolean(merged.binding),
     lamination: Boolean(merged.lamination),
     staple: Boolean(merged.staple),
+    ...(rawNote ? { file_note: rawNote } : {}),
   };
 }
 
@@ -314,27 +430,27 @@ export function resolveDualRailPaymentPolicy(params: {
 
   if (profile.is_first_party_printswift === true) {
     forcedReasons.push(
-      'Official DD oodle Print orders require secure Platform Escrow payment.'
+      'Official DD oodle Print orders require Protected UPI payment.'
     );
   }
   if (handoverMode === 'pick_n_drop') {
     forcedReasons.push(
-      'Pick N Drop delivery orders require Platform Escrow payment.'
+      'Pick N Drop delivery orders require Protected UPI payment for your print job.'
     );
   }
   if (totalAmountInr > directPayMaxInr) {
     forcedReasons.push(
-      `Orders above ₹${directPayMaxInr} require Platform Escrow payment.`
+      `Orders above ₹${directPayMaxInr} require Protected UPI payment.`
     );
   }
   if (policy.allow_direct_pay === false) {
     forcedReasons.push(
-      'This shop requires Platform Escrow payment for online print orders.'
+      'This shop requires Protected UPI payment for online print orders.'
     );
   }
   if (noShowCount >= 2) {
     forcedReasons.push(
-      'Platform Escrow is required on this account due to prior uncollected orders.'
+      'Protected UPI is required on this account due to prior uncollected orders.'
     );
   }
 
@@ -508,12 +624,23 @@ export function calculatePrintQuote(
       sourcePages
     );
     normalizedOpts.page_range = normalizedRange;
+    normalizedOpts.selected_pages = selectedPages;
 
-    const sidesPerCopy = Math.ceil(selectedPages / normalizedOpts.pages_per_sheet);
+    const isBookletMode =
+      normalizedOpts.layout_mode === 'booklet' && selectedPages >= 2;
+    if (normalizedOpts.layout_mode === 'booklet' && selectedPages < 2) {
+      normalizedOpts.layout_mode = 'standard';
+    }
+
+    const sidesPerCopy = isBookletMode
+      ? Math.ceil(selectedPages / 2)
+      : Math.ceil(selectedPages / normalizedOpts.pages_per_sheet);
     const logicalSides = sidesPerCopy * normalizedOpts.copies;
-    const physicalSheets = normalizedOpts.duplex
-      ? Math.ceil(sidesPerCopy / 2) * normalizedOpts.copies
-      : logicalSides;
+    const physicalSheets = isBookletMode
+      ? Math.ceil(selectedPages / 4) * normalizedOpts.copies
+      : normalizedOpts.duplex
+        ? Math.ceil(sidesPerCopy / 2) * normalizedOpts.copies
+        : logicalSides;
 
     const unitRate = resolveUnitPrintRateInr(profile, normalizedOpts);
     const filePrintSubtotal = roundInr(logicalSides * unitRate);

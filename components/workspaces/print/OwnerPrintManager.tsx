@@ -51,6 +51,7 @@ import {
   normalizeClientPrintProfile,
   TURNAROUND_BADGE_LABELS,
 } from '@/lib/print-orders/client-helpers';
+import { resolveSelectedPageNumbers } from '@/lib/print-orders/quote-engine';
 import type {
   ListingPrintProfile,
   MerchantSettlement,
@@ -250,22 +251,37 @@ function openExternalUrlSafely(url: string): void {
 
 function describeFileOptions(file: PrintOrderFile): string {
   const opts = file.print_options || {};
-  const parts: string[] = [];
-  parts.push(`${file.server_verified_pages}p`);
-  const copies = Number(opts.copies ?? 1);
-  if (copies > 1) parts.push(`×${copies}`);
   const isColor = opts.color_mode === 'color' || opts.color === true;
-  parts.push(isColor ? 'Color' : 'B&W');
-  if (opts.duplex) parts.push('Duplex');
-  if (opts.paper_size === 'A3' || opts.a3) parts.push('A3');
-  if (opts.pages_per_sheet && opts.pages_per_sheet > 1) {
+  const copies = Math.max(1, Number(opts.copies ?? 1));
+  const paperSize = opts.paper_size === 'A3' || opts.a3 ? 'A3' : 'A4';
+  const pageRange = String(opts.page_range || 'all').trim() || 'all';
+  let selectedCount = Math.max(1, Number(file.server_verified_pages || 1));
+  if (typeof opts.selected_pages === 'number' && opts.selected_pages > 0) {
+    selectedCount = opts.selected_pages;
+  } else {
+    try {
+      selectedCount = resolveSelectedPageNumbers(
+        pageRange,
+        file.server_verified_pages
+      ).pages.length;
+    } catch {
+      // keep server_verified_pages fallback
+    }
+  }
+
+  const isBooklet = opts.layout_mode === 'booklet';
+  const parts: string[] = [
+    isColor ? 'Color' : 'B&W',
+    isBooklet ? 'Booklet (Auto-Duplex)' : opts.duplex ? 'Duplex' : 'Single',
+    paperSize,
+    `${copies} ${copies === 1 ? 'copy' : 'copies'}`,
+    `Pages: ${pageRange} (${selectedCount} of ${file.server_verified_pages})`,
+  ];
+  if (!isBooklet && opts.pages_per_sheet && opts.pages_per_sheet > 1) {
     parts.push(`${opts.pages_per_sheet}-up`);
   }
-  if (opts.page_range && opts.page_range !== 'all') {
-    parts.push(`pp.${opts.page_range}`);
-  }
-  if (opts.binding) parts.push('Bind');
-  if (opts.lamination) parts.push('Lam');
+  if (opts.binding) parts.push('Spiral Bind');
+  if (opts.lamination) parts.push('Lamination');
   if (opts.staple) parts.push('Staple');
   return parts.join(' · ');
 }
@@ -2454,9 +2470,42 @@ export function OwnerPrintManager({
                                             </span>
                                           )}
                                         </div>
-                                        <p className="text-[10px] text-[var(--ps-text-muted)] tabular-nums">
-                                          {describeFileOptions(file)}
-                                        </p>
+                                        <div className="space-y-1">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            {file.print_options?.layout_mode === 'booklet' && (() => {
+                                              const copies = Math.max(1, Number(file.print_options?.copies ?? 1));
+                                              const selPages = Math.max(
+                                                1,
+                                                Number(
+                                                  file.print_options?.selected_pages ||
+                                                    file.server_verified_pages ||
+                                                    1
+                                                )
+                                              );
+                                              const bookletSheets = Math.ceil(selPages / 4) * copies;
+                                              return (
+                                                <span
+                                                  data-testid={`operator-file-booklet-badge-${file.id}`}
+                                                  className="inline-flex items-center rounded-md border border-indigo-500/40 bg-indigo-500/12 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-300 tabular-nums"
+                                                >
+                                                  BOOKLET (Folded Duplex · {bookletSheets}{' '}
+                                                  {bookletSheets === 1 ? 'sheet' : 'sheets'})
+                                                </span>
+                                              );
+                                            })()}
+                                            <p
+                                              data-testid={`operator-file-spec-badge-${file.id}`}
+                                              className="inline-flex flex-wrap items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)] tabular-nums"
+                                            >
+                                              {describeFileOptions(file)}
+                                            </p>
+                                          </div>
+                                          {file.print_options?.file_note && (
+                                            <p className="text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                              File note: {file.print_options.file_note}
+                                            </p>
+                                          )}
+                                        </div>
                                       </div>
                                     );
                                   })}

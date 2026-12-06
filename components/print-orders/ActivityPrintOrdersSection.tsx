@@ -120,7 +120,7 @@ function getPaymentBadge(status: PrintPaymentStatus): {
   switch (status) {
     case 'escrow_held':
       return {
-        label: 'Escrow Paid',
+        label: 'Protected UPI Paid',
         cls: 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
       };
     case 'paid_direct_confirmed':
@@ -192,6 +192,49 @@ function getFulfillmentBadge(status: PrintFulfillmentStatus): {
         cls: 'border-slate-400/35 bg-slate-500/10 text-slate-600 dark:text-slate-300',
       };
   }
+}
+
+function buildExplorePndHref(order: HydratedPrintOrderRow): string | null {
+  if (
+    typeof order.listingLat !== 'number' ||
+    !Number.isFinite(order.listingLat) ||
+    typeof order.listingLng !== 'number' ||
+    !Number.isFinite(order.listingLng)
+  ) {
+    return null;
+  }
+  const snapshot = (order.quote_snapshot || {}) as Partial<PrintQuoteSnapshot>;
+  const pnd = snapshot.pnd_delivery_preview;
+  const params = new URLSearchParams();
+  params.set('mode', 'pick_n_drop');
+  params.set('serviceType', 'parcel');
+  params.set('pickupLat', String(order.listingLat));
+  params.set('pickupLng', String(order.listingLng));
+  params.set(
+    'pickupLabel',
+    order.listingLocality
+      ? `${order.listingTitle} (${order.listingLocality})`
+      : order.listingTitle
+  );
+  if (
+    pnd &&
+    typeof pnd.dropoff_lat === 'number' &&
+    Number.isFinite(pnd.dropoff_lat) &&
+    typeof pnd.dropoff_lng === 'number' &&
+    Number.isFinite(pnd.dropoff_lng)
+  ) {
+    params.set('dropoffLat', String(pnd.dropoff_lat));
+    params.set('dropoffLng', String(pnd.dropoff_lng));
+    if (pnd.dropoff_label) {
+      params.set('dropoffLabel', pnd.dropoff_label);
+    }
+  }
+  const notesParts = [`Print Order ${order.order_code}`];
+  if (pnd?.landmark) {
+    notesParts.push(`Dropoff landmark: ${pnd.landmark}`);
+  }
+  params.set('notes', notesParts.join(' · '));
+  return `/explore?${params.toString()}`;
 }
 
 export function ActivityPrintOrdersSection({
@@ -274,7 +317,7 @@ export function ActivityPrintOrdersSection({
       if (payload?.paymentIntent) {
         onOpenPaymentModal(payload.paymentIntent, {
           title: `Custom Digital Quote · ${order.order_code}`,
-          subtitle: `${order.listingTitle} · DD oodle Escrow`,
+          subtitle: `${order.listingTitle} · DD oodle Protected UPI`,
         });
       }
 
@@ -290,7 +333,7 @@ export function ActivityPrintOrdersSection({
     }
   };
 
-  // Resume Escrow Payment for an unpaid print order
+  // Resume Protected UPI payment for an unpaid print order
   const handleResumeEscrowPayment = async (order: HydratedPrintOrderRow) => {
     setActionErrorByOrder((prev) => ({ ...prev, [order.id]: '' }));
 
@@ -305,7 +348,7 @@ export function ActivityPrintOrdersSection({
 
     if (existing) {
       onOpenPaymentModal(existing, {
-        title: `Print Order Escrow · ${order.order_code}`,
+        title: `Print Order Payment · ${order.order_code}`,
         subtitle: `${order.listingTitle} · ${order.handover_mode === 'pick_n_drop' ? 'Print + Pick N Drop' : 'Walk-In Pickup'}`,
       });
       return;
@@ -343,12 +386,12 @@ export function ActivityPrintOrdersSection({
 
       if (!res.ok || !payload?.intent) {
         throw new Error(
-          payload?.error || 'Could not initialize escrow payment.'
+          payload?.error || 'Could not initialize Protected UPI payment.'
         );
       }
 
       onOpenPaymentModal(payload.intent, {
-        title: `Print Order Escrow · ${order.order_code}`,
+        title: `Print Order Payment · ${order.order_code}`,
         subtitle: order.listingTitle,
       });
       setAppStatus('idle');
@@ -362,7 +405,7 @@ export function ActivityPrintOrdersSection({
     }
   };
 
-  // Open inline Pick N Drop delivery bridge form pre-populated with hub center fallback
+  // Open inline Pick N Drop delivery bridge form pre-populated with saved dropoff or hub center
   const openDeliveryBridgeForm = (order: HydratedPrintOrderRow) => {
     if (deliveryFormOrderId === order.id) {
       setDeliveryFormOrderId(null);
@@ -370,11 +413,17 @@ export function ActivityPrintOrdersSection({
     }
     const orderHub =
       hubs.find((h) => h.id === order.hub_id) || activeHub || null;
+    const snapshot = (order.quote_snapshot || {}) as Partial<PrintQuoteSnapshot>;
+    const savedPnd = snapshot.pnd_delivery_preview;
     setDeliveryFormOrderId(order.id);
-    setDropoffAddress('');
-    setDropoffLandmark('');
-    setDropoffLat(order.listingLat ?? orderHub?.center_lat ?? 24.3333);
-    setDropoffLng(order.listingLng ?? orderHub?.center_lng ?? 93.6833);
+    setDropoffAddress(savedPnd?.dropoff_label || '');
+    setDropoffLandmark(savedPnd?.landmark || '');
+    setDropoffLat(
+      savedPnd?.dropoff_lat ?? order.listingLat ?? orderHub?.center_lat ?? 24.3333
+    );
+    setDropoffLng(
+      savedPnd?.dropoff_lng ?? order.listingLng ?? orderHub?.center_lng ?? 93.6833
+    );
     setActionErrorByOrder((prev) => ({ ...prev, [order.id]: '' }));
   };
 
@@ -541,9 +590,10 @@ export function ActivityPrintOrdersSection({
           );
 
         const canRequestDelivery =
-          order.handover_mode === 'walk_in_pickup' &&
           order.fulfillment_status === 'ready_for_pickup' &&
           !order.linked_delivery_order_id;
+        const savedPndPreview = snapshot.pnd_delivery_preview ?? null;
+        const explorePndHref = buildExplorePndHref(order);
 
         const isDeliveryFormOpen = deliveryFormOrderId === order.id;
         const isBusy = busyOrderId === order.id;
@@ -698,11 +748,11 @@ export function ActivityPrintOrdersSection({
               </div>
             )}
 
-            {/* Resume Escrow Payment Action */}
+            {/* Resume Protected UPI Payment Action */}
             {canResumeEscrow && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <p className="font-semibold text-amber-900 dark:text-amber-200">
-                  Escrow payment of{' '}
+                  Protected UPI payment of{' '}
                   <strong className="font-mono tabular-nums">
                     {formatInr(Number(order.quoted_amount_inr || 0))}
                   </strong>{' '}
@@ -767,29 +817,60 @@ export function ActivityPrintOrdersSection({
               </div>
             )}
 
-            {/* 1-Tap Pick N Drop Delivery Bridge (when Walk-In order is Ready for Pickup) */}
+            {/* Saved Pick N Drop Preview Summary */}
+            {savedPndPreview && (
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 text-[var(--ps-text)] font-medium min-w-0">
+                  <MapPin className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                  <span className="truncate">
+                    PnD Dropoff: <strong>{savedPndPreview.dropoff_label}</strong>
+                    {savedPndPreview.landmark
+                      ? ` (${savedPndPreview.landmark})`
+                      : ''}
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
+                  Est. {formatInr(savedPndPreview.estimated_fee_inr)} ·{' '}
+                  {savedPndPreview.distance_km.toFixed(1)} km (billed separately)
+                </span>
+              </div>
+            )}
+
+            {/* 1-Tap Pick N Drop Delivery Bridge (when order is Ready for Pickup) */}
             {canRequestDelivery && (
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5 text-xs">
                   <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-semibold">
                     <Truck className="h-4 w-4 shrink-0" />
                     <span>
-                      Prints ready at counter! Want a sealed Pick N Drop rider to bring them to you?
+                      Prints ready at counter! Dispatch a sealed Pick N Drop rider to bring them to you.
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    data-testid={`print-deliver-bridge-btn-${order.order_code}`}
-                    onClick={() => openDeliveryBridgeForm(order)}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 transition-colors cursor-pointer"
-                  >
-                    <Truck className="h-3.5 w-3.5" />
-                    <span>
-                      {isDeliveryFormOpen
-                        ? 'Close Delivery Form'
-                        : 'Deliver to Me via Pick N Drop'}
-                    </span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {explorePndHref && (
+                      <Link
+                        href={explorePndHref}
+                        data-testid={`print-open-pnd-map-${order.order_code}`}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-emerald-600/35 bg-[var(--ps-surface)] px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition-colors"
+                      >
+                        <MapPin className="h-3.5 w-3.5" />
+                        <span>PnD Map</span>
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      data-testid={`print-deliver-bridge-btn-${order.order_code}`}
+                      onClick={() => openDeliveryBridgeForm(order)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                    >
+                      <Truck className="h-3.5 w-3.5" />
+                      <span>
+                        {isDeliveryFormOpen
+                          ? 'Close Delivery Form'
+                          : 'Deliver to Me via Pick N Drop'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 {isDeliveryFormOpen && (
@@ -847,7 +928,7 @@ export function ActivityPrintOrdersSection({
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <span className="text-[11px] text-[var(--ps-text-muted)]">
-                        Single escrow checkout covers delivery fare + any unpaid print balance.
+                        Single Protected UPI checkout covers delivery fare + any unpaid print balance.
                       </span>
                       <button
                         type="submit"

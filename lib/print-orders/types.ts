@@ -67,6 +67,17 @@ export type PrintTurnaroundBadge = 'express_30m' | 'same_day' | 'next_day';
 export type PrintColorMode = 'bw' | 'color';
 export type PrintPaperSize = 'A4' | 'A3';
 export type PagesPerSheetOption = 1 | 2 | 4;
+export type PrintLayoutMode = 'standard' | 'booklet';
+export type PrintTurnType = 'pdf' | 'single_image' | 'photo_batch';
+export type PrintImageFitMode = 'fit' | 'fill';
+
+/** Normalized 0..1 crop rectangle relative to the rotated page/image bounds */
+export interface PrintPageCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 // -----------------------------------------------------------------------------
 // Shop Print Profile, Capabilities, Rate Card & Payment Policy
@@ -159,11 +170,14 @@ export interface PrintFileOptions {
   paper_size?: PrintPaperSize;
   a3?: boolean;
   page_range?: string | null;
+  selected_pages?: number;
   pages_per_sheet?: PagesPerSheetOption;
+  layout_mode?: PrintLayoutMode;
   copies?: number;
   binding?: boolean;
   lamination?: boolean;
   staple?: boolean;
+  file_note?: string | null;
 }
 
 export interface NormalizedPrintFileOptions {
@@ -171,11 +185,23 @@ export interface NormalizedPrintFileOptions {
   duplex: boolean;
   paper_size: PrintPaperSize;
   page_range: string;
+  selected_pages: number;
   pages_per_sheet: PagesPerSheetOption;
+  layout_mode: PrintLayoutMode;
   copies: number;
   binding: boolean;
   lamination: boolean;
   staple: boolean;
+  file_note?: string | null;
+}
+
+export interface PrintPndDeliveryPreview {
+  dropoff_lat: number;
+  dropoff_lng: number;
+  dropoff_label: string;
+  landmark?: string | null;
+  distance_km: number;
+  estimated_fee_inr: number;
 }
 
 export interface PrintOrderFile {
@@ -235,6 +261,7 @@ export interface PrintQuoteSnapshot {
   forced_escrow_reason: string | null;
   custom_quote_note?: string | null;
   custom_turnaround_note?: string | null;
+  pnd_delivery_preview?: PrintPndDeliveryPreview | null;
 }
 
 // -----------------------------------------------------------------------------
