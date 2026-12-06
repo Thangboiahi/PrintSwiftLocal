@@ -12,3 +12,5 @@ test-results/
 # Local agent tooling
 .claude/
 tsconfig.tsbuildinfo
+
+public/assets/aistudio/
