@@ -857,6 +857,27 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
         setResourceBookings([]);
       }
 
+      const extractOrderItemsSnapshot = <T,>(row: Record<string, unknown>): T[] => {
+        const raw =
+          row.items_snapshot ??
+          row.items ??
+          row.order_items ??
+          row.line_items ??
+          [];
+        if (Array.isArray(raw)) {
+          return raw as T[];
+        }
+        if (typeof raw === 'string' && raw.trim()) {
+          try {
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? (parsed as T[]) : [];
+          } catch {
+            return [];
+          }
+        }
+        return [];
+      };
+
       if (Array.isArray(shopOrdersRes.data)) {
         const mappedShopOrders: HydratedShopOrderRow[] = (
           shopOrdersRes.data as Array<Record<string, unknown>>
@@ -870,9 +891,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             packaging_fee_inr: Number(row.packaging_fee_inr || 0),
             delivery_fee_inr: Number(row.delivery_fee_inr || 0),
             total_amount_inr: Number(row.total_amount_inr || 0),
-            items_snapshot: Array.isArray(row.items_snapshot)
-              ? (row.items_snapshot as ShopOrder['items_snapshot'])
-              : [],
+            items_snapshot: extractOrderItemsSnapshot<ShopOrder['items_snapshot'][number]>(row),
             listingTitle: String(listingRaw?.title || 'Local Storefront').replace(
               /^\[SAMPLE\]\s*/i,
               ''
@@ -898,9 +917,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
             packaging_fee_inr: Number(row.packaging_fee_inr || 0),
             delivery_fee_inr: Number(row.delivery_fee_inr || 0),
             total_amount_inr: Number(row.total_amount_inr || 0),
-            items_snapshot: Array.isArray(row.items_snapshot)
-              ? (row.items_snapshot as RestaurantOrder['items_snapshot'])
-              : [],
+            items_snapshot: extractOrderItemsSnapshot<RestaurantOrder['items_snapshot'][number]>(row),
             listingTitle: String(listingRaw?.title || 'Restaurant / Café').replace(
               /^\[SAMPLE\]\s*/i,
               ''

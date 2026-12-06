@@ -541,23 +541,44 @@ export function PartnerOnboardingClient({
           ? (hatsRes.data as Record<string, unknown>)
           : null;
       const profileRole = String(profileRes.data?.role || '').toLowerCase();
+      const platformRole = String(
+        hatsPayload?.platform_role || profileRole || ''
+      ).toLowerCase();
+      const ownedListingsCount = Number(
+        hatsPayload?.owned_listings_count ?? hatsPayload?.owner_listings_count ?? 0
+      );
+      const ownedVehiclesCount = Number(
+        hatsPayload?.owned_vehicles_count ?? hatsPayload?.owner_vehicles_count ?? 0
+      );
+      const driverProfileObj =
+        hatsPayload?.driver_profile &&
+        typeof hatsPayload.driver_profile === 'object'
+          ? (hatsPayload.driver_profile as { is_active?: boolean })
+          : null;
+      const hasActiveDriverProfile = driverProfileObj
+        ? driverProfileObj.is_active !== false
+        : Boolean(hatsPayload?.driver_profile);
+
+      const hasOwnerHat = Boolean(
+        hatsPayload?.is_owner ||
+          ownedListingsCount > 0 ||
+          ownedVehiclesCount > 0 ||
+          platformRole === 'owner' ||
+          platformRole === 'admin' ||
+          platformRole === 'super_admin' ||
+          approvedTracks.has('business_owner')
+      );
 
       setActiveHats({
-        business_owner: Boolean(
-          hatsPayload?.is_owner ||
-            Number(hatsPayload?.owner_listings_count || 0) > 0 ||
-            Number(hatsPayload?.owner_vehicles_count || 0) > 0 ||
-            profileRole === 'owner' ||
-            approvedTracks.has('business_owner')
-        ),
+        business_owner: hasOwnerHat,
         driver: Boolean(
-          hatsPayload?.driver_profile ||
-            profileRole === 'driver' ||
+          hasActiveDriverProfile ||
+            platformRole === 'driver' ||
             approvedTracks.has('driver')
         ),
         advertiser: Boolean(
           hatsPayload?.is_advertiser ||
-            profileRole === 'advertiser' ||
+            platformRole === 'advertiser' ||
             approvedTracks.has('advertiser')
         ),
       });

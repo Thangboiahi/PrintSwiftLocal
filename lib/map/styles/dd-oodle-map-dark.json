@@ -21,7 +21,7 @@
     "elementType": "labels.text.stroke",
     "stylers": [
       { "color": "#0f172a" },
-      { "weight": 2.5 }
+      { "weight": 2 }
     ]
   },
   {
@@ -43,7 +43,7 @@
     "elementType": "geometry.stroke",
     "stylers": [
       { "color": "#1e293b" },
-      { "weight": 0.6 }
+      { "weight": 1 }
     ]
   },
   {
@@ -305,7 +305,7 @@
     "elementType": "labels.text.stroke",
     "stylers": [
       { "color": "#0f172a" },
-      { "weight": 2.5 }
+      { "weight": 2 }
     ]
   }
 ]

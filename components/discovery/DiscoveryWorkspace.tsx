@@ -636,6 +636,10 @@ function ExploreGoogleMapRefBridge({
   clientStyles?: google.maps.MapTypeStyle[] | null;
 }) {
   const map = useMap();
+  const lastAppliedStylesRef = useRef<{
+    map: google.maps.Map;
+    styles: google.maps.MapTypeStyle[];
+  } | null>(null);
   useEffect(() => {
     mapRef.current = map ?? null;
     return () => {
@@ -646,6 +650,13 @@ function ExploreGoogleMapRefBridge({
   }, [map, mapRef]);
   useEffect(() => {
     if (!map || !clientStyles || clientStyles.length === 0) return;
+    if (
+      lastAppliedStylesRef.current?.map === map &&
+      lastAppliedStylesRef.current?.styles === clientStyles
+    ) {
+      return;
+    }
+    lastAppliedStylesRef.current = { map, styles: clientStyles };
     map.setOptions({ styles: clientStyles });
   }, [map, clientStyles]);
   return null;

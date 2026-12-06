@@ -34,7 +34,7 @@ async function fetchInitialPublicPlans(): Promise<PublicComparisonPlan[]> {
       supabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, is_addon, addon_type, max_real_estate_listings, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, is_addon, addon_type, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
         )
         .eq('is_active', true)
         .order('sort_order', { ascending: true }),

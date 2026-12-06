@@ -414,6 +414,7 @@ export default function BulletinPage() {
     toggleFollow,
     favoriteLocalities,
     follows,
+    refreshSavedInterests,
   } = useSavedInterests();
   const {
     activeHub,
@@ -469,6 +470,12 @@ export default function BulletinPage() {
   }, [followedShopIds]);
   const [followingOnly, setFollowingOnly] = useState<boolean>(false);
   const [myAreaOnly, setMyAreaOnly] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (authUser?.id) {
+      void refreshSavedInterests();
+    }
+  }, [authUser?.id, refreshSavedInterests]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -767,7 +774,7 @@ export default function BulletinPage() {
 
           if (includeMultiHubCols && activeHubId && !activeHubId.startsWith('fallback-')) {
             query = query.or(
-              `is_global.eq.true,target_hub_ids.cs.{${activeHubId}},hub_id.eq.${activeHubId}`
+              `is_global.eq.true,target_hub_ids.cs.{${activeHubId}},hub_id.eq.${activeHubId},hub_id.is.null`
             );
           }
 
@@ -1298,7 +1305,14 @@ export default function BulletinPage() {
             type="button"
             aria-pressed={followingOnly}
             data-testid="bulletin-filter-following"
-            onClick={() => setFollowingOnly((prev) => !prev)}
+            onClick={() => {
+              const next = !followingOnly;
+              setFollowingOnly(next);
+              if (next) {
+                void refreshSavedInterests();
+                void fetchBulletinsPage(0, false);
+              }
+            }}
             className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors border cursor-pointer ${
               followingOnly
                 ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'

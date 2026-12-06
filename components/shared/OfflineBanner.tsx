@@ -70,10 +70,11 @@ export function OfflineBanner() {
     if ('serviceWorker' in window.navigator) {
       const hostname = (window.location.hostname || '').toLowerCase();
       const isPreview =
-        hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
         hostname.endsWith('.run.app') ||
+        hostname.endsWith('.googleusercontent.com') ||
         hostname.endsWith('.usercontent.goog') ||
+        hostname === 'aistudio.google.com' ||
+        hostname.endsWith('.aistudio.google.com') ||
         hostname.endsWith('.ai.studio') ||
         hostname.includes('preview');
 

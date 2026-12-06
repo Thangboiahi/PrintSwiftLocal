@@ -308,7 +308,7 @@ export default async function ListingDetailPage({
 
   if (!listing) {
     return (
-      <main className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 py-10 sm:px-6 lg:px-8">
+      <div className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 py-10 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-4xl space-y-6">
           <Breadcrumbs items={[{ label: 'Listing Not Found' }]} />
           <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-4 shadow-xs">
@@ -336,7 +336,7 @@ export default async function ListingDetailPage({
             </div>
           </section>
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -2038,7 +2038,7 @@ export default async function ListingDetailPage({
   ];
 
   return (
-    <main className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 pt-2 pb-20 sm:px-6 lg:px-8 lg:pb-10">
+    <div className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 pt-2 pb-20 sm:px-6 lg:px-8 lg:pb-10">
       <div className="mx-auto max-w-5xl space-y-5">
         <PromoBannerSlot
           placement="any"
@@ -2495,6 +2495,6 @@ export default async function ListingDetailPage({
           <EnquiryForm listingId={listing.id} listingTitle={listing.title} />
         </div>
       </div>
-    </main>
+    </div>
   );
 }

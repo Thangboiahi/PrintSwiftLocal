@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import {
-  getPublicOrigin,
   getPublicSupabaseConfig,
   isEmbeddedHttpsRequest,
 } from '@/lib/env';
@@ -60,12 +59,11 @@ export async function middleware(request: NextRequest) {
   );
 
   if (!hasAuthCookie) {
-    const nextTarget = `${pathname}${search || ''}`;
-    const relativeLoginLocation = `/login?next=${encodeURIComponent(nextTarget)}`;
-    const redirectRes = new NextResponse(null, {
-      status: 307,
-      headers: { Location: relativeLoginLocation },
-    });
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = '/login';
+    loginUrl.search = '';
+    loginUrl.searchParams.set('next', `${pathname}${request.nextUrl.search}`);
+    const redirectRes = NextResponse.redirect(loginUrl);
     return applyFrameHeaders(redirectRes);
   }
 
@@ -134,12 +132,11 @@ export async function middleware(request: NextRequest) {
           (c.name === 'sb-access-token' || c.name === 'supabase-auth-token')
       );
       if (!hasLegacyToken) {
-        const nextTarget = `${pathname}${search || ''}`;
-        const relativeLoginLocation = `/login?next=${encodeURIComponent(nextTarget)}`;
-        const redirectRes = new NextResponse(null, {
-          status: 307,
-          headers: { Location: relativeLoginLocation },
-        });
+        const loginUrl = request.nextUrl.clone();
+        loginUrl.pathname = '/login';
+        loginUrl.search = '';
+        loginUrl.searchParams.set('next', `${pathname}${request.nextUrl.search}`);
+        const redirectRes = NextResponse.redirect(loginUrl);
         applyFrameHeaders(redirectRes);
         response.cookies.getAll().forEach((c) => {
           const finalOptions = isEmbedded
@@ -169,6 +166,6 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/admin/:path*', '/workspace/:path*'],
+  matcher: ['/admin', '/admin/:path*', '/workspace', '/workspace/:path*'],
 };
 

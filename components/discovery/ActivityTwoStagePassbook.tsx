@@ -326,15 +326,45 @@ export function ActivityTwoStagePassbook({
       });
     }
 
+    const readOrderItemLines = (order: unknown): Array<Record<string, unknown>> => {
+      if (!order || typeof order !== 'object') return [];
+      const rec = order as Record<string, unknown>;
+      const raw =
+        rec.items_snapshot ?? rec.items ?? rec.order_items ?? rec.line_items ?? [];
+      if (Array.isArray(raw)) {
+        return raw.filter(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(entry && typeof entry === 'object')
+        );
+      }
+      if (typeof raw === 'string' && raw.trim()) {
+        try {
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed)
+            ? parsed.filter(
+                (entry): entry is Record<string, unknown> =>
+                  Boolean(entry && typeof entry === 'object')
+              )
+            : [];
+        } catch {
+          return [];
+        }
+      }
+      return [];
+    };
+
     // 2. Shop Orders
     for (const o of shopOrders) {
-      const st = String(o.order_status || '').toLowerCase();
+      const rawOrder = o as unknown as Record<string, unknown>;
+      const st = String(o.order_status || rawOrder.status || '').toLowerCase();
       const isActive = st !== 'completed' && st !== 'cancelled';
       const isCompleted = st === 'completed';
       const needsPay =
         isActive &&
         o.payment_rail === 'platform_escrow' &&
         (o.payment_status === 'unpaid' || o.payment_status === 'pending_manual_review');
+      const itemLines = readOrderItemLines(o);
+      const listingBaseHref = `/listing/${encodeURIComponent(o.listing_id)}`;
       out.push({
         key: `shop:${o.id}`,
         id: o.id,
@@ -350,28 +380,31 @@ export function ActivityTwoStagePassbook({
         otpLabel: 'Pickup OTP',
         otpCode: isActive ? o.pickup_otp_display_for_customer || null : null,
         primaryActionLabel: needsPay ? 'Pay / Upload UTR' : 'View Shop',
-        primaryActionHref: needsPay
-          ? null
-          : `/listing/${encodeURIComponent(o.listing_id)}`,
+        primaryActionHref: needsPay ? null : listingBaseHref,
         onPrimaryAction: needsPay ? () => onPayShopOrder(o) : undefined,
-        reorderHref: `/listing/${encodeURIComponent(o.listing_id)}?reorder=1`,
+        reorderHref:
+          itemLines.length > 0 ? `${listingBaseHref}?reorder=1` : listingBaseHref,
         reorderLabel: 'Reorder',
         onReorder: () => {
-          if (Array.isArray(o.items_snapshot) && o.items_snapshot.length > 0) {
+          if (itemLines.length > 0) {
             const shopItems: Record<string, number> = {};
-            for (const it of o.items_snapshot) {
-              if (it.product_id && it.qty > 0) {
-                shopItems[it.product_id] = it.qty;
+            for (const it of itemLines) {
+              const pid = String(it.product_id || it.id || '').trim();
+              const qty = Number(it.qty ?? it.quantity ?? 0);
+              if (pid && qty > 0) {
+                shopItems[pid] = qty;
               }
             }
-            writePersistedCart(userId, {
-              kind: 'shop',
-              listingId: o.listing_id,
-              listingTitle: o.listingTitle,
-              shopItems,
-              restaurantLines: [],
-              note: '',
-            });
+            if (Object.keys(shopItems).length > 0) {
+              writePersistedCart(userId, {
+                kind: 'shop',
+                listingId: o.listing_id,
+                listingTitle: o.listingTitle,
+                shopItems,
+                restaurantLines: [],
+                note: '',
+              });
+            }
           }
           toast.success(`Opening ${o.listingTitle || 'store'} to reorder in 1-tap!`);
         },
@@ -382,7 +415,8 @@ export function ActivityTwoStagePassbook({
 
     // 3. Food / Restaurant Orders
     for (const o of restaurantOrders) {
-      const st = String(o.kitchen_status || '').toLowerCase();
+      const rawOrder = o as unknown as Record<string, unknown>;
+      const st = String(o.kitchen_status || rawOrder.status || '').toLowerCase();
       const isActive =
         st !== 'completed' && st !== 'cancelled' && st !== 'rejected';
       const isCompleted = st === 'completed';
@@ -390,6 +424,8 @@ export function ActivityTwoStagePassbook({
         isActive &&
         o.payment_rail === 'platform_escrow' &&
         (o.payment_status === 'unpaid' || o.payment_status === 'pending_manual_review');
+      const itemLines = readOrderItemLines(o);
+      const listingBaseHref = `/listing/${encodeURIComponent(o.listing_id)}`;
       out.push({
         key: `food:${o.id}`,
         id: o.id,
@@ -405,41 +441,49 @@ export function ActivityTwoStagePassbook({
         otpLabel: 'Pickup OTP',
         otpCode: isActive ? o.pickup_otp_display_for_customer || null : null,
         primaryActionLabel: needsPay ? 'Pay / Upload UTR' : 'View Menu',
-        primaryActionHref: needsPay
-          ? null
-          : `/listing/${encodeURIComponent(o.listing_id)}`,
+        primaryActionHref: needsPay ? null : listingBaseHref,
         onPrimaryAction: needsPay ? () => onPayFoodOrder(o) : undefined,
-        reorderHref: `/listing/${encodeURIComponent(o.listing_id)}?reorder=1`,
+        reorderHref:
+          itemLines.length > 0 ? `${listingBaseHref}?reorder=1` : listingBaseHref,
         reorderLabel: 'Reorder',
         onReorder: () => {
-          if (Array.isArray(o.items_snapshot) && o.items_snapshot.length > 0) {
-            const restaurantLines = (o.items_snapshot as Array<{
-              menu_item_id?: string;
-              product_id?: string;
-              variant_key?: string | null;
-              variant_label?: string | null;
-              addon_keys?: string[];
-              addon_labels?: string[];
-              unit_price_inr?: number;
-              qty?: number;
-            }>).map((it, idx) => ({
-              lineKey: `${it.menu_item_id || it.product_id || idx}:${it.variant_key || 'base'}`,
-              menuItemId: it.menu_item_id || it.product_id || '',
-              variantKey: it.variant_key || null,
-              variantLabel: it.variant_label || null,
-              addonKeys: Array.isArray(it.addon_keys) ? it.addon_keys : [],
-              addonLabels: Array.isArray(it.addon_labels) ? it.addon_labels : [],
-              unitPriceInr: Number(it.unit_price_inr || 0),
-              qty: Number(it.qty || 1),
-            }));
-            writePersistedCart(userId, {
-              kind: 'restaurant',
-              listingId: o.listing_id,
-              listingTitle: o.listingTitle,
-              shopItems: {},
-              restaurantLines,
-              note: '',
-            });
+          if (itemLines.length > 0) {
+            const restaurantLines = itemLines
+              .map((it, idx) => {
+                const menuItemId = String(
+                  it.menu_item_id || it.product_id || it.id || ''
+                ).trim();
+                const variantKey =
+                  typeof it.variant_key === 'string' && it.variant_key.trim()
+                    ? it.variant_key
+                    : null;
+                return {
+                  lineKey: `${menuItemId || idx}:${variantKey || 'base'}`,
+                  menuItemId,
+                  variantKey,
+                  variantLabel:
+                    typeof it.variant_label === 'string' ? it.variant_label : null,
+                  addonKeys: Array.isArray(it.addon_keys)
+                    ? (it.addon_keys as string[])
+                    : [],
+                  addonLabels: Array.isArray(it.addon_labels)
+                    ? (it.addon_labels as string[])
+                    : [],
+                  unitPriceInr: Number(it.unit_price_inr ?? it.price_inr ?? 0),
+                  qty: Number(it.qty ?? it.quantity ?? 1),
+                };
+              })
+              .filter((line) => line.menuItemId && line.qty > 0);
+            if (restaurantLines.length > 0) {
+              writePersistedCart(userId, {
+                kind: 'restaurant',
+                listingId: o.listing_id,
+                listingTitle: o.listingTitle,
+                shopItems: {},
+                restaurantLines,
+                note: '',
+              });
+            }
           }
           toast.success(`Opening ${o.listingTitle || 'kitchen'} to reorder in 1-tap!`);
         },

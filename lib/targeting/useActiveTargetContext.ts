@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { cleanIdList, type TargetMatchContext } from '@/lib/targeting/matchTargetScope';
 import { findLocalityNode } from '@/lib/geography/localityTree';
+import { useHydrated } from '@/hooks/useHydrated';
 
 const LISTING_PATH_RE = /^\/listing\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/|$)/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,6 +22,7 @@ export function useActiveTargetContext(
   override?: Partial<TargetMatchContext>
 ): TargetMatchContext {
   const pathname = usePathname() || '/';
+  const isHydrated = useHydrated();
   const { activeHub, categoriesFlat, hubLocalities, localities } = useAppConfig();
 
   const overrideHubId = override?.hubId ?? null;
@@ -65,8 +67,8 @@ export function useActiveTargetContext(
     if (localityId) locSet.add(localityId);
     if (parentLocalityId) locSet.add(parentLocalityId);
 
-    // Inspect URL query params safely in browser
-    if (typeof window !== 'undefined' && window.location?.search) {
+    // Inspect URL query params safely in browser after hydration
+    if (isHydrated && typeof window !== 'undefined' && window.location?.search) {
       try {
         const sp = new URLSearchParams(window.location.search);
         const rawCats = [
@@ -188,6 +190,7 @@ export function useActiveTargetContext(
     };
   }, [
     pathname,
+    isHydrated,
     activeHub?.id,
     categoriesFlat,
     hubLocalities,

@@ -22,6 +22,7 @@ import { ReviewListSkeleton } from '@/components/shared/Skeletons';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FormModal } from '@/components/ui/FormModal';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { useAuth } from '@/lib/auth';
 
 export interface SupabaseReviewRow {
   id: string;
@@ -94,8 +95,11 @@ export function ReviewSection({
   const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
 
   // Auth state (read-only for signed-out visitors)
+  const { user: authUser, fullName: authFullName } = useAuth();
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [profileDisplayName, setProfileDisplayName] = useState<string>('');
+  const resolvedUserId = currentUserId || authUser?.id || null;
+  const resolvedProfileName = (profileDisplayName || authFullName || '').trim();
 
   // Composer / Edit state
   const [isEditingExisting, setIsEditingExisting] = useState<boolean>(false);
@@ -164,7 +168,16 @@ export function ReviewSection({
     void hydrateAuth();
     const { data: sub } = supabase.auth.onAuthStateChange((_ev, session) => {
       if (!active) return;
-      setCurrentUserId(session?.user?.id ?? null);
+      const uid = session?.user?.id ?? null;
+      setCurrentUserId(uid);
+      const metaName =
+        (session?.user?.user_metadata?.full_name as string | undefined) ||
+        (session?.user?.user_metadata?.name as string | undefined) ||
+        '';
+      if (uid && metaName.trim()) {
+        setProfileDisplayName((prev) => prev || metaName.trim());
+        setReviewerName((prev) => (prev.trim() ? prev : metaName.trim()));
+      }
     });
 
     return () => {
@@ -259,16 +272,16 @@ export function ReviewSection({
 
   const myExistingReview = useMemo(
     () =>
-      currentUserId
+      resolvedUserId
         ? reviews.find(
-            (r) => r.user_id === currentUserId && r.listing_id === listingId
+            (r) => r.user_id === resolvedUserId && r.listing_id === listingId
           ) ?? null
         : null,
-    [currentUserId, listingId, reviews]
+    [resolvedUserId, listingId, reviews]
   );
 
   const isOwnListing = Boolean(
-    currentUserId && validOwnerId && currentUserId === validOwnerId
+    resolvedUserId && validOwnerId && resolvedUserId === validOwnerId
   );
 
   const verifiedCount = useMemo(
@@ -307,7 +320,7 @@ export function ReviewSection({
   const startEditOwnReview = (rev: SupabaseReviewRow) => {
     setIsEditingExisting(true);
     setReviewerName(
-      rev.reviewer_name || rev.author_name || profileDisplayName || ''
+      rev.reviewer_name || rev.author_name || resolvedProfileName || ''
     );
     setRating(Math.min(5, Math.max(1, Number(rev.rating) || 5)));
     setComment(rev.comment || '');
@@ -323,16 +336,33 @@ export function ReviewSection({
     setSubmitError(null);
     setSubmitSuccess(null);
 
-    if (!currentUserId) {
+    let activeUid = resolvedUserId;
+    if (!activeUid && isSupabaseConfigured()) {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        activeUid = sessionData.session?.user?.id ?? null;
+        if (!activeUid) {
+          const { data: userData } = await supabase.auth.getUser();
+          activeUid = userData.user?.id ?? null;
+        }
+        if (activeUid) {
+          setCurrentUserId(activeUid);
+        }
+      } catch {
+        // non-blocking
+      }
+    }
+
+    if (!activeUid) {
       setSubmitError('Please sign in to post a review.');
       return;
     }
-    if (isOwnListing) {
+    if (validOwnerId && activeUid === validOwnerId) {
       setSubmitError('Business owners cannot review their own listing.');
       return;
     }
 
-    const trimmedName = (reviewerName || profileDisplayName).trim();
+    const trimmedName = (reviewerName || resolvedProfileName).trim();
     const trimmedComment = comment.trim();
 
     if (!trimmedName || !trimmedComment) {
@@ -364,13 +394,17 @@ export function ReviewSection({
       );
 
       let savedRow: SupabaseReviewRow | null = null;
-
-      if (!rpcErr && rpcRow && typeof rpcRow === 'object') {
-        savedRow = rpcRow as SupabaseReviewRow;
-      } else if (
+      const rawRpc = Array.isArray(rpcRow) ? (rpcRow[0] ?? null) : rpcRow;
+      const isRpcMissing = Boolean(
         rpcErr &&
-        !/function .*upsert_my_listing_review_i4/i.test(rpcErr.message)
-      ) {
+          (rpcErr.code === 'PGRST202' ||
+            rpcErr.code === '42883' ||
+            /upsert_my_listing_review_i4/i.test(rpcErr.message || ''))
+      );
+
+      if (!rpcErr && rawRpc && typeof rawRpc === 'object') {
+        savedRow = rawRpc as SupabaseReviewRow;
+      } else if (rpcErr && !isRpcMissing) {
         throw new Error(rpcErr.message);
       } else if (myExistingReview) {
         // Pre-migration fallback update
@@ -378,6 +412,7 @@ export function ReviewSection({
           .from('reviews')
           .update({
             reviewer_name: trimmedName,
+            author_name: trimmedName,
             rating,
             comment: trimmedComment,
           })
@@ -387,25 +422,58 @@ export function ReviewSection({
         if (error) throw new Error(error.message);
         savedRow = (data as SupabaseReviewRow | null) ?? null;
       } else {
-        // Pre-migration fallback insert
+        // Pre-migration fallback insert (with user_id for RLS WITH CHECK and 23505 upsert fallback)
         const { data, error } = await supabase
           .from('reviews')
           .insert({
             listing_id: listingId,
+            user_id: activeUid,
             reviewer_name: trimmedName,
+            author_name: trimmedName,
             rating,
             comment: trimmedComment,
+            target_owner_id: validOwnerId,
           })
           .select('*')
           .maybeSingle();
         if (error) {
-          throw new Error(
-            /row-level security/i.test(error.message)
-              ? 'Business owners cannot review their own listing.'
-              : error.message
-          );
+          if (error.code === '23505') {
+            const { data: updatedData, error: updateErr } = await supabase
+              .from('reviews')
+              .update({
+                reviewer_name: trimmedName,
+                author_name: trimmedName,
+                rating,
+                comment: trimmedComment,
+              })
+              .eq('listing_id', listingId)
+              .eq('user_id', activeUid)
+              .select('*')
+              .maybeSingle();
+            if (updateErr) throw new Error(updateErr.message);
+            savedRow = (updatedData as SupabaseReviewRow | null) ?? null;
+          } else {
+            throw new Error(
+              /row-level security/i.test(error.message)
+                ? 'Business owners cannot review their own listing.'
+                : error.message
+            );
+          }
+        } else {
+          savedRow = (data as SupabaseReviewRow | null) ?? null;
         }
-        savedRow = (data as SupabaseReviewRow | null) ?? null;
+      }
+
+      if (!savedRow) {
+        const { data: fetchedMine } = await supabase
+          .from('reviews')
+          .select('*')
+          .eq('listing_id', listingId)
+          .eq('user_id', activeUid)
+          .maybeSingle();
+        if (fetchedMine) {
+          savedRow = fetchedMine as SupabaseReviewRow;
+        }
       }
 
       if (savedRow) {
@@ -504,7 +572,7 @@ export function ReviewSection({
   }
 
   const showComposer =
-    Boolean(currentUserId) &&
+    Boolean(resolvedUserId) &&
     !isOwnListing &&
     (!myExistingReview || isEditingExisting);
 
@@ -653,7 +721,7 @@ export function ReviewSection({
               const displayName =
                 rev.reviewer_name || rev.author_name || 'Community Member';
               const starCount = Math.min(5, Math.max(1, Number(rev.rating) || 5));
-              const isMine = Boolean(currentUserId && rev.user_id === currentUserId);
+              const isMine = Boolean(resolvedUserId && rev.user_id === resolvedUserId);
               const isVerifiedCustomer = Boolean(rev.is_verified_customer);
               const isAlreadyReported = Boolean(reportedIds[rev.id]);
               const formattedDate = rev.created_at
@@ -769,7 +837,7 @@ export function ReviewSection({
                           <span>Delete</span>
                         </button>
                       </>
-                    ) : currentUserId ? (
+                    ) : resolvedUserId ? (
                       <button
                         type="button"
                         disabled={isAlreadyReported}
@@ -795,7 +863,7 @@ export function ReviewSection({
 
       {/* Review Composer / Signed-Out Read-Only Prompt */}
       <div className="border-t border-[var(--ps-border)] pt-5">
-        {!currentUserId ? (
+        {!resolvedUserId ? (
           <div
             data-testid="review-signin-prompt"
             className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4"

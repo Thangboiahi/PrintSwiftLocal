@@ -223,7 +223,7 @@ function GuidedOnboardingInner() {
 
       if (isSupabaseConfigured()) {
         try {
-          const [profileQueryRes, hatsQueryRes] = await Promise.all([
+          const [profileQueryRes, hatsQueryRes, partnerAppsRes] = await Promise.all([
             supabase
               .from('profiles')
               .select(
@@ -232,10 +232,18 @@ function GuidedOnboardingInner() {
               .eq('id', user.id)
               .maybeSingle(),
             supabase.rpc('get_user_operational_hats', { p_user_id: user.id }),
+            supabase
+              .from('partner_applications')
+              .select('id, status')
+              .eq('applicant_id', user.id)
+              .limit(10),
           ]);
 
           if (!active) return;
 
+          let computedHasOwner = false;
+          let computedHasDriver = false;
+          let computedHasAdvertiser = false;
           if (
             !hatsQueryRes.error &&
             hatsQueryRes.data &&
@@ -248,21 +256,42 @@ function GuidedOnboardingInner() {
               driver_profile?: { is_active?: boolean } | null;
             };
             const pRole = String(hp.platform_role || realRole || '').toLowerCase();
-            const hasOwner =
+            computedHasOwner =
               Number(hp.owned_listings_count || 0) > 0 ||
               Number(hp.owned_vehicles_count || 0) > 0 ||
               pRole === 'owner' ||
               pRole === 'admin' ||
               pRole === 'super_admin';
-            const hasDriver = Boolean(hp.driver_profile?.is_active);
-            const hasAdvertiser =
-              pRole === 'advertiser' || hasOwner;
-            setExistingHats({ hasOwner, hasDriver, hasAdvertiser });
+            computedHasDriver = Boolean(hp.driver_profile?.is_active);
+            computedHasAdvertiser =
+              pRole === 'advertiser' || computedHasOwner;
+            setExistingHats({
+              hasOwner: computedHasOwner,
+              hasDriver: computedHasDriver,
+              hasAdvertiser: computedHasAdvertiser,
+            });
           }
 
+          const hasPartnerApp =
+            Array.isArray(partnerAppsRes.data) && partnerAppsRes.data.length > 0;
           const data = profileQueryRes.data;
+          const row = (data || {}) as Record<string, unknown>;
+          const hasCompletedBasicOnboarding = Boolean(row.onboarding_completed_at);
+
+          if (
+            !requiresGooglePasswordSetup &&
+            (computedHasOwner ||
+              computedHasDriver ||
+              computedHasAdvertiser ||
+              hasPartnerApp ||
+              hasCompletedBasicOnboarding)
+          ) {
+            setShowPartnerKyc(true);
+            setIsHydrating(false);
+            return;
+          }
+
           if (data) {
-            const row = data as Record<string, unknown>;
             setFullName(String(row.full_name || googleName || ''));
             setUsername(String(row.username || emailHandle || ''));
             setPhone(
@@ -299,7 +328,15 @@ function GuidedOnboardingInner() {
     return () => {
       active = false;
     };
-  }, [user, authFullName, authAvatarUrl, isLoading, showPartnerKyc, realRole]);
+  }, [
+    user,
+    authFullName,
+    authAvatarUrl,
+    isLoading,
+    showPartnerKyc,
+    realRole,
+    requiresGooglePasswordSetup,
+  ]);
 
   const step1Errors = useMemo(() => {
     const errs: Record<string, string> = {};
