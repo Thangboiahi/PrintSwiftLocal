@@ -2,11 +2,11 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Calculator,
   Calendar,
   Check,
   Copy,
   Edit3,
-  Globe,
   Loader2,
   Percent,
   Plus,
@@ -15,24 +15,18 @@ import {
   Tag,
   Ticket,
   Trash2,
+  X,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
-import { FormModal } from '@/components/ui/FormModal';
-import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
-import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/ToastProvider';
-import {
-  TargetingScopeSelector,
-  TargetScopeBadge,
-} from '@/components/workspaces/superadmin/TargetingScopeSelector';
-import {
-  buildTargetingDbColumns,
-  extractTargetingDraft,
-  validateTargetingDraft,
-  type TargetScope,
-} from '@/lib/targeting/matchTargetScope';
+import { TargetScopeBadge } from '@/components/workspaces/superadmin/TargetingScopeSelector';
+import PromoCodeEditorModal, {
+  formatPromoServicesPlainEnglish,
+  type PromoEditorSavePayload,
+  type PromoEditorSectionId,
+} from '@/components/workspaces/superadmin/PromoCodeEditorModal';
 import type { PromoCodeRecord } from '@/lib/config/types';
 
 export interface PromoCodesManagerProps {
@@ -42,74 +36,13 @@ export interface PromoCodesManagerProps {
   }) => void;
 }
 
-type PromoStatus = 'active' | 'scheduled' | 'expired' | 'inactive';
+type PromoStatus = 'active' | 'scheduled' | 'expired' | 'paused';
 type PromoStatusFilter = 'all' | PromoStatus;
 
 interface HubSummary {
   id: string;
   name: string;
   slug: string;
-}
-
-interface PromoDraft {
-  id: string | null;
-  code: string;
-  description: string;
-  discount_type: 'flat' | 'percent';
-  discount_value: string;
-  max_discount_inr: string;
-  min_order_inr: string;
-  applies_to: string[];
-  max_uses: string;
-  starts_at: string;
-  expires_at: string;
-  target_scope: TargetScope;
-  target_hub_ids: string[];
-  target_locality_ids: string[];
-  target_category_ids: string[];
-  target_listing_ids: string[];
-  target_product_ids: string[];
-  is_active: boolean;
-}
-
-const PROMO_MODULES: Array<{ id: string; label: string }> = [
-  { id: 'pick_n_drop', label: 'Pick N Drop' },
-  { id: 'vehicle_booking', label: 'Vehicle Booking' },
-  { id: 'bus_ticket', label: 'Inter-City Bus Ticket' },
-  { id: 'bulletin_subscription', label: 'Bulletin Plan' },
-  { id: 'bulletin_post_pass', label: 'Single Post Pass' },
-  { id: 'print_order', label: 'Print Order' },
-  { id: 'print_pro_subscription', label: 'Print Pro Plan' },
-  { id: 'resource_booking', label: 'Turf, Venue & Stay Booking' },
-  { id: 'booking_pro_subscription', label: 'Booking Pro Plan' },
-  { id: 'stay_pro_subscription', label: 'Stay Pro Plan' },
-  { id: 'shop_order', label: 'Shop Order' },
-  { id: 'restaurant_order', label: 'Food Order' },
-  { id: 'catalogue_pro_subscription', label: 'Catalogue Pro Plan' },
-  { id: 'restaurant_pro_subscription', label: 'Restaurant Pro Plan' },
-  { id: 'real_estate_boost_30d', label: 'Property Boost (30d)' },
-  { id: 'agent_pro_subscription', label: 'Agent Pro Plan' },
-];
-
-const MODULE_LABEL_BY_ID: Record<string, string> = Object.fromEntries(
-  PROMO_MODULES.map((m) => [m.id, m.label])
-);
-
-function toDatetimeLocalValue(iso?: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
-    date.getDate()
-  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function fromDatetimeLocalToIso(localValue: string): string | null {
-  if (!localValue.trim()) return null;
-  const date = new Date(localValue);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toISOString();
 }
 
 function formatShortDate(iso?: string | null): string {
@@ -124,7 +57,7 @@ function formatShortDate(iso?: string | null): string {
 }
 
 function computePromoStatus(promo: PromoCodeRecord, nowMs: number): PromoStatus {
-  if (!promo.is_active) return 'inactive';
+  if (!promo.is_active) return 'paused';
   if (promo.expires_at) {
     const exp = new Date(promo.expires_at).getTime();
     if (!Number.isNaN(exp) && exp < nowMs) return 'expired';
@@ -136,27 +69,17 @@ function computePromoStatus(promo: PromoCodeRecord, nowMs: number): PromoStatus 
   return 'active';
 }
 
-function createEmptyDraft(): PromoDraft {
-  return {
-    id: null,
-    code: '',
-    description: '',
-    discount_type: 'percent',
-    discount_value: '15',
-    max_discount_inr: '100',
-    min_order_inr: '0',
-    applies_to: ['pick_n_drop', 'vehicle_booking', 'print_order'],
-    max_uses: '',
-    starts_at: '',
-    expires_at: '',
-    target_scope: 'all',
-    target_hub_ids: [],
-    target_locality_ids: [],
-    target_category_ids: [],
-    target_listing_ids: [],
-    target_product_ids: [],
-    is_active: true,
-  };
+function formatDiscountHeadline(promo: PromoCodeRecord): string {
+  if (promo.discount_type === 'percent') {
+    const cap =
+      promo.max_discount_inr !== null &&
+      promo.max_discount_inr !== undefined &&
+      Number(promo.max_discount_inr) > 0
+        ? ` up to ₹${Number(promo.max_discount_inr).toLocaleString('en-IN')}`
+        : '';
+    return `${promo.discount_value}% OFF${cap}`;
+  }
+  return `₹${Number(promo.discount_value || 0).toLocaleString('en-IN')} OFF`;
 }
 
 function PromoSkeleton() {
@@ -181,20 +104,24 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
 
   const [promos, setPromos] = useState<PromoCodeRecord[]>([]);
   const [hubs, setHubs] = useState<HubSummary[]>([]);
-  const [localities, setLocalities] = useState<Array<{ id: string; display_name: string }>>([]);
+  const [localities, setLocalities] = useState<
+    Array<{ id: string; display_name: string }>
+  >([]);
   const [isLoading, setIsLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Filters
+  // Search & Status Filter Pills
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<PromoStatusFilter>('all');
 
-  // Create / Edit Modal
-  const [draft, setDraft] = useState<PromoDraft | null>(null);
-  const [originalSnapshot, setOriginalSnapshot] = useState('');
-  const [touched, setTouched] = useState<Record<string, boolean>>({});
-  const [submitAttempted, setSubmitAttempted] = useState(false);
+  // 3-Section Promo Code Editor Modal state
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingPromo, setEditingPromo] = useState<PromoCodeRecord | null>(
+    null
+  );
+  const [editorInitialSection, setEditorInitialSection] =
+    useState<PromoEditorSectionId>('details');
 
   const notify = useCallback(
     (type: 'success' | 'error' | 'info', text: string) => {
@@ -240,7 +167,9 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
         setHubs(hubRes.data as HubSummary[]);
       }
       if (!locRes.error && Array.isArray(locRes.data)) {
-        setLocalities(locRes.data as Array<{ id: string; display_name: string }>);
+        setLocalities(
+          locRes.data as Array<{ id: string; display_name: string }>
+        );
       }
     } catch (err) {
       notify(
@@ -266,11 +195,8 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       const status = computePromoStatus(p, nowMs);
       if (statusFilter !== 'all' && status !== statusFilter) return false;
       if (!q) return true;
-      const hay = [
-        p.code,
-        p.description || '',
-        ...(p.applies_to || []).map((id) => MODULE_LABEL_BY_ID[id] || id),
-      ]
+      const serviceLabels = formatPromoServicesPlainEnglish(p.applies_to);
+      const hay = [p.code, p.description || '', ...serviceLabels]
         .join(' ')
         .toLowerCase();
       return hay.includes(q);
@@ -282,7 +208,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       active: 0,
       scheduled: 0,
       expired: 0,
-      inactive: 0,
+      paused: 0,
     };
     for (const p of promos) {
       counts[computePromoStatus(p, nowMs)] += 1;
@@ -291,105 +217,19 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
   }, [promos, nowMs]);
 
   const openCreateModal = () => {
-    const next = createEmptyDraft();
-    setDraft(next);
-    setOriginalSnapshot(JSON.stringify(next));
-    setTouched({});
-    setSubmitAttempted(false);
+    setEditingPromo(null);
+    setEditorInitialSection('details');
+    setEditorOpen(true);
   };
 
-  const openEditModal = (promo: PromoCodeRecord) => {
-    const targeting = extractTargetingDraft(promo);
-    const next: PromoDraft = {
-      id: promo.id,
-      code: promo.code,
-      description: promo.description || '',
-      discount_type: promo.discount_type === 'flat' ? 'flat' : 'percent',
-      discount_value: String(promo.discount_value ?? 0),
-      max_discount_inr:
-        promo.max_discount_inr !== null && promo.max_discount_inr !== undefined
-          ? String(promo.max_discount_inr)
-          : '',
-      min_order_inr: String(promo.min_order_inr ?? 0),
-      applies_to: Array.isArray(promo.applies_to) ? [...promo.applies_to] : [],
-      max_uses:
-        promo.max_uses !== null && promo.max_uses !== undefined
-          ? String(promo.max_uses)
-          : '',
-      starts_at: toDatetimeLocalValue(promo.starts_at),
-      expires_at: toDatetimeLocalValue(promo.expires_at),
-      target_scope: targeting.target_scope,
-      target_hub_ids: targeting.target_hub_ids,
-      target_locality_ids: targeting.target_locality_ids || [],
-      target_category_ids: targeting.target_category_ids,
-      target_listing_ids: targeting.target_listing_ids,
-      target_product_ids: targeting.target_product_ids,
-      is_active: promo.is_active !== false,
-    };
-    setDraft(next);
-    setOriginalSnapshot(JSON.stringify(next));
-    setTouched({});
-    setSubmitAttempted(false);
+  const openEditModal = (
+    promo: PromoCodeRecord,
+    section: PromoEditorSectionId = 'details'
+  ) => {
+    setEditingPromo(promo);
+    setEditorInitialSection(section);
+    setEditorOpen(true);
   };
-
-  const draftErrors = useMemo(() => {
-    const errs: Record<string, string> = {};
-    if (!draft) return errs;
-    const cleanCode = draft.code.trim().toUpperCase();
-    if (!cleanCode || cleanCode.length < 3) {
-      errs.code = 'Promo code must be at least 3 characters.';
-    } else if (!/^[A-Z0-9_-]+$/.test(cleanCode)) {
-      errs.code = 'Use only uppercase letters, numbers, hyphens, or underscores.';
-    } else if (
-      promos.some(
-        (p) => p.code.toUpperCase() === cleanCode && p.id !== draft.id
-      )
-    ) {
-      errs.code = `Promo code "${cleanCode}" already exists.`;
-    }
-
-    const val = Number(draft.discount_value);
-    if (!Number.isFinite(val) || val <= 0) {
-      errs.discount_value = 'Discount value must be greater than 0.';
-    } else if (draft.discount_type === 'percent' && val > 100) {
-      errs.discount_value = 'Percentage discount cannot exceed 100%.';
-    }
-
-    if (draft.applies_to.length === 0) {
-      errs.applies_to = 'Select at least one applicable service/module.';
-    }
-
-    if (draft.starts_at && draft.expires_at) {
-      const s = new Date(draft.starts_at).getTime();
-      const e = new Date(draft.expires_at).getTime();
-      if (!Number.isNaN(s) && !Number.isNaN(e) && e <= s) {
-        errs.expires_at = 'Expiry date must be later than start date.';
-      }
-    }
-
-    const targetingError = validateTargetingDraft({
-      target_scope: draft.target_scope,
-      target_hub_ids: draft.target_hub_ids,
-      target_locality_ids: draft.target_locality_ids,
-      target_category_ids: draft.target_category_ids,
-      target_listing_ids: draft.target_listing_ids,
-      target_product_ids: draft.target_product_ids,
-    });
-    if (targetingError) {
-      errs.targeting = targetingError;
-    }
-    return errs;
-  }, [draft, promos]);
-
-  const draftErrorList = useMemo(
-    () => Object.values(draftErrors),
-    [draftErrors]
-  );
-
-  const isDraftDirty = useMemo(
-    () => (draft ? JSON.stringify(draft) !== originalSnapshot : false),
-    [draft, originalSnapshot]
-  );
 
   const handleCopyCode = async (promo: PromoCodeRecord) => {
     try {
@@ -414,18 +254,26 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       curr.map((p) => (p.id === promo.id ? { ...p, is_active: nextActive } : p))
     );
     try {
-      const { error } = await guardWrite(
+      const { data: updatedRow, error } = await guardWrite(
         supabase
           .from('promo_codes')
           .update({ is_active: nextActive })
           .eq('id', promo.id)
-          .select('id'),
+          .select('*')
+          .single(),
         `Toggle promo "${promo.code}"`
       );
-      if (error) throw new Error(error.message);
+      if (error || !updatedRow) {
+        throw new Error(error?.message || 'Could not update promo status.');
+      }
+      setPromos((curr) =>
+        curr.map((p) =>
+          p.id === promo.id ? (updatedRow as PromoCodeRecord) : p
+        )
+      );
       notify(
         'success',
-        `Promo "${promo.code}" is now ${nextActive ? 'active' : 'inactive'}.`
+        `Promo "${promo.code}" is now ${nextActive ? 'active' : 'paused'}.`
       );
     } catch (err) {
       setPromos(prev);
@@ -438,45 +286,14 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
     }
   };
 
-  const handleSaveDraft = async () => {
-    if (!draft) return;
-    setSubmitAttempted(true);
-    if (draftErrorList.length > 0) return;
+  const handleSaveFromEditor = async ({
+    id,
+    dbPayload,
+  }: PromoEditorSavePayload) => {
+    const cleanCode = String(dbPayload.code || '').toUpperCase();
+    const payload: Record<string, unknown> = { ...dbPayload };
 
-    const cleanCode = draft.code.trim().toUpperCase();
-    const targetingColumns = buildTargetingDbColumns(
-      {
-        target_scope: draft.target_scope,
-        target_hub_ids: draft.target_hub_ids,
-        target_locality_ids: draft.target_locality_ids,
-        target_category_ids: draft.target_category_ids,
-        target_listing_ids: draft.target_listing_ids,
-        target_product_ids: draft.target_product_ids,
-      },
-      { includeIsGlobal: true }
-    );
-    const payload: Record<string, unknown> = {
-      code: cleanCode,
-      description: draft.description.trim() || null,
-      discount_type: draft.discount_type,
-      discount_value: Math.round(Number(draft.discount_value) * 100) / 100,
-      max_discount_inr:
-        draft.discount_type === 'percent' && draft.max_discount_inr.trim()
-          ? Math.max(0, Math.round(Number(draft.max_discount_inr)))
-          : null,
-      min_order_inr: Math.max(0, Math.round(Number(draft.min_order_inr) || 0)),
-      applies_to: draft.applies_to,
-      max_uses: draft.max_uses.trim()
-        ? Math.max(1, Math.round(Number(draft.max_uses)))
-        : null,
-      starts_at:
-        fromDatetimeLocalToIso(draft.starts_at) || new Date().toISOString(),
-      expires_at: fromDatetimeLocalToIso(draft.expires_at),
-      ...targetingColumns,
-      is_active: draft.is_active,
-    };
-
-    const stripV30bColumns = (obj: Record<string, unknown>) => {
+    const stripExtendedTargetingColumns = (obj: Record<string, unknown>) => {
       delete obj.target_scope;
       delete obj.target_locality_ids;
       delete obj.target_category_ids;
@@ -484,15 +301,16 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       delete obj.target_product_ids;
     };
 
-    setBusyKey(draft.id ? `save:${draft.id}` : 'save:new');
+    setBusyKey(id ? `save:${id}` : 'save:new');
     try {
-      if (draft.id) {
-        let { error } = await guardWrite(
+      if (id) {
+        let { data: savedRow, error } = await guardWrite(
           supabase
             .from('promo_codes')
             .update(payload)
-            .eq('id', draft.id)
-            .select('id'),
+            .eq('id', id)
+            .select('*')
+            .single(),
           `Update promo "${cleanCode}"`
         );
         if (
@@ -501,7 +319,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             error.message
           )
         ) {
-          stripV30bColumns(payload);
+          stripExtendedTargetingColumns(payload);
           if (/(is_global|target_hub_ids)/i.test(error.message)) {
             delete payload.is_global;
             delete payload.target_hub_ids;
@@ -510,17 +328,21 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             supabase
               .from('promo_codes')
               .update(payload)
-              .eq('id', draft.id)
-              .select('id'),
+              .eq('id', id)
+              .select('*')
+              .single(),
             `Update promo "${cleanCode}"`
           );
+          savedRow = retry.data;
           error = retry.error;
         }
-        if (error) throw new Error(error.message);
-        notify('success', `Updated promo code "${cleanCode}".`);
+        if (error || !savedRow) {
+          throw new Error(error?.message || 'Failed to update promo code.');
+        }
+        notify('success', `Saved promo code "${cleanCode}".`);
       } else {
-        let { error } = await guardWrite(
-          supabase.from('promo_codes').insert(payload).select('id'),
+        let { data: createdRow, error } = await guardWrite(
+          supabase.from('promo_codes').insert(payload).select('*').single(),
           `Create promo "${cleanCode}"`
         );
         if (
@@ -529,22 +351,26 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             error.message
           )
         ) {
-          stripV30bColumns(payload);
+          stripExtendedTargetingColumns(payload);
           if (/(is_global|target_hub_ids)/i.test(error.message)) {
             delete payload.is_global;
             delete payload.target_hub_ids;
           }
           const retry = await guardWrite(
-            supabase.from('promo_codes').insert(payload).select('id'),
+            supabase.from('promo_codes').insert(payload).select('*').single(),
             `Create promo "${cleanCode}"`
           );
+          createdRow = retry.data;
           error = retry.error;
         }
-        if (error) throw new Error(error.message);
+        if (error || !createdRow) {
+          throw new Error(error?.message || 'Failed to create promo code.');
+        }
         notify('success', `Created promo code "${cleanCode}".`);
       }
 
-      setDraft(null);
+      setEditorOpen(false);
+      setEditingPromo(null);
       await loadData();
     } catch (err) {
       notify(
@@ -560,31 +386,34 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
     const ok = await confirm({
       title: `Delete Promo Code "${promo.code}"?`,
       description:
-        'Permanently deletes this promo code. Existing completed payment intents keep their recorded discount amount, but users can no longer redeem this code.',
+        'Permanently removes this promo code so customers can no longer apply it at checkout. Past orders that already used this code keep their discount history.',
       caution:
         promo.used_count > 0
-          ? `This promo has been redeemed ${promo.used_count} time${promo.used_count === 1 ? '' : 's'}. Consider toggling it Inactive instead if you want to preserve redemption history.`
+          ? `This code has already been used ${promo.used_count} time${promo.used_count === 1 ? '' : 's'}. You can pause it instead if you want to keep it visible in your list.`
           : undefined,
       impactSummary: [
-        `Code: ${promo.code}`,
-        `Redemptions: ${promo.used_count}${promo.max_uses ? ` / ${promo.max_uses}` : ''}`,
+        `Code: ${promo.code} (${formatDiscountHeadline(promo)})`,
+        `Times used: ${promo.used_count}${promo.max_uses ? ` of ${promo.max_uses}` : ''}`,
       ],
-      confirmLabel: 'Delete Promo',
+      confirmLabel: 'Delete Promo Code',
       variant: 'danger',
     });
     if (!ok) return;
 
     setBusyKey(`delete:${promo.id}`);
     try {
-      const { error } = await guardWrite(
+      const { data: deletedRow, error } = await guardWrite(
         supabase
           .from('promo_codes')
           .delete()
           .eq('id', promo.id)
-          .select('id'),
+          .select('*')
+          .single(),
         `Delete promo "${promo.code}"`
       );
-      if (error) throw new Error(error.message);
+      if (error || !deletedRow) {
+        throw new Error(error?.message || 'Failed to delete promo code.');
+      }
       setPromos((curr) => curr.filter((p) => p.id !== promo.id));
       notify('info', `Deleted promo code "${promo.code}".`);
     } catch (err) {
@@ -596,6 +425,11 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
       setBusyKey(null);
     }
   };
+
+  const existingCodesList = useMemo(
+    () => promos.map((p) => ({ id: p.id, code: p.code })),
+    [promos]
+  );
 
   return (
     <section
@@ -611,12 +445,13 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             <div className="flex items-center gap-2">
               <Ticket className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
               <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                Promo Codes &amp; Checkout Discounts ({filteredPromos.length})
+                Promo Codes &amp; Customer Offers ({filteredPromos.length})
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Create percentage or flat ₹ coupons scoped by service module,
-              service hub, redemption cap, and schedule window.
+              Create flat ₹ or percentage discount codes with optional minimum
+              order rules, city/area targeting, usage limits, and live checkout
+              testing.
             </p>
           </div>
 
@@ -625,7 +460,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
               type="button"
               onClick={() => void loadData()}
               disabled={isLoading}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -636,50 +471,64 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
               type="button"
               data-testid="add-promo-code-btn"
               onClick={openCreateModal}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-90 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-90 cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
               <span>Add Promo Code</span>
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-          <div className="relative sm:col-span-8">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+        {/* Search + Clean Filter Pills */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search promo code, description, or module scope…"
+              placeholder="Search code, offer description, or service…"
               aria-label="Search promo codes"
-              className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] outline-none focus:border-[var(--ps-accent)]"
+              className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-8 pr-7 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] outline-none focus:border-[var(--ps-accent)]"
             />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
           </div>
-          <div className="sm:col-span-4">
-            <CustomSelectModal
-              label="Status"
-              hideLabel
-              value={statusFilter}
-              onChange={(v) => setStatusFilter(v as PromoStatusFilter)}
-              options={[
-                { value: 'all', label: `All (${promos.length})` },
-                { value: 'active', label: `Active (${statusCounts.active})` },
+
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5">
+            {(
+              [
+                { id: 'all', label: `All (${promos.length})` },
+                { id: 'active', label: `Active (${statusCounts.active})` },
                 {
-                  value: 'scheduled',
+                  id: 'scheduled',
                   label: `Scheduled (${statusCounts.scheduled})`,
                 },
-                {
-                  value: 'expired',
-                  label: `Expired (${statusCounts.expired})`,
-                },
-                {
-                  value: 'inactive',
-                  label: `Inactive (${statusCounts.inactive})`,
-                },
-              ]}
-              placeholder="Filter status"
-            />
+                { id: 'expired', label: `Expired (${statusCounts.expired})` },
+                { id: 'paused', label: `Paused (${statusCounts.paused})` },
+              ] as Array<{ id: PromoStatusFilter; label: string }>
+            ).map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setStatusFilter(pill.id)}
+                className={`h-7 rounded-md px-2.5 text-xs font-semibold transition cursor-pointer ${
+                  statusFilter === pill.id
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -698,7 +547,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             </p>
             <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
               {promos.length === 0
-                ? 'Create your first checkout discount code for Pick N Drop, bookings, or plans.'
+                ? 'Create your first checkout discount code for Pick N Drop, shop orders, food, or bookings.'
                 : 'Clear your search query or switch the status filter back to All.'}
             </p>
           </div>
@@ -706,9 +555,9 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
               <span>Add First Promo Code</span>
             </button>
           ) : null}
@@ -719,17 +568,18 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
             const status = computePromoStatus(promo, nowMs);
             const isToggling = busyKey === `toggle:${promo.id}`;
             const isDeleting = busyKey === `delete:${promo.id}`;
-            const discountBadge =
-              promo.discount_type === 'percent'
-                ? `${promo.discount_value}% OFF`
-                : `₹${Number(promo.discount_value).toLocaleString('en-IN')} OFF`;
+            const discountBadge = formatDiscountHeadline(promo);
+            const minOrderNum = Number(promo.min_order_inr || 0);
             const usagePct =
               promo.max_uses && promo.max_uses > 0
-                ? Math.min(100, Math.round((promo.used_count / promo.max_uses) * 100))
+                ? Math.min(
+                    100,
+                    Math.round((promo.used_count / promo.max_uses) * 100)
+                  )
                 : null;
-            const scopes = Array.isArray(promo.applies_to)
-              ? promo.applies_to
-              : [];
+            const serviceLabels = formatPromoServicesPlainEnglish(
+              promo.applies_to
+            );
             const hubNameById = new Map(hubs.map((h) => [h.id, h.name]));
             const localityNameById = new Map(
               localities.map((l) => [l.id, l.display_name])
@@ -739,10 +589,10 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
               <article
                 key={promo.id}
                 data-testid={`promo-code-card-${promo.code}`}
-                className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 transition hover:border-[var(--ps-accent)]/50"
+                className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 transition hover:border-[var(--ps-accent)]/50"
               >
                 <div className="space-y-3">
-                  {/* Top Row: Code + 1-Tap Copy + Discount + Quick Switch */}
+                  {/* Top Row: Code + 1-Tap Copy + Discount Pill + Status + Quick Active Switch */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -750,7 +600,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
                           type="button"
                           onClick={() => void handleCopyCode(promo)}
                           title="Tap to copy promo code"
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-dashed border-[var(--ps-accent)]/60 bg-[var(--ps-bg)] px-2.5 py-1 font-mono text-xs font-extrabold tracking-wider text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-[var(--ps-accent)]/60 bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-extrabold tracking-wider text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                         >
                           <span>{promo.code}</span>
                           {copiedId === promo.id ? (
@@ -760,7 +610,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
                           )}
                         </button>
 
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2 py-1 text-[11px] font-extrabold text-[var(--ps-accent-fg)]">
+                        <span className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[11px] font-extrabold text-[var(--ps-accent-fg)]">
                           <Percent className="h-3 w-3" />
                           <span>{discountBadge}</span>
                         </span>
@@ -795,7 +645,7 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
                       aria-label={`Toggle ${promo.code} active status`}
                       disabled={isToggling}
                       onClick={() => void handleToggleActive(promo)}
-                      className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border px-2.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                      className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
                         promo.is_active
                           ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                           : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
@@ -805,66 +655,92 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <span
-                          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
                             promo.is_active
                               ? 'bg-emerald-600'
                               : 'bg-[var(--ps-border)]'
                           }`}
                         >
                           <span
-                            className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                            className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
                               promo.is_active
-                                ? 'translate-x-4.5'
-                                : 'translate-x-1'
+                                ? 'translate-x-3.5'
+                                : 'translate-x-0.5'
                             }`}
                           />
                         </span>
                       )}
+                      <span className="hidden sm:inline">
+                        {promo.is_active ? 'Active' : 'Paused'}
+                      </span>
                     </button>
                   </div>
 
-                  {/* Rule & Scope Chips */}
+                  {/* Crisp Plain-English Rule Chips */}
                   <div className="flex flex-wrap gap-1.5 text-[11px]">
-                    <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                      Min Order: ₹
-                      {Number(promo.min_order_inr || 0).toLocaleString('en-IN')}
+                    <span
+                      className={`rounded-md border px-2 py-0.5 font-semibold ${
+                        minOrderNum > 0
+                          ? 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                          : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {minOrderNum > 0
+                        ? `Min order ₹${minOrderNum.toLocaleString('en-IN')}`
+                        : 'No minimum'}
                     </span>
-                    {promo.discount_type === 'percent' &&
-                    promo.max_discount_inr ? (
-                      <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                        Max Cap: ₹
-                        {Number(promo.max_discount_inr).toLocaleString('en-IN')}
+
+                    <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                      {promo.max_uses
+                        ? `Used ${promo.used_count} / ${promo.max_uses}`
+                        : 'Unlimited'}
+                    </span>
+
+                    {(!promo.target_scope || promo.target_scope === 'all') &&
+                    promo.is_global !== false ? (
+                      <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text-muted)]">
+                        Everywhere
                       </span>
-                    ) : null}
-                    <TargetScopeBadge
-                      record={promo}
-                      lookups={{ hubNameById, localityNameById }}
-                    />
+                    ) : (promo.target_scope === 'hubs' ||
+                        promo.is_global === false) &&
+                      Array.isArray(promo.target_hub_ids) &&
+                      promo.target_hub_ids.length === 1 ? (
+                      <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
+                        {hubNameById.get(promo.target_hub_ids[0]) || '1 City'}{' '}
+                        Only
+                      </span>
+                    ) : (
+                      <TargetScopeBadge
+                        record={promo}
+                        lookups={{ hubNameById, localityNameById }}
+                      />
+                    )}
                   </div>
 
-                  {/* Applicable Modules */}
+                  {/* Plain-English Service Tags */}
                   <div className="flex flex-wrap gap-1 text-[10px]">
-                    {scopes.slice(0, 3).map((modId) => (
+                    {serviceLabels.slice(0, 4).map((label) => (
                       <span
-                        key={modId}
+                        key={label}
                         className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text-muted)]"
                       >
-                        {MODULE_LABEL_BY_ID[modId] || modId}
+                        {label}
                       </span>
                     ))}
-                    {scopes.length > 3 ? (
+                    {serviceLabels.length > 4 ? (
                       <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-bold text-[var(--ps-text-muted)]">
-                        +{scopes.length - 3} more
+                        +{serviceLabels.length - 4} more
                       </span>
                     ) : null}
                   </div>
 
-                  {/* Redemptions + Validity Dates */}
+                  {/* Redemptions Progress + Validity Dates */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px]">
                     <div className="flex items-center gap-2">
                       <span className="font-bold tabular-nums text-[var(--ps-text)]">
-                        Used: {promo.used_count} /{' '}
-                        {promo.max_uses ? promo.max_uses : '∞'}
+                        {promo.max_uses
+                          ? `${promo.used_count} / ${promo.max_uses} redeemed`
+                          : `${promo.used_count} redeemed`}
                       </span>
                       {usagePct !== null ? (
                         <span className="h-1.5 w-14 overflow-hidden rounded-full bg-[var(--ps-border)]">
@@ -888,31 +764,42 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
                 </div>
 
                 {/* Card Footer */}
-                <div className="flex items-center gap-2 border-t border-[var(--ps-border)] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)] pt-3">
                   <button
                     type="button"
-                    data-testid={`edit-promo-${promo.code}`}
-                    onClick={() => openEditModal(promo)}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                    onClick={() => openEditModal(promo, 'tester')}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition cursor-pointer"
                   >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    <span>Edit</span>
+                    <Calculator className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                    <span>Test Discount</span>
                   </button>
-                  <button
-                    type="button"
-                    data-testid={`delete-promo-${promo.code}`}
-                    disabled={isDeleting}
-                    onClick={() => void handleDeletePromo(promo)}
-                    aria-label={`Delete promo ${promo.code}`}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300 cursor-pointer"
-                  >
-                    {isDeleting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
-                    )}
-                    <span>Delete</span>
-                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid={`edit-promo-${promo.code}`}
+                      onClick={() => openEditModal(promo, 'details')}
+                      className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`delete-promo-${promo.code}`}
+                      disabled={isDeleting}
+                      onClick={() => void handleDeletePromo(promo)}
+                      aria-label={`Delete promo ${promo.code}`}
+                      className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300 cursor-pointer"
+                    >
+                      {isDeleting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>Delete</span>
+                    </button>
+                  </div>
                 </div>
               </article>
             );
@@ -920,365 +807,21 @@ export function PromoCodesManager({ onNotice }: PromoCodesManagerProps) {
         </div>
       )}
 
-      {/* Create / Edit Promo Modal */}
-      <FormModal
-        isOpen={Boolean(draft)}
-        onClose={() => setDraft(null)}
-        title={
-          draft?.id ? `Edit Promo Code — ${draft.code}` : 'Add Promo Code'
-        }
-        subtitle="Writes directly to public.promo_codes validated server-side at checkout."
-        isDirty={isDraftDirty}
-        isValid={draftErrorList.length === 0}
-        validationSummary={draftErrorList}
-        onSubmitAttempt={() => setSubmitAttempted(true)}
-        confirmSubmitTitle={
-          draft?.id
-            ? `Save Promo "${draft.code.trim().toUpperCase()}"?`
-            : `Create Promo "${draft?.code.trim().toUpperCase() || ''}"?`
-        }
-        confirmSubmitDescription="Changes to discount rules, caps, schedules, and scopes take effect immediately for checkout redemptions."
-        maxWidthClassName="max-w-2xl"
-        onSubmit={handleSaveDraft}
-        isSubmitting={Boolean(
+      {/* Renovated 3-Section Promo Code Editor Modal */}
+      <PromoCodeEditorModal
+        isOpen={editorOpen}
+        promo={editingPromo}
+        existingCodes={existingCodesList}
+        initialSection={editorInitialSection}
+        isSaving={Boolean(
           busyKey && (busyKey === 'save:new' || busyKey.startsWith('save:'))
         )}
-        submitLabel={draft?.id ? 'Save Promo Code' : 'Create Promo Code'}
-      >
-        {draft ? (
-          <div className="space-y-4">
-            {/* Code & Description */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <div className="sm:col-span-5">
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                  Promo Code *
-                </label>
-                <input
-                  type="text"
-                  value={draft.code}
-                  onChange={(e) => {
-                    setDraft((p) =>
-                      p ? { ...p, code: e.target.value.toUpperCase() } : p
-                    );
-                    setTouched((t) => ({ ...t, code: true }));
-                  }}
-                  onBlur={() => setTouched((t) => ({ ...t, code: true }))}
-                  placeholder="e.g. LAMKA25"
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
-                />
-                {(touched.code || submitAttempted) && draftErrors.code ? (
-                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
-                    {draftErrors.code}
-                  </p>
-                ) : null}
-              </div>
-
-              <div className="sm:col-span-7">
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                  Description
-                </label>
-                <input
-                  type="text"
-                  value={draft.description}
-                  onChange={(e) =>
-                    setDraft((p) =>
-                      p ? { ...p, description: e.target.value } : p
-                    )
-                  }
-                  placeholder="Short internal or customer-facing note…"
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
-                />
-              </div>
-            </div>
-
-            {/* Discount Type, Value, Min Order, Max Discount, Max Uses */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <div className="sm:col-span-4">
-                <CustomSelectModal
-                  label="Discount Type"
-                  value={draft.discount_type}
-                  onChange={(v) =>
-                    setDraft((p) =>
-                      p
-                        ? {
-                            ...p,
-                            discount_type: v === 'flat' ? 'flat' : 'percent',
-                          }
-                        : p
-                    )
-                  }
-                  options={[
-                    { value: 'percent', label: 'Percentage (%)' },
-                    { value: 'flat', label: 'Flat Amount (₹)' },
-                  ]}
-                  placeholder="Type"
-                />
-              </div>
-
-              <div className="sm:col-span-4">
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                  {draft.discount_type === 'percent'
-                    ? 'Discount (%) *'
-                    : 'Flat Discount (₹) *'}
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={draft.discount_type === 'percent' ? 100 : undefined}
-                  value={draft.discount_value}
-                  onChange={(e) => {
-                    setDraft((p) =>
-                      p ? { ...p, discount_value: e.target.value } : p
-                    );
-                    setTouched((t) => ({ ...t, discount_value: true }));
-                  }}
-                  onBlur={() =>
-                    setTouched((t) => ({ ...t, discount_value: true }))
-                  }
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold tabular-nums text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
-                />
-                {(touched.discount_value || submitAttempted) &&
-                draftErrors.discount_value ? (
-                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
-                    {draftErrors.discount_value}
-                  </p>
-                ) : null}
-              </div>
-
-              <div className="sm:col-span-4">
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                  Min Order (₹)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={draft.min_order_inr}
-                  onChange={(e) =>
-                    setDraft((p) =>
-                      p ? { ...p, min_order_inr: e.target.value } : p
-                    )
-                  }
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold tabular-nums text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {draft.discount_type === 'percent' ? (
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                    Max Discount Cap (₹, optional)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={draft.max_discount_inr}
-                    onChange={(e) =>
-                      setDraft((p) =>
-                        p ? { ...p, max_discount_inr: e.target.value } : p
-                      )
-                    }
-                    placeholder="No cap"
-                    className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold tabular-nums text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] outline-none focus:border-[var(--ps-accent)]"
-                  />
-                </div>
-              ) : null}
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                  Max Total Redemptions (blank = unlimited)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={draft.max_uses}
-                  onChange={(e) =>
-                    setDraft((p) =>
-                      p ? { ...p, max_uses: e.target.value } : p
-                    )
-                  }
-                  placeholder="Unlimited"
-                  className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold tabular-nums text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] outline-none focus:border-[var(--ps-accent)]"
-                />
-              </div>
-            </div>
-
-            {/* Schedule Window */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                  Starts At (optional)
-                </label>
-                <CustomDateTimeInput
-                  mode="datetime"
-                  value={draft.starts_at}
-                  onChange={(nextVal) =>
-                    setDraft((p) => (p ? { ...p, starts_at: nextVal } : p))
-                  }
-                  placeholder="Immediate"
-                  hideLabel
-                  label="Starts At"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                  Expires At (optional)
-                </label>
-                <CustomDateTimeInput
-                  mode="datetime"
-                  value={draft.expires_at}
-                  onChange={(nextVal) => {
-                    setDraft((p) => (p ? { ...p, expires_at: nextVal } : p));
-                    setTouched((t) => ({ ...t, expires_at: true }));
-                  }}
-                  placeholder="No expiry"
-                  hideLabel
-                  label="Expires At"
-                />
-                {(touched.expires_at || submitAttempted) &&
-                draftErrors.expires_at ? (
-                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
-                    {draftErrors.expires_at}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-
-            {/* Applies To Modules */}
-            <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[var(--ps-text)]">
-                  Applies To Modules ({draft.applies_to.length} selected) *
-                </span>
-                <div className="flex items-center gap-2 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft((p) =>
-                        p
-                          ? { ...p, applies_to: PROMO_MODULES.map((m) => m.id) }
-                          : p
-                      )
-                    }
-                    className="font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
-                  >
-                    Select All
-                  </button>
-                  <span className="opacity-30">·</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft((p) => (p ? { ...p, applies_to: [] } : p))
-                    }
-                    className="font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {PROMO_MODULES.map((mod) => {
-                  const selected = draft.applies_to.includes(mod.id);
-                  return (
-                    <button
-                      key={mod.id}
-                      type="button"
-                      onClick={() => {
-                        setDraft((p) => {
-                          if (!p) return p;
-                          const next = selected
-                            ? p.applies_to.filter((id) => id !== mod.id)
-                            : [...p.applies_to, mod.id];
-                          return { ...p, applies_to: next };
-                        });
-                        setTouched((t) => ({ ...t, applies_to: true }));
-                      }}
-                      className={`inline-flex min-h-[38px] items-center rounded-xl border px-3 text-[11px] font-semibold transition cursor-pointer ${
-                        selected
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
-                      }`}
-                    >
-                      {mod.label}
-                    </button>
-                  );
-                })}
-              </div>
-              {(touched.applies_to || submitAttempted) &&
-              draftErrors.applies_to ? (
-                <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                  {draftErrors.applies_to}
-                </p>
-              ) : null}
-            </div>
-
-            {/* Entity-Level Targeting Scope */}
-            <TargetingScopeSelector
-              entityLabel="promo code"
-              testIdPrefix="promo-targeting"
-              value={{
-                target_scope: draft.target_scope,
-                target_hub_ids: draft.target_hub_ids,
-                target_locality_ids: draft.target_locality_ids,
-                target_category_ids: draft.target_category_ids,
-                target_listing_ids: draft.target_listing_ids,
-                target_product_ids: draft.target_product_ids,
-              }}
-              onChange={(nextTarget) => {
-                setDraft((p) =>
-                  p
-                    ? {
-                        ...p,
-                        ...nextTarget,
-                        target_locality_ids:
-                          nextTarget.target_locality_ids ??
-                          p.target_locality_ids,
-                      }
-                    : p
-                );
-                setTouched((t) => ({ ...t, targeting: true }));
-              }}
-              error={
-                touched.targeting || submitAttempted
-                  ? draftErrors.targeting
-                  : undefined
-              }
-            />
-
-            {/* Active Switch */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={draft.is_active}
-              onClick={() =>
-                setDraft((p) =>
-                  p ? { ...p, is_active: !p.is_active } : p
-                )
-              }
-              className="flex min-h-[52px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-left cursor-pointer"
-            >
-              <div>
-                <div className="text-xs font-bold text-[var(--ps-text)]">
-                  Active Promo
-                </div>
-                <div className="text-[10px] text-[var(--ps-text-muted)]">
-                  Accept redemptions during valid dates &amp; matching targeting scope
-                </div>
-              </div>
-              <span
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                  draft.is_active ? 'bg-emerald-600' : 'bg-[var(--ps-border)]'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                    draft.is_active ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </span>
-            </button>
-          </div>
-        ) : null}
-      </FormModal>
+        onClose={() => {
+          setEditorOpen(false);
+          setEditingPromo(null);
+        }}
+        onSave={handleSaveFromEditor}
+      />
     </section>
   );
 }
