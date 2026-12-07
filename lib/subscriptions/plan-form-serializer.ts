@@ -20,6 +20,7 @@ export type AddonTypeKey =
   | 'staff_seats'
   | 'print_ordering'
   | 'property_pack'
+  | 'catalogue_items'
   | 'boost'
   | 'custom';
 
@@ -121,6 +122,11 @@ export const ADDON_TYPE_OPTIONS: readonly AddonTypeOptionMeta[] = [
     value: 'property_pack',
     label: 'Real Estate Property Pack',
     description: 'Adds reusable active Real Estate slots & boundary polygons.',
+  },
+  {
+    value: 'catalogue_items',
+    label: 'Catalogue & Menu Items Pack',
+    description: 'Adds extra active shop products or restaurant menu dishes per listing.',
   },
   {
     value: 'boost',
@@ -668,6 +674,9 @@ export function normalizeAddonType(raw: unknown): AddonTypeKey {
   if (s === 'property_pack' || s === 'real_estate_pack') {
     return 'property_pack';
   }
+  if (s === 'catalogue_items' || s === 'marketplace_items' || s === 'menu_items') {
+    return 'catalogue_items';
+  }
   if (s === 'boost' || s === 'featured_boost') {
     return 'boost';
   }
@@ -879,7 +888,7 @@ export function createDefaultPlanFormState(
   };
 }
 
-function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState {
+export function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState {
   return {
     ...createDefaultPlanFormState(sortOrder, seed),
     is_addon: true,

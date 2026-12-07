@@ -19,6 +19,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Info,
   Layers,
   Loader2,
   Lock,
@@ -44,12 +45,14 @@ import {
 } from '@/components/ui/SortablePreview';
 import { ShopInventoryDefaultsCard } from '@/components/workspaces/superadmin/ShopInventoryDefaultsCard';
 import {
-  SubscriptionPlanEditorModal,
+  BasePlanEditorModal,
   type PlanCategoryOption,
-} from '@/components/workspaces/superadmin/SubscriptionPlanEditorModal';
+} from '@/components/workspaces/superadmin/BasePlanEditorModal';
+import { AddonPackEditorModal } from '@/components/workspaces/superadmin/AddonPackEditorModal';
 import {
   ADDON_TYPE_OPTIONS,
   createDefaultPlanFormState,
+  createZeroedAddonDraft,
   formatQuotaLabel,
   hydratePlanFormState,
   serializePlanFormState,
@@ -63,7 +66,9 @@ interface SubscriptionPlansBuilderProps {
   }) => void;
 }
 
-type PlanFilterTab = 'all' | 'base' | 'addons' | 'vip' | 'archived';
+type PrimaryCatalogTab = 'base' | 'addons';
+type BaseSubFilter = 'all' | 'public' | 'vip' | 'archived';
+type AddonSubFilter = 'all' | 'coterm' | 'fixed' | 'vip' | 'archived';
 
 const ADDON_TYPE_LABEL_MAP = new Map<string, string>(
   ADDON_TYPE_OPTIONS.map((o) => [o.value, o.label])
@@ -126,8 +131,14 @@ export function SubscriptionPlansBuilder(
   const [categories, setCategories] = useState<PlanCategoryOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const [activeFilter, setActiveFilter] = useState<PlanFilterTab>('all');
-  const [modalState, setModalState] = useState<PlanFormState | null>(null);
+  const [primaryTab, setPrimaryTab] = useState<PrimaryCatalogTab>('base');
+  const [baseSubFilter, setBaseSubFilter] = useState<BaseSubFilter>('all');
+  const [addonSubFilter, setAddonSubFilter] = useState<AddonSubFilter>('all');
+
+  const [editingBaseState, setEditingBaseState] =
+    useState<PlanFormState | null>(null);
+  const [editingAddonState, setEditingAddonState] =
+    useState<PlanFormState | null>(null);
   const [modalSeq, setModalSeq] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
@@ -225,7 +236,8 @@ export function SubscriptionPlansBuilder(
     [draftPlans]
   );
 
-  const basePlans = useMemo(
+  // All non-addon active base plans (including Default Free Tier) for eligibility picker & Stack Simulator
+  const basePlansForSimulator = useMemo(
     () =>
       draftPlans
         .filter((p) => !p.is_addon && !p.is_archived)
@@ -238,62 +250,125 @@ export function SubscriptionPlansBuilder(
     [draftPlans]
   );
 
-  const nonFreeActivePlans = useMemo(
+  const activeBasePlans = useMemo(
     () =>
       draftPlans
-        .filter((p) => !p.is_default_free && !p.is_archived)
+        .filter((p) => !p.is_default_free && !p.is_addon && !p.is_archived)
         .sort((a, b) => a.sort_order - b.sort_order),
     [draftPlans]
   );
 
-  const archivedPlans = useMemo(
+  const archivedBasePlans = useMemo(
     () =>
       draftPlans
-        .filter((p) => !p.is_default_free && p.is_archived)
+        .filter((p) => !p.is_default_free && !p.is_addon && p.is_archived)
         .sort((a, b) => a.sort_order - b.sort_order),
     [draftPlans]
   );
 
-  const filterCounts = useMemo(() => {
-    const baseCount = nonFreeActivePlans.filter((p) => !p.is_addon).length;
-    const addonCount = nonFreeActivePlans.filter((p) => p.is_addon).length;
-    const vipCount = nonFreeActivePlans.filter(
-      (p) => p.target_scope === 'selected_users'
-    ).length;
-    return {
-      all: nonFreeActivePlans.length,
-      base: baseCount,
-      addons: addonCount,
-      vip: vipCount,
-      archived: archivedPlans.length,
-    };
-  }, [nonFreeActivePlans, archivedPlans]);
+  const activeAddonPlans = useMemo(
+    () =>
+      draftPlans
+        .filter((p) => !p.is_default_free && p.is_addon && !p.is_archived)
+        .sort((a, b) => a.sort_order - b.sort_order),
+    [draftPlans]
+  );
+
+  const archivedAddonPlans = useMemo(
+    () =>
+      draftPlans
+        .filter((p) => !p.is_default_free && p.is_addon && p.is_archived)
+        .sort((a, b) => a.sort_order - b.sort_order),
+    [draftPlans]
+  );
+
+  const baseFilterCounts = useMemo(
+    () => ({
+      all: activeBasePlans.length,
+      public: activeBasePlans.filter((p) => p.target_scope !== 'selected_users')
+        .length,
+      vip: activeBasePlans.filter((p) => p.target_scope === 'selected_users')
+        .length,
+      archived: archivedBasePlans.length,
+    }),
+    [activeBasePlans, archivedBasePlans]
+  );
+
+  const addonFilterCounts = useMemo(
+    () => ({
+      all: activeAddonPlans.length,
+      coterm: activeAddonPlans.filter(
+        (p) => p.addon_duration_mode !== 'independent_fixed'
+      ).length,
+      fixed: activeAddonPlans.filter(
+        (p) => p.addon_duration_mode === 'independent_fixed'
+      ).length,
+      vip: activeAddonPlans.filter((p) => p.target_scope === 'selected_users')
+        .length,
+      archived: archivedAddonPlans.length,
+    }),
+    [activeAddonPlans, archivedAddonPlans]
+  );
 
   const visiblePlans = useMemo(() => {
-    switch (activeFilter) {
-      case 'base':
-        return nonFreeActivePlans.filter((p) => !p.is_addon);
-      case 'addons':
-        return nonFreeActivePlans.filter((p) => p.is_addon);
+    if (primaryTab === 'base') {
+      switch (baseSubFilter) {
+        case 'public':
+          return activeBasePlans.filter(
+            (p) => p.target_scope !== 'selected_users'
+          );
+        case 'vip':
+          return activeBasePlans.filter(
+            (p) => p.target_scope === 'selected_users'
+          );
+        case 'archived':
+          return archivedBasePlans;
+        case 'all':
+        default:
+          return activeBasePlans;
+      }
+    }
+
+    switch (addonSubFilter) {
+      case 'coterm':
+        return activeAddonPlans.filter(
+          (p) => p.addon_duration_mode !== 'independent_fixed'
+        );
+      case 'fixed':
+        return activeAddonPlans.filter(
+          (p) => p.addon_duration_mode === 'independent_fixed'
+        );
       case 'vip':
-        return nonFreeActivePlans.filter(
+        return activeAddonPlans.filter(
           (p) => p.target_scope === 'selected_users'
         );
       case 'archived':
-        return archivedPlans;
+        return archivedAddonPlans;
       case 'all':
       default:
-        return nonFreeActivePlans;
+        return activeAddonPlans;
     }
-  }, [activeFilter, nonFreeActivePlans, archivedPlans]);
+  }, [
+    primaryTab,
+    baseSubFilter,
+    addonSubFilter,
+    activeBasePlans,
+    archivedBasePlans,
+    activeAddonPlans,
+    archivedAddonPlans,
+  ]);
 
-  const canDragReorder = activeFilter === 'all' && visiblePlans.length > 1;
+  const activeOrderPool =
+    primaryTab === 'base' ? activeBasePlans : activeAddonPlans;
+  const canDragReorder =
+    (primaryTab === 'base' ? baseSubFilter === 'all' : addonSubFilter === 'all') &&
+    visiblePlans.length > 1;
 
   const pendingOrderDiff = useMemo(() => {
     const dbMap = new Map(dbPlans.map((p) => [p.id, p]));
     const changed: Array<{ id: string; sort_order: number }> = [];
-    for (const plan of nonFreeActivePlans) {
-      if (!plan.id) continue;
+    for (const plan of draftPlans) {
+      if (!plan.id || plan.is_default_free || plan.is_archived) continue;
       const orig = dbMap.get(plan.id);
       if (orig && orig.sort_order !== plan.sort_order) {
         changed.push({ id: plan.id, sort_order: plan.sort_order });
@@ -304,36 +379,36 @@ export function SubscriptionPlansBuilder(
       count: changed.length,
       hasChanges: changed.length > 0,
     };
-  }, [dbPlans, nonFreeActivePlans]);
+  }, [dbPlans, draftPlans]);
 
-  const applyReorderedActivePlans = (reorderedActive: PlanFormState[]) => {
-    const byId = new Map(reorderedActive.map((p) => [p.id, p]));
+  const applyReorderedPool = (reordered: PlanFormState[]) => {
+    const byId = new Map(reordered.map((p) => [p.id, p]));
     setDraftPlans((prev) => prev.map((p) => (p.id ? byId.get(p.id) ?? p : p)));
   };
 
   const handlePlanDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const oldIdx = nonFreeActivePlans.findIndex((p) => p.id === active.id);
-    const newIdx = nonFreeActivePlans.findIndex((p) => p.id === over.id);
+    const oldIdx = activeOrderPool.findIndex((p) => p.id === active.id);
+    const newIdx = activeOrderPool.findIndex((p) => p.id === over.id);
     if (oldIdx < 0 || newIdx < 0) return;
-    const reordered = arrayMove(nonFreeActivePlans, oldIdx, newIdx).map(
-      (p, idx) => ({ ...p, sort_order: (idx + 1) * 10 })
+    const baseOffset = primaryTab === 'addons' ? 100 : 0;
+    const reordered = arrayMove(activeOrderPool, oldIdx, newIdx).map(
+      (p, idx) => ({ ...p, sort_order: baseOffset + (idx + 1) * 10 })
     );
-    applyReorderedActivePlans(reordered);
+    applyReorderedPool(reordered);
   };
 
   const movePlanByStep = (planId: string, delta: -1 | 1) => {
-    const idx = nonFreeActivePlans.findIndex((p) => p.id === planId);
+    const idx = activeOrderPool.findIndex((p) => p.id === planId);
     const nextIdx = idx + delta;
-    if (idx < 0 || nextIdx < 0 || nextIdx >= nonFreeActivePlans.length) return;
-    const reordered = arrayMove(nonFreeActivePlans, idx, nextIdx).map(
-      (p, i) => ({
-        ...p,
-        sort_order: (i + 1) * 10,
-      })
-    );
-    applyReorderedActivePlans(reordered);
+    if (idx < 0 || nextIdx < 0 || nextIdx >= activeOrderPool.length) return;
+    const baseOffset = primaryTab === 'addons' ? 100 : 0;
+    const reordered = arrayMove(activeOrderPool, idx, nextIdx).map((p, i) => ({
+      ...p,
+      sort_order: baseOffset + (i + 1) * 10,
+    }));
+    applyReorderedPool(reordered);
   };
 
   const handleSavePlanOrder = async () => {
@@ -371,7 +446,12 @@ export function SubscriptionPlansBuilder(
       if (firstErr) {
         throw firstErr instanceof Error
           ? firstErr
-          : new Error(String((firstErr as { message?: string }).message || 'Failed to reorder plans.'));
+          : new Error(
+              String(
+                (firstErr as { message?: string }).message ||
+                  'Failed to reorder plans.'
+              )
+            );
       }
 
       toast.success(
@@ -389,61 +469,51 @@ export function SubscriptionPlansBuilder(
     }
   };
 
-  const openCreateEditor = () => {
+  const openCreateBasePlan = () => {
     const nextSeq = modalSeq + 1;
     setModalSeq(nextSeq);
-    const maxSort = nonFreeActivePlans.reduce(
+    const maxSort = activeBasePlans.reduce(
       (m, p) => Math.max(m, p.sort_order),
       0
     );
     const initial = createDefaultPlanFormState(maxSort + 10, nextSeq);
-    if (activeFilter === 'addons') {
-      initial.is_addon = true;
-      initial.plan_scope = 'addon_pack';
-      initial.addon_type = 'custom';
-      initial.addon_duration_mode = 'co_term_with_base';
-      initial.addon_applies_to = 'account';
-      initial.max_stack_qty = 1;
-      initial.eligible_base_scope = 'any_including_free';
-      initial.eligible_base_plan_ids = [];
-      initial.prorate_coterm = true;
-      initial.max_listings = { value: 0, unlimited: false };
-      initial.max_real_estate_listings = { value: 0, unlimited: false };
-      initial.real_estate_poly = false;
-      initial.max_gallery_photos = { value: 0, unlimited: false };
-      initial.max_360_views = { value: 0, unlimited: false };
-      initial.online_payment = false;
-      initial.shop_basket_checkout = false;
-      initial.max_marketplace_items = { value: 0, unlimited: false };
-      initial.restaurant_menu_ordering = false;
-      initial.restaurant_table_booking = false;
-      initial.max_menu_items = { value: 0, unlimited: false };
-      initial.can_use_pos = false;
-      initial.pnd_dispatch = false;
-      initial.can_accept_bookings = false;
-      initial.hotel_multi_room = false;
-      initial.max_bookable_resources = { value: 0, unlimited: false };
-      initial.can_use_seat_builder = false;
-      initial.print_order = false;
-      initial.print_custom_digital = false;
-      initial.counter_qr_posters = false;
-      initial.staffing_enabled = false;
-      initial.max_staff = { value: 0, unlimited: false };
-      initial.can_post_bulletin = false;
-      initial.monthly_bulletin_posts = { value: 0, unlimited: false };
-      initial.max_active_bulletins = { value: 0, unlimited: false };
-      initial.max_images_per_post = 0;
-      initial.allow_youtube = false;
-      initial.featured_boost_enabled = false;
-      initial.active_boost_slots = { value: 0, unlimited: false };
-    }
-    setModalState(initial);
+    initial.is_addon = false;
+    setEditingAddonState(null);
+    setEditingBaseState(initial);
   };
 
+  const openCreateAddonPack = () => {
+    const nextSeq = modalSeq + 1;
+    setModalSeq(nextSeq);
+    const maxSort = activeAddonPlans.reduce(
+      (m, p) => Math.max(m, p.sort_order),
+      100
+    );
+    const initial = createZeroedAddonDraft(maxSort + 10, nextSeq);
+    initial.is_addon = true;
+    initial.plan_scope = 'addon_pack';
+    initial.addon_type = 'storefront_slot';
+    initial.prices = [
+      {
+        localKey: `new-addon-${nextSeq}-30`,
+        duration_label: 'Monthly',
+        duration_days: 30,
+        price_inr: 149,
+        compare_at_inr: null,
+        is_default: true,
+        is_active: true,
+        sort_order: 10,
+      },
+    ];
+    setEditingBaseState(null);
+    setEditingAddonState(initial);
+  };
+
+  // Automatic Edit Routing: is_addon === true → AddonPackEditorModal, false → BasePlanEditorModal
   const openEditEditor = (plan: PlanFormState) => {
     const nextSeq = modalSeq + 1;
     setModalSeq(nextSeq);
-    setModalState({
+    const cloned: PlanFormState = {
       ...plan,
       highlights: [...plan.highlights],
       applicable_roles: [...plan.applicable_roles],
@@ -457,17 +527,25 @@ export function SubscriptionPlansBuilder(
         ...p,
         localKey: p.id || `price-${nextSeq}-${idx}`,
       })),
-    });
+    };
+    if (cloned.is_addon && !cloned.is_default_free) {
+      setEditingBaseState(null);
+      setEditingAddonState(cloned);
+    } else {
+      setEditingAddonState(null);
+      setEditingBaseState(cloned);
+    }
   };
 
   const handleSavePlan = async (
     nextState: PlanFormState,
     removedPriceIds: string[]
   ) => {
-    // Immutability guard for default free baseline
+    // Hard protection for Default Free Tier + immutable plan kind (Base vs Add-On) on edit
     const existingTarget = nextState.id
       ? dbPlans.find((p) => p.id === nextState.id)
       : null;
+
     const enforcedState: PlanFormState = existingTarget?.is_default_free
       ? {
           ...nextState,
@@ -481,6 +559,7 @@ export function SubscriptionPlansBuilder(
       : {
           ...nextState,
           is_default_free: false,
+          is_addon: existingTarget ? existingTarget.is_addon : nextState.is_addon,
         };
 
     const { planPayload, priceRows } = serializePlanFormState(enforcedState);
@@ -594,17 +673,20 @@ export function SubscriptionPlansBuilder(
         if (delErr) {
           throw delErr instanceof Error
             ? delErr
-            : new Error(String((delErr as { message?: string }).message || 'Failed to delete removed price rows.'));
+            : new Error(
+                String(
+                  (delErr as { message?: string }).message ||
+                    'Failed to delete removed price rows.'
+                )
+              );
         }
       }
 
-      // Write non-default rows first, then the default primary row so any partial unique is_default index never collides
       const orderedRows = [
         ...priceRows.filter((r) => !r.is_default),
         ...priceRows.filter((r) => r.is_default),
       ];
 
-      // Clear existing is_default flags on kept rows if updating an existing plan
       if (enforcedState.id && orderedRows.some((r) => r.is_default)) {
         await supabase
           .from('subscription_plan_prices')
@@ -637,7 +719,12 @@ export function SubscriptionPlansBuilder(
           if (updPriceErr) {
             throw updPriceErr instanceof Error
               ? updPriceErr
-              : new Error(String((updPriceErr as { message?: string }).message || 'Failed to update price slab.'));
+              : new Error(
+                  String(
+                    (updPriceErr as { message?: string }).message ||
+                      'Failed to update price slab.'
+                  )
+                );
           }
         } else {
           const { error: insPriceErr } = await guardWrite(
@@ -650,15 +737,21 @@ export function SubscriptionPlansBuilder(
           if (insPriceErr) {
             throw insPriceErr instanceof Error
               ? insPriceErr
-              : new Error(String((insPriceErr as { message?: string }).message || 'Failed to insert price slab.'));
+              : new Error(
+                  String(
+                    (insPriceErr as { message?: string }).message ||
+                      'Failed to insert price slab.'
+                  )
+                );
           }
         }
       }
 
       await loadData();
-      setModalState(null);
+      setEditingBaseState(null);
+      setEditingAddonState(null);
       toast.success(
-        `Saved "${enforcedState.title.trim()}" (${priceRows.length} duration slab${priceRows.length === 1 ? '' : 's'}).`
+        `Saved ${enforcedState.is_addon ? 'Add-On Pack' : 'Base Plan'} "${enforcedState.title.trim()}" (${priceRows.length} duration slab${priceRows.length === 1 ? '' : 's'}).`
       );
     } catch (err) {
       toast.error(
@@ -677,13 +770,13 @@ export function SubscriptionPlansBuilder(
     const ok = await confirm({
       title: `${nextActive ? 'Activate' : 'Pause'} "${plan.title}"?`,
       description: nextActive
-        ? 'Plan will be available for new subscriptions and renewals.'
-        : 'Hides this plan from new signups while preserving existing subscribers.',
+        ? 'Will be available for new subscriptions and renewals.'
+        : 'Hides from new checkouts while preserving existing subscribers.',
       impactSummary: [
         `Slug: ${plan.slug}`,
         `Duration slabs: ${plan.prices.length}`,
       ],
-      confirmLabel: nextActive ? 'Activate Plan' : 'Pause Plan',
+      confirmLabel: nextActive ? 'Activate' : 'Pause',
       variant: nextActive ? 'info' : 'warning',
     });
     if (!ok) return;
@@ -719,9 +812,9 @@ export function SubscriptionPlansBuilder(
         ? `Archive "${plan.title}"?`
         : `Restore "${plan.title}" from Archive?`,
       description: nextArchived
-        ? 'Moves this plan to Archived and disables new checkouts without breaking historical subscriber records.'
-        : 'Restores this plan to the active catalog list (stays paused until you activate it).',
-      confirmLabel: nextArchived ? 'Archive Plan' : 'Restore Plan',
+        ? 'Moves to Archived and disables new checkouts without breaking historical subscriber records.'
+        : 'Restores to the active catalog list (stays paused until you activate it).',
+      confirmLabel: nextArchived ? 'Archive' : 'Restore',
       variant: nextArchived ? 'warning' : 'info',
     });
     if (!ok) return;
@@ -732,7 +825,9 @@ export function SubscriptionPlansBuilder(
         .update({
           is_archived: nextArchived,
           is_active: nextArchived ? false : plan.is_active,
-          is_public_comparison: nextArchived ? false : plan.is_public_comparison,
+          is_public_comparison: nextArchived
+            ? false
+            : plan.is_public_comparison,
         })
         .eq('id', plan.id)
         .select('id')
@@ -760,7 +855,7 @@ export function SubscriptionPlansBuilder(
     const ok = await confirm({
       title: `Permanently Delete "${plan.title}"?`,
       description:
-        'Permanently deletes this plan and its duration price rows. Prefer Archiving if users have ever subscribed to this tier.',
+        'Permanently deletes this plan and its duration price rows. Prefer Archiving if users have ever subscribed.',
       caution:
         'Deleting fails automatically if active user_subscriptions reference this plan.',
       impactSummary: [
@@ -786,9 +881,14 @@ export function SubscriptionPlansBuilder(
       if (error) {
         throw error instanceof Error
           ? error
-          : new Error(String((error as { message?: string }).message || 'Unable to delete plan.'));
+          : new Error(
+              String(
+                (error as { message?: string }).message ||
+                  'Unable to delete plan.'
+              )
+            );
       }
-      toast.info(`Deleted subscription plan "${plan.title}".`);
+      toast.info(`Deleted "${plan.title}".`);
       await loadData();
     } catch (err) {
       toast.error(
@@ -809,16 +909,27 @@ export function SubscriptionPlansBuilder(
     [dbPlans]
   );
 
-  const filterTabs: ReadonlyArray<{
-    id: PlanFilterTab;
+  const baseSubFilterTabs: ReadonlyArray<{
+    id: BaseSubFilter;
     label: string;
     count: number;
   }> = [
-    { id: 'all', label: 'All', count: filterCounts.all },
-    { id: 'base', label: 'Base Plans', count: filterCounts.base },
-    { id: 'addons', label: 'Stackable Add-Ons', count: filterCounts.addons },
-    { id: 'vip', label: 'Private / VIP', count: filterCounts.vip },
-    { id: 'archived', label: 'Archived', count: filterCounts.archived },
+    { id: 'all', label: 'All', count: baseFilterCounts.all },
+    { id: 'public', label: 'Public', count: baseFilterCounts.public },
+    { id: 'vip', label: 'Private VIP', count: baseFilterCounts.vip },
+    { id: 'archived', label: 'Archived', count: baseFilterCounts.archived },
+  ];
+
+  const addonSubFilterTabs: ReadonlyArray<{
+    id: AddonSubFilter;
+    label: string;
+    count: number;
+  }> = [
+    { id: 'all', label: 'All', count: addonFilterCounts.all },
+    { id: 'coterm', label: 'Co-Term', count: addonFilterCounts.coterm },
+    { id: 'fixed', label: 'Fixed', count: addonFilterCounts.fixed },
+    { id: 'vip', label: 'Private VIP', count: addonFilterCounts.vip },
+    { id: 'archived', label: 'Archived', count: addonFilterCounts.archived },
   ];
 
   const renderPlanCardBody = (
@@ -831,13 +942,13 @@ export function SubscriptionPlansBuilder(
       plan.prices.find((p) => p.is_default) ||
       plan.prices[0];
     const staffLabel = plan.staffing_enabled
-      ? `Staff ×${formatQuotaLabel(plan.max_staff)}`
+      ? `${plan.is_addon ? '+' : ''}Staff ×${formatQuotaLabel(plan.max_staff)}`
       : null;
     const isPrivate = plan.target_scope === 'selected_users';
     const isHidden =
       !isPrivate && (!plan.is_public_comparison || !plan.is_active);
     const addonCategoryLabel = plan.is_addon
-      ? ADDON_TYPE_LABEL_MAP.get(plan.addon_type) || 'Add-On'
+      ? ADDON_TYPE_LABEL_MAP.get(plan.addon_type) || 'Add-On Pack'
       : null;
 
     return (
@@ -889,12 +1000,14 @@ export function SubscriptionPlansBuilder(
                         ? 'Active'
                         : 'Paused'}
                   </span>
-                  {(plan.is_featured || plan.is_popular) && !plan.is_archived && (
-                    <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                      <Star className="h-2.5 w-2.5 fill-current" />
-                      <span>{plan.is_popular ? 'Popular' : 'Featured'}</span>
-                    </span>
-                  )}
+                  {!plan.is_addon &&
+                    (plan.is_featured || plan.is_popular) &&
+                    !plan.is_archived && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                        <Star className="h-2.5 w-2.5 fill-current" />
+                        <span>{plan.is_popular ? 'Popular' : 'Featured'}</span>
+                      </span>
+                    )}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--ps-text-muted)]">
                   <span>{plan.slug}</span>
@@ -1062,7 +1175,7 @@ export function SubscriptionPlansBuilder(
               <button
                 type="button"
                 onClick={() => void handleTogglePlanActive(plan)}
-                title={plan.is_active ? 'Pause plan' : 'Activate plan'}
+                title={plan.is_active ? 'Pause' : 'Activate'}
                 aria-label={`${plan.is_active ? 'Pause' : 'Activate'} ${plan.title}`}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] cursor-pointer"
               >
@@ -1076,7 +1189,7 @@ export function SubscriptionPlansBuilder(
             <button
               type="button"
               onClick={() => void handleToggleArchivePlan(plan)}
-              title={plan.is_archived ? 'Restore plan' : 'Archive plan'}
+              title={plan.is_archived ? 'Restore' : 'Archive'}
               aria-label={`${plan.is_archived ? 'Restore' : 'Archive'} ${plan.title}`}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-amber-500 hover:text-amber-600 dark:hover:text-amber-300 cursor-pointer"
             >
@@ -1117,168 +1230,300 @@ export function SubscriptionPlansBuilder(
     >
       {dialog}
 
-      {modalState && (
-        <SubscriptionPlanEditorModal
-          key={`plan-editor-${modalSeq}`}
-          open={Boolean(modalState)}
-          initialState={modalState}
+      {/* Dedicated Base Plan Editor Modal (is_addon = false) */}
+      {editingBaseState && (
+        <BasePlanEditorModal
+          key={`base-plan-editor-${modalSeq}`}
+          open={Boolean(editingBaseState)}
+          initialState={editingBaseState}
           existingPlans={existingSlugRefs}
-          basePlans={basePlans}
           allCategories={categories}
           saving={isSaving}
-          onClose={() => setModalState(null)}
+          onClose={() => setEditingBaseState(null)}
           onSave={handleSavePlan}
         />
       )}
 
-      {/* Header Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <BadgePercent className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-            <h2 className="text-sm font-bold text-[var(--ps-text)]">
-              Subscription Plans &amp; Stackable Add-Ons Studio
-            </h2>
+      {/* Dedicated Add-On Pack Editor Modal (is_addon = true) */}
+      {editingAddonState && (
+        <AddonPackEditorModal
+          key={`addon-pack-editor-${modalSeq}`}
+          open={Boolean(editingAddonState)}
+          initialState={editingAddonState}
+          existingPlans={existingSlugRefs}
+          basePlans={basePlansForSimulator}
+          allCategories={categories}
+          saving={isSaving}
+          onClose={() => setEditingAddonState(null)}
+          onSave={handleSavePlan}
+        />
+      )}
+
+      {/* Header Bar + 2 Primary Segmented Workspace Tabs */}
+      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3.5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <BadgePercent className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
+              <h2 className="text-sm font-bold text-[var(--ps-text)]">
+                Subscription Plans &amp; Stackable Add-Ons Studio
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
+              Dedicated editors for Base Subscription Tiers and modular Stackable Add-On Packs.
+            </p>
           </div>
-          <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-            Unified 5-section plan designer syncing top-level caps, JSONB
-            entitlements, features, limits &amp; multi-duration pricing slabs.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={isLoading}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
-            />
-            <span>Refresh</span>
-          </button>
-          <button
-            type="button"
-            data-testid="create-subscription-plan-btn"
-            onClick={openCreateEditor}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 text-xs font-bold text-[var(--btn-primary-fg)] hover:opacity-95 cursor-pointer shadow-2xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>New Plan</span>
-          </button>
-        </div>
-      </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={isLoading}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </button>
 
-      {/* Pinned Default Free Tier Baseline + Shop Inventory Defaults */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {!isLoading && defaultFreePlan ? (
-          <div
-            data-testid="pinned-default-free-plan-card"
-            className="lg:col-span-8 flex flex-col justify-between rounded-2xl border-2 border-emerald-500/40 bg-[var(--ps-surface)] p-4 space-y-3"
-          >
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                    <Lock className="h-3 w-3" />
-                    <span>Default Free Baseline</span>
-                  </span>
-                  <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                    {defaultFreePlan.title}
-                  </h3>
-                  <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[10.5px] font-bold text-[var(--ps-text)]">
-                    ₹0 / Forever
-                  </span>
-                </div>
-                <p className="text-xs text-[var(--ps-text-muted)]">
-                  {defaultFreePlan.tagline ||
-                    defaultFreePlan.info ||
-                    'Protected baseline automatically inherited by unsubscribed or expired users so premium features soft-freeze without deleting data.'}
-                </p>
-              </div>
+            {primaryTab === 'base' ? (
               <button
                 type="button"
-                disabled={isSaving}
-                data-testid="edit-free-baseline-btn"
-                onClick={() => openEditEditor(defaultFreePlan)}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] disabled:opacity-50 cursor-pointer"
+                data-testid="create-base-plan-btn"
+                onClick={openCreateBasePlan}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg)] px-3.5 text-xs font-bold text-[var(--btn-primary-fg)] hover:opacity-95 cursor-pointer shadow-2xs"
               >
-                <Edit3 className="h-3.5 w-3.5" />
-                <span>Edit Baseline</span>
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Base Plan</span>
               </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--ps-text-muted)]">
-              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                Storefronts: {formatQuotaLabel(defaultFreePlan.max_listings)}
-              </span>
-              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                Shop Items: {formatQuotaLabel(defaultFreePlan.max_marketplace_items)}
-              </span>
-              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                Gallery: {formatQuotaLabel(defaultFreePlan.max_gallery_photos)} photos
-              </span>
-              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                POS: {defaultFreePlan.can_use_pos ? 'On' : 'Locked'}
-              </span>
-              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                UPI: {defaultFreePlan.online_payment ? 'Allowed' : 'Manual'}
-              </span>
-              <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                Staff:{' '}
-                {defaultFreePlan.staffing_enabled
-                  ? `×${formatQuotaLabel(defaultFreePlan.max_staff)}`
-                  : 'Off'}
-              </span>
-            </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="create-addon-pack-btn"
+                onClick={openCreateAddonPack}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer shadow-2xs"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Add-On Pack</span>
+              </button>
+            )}
           </div>
-        ) : null}
+        </div>
 
+        {/* 2 Primary Segmented Workspace Tabs */}
         <div
-          className={
-            !isLoading && defaultFreePlan ? 'lg:col-span-4' : 'lg:col-span-12'
-          }
+          role="tablist"
+          aria-label="Subscription catalog workspace tabs"
+          className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
         >
-          <ShopInventoryDefaultsCard />
+          <button
+            type="button"
+            role="tab"
+            aria-selected={primaryTab === 'base'}
+            data-testid="primary-tab-base-plans"
+            onClick={() => setPrimaryTab('base')}
+            className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              primaryTab === 'base'
+                ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-2xs'
+                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+            }`}
+          >
+            <Crown className="h-3.5 w-3.5" />
+            <span>Base Plans</span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-extrabold tabular-nums ${
+                primaryTab === 'base'
+                  ? 'bg-black/20 text-[var(--btn-primary-fg)]'
+                  : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              {activeBasePlans.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={primaryTab === 'addons'}
+            data-testid="primary-tab-addon-packs"
+            onClick={() => setPrimaryTab('addons')}
+            className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              primaryTab === 'addons'
+                ? 'bg-indigo-600 text-white shadow-2xs'
+                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span>Stackable Add-Ons</span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-extrabold tabular-nums ${
+                primaryTab === 'addons'
+                  ? 'bg-black/20 text-white'
+                  : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              {activeAddonPlans.length}
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Filter Tabs Above Plan List */}
+      {/* Tab 1 Context: Pinned Default Free Tier Baseline + Shop Inventory Defaults */}
+      {primaryTab === 'base' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {!isLoading && defaultFreePlan ? (
+            <div
+              data-testid="pinned-default-free-plan-card"
+              className="lg:col-span-8 flex flex-col justify-between rounded-2xl border-2 border-emerald-500/40 bg-[var(--ps-surface)] p-4 space-y-3"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                      <Lock className="h-3 w-3" />
+                      <span>Default Free Baseline</span>
+                    </span>
+                    <h3 className="text-sm font-bold text-[var(--ps-text)]">
+                      {defaultFreePlan.title}
+                    </h3>
+                    <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[10.5px] font-bold text-[var(--ps-text)]">
+                      ₹0 / Forever
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--ps-text-muted)]">
+                    {defaultFreePlan.tagline ||
+                      defaultFreePlan.info ||
+                      'Protected baseline automatically inherited by unsubscribed or expired users so premium features soft-freeze without deleting data.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  data-testid="edit-free-baseline-btn"
+                  onClick={() => openEditEditor(defaultFreePlan)}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] disabled:opacity-50 cursor-pointer"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>Edit Baseline</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--ps-text-muted)]">
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                  Storefronts: {formatQuotaLabel(defaultFreePlan.max_listings)}
+                </span>
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                  Shop Items: {formatQuotaLabel(defaultFreePlan.max_marketplace_items)}
+                </span>
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                  Gallery: {formatQuotaLabel(defaultFreePlan.max_gallery_photos)} photos
+                </span>
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                  POS: {defaultFreePlan.can_use_pos ? 'On' : 'Locked'}
+                </span>
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                  UPI: {defaultFreePlan.online_payment ? 'Allowed' : 'Manual'}
+                </span>
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                  Staff:{' '}
+                  {defaultFreePlan.staffing_enabled
+                    ? `×${formatQuotaLabel(defaultFreePlan.max_staff)}`
+                    : 'Off'}
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          <div
+            className={
+              !isLoading && defaultFreePlan ? 'lg:col-span-4' : 'lg:col-span-12'
+            }
+          >
+            <ShopInventoryDefaultsCard />
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2 Context: 1-Line Add-On Inheritance Helper */}
+      {primaryTab === 'addons' && (
+        <div className="flex items-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/8 px-3.5 py-2.5 text-xs text-indigo-800 dark:text-indigo-200">
+          <Info className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+          <span>
+            Stackable Add-Ons inherit everything from the merchant&apos;s active Base Plan (or Default Free Tier) and add only their <strong>+delta</strong> slots or unlocked capabilities.
+          </span>
+        </div>
+      )}
+
+      {/* Secondary Sub-Filter Pills */}
       <div
         role="tablist"
-        aria-label="Filter subscription plans"
+        aria-label={
+          primaryTab === 'base'
+            ? 'Filter base subscription plans'
+            : 'Filter stackable add-on packs'
+        }
         className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
       >
-        {filterTabs.map((tab) => {
-          const active = activeFilter === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-testid={`plan-filter-tab-${tab.id}`}
-              onClick={() => setActiveFilter(tab.id)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                active
-                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-2xs'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span
-                className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
-                  active
-                    ? 'bg-black/20 text-[var(--btn-primary-fg)]'
-                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                }`}
-              >
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
+        {primaryTab === 'base'
+          ? baseSubFilterTabs.map((tab) => {
+              const active = baseSubFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`base-subfilter-${tab.id}`}
+                  onClick={() => setBaseSubFilter(tab.id)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-2xs'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                      active
+                        ? 'bg-black/20 text-[var(--btn-primary-fg)]'
+                        : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })
+          : addonSubFilterTabs.map((tab) => {
+              const active = addonSubFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`addon-subfilter-${tab.id}`}
+                  onClick={() => setAddonSubFilter(tab.id)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                      active
+                        ? 'bg-black/20 text-white'
+                        : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
       </div>
 
       {/* Plan Cards Grid */}
@@ -1290,23 +1535,25 @@ export function SubscriptionPlansBuilder(
             <Sparkles className="h-4 w-4 text-[var(--ps-accent)]" />
           </div>
           <p>
-            No plans in{' '}
-            <strong className="text-[var(--ps-text)]">
-              {filterTabs.find((t) => t.id === activeFilter)?.label}
-            </strong>{' '}
-            yet.
+            No {primaryTab === 'base' ? 'Base Plans' : 'Stackable Add-On Packs'} in this view yet.
           </p>
-          {activeFilter !== 'archived' && (
+          {(primaryTab === 'base'
+            ? baseSubFilter !== 'archived'
+            : addonSubFilter !== 'archived') && (
             <button
               type="button"
-              onClick={openCreateEditor}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-4 text-xs font-bold text-[var(--btn-primary-fg)] cursor-pointer"
+              onClick={
+                primaryTab === 'base' ? openCreateBasePlan : openCreateAddonPack
+              }
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-4 text-xs font-bold cursor-pointer ${
+                primaryTab === 'base'
+                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                  : 'bg-indigo-600 text-white hover:bg-indigo-700'
+              }`}
             >
               <Plus className="h-3.5 w-3.5" />
               <span>
-                {activeFilter === 'addons'
-                  ? 'Create Stackable Add-On'
-                  : 'Create Plan'}
+                {primaryTab === 'base' ? 'New Base Plan' : 'New Add-On Pack'}
               </span>
             </button>
           )}
@@ -1326,7 +1573,7 @@ export function SubscriptionPlansBuilder(
                 <SortablePreviewItem
                   key={plan.id || plan.slug}
                   id={plan.id || plan.slug}
-                  dragLabel={`Reorder plan ${plan.title}`}
+                  dragLabel={`Reorder ${plan.title}`}
                 >
                   {({ dragHandleProps }) =>
                     renderPlanCardBody(plan, idx, dragHandleProps)
@@ -1359,8 +1606,7 @@ export function SubscriptionPlansBuilder(
                 Unsaved Plan Order Changes ({pendingOrderDiff.count})
               </p>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Save Order to update public subscription card sequencing in
-                Supabase.
+                Save Order to update public subscription card sequencing in Supabase.
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
