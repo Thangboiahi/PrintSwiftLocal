@@ -1,13 +1,15 @@
 /**
- * DD oodle — Sprint v40-C: Unified Bidirectional Subscription Plan Serializer
+ * DD oodle — Sprint v40-C1: Unified Bidirectional Subscription Plan Serializer,
+ * Vertical Capability Map, Quota Scope Metadata, Quick Templates & Pure Stack/Co-Term Math
  *
  * Pure TypeScript module (zero client hooks, zero workspace/admin imports —
  * strictly compliant with v23b public bundle isolation).
  *
  * Keeps `public.subscription_plans` (top-level columns + `entitlements`,
- * `features`, `limits` JSONB) and `public.subscription_plan_prices`
- * atomically in lockstep across the Superadmin Plan Builder, `/pricing`,
- * `/workspace/pos`, and `public.get_effective_entitlements()`.
+ * `features`, `limits` JSONB + v40-C1 add-on/co-term rules) and
+ * `public.subscription_plan_prices` atomically in lockstep across the
+ * Superadmin Plan Builder, `/pricing`, `/workspace/pos`, and
+ * `public.get_effective_entitlements()`.
  */
 
 import type { ListingVertical } from '@/lib/verticals/types';
@@ -20,6 +22,73 @@ export type AddonTypeKey =
   | 'property_pack'
   | 'boost'
   | 'custom';
+
+export type AddonDurationMode =
+  | 'co_term_with_base'
+  | 'independent_fixed'
+  | 'user_choice';
+
+export type AddonAppliesTo = 'account' | 'single_listing';
+
+export type EligibleBaseScope =
+  | 'any_including_free'
+  | 'paid_base_only'
+  | 'specific_plans';
+
+export type QuotaScopeKind = 'account_wide' | 'per_listing';
+
+export type PlanRootVerticalKey =
+  | 'shop_catalogue'
+  | 'restaurant_food'
+  | 'print_digital'
+  | 'booking_venue'
+  | 'hotel_stay'
+  | 'real_estate'
+  | 'general';
+
+export type PlanQuotaKey =
+  | 'max_listings'
+  | 'max_real_estate_listings'
+  | 'monthly_bulletin_posts'
+  | 'max_active_bulletins'
+  | 'active_boost_slots'
+  | 'max_staff_members'
+  | 'max_gallery_photos'
+  | 'max_360_views'
+  | 'max_marketplace_items'
+  | 'max_menu_items'
+  | 'max_bookable_resources';
+
+export type PlanCapabilityFieldKey =
+  | 'max_listings'
+  | 'max_real_estate_listings'
+  | 'real_estate_poly'
+  | 'max_gallery_photos'
+  | 'max_360_views'
+  | 'online_payment'
+  | 'shop_basket_checkout'
+  | 'max_marketplace_items'
+  | 'restaurant_menu_ordering'
+  | 'restaurant_table_booking'
+  | 'max_menu_items'
+  | 'can_use_pos'
+  | 'pnd_dispatch'
+  | 'can_accept_bookings'
+  | 'hotel_multi_room'
+  | 'max_bookable_resources'
+  | 'can_use_seat_builder'
+  | 'print_order'
+  | 'print_custom_digital'
+  | 'counter_qr_posters'
+  | 'staffing_enabled'
+  | 'max_staff'
+  | 'can_post_bulletin'
+  | 'monthly_bulletin_posts'
+  | 'max_active_bulletins'
+  | 'featured_boost_enabled'
+  | 'active_boost_slots'
+  | 'auto_verify_listings'
+  | 'auto_verify_bulletins';
 
 export interface AddonTypeOptionMeta {
   value: AddonTypeKey;
@@ -65,6 +134,67 @@ export const ADDON_TYPE_OPTIONS: readonly AddonTypeOptionMeta[] = [
   },
 ] as const;
 
+export const ADDON_DURATION_MODE_OPTIONS: ReadonlyArray<{
+  value: AddonDurationMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'co_term_with_base',
+    label: 'Co-Term with Base Plan',
+    description: 'Aligns expiry with the active base plan cycle (prorated when enabled).',
+  },
+  {
+    value: 'independent_fixed',
+    label: 'Independent Fixed Duration',
+    description: 'Runs on its own fixed duration timer (e.g., 30-day boost pass).',
+  },
+  {
+    value: 'user_choice',
+    label: 'Partner Choice at Checkout',
+    description: 'Lets the subscriber choose co-termed proration or a standalone duration.',
+  },
+] as const;
+
+export const ADDON_APPLIES_TO_OPTIONS: ReadonlyArray<{
+  value: AddonAppliesTo;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'account',
+    label: 'Entire Partner Account',
+    description: 'Applies across all eligible storefronts owned by the subscriber.',
+  },
+  {
+    value: 'single_listing',
+    label: 'Single Targeted Listing',
+    description: 'Bound to one chosen listing_id (e.g., per-property spotlight boost).',
+  },
+] as const;
+
+export const ELIGIBLE_BASE_SCOPE_OPTIONS: ReadonlyArray<{
+  value: EligibleBaseScope;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'any_including_free',
+    label: 'Any Plan (Including Free Tier)',
+    description: 'Can stack onto both the Default Free Tier and any paid Base Plan.',
+  },
+  {
+    value: 'paid_base_only',
+    label: 'Paid Base Plans Only',
+    description: 'Requires an active paid or trialing Base Plan before stacking.',
+  },
+  {
+    value: 'specific_plans',
+    label: 'Specific Base Plans Only',
+    description: 'Restricted to selected Base Plan IDs listed below.',
+  },
+] as const;
+
 export const PLAN_ROLE_OPTIONS = [
   { id: 'owner', label: 'Owner' },
   { id: 'business_owner', label: 'Business Owner' },
@@ -74,7 +204,7 @@ export const PLAN_ROLE_OPTIONS = [
 ] as const;
 
 export const PLAN_VERTICAL_OPTIONS: ReadonlyArray<{
-  key: ListingVertical;
+  key: PlanRootVerticalKey;
   label: string;
 }> = [
   { key: 'shop_catalogue', label: 'Shop Catalogue' },
@@ -91,6 +221,307 @@ const ALL_VERTICAL_KEYS: ListingVertical[] = PLAN_VERTICAL_OPTIONS.map(
 );
 
 const VALID_VERTICAL_KEY_SET = new Set<string>(ALL_VERTICAL_KEYS);
+
+// =============================================================================
+// 1. QUOTA SCOPE METADATA & VERTICAL CAPABILITY MAP
+// =============================================================================
+
+export interface QuotaScopeMeta {
+  key: PlanQuotaKey;
+  formField:
+    | 'max_listings'
+    | 'max_real_estate_listings'
+    | 'monthly_bulletin_posts'
+    | 'max_active_bulletins'
+    | 'active_boost_slots'
+    | 'max_staff'
+    | 'max_gallery_photos'
+    | 'max_360_views'
+    | 'max_marketplace_items'
+    | 'max_menu_items'
+    | 'max_bookable_resources';
+  label: string;
+  scope: QuotaScopeKind;
+  scopeLabel: 'Account-wide' | 'Per Listing';
+  unit: string;
+  helperText: string;
+}
+
+export const QUOTA_SCOPE_META: Record<PlanQuotaKey, QuotaScopeMeta> = {
+  max_listings: {
+    key: 'max_listings',
+    formField: 'max_listings',
+    label: 'Active Business Storefronts',
+    scope: 'account_wide',
+    scopeLabel: 'Account-wide',
+    unit: 'storefronts',
+    helperText:
+      'Total permanent non-Real-Estate storefronts active across the owner account.',
+  },
+  max_real_estate_listings: {
+    key: 'max_real_estate_listings',
+    formField: 'max_real_estate_listings',
+    label: 'Active Real Estate Slots',
+    scope: 'account_wide',
+    scopeLabel: 'Account-wide',
+    unit: 'properties',
+    helperText:
+      'Reusable active property slots shared across the agent/owner account (0 on Free Tier).',
+  },
+  monthly_bulletin_posts: {
+    key: 'monthly_bulletin_posts',
+    formField: 'monthly_bulletin_posts',
+    label: 'Monthly Bulletin Posts',
+    scope: 'account_wide',
+    scopeLabel: 'Account-wide',
+    unit: 'posts / mo',
+    helperText:
+      'Rolling 30-day allowance for publishing District Bulletin announcements.',
+  },
+  max_active_bulletins: {
+    key: 'max_active_bulletins',
+    formField: 'max_active_bulletins',
+    label: 'Concurrent Active Bulletins',
+    scope: 'account_wide',
+    scopeLabel: 'Account-wide',
+    unit: 'live posts',
+    helperText:
+      'Maximum simultaneously live bulletins across the partner account.',
+  },
+  active_boost_slots: {
+    key: 'active_boost_slots',
+    formField: 'active_boost_slots',
+    label: 'Featured Spotlight Boost Slots',
+    scope: 'account_wide',
+    scopeLabel: 'Account-wide',
+    unit: 'boost slots',
+    helperText:
+      'Account-wide quota for priority map pin & homepage Spotlight requests.',
+  },
+  max_staff_members: {
+    key: 'max_staff_members',
+    formField: 'max_staff',
+    label: 'Delegated Staff Seats',
+    scope: 'account_wide',
+    scopeLabel: 'Account-wide',
+    unit: 'staff seats',
+    helperText:
+      'Total delegated operator accounts shared across the owner’s listings.',
+  },
+  max_gallery_photos: {
+    key: 'max_gallery_photos',
+    formField: 'max_gallery_photos',
+    label: 'Gallery Photos per Listing',
+    scope: 'per_listing',
+    scopeLabel: 'Per Listing',
+    unit: 'photos / listing',
+    helperText:
+      'Maximum cropped 4:3 gallery images allowed on each individual listing.',
+  },
+  max_360_views: {
+    key: 'max_360_views',
+    formField: 'max_360_views',
+    label: '360° Virtual Tour Views',
+    scope: 'per_listing',
+    scopeLabel: 'Per Listing',
+    unit: '360° views / listing',
+    helperText:
+      'Maximum interactive equirectangular 360° panoramas per listing.',
+  },
+  max_marketplace_items: {
+    key: 'max_marketplace_items',
+    formField: 'max_marketplace_items',
+    label: 'Shop & Catalogue Products',
+    scope: 'per_listing',
+    scopeLabel: 'Per Listing',
+    unit: 'items / listing',
+    helperText:
+      'Maximum active catalogue SKUs / products published inside each storefront.',
+  },
+  max_menu_items: {
+    key: 'max_menu_items',
+    formField: 'max_menu_items',
+    label: 'Restaurant Menu Dishes',
+    scope: 'per_listing',
+    scopeLabel: 'Per Listing',
+    unit: 'dishes / listing',
+    helperText:
+      'Maximum digital menu dishes managed inside each restaurant or café listing.',
+  },
+  max_bookable_resources: {
+    key: 'max_bookable_resources',
+    formField: 'max_bookable_resources',
+    label: 'Bookable Units / Rooms / Courts',
+    scope: 'per_listing',
+    scopeLabel: 'Per Listing',
+    unit: 'units / listing',
+    helperText:
+      'Distinct courts, halls, rooms, or fleet schedules managed per listing.',
+  },
+};
+
+export const ACCOUNT_WIDE_QUOTA_KEYS: readonly PlanQuotaKey[] = [
+  'max_listings',
+  'max_real_estate_listings',
+  'monthly_bulletin_posts',
+  'max_active_bulletins',
+  'active_boost_slots',
+  'max_staff_members',
+] as const;
+
+export const PER_LISTING_QUOTA_KEYS: readonly PlanQuotaKey[] = [
+  'max_gallery_photos',
+  'max_360_views',
+  'max_marketplace_items',
+  'max_menu_items',
+  'max_bookable_resources',
+] as const;
+
+export const UNIVERSAL_CORE_CAPABILITIES: readonly PlanCapabilityFieldKey[] = [
+  'max_listings',
+  'max_gallery_photos',
+  'max_360_views',
+  'online_payment',
+  'staffing_enabled',
+  'max_staff',
+  'can_post_bulletin',
+  'monthly_bulletin_posts',
+  'max_active_bulletins',
+  'featured_boost_enabled',
+  'active_boost_slots',
+  'counter_qr_posters',
+  'auto_verify_listings',
+  'auto_verify_bulletins',
+] as const;
+
+export interface VerticalCapabilityProfile {
+  rootKey: PlanRootVerticalKey;
+  label: string;
+  description: string;
+  universalCore: readonly PlanCapabilityFieldKey[];
+  verticalPrimary: readonly PlanCapabilityFieldKey[];
+  crossVerticalHybrid: readonly PlanCapabilityFieldKey[];
+}
+
+export const VERTICAL_CAPABILITY_MAP: Record<
+  PlanRootVerticalKey,
+  VerticalCapabilityProfile
+> = {
+  shop_catalogue: {
+    rootKey: 'shop_catalogue',
+    label: 'Shop Catalogue',
+    description: 'Retail stores, pharmacies, hardware, apparel & local commerce.',
+    universalCore: UNIVERSAL_CORE_CAPABILITIES,
+    verticalPrimary: [
+      'shop_basket_checkout',
+      'max_marketplace_items',
+      'can_use_pos',
+      'pnd_dispatch',
+    ],
+    crossVerticalHybrid: [
+      'print_order',
+      'can_accept_bookings',
+      'max_bookable_resources',
+      'restaurant_menu_ordering',
+    ],
+  },
+  restaurant_food: {
+    rootKey: 'restaurant_food',
+    label: 'Food & Dining',
+    description: 'Cafés, restaurants, bakeries, cloud kitchens & food stalls.',
+    universalCore: UNIVERSAL_CORE_CAPABILITIES,
+    verticalPrimary: [
+      'restaurant_menu_ordering',
+      'restaurant_table_booking',
+      'max_menu_items',
+      'can_use_pos',
+      'pnd_dispatch',
+    ],
+    crossVerticalHybrid: [
+      'shop_basket_checkout',
+      'max_marketplace_items',
+      'can_accept_bookings',
+      'max_bookable_resources',
+    ],
+  },
+  print_digital: {
+    rootKey: 'print_digital',
+    label: 'Print & Digital',
+    description: 'Photocopy hubs, flex/banner studios, stationery & digital services.',
+    universalCore: UNIVERSAL_CORE_CAPABILITIES,
+    verticalPrimary: [
+      'print_order',
+      'print_custom_digital',
+      'can_use_pos',
+      'pnd_dispatch',
+    ],
+    crossVerticalHybrid: [
+      'shop_basket_checkout',
+      'max_marketplace_items',
+      'can_accept_bookings',
+    ],
+  },
+  booking_venue: {
+    rootKey: 'booking_venue',
+    label: 'Booking & Venues',
+    description: 'Sports turfs, banquet halls, clinics, salons & scheduled fleet seats.',
+    universalCore: UNIVERSAL_CORE_CAPABILITIES,
+    verticalPrimary: [
+      'can_accept_bookings',
+      'max_bookable_resources',
+      'can_use_seat_builder',
+    ],
+    crossVerticalHybrid: [
+      'can_use_pos',
+      'shop_basket_checkout',
+      'restaurant_menu_ordering',
+      'hotel_multi_room',
+    ],
+  },
+  hotel_stay: {
+    rootKey: 'hotel_stay',
+    label: 'Hotels & Stays',
+    description: 'Hotels, lodges, homestays & guest houses with multi-room inventory.',
+    universalCore: UNIVERSAL_CORE_CAPABILITIES,
+    verticalPrimary: [
+      'can_accept_bookings',
+      'hotel_multi_room',
+      'max_bookable_resources',
+    ],
+    crossVerticalHybrid: [
+      'restaurant_menu_ordering',
+      'restaurant_table_booking',
+      'max_menu_items',
+      'can_use_pos',
+      'pnd_dispatch',
+    ],
+  },
+  real_estate: {
+    rootKey: 'real_estate',
+    label: 'Real Estate',
+    description: 'Land plots, houses, commercial leases & verified broker portfolios.',
+    universalCore: UNIVERSAL_CORE_CAPABILITIES,
+    verticalPrimary: ['max_real_estate_listings', 'real_estate_poly'],
+    crossVerticalHybrid: ['can_accept_bookings', 'max_bookable_resources'],
+  },
+  general: {
+    rootKey: 'general',
+    label: 'General Business',
+    description: 'Service providers, repair workshops, coaching & multi-purpose local businesses.',
+    universalCore: UNIVERSAL_CORE_CAPABILITIES,
+    verticalPrimary: ['can_accept_bookings', 'max_bookable_resources', 'can_use_pos'],
+    crossVerticalHybrid: [
+      'shop_basket_checkout',
+      'max_marketplace_items',
+      'pnd_dispatch',
+      'print_order',
+    ],
+  },
+};
+
+// =============================================================================
+// 2. PLAN FORM STATE & SERIALIZED SHAPES
+// =============================================================================
 
 export interface PlanQuotaField {
   value: number;
@@ -128,6 +559,14 @@ export interface PlanFormState {
   is_featured: boolean;
   is_popular: boolean;
   sort_order: number;
+
+  // v40-C1 Add-On Inheritance & Co-Terming Rules
+  addon_duration_mode: AddonDurationMode;
+  addon_applies_to: AddonAppliesTo;
+  max_stack_qty: number;
+  eligible_base_scope: EligibleBaseScope;
+  eligible_base_plan_ids: string[];
+  prorate_coterm: boolean;
 
   // Audience & Scope
   applicable_roles: string[];
@@ -235,6 +674,26 @@ export function normalizeAddonType(raw: unknown): AddonTypeKey {
   return 'custom';
 }
 
+export function normalizeAddonDurationMode(raw: unknown): AddonDurationMode {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'independent_fixed') return 'independent_fixed';
+  if (s === 'user_choice') return 'user_choice';
+  return 'co_term_with_base';
+}
+
+export function normalizeAddonAppliesTo(raw: unknown): AddonAppliesTo {
+  return String(raw || '').trim().toLowerCase() === 'single_listing'
+    ? 'single_listing'
+    : 'account';
+}
+
+export function normalizeEligibleBaseScope(raw: unknown): EligibleBaseScope {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'paid_base_only') return 'paid_base_only';
+  if (s === 'specific_plans') return 'specific_plans';
+  return 'any_including_free';
+}
+
 function asRecord(raw: unknown): Record<string, unknown> {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     return raw as Record<string, unknown>;
@@ -338,6 +797,13 @@ export function createDefaultPlanFormState(
     is_popular: false,
     sort_order: sortOrder,
 
+    addon_duration_mode: 'co_term_with_base',
+    addon_applies_to: 'account',
+    max_stack_qty: 1,
+    eligible_base_scope: 'any_including_free',
+    eligible_base_plan_ids: [],
+    prorate_coterm: true,
+
     applicable_roles: ['owner', 'business_owner'],
     applicable_root_keys: ['*'],
     applicable_category_ids: [],
@@ -413,6 +879,485 @@ export function createDefaultPlanFormState(
   };
 }
 
+function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState {
+  return {
+    ...createDefaultPlanFormState(sortOrder, seed),
+    is_addon: true,
+    plan_scope: 'addon_pack',
+    addon_duration_mode: 'co_term_with_base',
+    addon_applies_to: 'account',
+    max_stack_qty: 1,
+    eligible_base_scope: 'any_including_free',
+    eligible_base_plan_ids: [],
+    prorate_coterm: true,
+    trial_days: 0,
+    auto_trial_on_approval: false,
+    max_listings: { value: 0, unlimited: false },
+    max_real_estate_listings: { value: 0, unlimited: false },
+    real_estate_poly: false,
+    max_gallery_photos: { value: 0, unlimited: false },
+    max_360_views: { value: 0, unlimited: false },
+    online_payment: false,
+    shop_basket_checkout: false,
+    max_marketplace_items: { value: 0, unlimited: false },
+    restaurant_menu_ordering: false,
+    restaurant_table_booking: false,
+    max_menu_items: { value: 0, unlimited: false },
+    can_use_pos: false,
+    pnd_dispatch: false,
+    can_accept_bookings: false,
+    hotel_multi_room: false,
+    max_bookable_resources: { value: 0, unlimited: false },
+    can_use_seat_builder: false,
+    print_order: false,
+    print_custom_digital: false,
+    counter_qr_posters: false,
+    staffing_enabled: false,
+    max_staff: { value: 0, unlimited: false },
+    can_post_bulletin: false,
+    monthly_bulletin_posts: { value: 0, unlimited: false },
+    max_active_bulletins: { value: 0, unlimited: false },
+    max_images_per_post: 0,
+    allow_youtube: false,
+    featured_boost_enabled: false,
+    active_boost_slots: { value: 0, unlimited: false },
+    auto_verify_listings: false,
+    auto_verify_bulletins: false,
+  };
+}
+
+// =============================================================================
+// 3. PLAN QUICK TEMPLATES (6 READY-TO-APPLY PRESETS)
+// =============================================================================
+
+export interface PlanQuickTemplate {
+  id:
+    | 'shop_pro'
+    | 'cafe_restaurant_pro'
+    | 'print_digital_pro'
+    | 'agent_pro_real_estate'
+    | 'addon_property_pack_5'
+    | 'addon_counter_pos';
+  name: string;
+  badge: string;
+  description: string;
+  is_addon: boolean;
+  primaryVertical: PlanRootVerticalKey | '*';
+  patch: Partial<PlanFormState>;
+  apply: (base?: PlanFormState) => PlanFormState;
+}
+
+function buildTemplate(
+  config: Omit<PlanQuickTemplate, 'apply'>
+): PlanQuickTemplate {
+  return {
+    ...config,
+    apply: (base?: PlanFormState): PlanFormState => {
+      const origin =
+        base ??
+        (config.is_addon
+          ? createZeroedAddonDraft()
+          : createDefaultPlanFormState());
+      const cleanBase = config.is_addon
+        ? {
+            ...createZeroedAddonDraft(origin.sort_order),
+            id: origin.id,
+            sort_order: origin.sort_order,
+          }
+        : {
+            ...createDefaultPlanFormState(origin.sort_order),
+            id: origin.id,
+            sort_order: origin.sort_order,
+          };
+      return {
+        ...cleanBase,
+        ...config.patch,
+        id: origin.id,
+        is_default_free: false,
+      };
+    },
+  };
+}
+
+export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
+  buildTemplate({
+    id: 'shop_pro',
+    name: 'Shop Pro',
+    badge: 'Base Plan',
+    description:
+      'Complete retail toolkit: 0% commission basket, live inventory, Counter POS & Pick N Drop dispatch.',
+    is_addon: false,
+    primaryVertical: 'shop_catalogue',
+    patch: {
+      title: 'Shop Pro',
+      slug: 'shop-pro',
+      tagline: 'Full retail storefront, live stock, Counter POS & local courier dispatch.',
+      info: 'Built for retail shops, pharmacies, and general stores running counter billing plus local online orders.',
+      is_addon: false,
+      plan_scope: 'shop_pro',
+      is_popular: true,
+      applicable_roles: ['owner', 'business_owner'],
+      applicable_root_keys: ['shop_catalogue'],
+      prices: [
+        {
+          localKey: 'tpl-shop-pro-30',
+          duration_label: 'Monthly',
+          duration_days: 30,
+          price_inr: 399,
+          compare_at_inr: 499,
+          is_default: true,
+          is_active: true,
+          sort_order: 10,
+        },
+        {
+          localKey: 'tpl-shop-pro-365',
+          duration_label: 'Annual',
+          duration_days: 365,
+          price_inr: 3999,
+          compare_at_inr: 4788,
+          is_default: false,
+          is_active: true,
+          sort_order: 20,
+        },
+      ],
+      trial_days: 7,
+      auto_trial_on_approval: true,
+      max_listings: { value: 2, unlimited: false },
+      max_real_estate_listings: { value: 0, unlimited: false },
+      real_estate_poly: false,
+      max_gallery_photos: { value: 12, unlimited: false },
+      max_360_views: { value: 2, unlimited: false },
+      online_payment: true,
+      shop_basket_checkout: true,
+      max_marketplace_items: { value: 250, unlimited: false },
+      restaurant_menu_ordering: false,
+      restaurant_table_booking: false,
+      max_menu_items: { value: 0, unlimited: false },
+      can_use_pos: true,
+      pnd_dispatch: true,
+      can_accept_bookings: false,
+      hotel_multi_room: false,
+      max_bookable_resources: { value: 0, unlimited: false },
+      can_use_seat_builder: false,
+      print_order: false,
+      print_custom_digital: false,
+      counter_qr_posters: true,
+      staffing_enabled: true,
+      max_staff: { value: 3, unlimited: false },
+      can_post_bulletin: true,
+      monthly_bulletin_posts: { value: 6, unlimited: false },
+      max_active_bulletins: { value: 6, unlimited: false },
+      featured_boost_enabled: true,
+      active_boost_slots: { value: 1, unlimited: false },
+    },
+  }),
+  buildTemplate({
+    id: 'cafe_restaurant_pro',
+    name: 'Café & Restaurant Pro',
+    badge: 'Base Plan',
+    description:
+      'Digital veg/non-veg menu, table reservations, Counter POS KOT billing & rider delivery.',
+    is_addon: false,
+    primaryVertical: 'restaurant_food',
+    patch: {
+      title: 'Café & Restaurant Pro',
+      slug: 'cafe-restaurant-pro',
+      tagline: 'Digital menu ordering, dine-in tables, Counter POS & local food dispatch.',
+      info: 'Everything a café, bakery, or restaurant needs for table QR menus, takeaway billing, and rider delivery.',
+      is_addon: false,
+      plan_scope: 'restaurant_pro',
+      is_popular: true,
+      applicable_roles: ['owner', 'business_owner'],
+      applicable_root_keys: ['restaurant_food'],
+      prices: [
+        {
+          localKey: 'tpl-cafe-pro-30',
+          duration_label: 'Monthly',
+          duration_days: 30,
+          price_inr: 449,
+          compare_at_inr: 599,
+          is_default: true,
+          is_active: true,
+          sort_order: 10,
+        },
+        {
+          localKey: 'tpl-cafe-pro-365',
+          duration_label: 'Annual',
+          duration_days: 365,
+          price_inr: 4499,
+          compare_at_inr: 5388,
+          is_default: false,
+          is_active: true,
+          sort_order: 20,
+        },
+      ],
+      trial_days: 7,
+      auto_trial_on_approval: true,
+      max_listings: { value: 2, unlimited: false },
+      max_real_estate_listings: { value: 0, unlimited: false },
+      real_estate_poly: false,
+      max_gallery_photos: { value: 12, unlimited: false },
+      max_360_views: { value: 2, unlimited: false },
+      online_payment: true,
+      shop_basket_checkout: false,
+      max_marketplace_items: { value: 25, unlimited: false },
+      restaurant_menu_ordering: true,
+      restaurant_table_booking: true,
+      max_menu_items: { value: 150, unlimited: false },
+      can_use_pos: true,
+      pnd_dispatch: true,
+      can_accept_bookings: true,
+      hotel_multi_room: false,
+      max_bookable_resources: { value: 12, unlimited: false },
+      can_use_seat_builder: false,
+      print_order: false,
+      print_custom_digital: false,
+      counter_qr_posters: true,
+      staffing_enabled: true,
+      max_staff: { value: 4, unlimited: false },
+      can_post_bulletin: true,
+      monthly_bulletin_posts: { value: 8, unlimited: false },
+      max_active_bulletins: { value: 8, unlimited: false },
+      featured_boost_enabled: true,
+      active_boost_slots: { value: 1, unlimited: false },
+    },
+  }),
+  buildTemplate({
+    id: 'print_digital_pro',
+    name: 'Print & Digital Pro',
+    badge: 'Base Plan',
+    description:
+      'Online PDF/photo print desk, custom flex/design quoting, Counter POS & envelope delivery.',
+    is_addon: false,
+    primaryVertical: 'print_digital',
+    patch: {
+      title: 'Print & Digital Pro',
+      slug: 'print-digital-pro',
+      tagline: 'Online print orders, custom flex quotes, Counter POS & rider pickup.',
+      info: 'Purpose-built for copy centres, photo labs, and digital print shops managing remote file uploads and counter billing.',
+      is_addon: false,
+      plan_scope: 'print_pro',
+      applicable_roles: ['owner', 'business_owner'],
+      applicable_root_keys: ['print_digital'],
+      prices: [
+        {
+          localKey: 'tpl-print-pro-30',
+          duration_label: 'Monthly',
+          duration_days: 30,
+          price_inr: 399,
+          compare_at_inr: 499,
+          is_default: true,
+          is_active: true,
+          sort_order: 10,
+        },
+        {
+          localKey: 'tpl-print-pro-365',
+          duration_label: 'Annual',
+          duration_days: 365,
+          price_inr: 3999,
+          compare_at_inr: 4788,
+          is_default: false,
+          is_active: true,
+          sort_order: 20,
+        },
+      ],
+      trial_days: 7,
+      auto_trial_on_approval: true,
+      max_listings: { value: 2, unlimited: false },
+      max_real_estate_listings: { value: 0, unlimited: false },
+      real_estate_poly: false,
+      max_gallery_photos: { value: 10, unlimited: false },
+      max_360_views: { value: 1, unlimited: false },
+      online_payment: true,
+      shop_basket_checkout: true,
+      max_marketplace_items: { value: 60, unlimited: false },
+      restaurant_menu_ordering: false,
+      restaurant_table_booking: false,
+      max_menu_items: { value: 0, unlimited: false },
+      can_use_pos: true,
+      pnd_dispatch: true,
+      can_accept_bookings: false,
+      hotel_multi_room: false,
+      max_bookable_resources: { value: 0, unlimited: false },
+      can_use_seat_builder: false,
+      print_order: true,
+      print_custom_digital: true,
+      counter_qr_posters: true,
+      staffing_enabled: true,
+      max_staff: { value: 3, unlimited: false },
+      can_post_bulletin: true,
+      monthly_bulletin_posts: { value: 5, unlimited: false },
+      max_active_bulletins: { value: 5, unlimited: false },
+      featured_boost_enabled: true,
+      active_boost_slots: { value: 1, unlimited: false },
+    },
+  }),
+  buildTemplate({
+    id: 'agent_pro_real_estate',
+    name: 'Agent Pro (Real Estate)',
+    badge: 'Base Plan',
+    description:
+      '15 reusable active property slots, interactive land boundary polygons, 360° tours & team seats.',
+    is_addon: false,
+    primaryVertical: 'real_estate',
+    patch: {
+      title: 'Agent Pro (Real Estate)',
+      slug: 'agent-pro-real-estate',
+      tagline: '15 reusable active property slots with boundary polygons & 360° tours.',
+      info: 'Designed for verified real estate brokers and developers publishing land plots, homes, and commercial leases.',
+      is_addon: false,
+      plan_scope: 'real_estate_agent',
+      is_popular: true,
+      applicable_roles: ['owner', 'business_owner'],
+      applicable_root_keys: ['real_estate'],
+      prices: [
+        {
+          localKey: 'tpl-agent-pro-30',
+          duration_label: 'Monthly',
+          duration_days: 30,
+          price_inr: 699,
+          compare_at_inr: 899,
+          is_default: true,
+          is_active: true,
+          sort_order: 10,
+        },
+        {
+          localKey: 'tpl-agent-pro-90',
+          duration_label: 'Quarterly',
+          duration_days: 90,
+          price_inr: 1899,
+          compare_at_inr: 2097,
+          is_default: false,
+          is_active: true,
+          sort_order: 20,
+        },
+        {
+          localKey: 'tpl-agent-pro-365',
+          duration_label: 'Annual',
+          duration_days: 365,
+          price_inr: 6999,
+          compare_at_inr: 8388,
+          is_default: false,
+          is_active: true,
+          sort_order: 30,
+        },
+      ],
+      trial_days: 0,
+      auto_trial_on_approval: false,
+      max_listings: { value: 1, unlimited: false },
+      max_real_estate_listings: { value: 15, unlimited: false },
+      real_estate_poly: true,
+      max_gallery_photos: { value: 15, unlimited: false },
+      max_360_views: { value: 4, unlimited: false },
+      online_payment: false,
+      shop_basket_checkout: false,
+      max_marketplace_items: { value: 0, unlimited: false },
+      restaurant_menu_ordering: false,
+      restaurant_table_booking: false,
+      max_menu_items: { value: 0, unlimited: false },
+      can_use_pos: false,
+      pnd_dispatch: false,
+      can_accept_bookings: true,
+      hotel_multi_room: false,
+      max_bookable_resources: { value: 2, unlimited: false },
+      can_use_seat_builder: false,
+      print_order: false,
+      print_custom_digital: false,
+      counter_qr_posters: true,
+      staffing_enabled: true,
+      max_staff: { value: 3, unlimited: false },
+      can_post_bulletin: true,
+      monthly_bulletin_posts: { value: 10, unlimited: false },
+      max_active_bulletins: { value: 10, unlimited: false },
+      featured_boost_enabled: true,
+      active_boost_slots: { value: 2, unlimited: false },
+    },
+  }),
+  buildTemplate({
+    id: 'addon_property_pack_5',
+    name: '+5 Property Slots (Add-On)',
+    badge: 'Stackable Add-On',
+    description:
+      'Stack +5 reusable Real Estate property slots + boundary polygons (stackable up to 5×).',
+    is_addon: true,
+    primaryVertical: 'real_estate',
+    patch: {
+      title: '+5 Property Slots (Add-On)',
+      slug: 'addon-property-pack-5',
+      tagline: 'Add +5 active Real Estate slots & boundary polygons onto any plan.',
+      info: 'Stacks additively onto your Base Plan or Free Tier (up to 5× for +25 extra active properties). Co-terms cleanly with your base cycle.',
+      is_addon: true,
+      addon_type: 'property_pack',
+      plan_scope: 'addon_pack',
+      addon_duration_mode: 'co_term_with_base',
+      addon_applies_to: 'account',
+      max_stack_qty: 5,
+      eligible_base_scope: 'any_including_free',
+      eligible_base_plan_ids: [],
+      prorate_coterm: true,
+      applicable_roles: ['owner', 'business_owner'],
+      applicable_root_keys: ['real_estate'],
+      prices: [
+        {
+          localKey: 'tpl-addon-re5-30',
+          duration_label: 'Monthly',
+          duration_days: 30,
+          price_inr: 399,
+          compare_at_inr: 499,
+          is_default: true,
+          is_active: true,
+          sort_order: 10,
+        },
+      ],
+      max_real_estate_listings: { value: 5, unlimited: false },
+      real_estate_poly: true,
+    },
+  }),
+  buildTemplate({
+    id: 'addon_counter_pos',
+    name: 'Counter POS Desk (Add-On)',
+    badge: 'Stackable Add-On',
+    description:
+      'Unlock /workspace/pos rapid billing, cash shifts & 80mm thermal receipts on any Base Plan.',
+    is_addon: true,
+    primaryVertical: '*',
+    patch: {
+      title: 'Counter POS Desk (Add-On)',
+      slug: 'addon-counter-pos',
+      tagline: 'Unlock rapid Counter POS billing & cash shifts on top of any plan.',
+      info: 'Enables the full /workspace/pos register, UPI/cash tender tracking, and thermal receipts across your storefronts.',
+      is_addon: true,
+      addon_type: 'pos_desk',
+      plan_scope: 'addon_pack',
+      addon_duration_mode: 'co_term_with_base',
+      addon_applies_to: 'account',
+      max_stack_qty: 1,
+      eligible_base_scope: 'any_including_free',
+      eligible_base_plan_ids: [],
+      prorate_coterm: true,
+      applicable_roles: ['owner', 'business_owner'],
+      applicable_root_keys: ['*'],
+      prices: [
+        {
+          localKey: 'tpl-addon-pos-30',
+          duration_label: 'Monthly',
+          duration_days: 30,
+          price_inr: 249,
+          compare_at_inr: 299,
+          is_default: true,
+          is_active: true,
+          sort_order: 10,
+        },
+      ],
+      can_use_pos: true,
+    },
+  }),
+] as const;
+
+// =============================================================================
+// 4. BIDIRECTIONAL HYDRATE & SERIALIZE
+// =============================================================================
+
 /**
  * Hydrates a live `subscription_plans` row + its `subscription_plan_prices`
  * rows into a clean, normalized `PlanFormState`.
@@ -450,6 +1395,20 @@ export function hydratePlanFormState(
     : Array.isArray(planMeta.highlights)
       ? asStringArray(planMeta.highlights)
       : [];
+
+  // v40-C1 Add-on & co-term fields
+  const addonDurationMode = normalizeAddonDurationMode(plan.addon_duration_mode);
+  const addonAppliesTo = normalizeAddonAppliesTo(plan.addon_applies_to);
+  const maxStackQty = Math.max(
+    1,
+    Math.floor(Number(plan.max_stack_qty ?? 1) || 1)
+  );
+  const eligibleBaseScope = normalizeEligibleBaseScope(plan.eligible_base_scope);
+  const eligibleBasePlanIds =
+    eligibleBaseScope === 'specific_plans'
+      ? asStringArray(plan.eligible_base_plan_ids)
+      : [];
+  const prorateCoterm = plan.prorate_coterm !== false;
 
   // Prices hydration + fallback synthesis
   const normalizedPrices: PlanPriceTierDraft[] = prices.map((p, idx) => {
@@ -549,8 +1508,8 @@ export function hydratePlanFormState(
   const fallbackMarketplace = isAddon ? 0 : isDefaultFree ? 5 : 20;
   const fallbackMenu = isAddon ? 0 : isDefaultFree ? 5 : 25;
   const fallbackBookable = isAddon ? 0 : isDefaultFree ? 0 : 3;
-  const fallbackStaff = isAddon ? 0 : 0;
-  const fallbackBulletin = isAddon ? 0 : 0;
+  const fallbackStaff = 0;
+  const fallbackBulletin = 0;
 
   // Storefronts & Media
   const maxListings = parseQuotaFromSources(
@@ -570,7 +1529,6 @@ export function hydratePlanFormState(
     false
   );
 
-  // For top-level integer columns, check JSONB first so `-1` / `null` (Unlimited) isn't masked
   const maxGalleryPhotos = parseQuotaFromSources(
     [
       ent.max_gallery_photos,
@@ -618,11 +1576,22 @@ export function hydratePlanFormState(
     false
   );
   const maxMenuItems = parseQuotaFromSources(
-    [lim.max_menu_items, ent.max_marketplace_items, lim.max_marketplace_items],
+    [
+      lim.max_menu_items,
+      ent.max_menu_items,
+      isAddon ? undefined : ent.max_marketplace_items,
+      isAddon ? undefined : lim.max_marketplace_items,
+    ],
     fallbackMenu
   );
   const canUsePos = readBoolFlag(
-    [plan.can_use_pos, ent.can_use_pos, ent.pos_counter, feat.can_use_pos, feat.pos_counter],
+    [
+      plan.can_use_pos,
+      ent.can_use_pos,
+      ent.pos_counter,
+      feat.can_use_pos,
+      feat.pos_counter,
+    ],
     false
   );
   const pndDispatch = readBoolFlag(
@@ -636,7 +1605,9 @@ export function hydratePlanFormState(
 
   // Bookings & Print
   const canAcceptBookings = readBoolFlag(
-    [plan.can_accept_bookings, ent.bookings, feat.booking_slots],
+    isAddon
+      ? [ent.bookings, feat.booking_slots, feat.table_bookings]
+      : [plan.can_accept_bookings, ent.bookings, feat.booking_slots, feat.table_bookings],
     false
   );
   const hotelMultiRoom = readBoolFlag(
@@ -646,6 +1617,7 @@ export function hydratePlanFormState(
   const maxBookableResources = parseQuotaFromSources(
     [
       entBookings.limit,
+      lim.max_bookable_resources,
       lim.max_booking_resources,
       isAddon ? undefined : plan.max_bookable_resources,
     ],
@@ -692,6 +1664,7 @@ export function hydratePlanFormState(
   const maxActiveBulletins = parseQuotaFromSources(
     [
       isAddon ? undefined : plan.max_active_bulletins,
+      lim.max_active_bulletins,
       entBulletins.limit,
       lim.max_monthly_bulletins,
     ],
@@ -699,7 +1672,9 @@ export function hydratePlanFormState(
     monthlyBulletinPosts.unlimited
   );
   const canPostBulletin = readBoolFlag(
-    [plan.can_post_bulletin, ent.bulletins, feat.bulletin_posting],
+    isAddon
+      ? [ent.bulletins, feat.bulletin_posting]
+      : [plan.can_post_bulletin, ent.bulletins, feat.bulletin_posting],
     !isAddon && (monthlyBulletinPosts.unlimited || monthlyBulletinPosts.value > 0)
   );
   const maxImagesPerPost = Math.max(
@@ -707,7 +1682,11 @@ export function hydratePlanFormState(
     Math.min(
       10,
       Math.floor(
-        Number(entBulletins.max_images ?? plan.max_images_per_post ?? (isAddon ? 0 : 3))
+        Number(
+          entBulletins.max_images ??
+            plan.max_images_per_post ??
+            (isAddon ? 0 : 3)
+        )
       )
     )
   );
@@ -728,6 +1707,7 @@ export function hydratePlanFormState(
   const featuredBoostEnabled = readBoolFlag(
     [
       ent.featured_boost,
+      feat.featured_boost,
       feat.featured_map_pin,
       feat.featured_slot_requests,
     ],
@@ -771,6 +1751,13 @@ export function hydratePlanFormState(
       ? 0
       : Number(plan.sort_order ?? plan.display_order ?? 10),
 
+    addon_duration_mode: addonDurationMode,
+    addon_applies_to: addonAppliesTo,
+    max_stack_qty: maxStackQty,
+    eligible_base_scope: eligibleBaseScope,
+    eligible_base_plan_ids: eligibleBasePlanIds,
+    prorate_coterm: prorateCoterm,
+
     applicable_roles: applicableRoles,
     applicable_root_keys: applicableRootKeys,
     applicable_category_ids: applicableCategoryIds,
@@ -782,7 +1769,8 @@ export function hydratePlanFormState(
     target_user_ids: targetUserIds,
 
     prices: normalizedPrices,
-    trial_days: isDefaultFree || isAddon ? 0 : Math.max(0, Number(plan.trial_days ?? 0)),
+    trial_days:
+      isDefaultFree || isAddon ? 0 : Math.max(0, Number(plan.trial_days ?? 0)),
     auto_trial_on_approval:
       !isDefaultFree && !isAddon && Boolean(plan.auto_trial_on_approval),
     grace_period_days: Math.max(
@@ -835,7 +1823,10 @@ function quotaToLimit(q: PlanQuotaField): number {
   return q.unlimited ? -1 : Math.max(0, Math.floor(q.value || 0));
 }
 
-function quotaToNonNegativeColumn(q: PlanQuotaField, unlimitedProxy = 999): number {
+function quotaToNonNegativeColumn(
+  q: PlanQuotaField,
+  unlimitedProxy = 999
+): number {
   return q.unlimited ? unlimitedProxy : Math.max(0, Math.floor(q.value || 0));
 }
 
@@ -845,8 +1836,8 @@ function isPositiveQuota(q: PlanQuotaField): boolean {
 
 /**
  * Serializes `PlanFormState` into atomic `{ planPayload, priceRows }`
- * keeping all top-level columns + `entitlements` + `features` + `limits`
- * synchronized in lockstep.
+ * keeping all top-level columns + v40-C1 add-on rules + `entitlements` +
+ * `features` + `limits` synchronized in lockstep.
  */
 export function serializePlanFormState(
   state: PlanFormState
@@ -884,6 +1875,25 @@ export function serializePlanFormState(
   const sortOrder = isDefaultFree
     ? 0
     : Math.max(0, Math.floor(Number(state.sort_order) || 0));
+
+  // v40-C1 Add-on & Co-Term metadata
+  const addonDurationMode: AddonDurationMode = isAddon
+    ? normalizeAddonDurationMode(state.addon_duration_mode)
+    : 'co_term_with_base';
+  const addonAppliesTo: AddonAppliesTo = isAddon
+    ? normalizeAddonAppliesTo(state.addon_applies_to)
+    : 'account';
+  const maxStackQty = isAddon
+    ? Math.max(1, Math.min(50, Math.floor(Number(state.max_stack_qty) || 1)))
+    : 1;
+  const eligibleBaseScope: EligibleBaseScope = isAddon
+    ? normalizeEligibleBaseScope(state.eligible_base_scope)
+    : 'any_including_free';
+  const eligibleBasePlanIds =
+    isAddon && eligibleBaseScope === 'specific_plans'
+      ? Array.from(new Set(state.eligible_base_plan_ids.filter(Boolean)))
+      : [];
+  const prorateCoterm = isAddon ? Boolean(state.prorate_coterm) : true;
 
   // Normalize price rows & locate default active slab
   const rawPrices =
@@ -1044,6 +2054,7 @@ export function serializePlanFormState(
     if (state.online_payment) {
       entitlements.online_payment = { enabled: true, limit: null };
       features.online_payment = true;
+      features.online_payments = true;
     }
     if (state.shop_basket_checkout) {
       features.shop_basket_checkout = true;
@@ -1062,6 +2073,7 @@ export function serializePlanFormState(
       features.restaurant_table_booking = true;
     }
     if (isPositiveQuota(state.max_menu_items)) {
+      entitlements.max_menu_items = quotaToEnt(state.max_menu_items);
       limits.max_menu_items = quotaToLimit(state.max_menu_items);
     }
     if (state.can_use_pos) {
@@ -1076,14 +2088,16 @@ export function serializePlanFormState(
       features.pick_n_drop_merchant_dispatch = true;
     }
 
-    if (state.can_accept_bookings) {
+    if (state.can_accept_bookings || isPositiveQuota(state.max_bookable_resources)) {
       const bCap = isPositiveQuota(state.max_bookable_resources)
         ? quotaToEnt(state.max_bookable_resources)
         : null;
       entitlements.bookings = { enabled: true, limit: bCap };
       features.booking_slots = true;
+      features.table_bookings = true;
     }
     if (isPositiveQuota(state.max_bookable_resources)) {
+      limits.max_bookable_resources = quotaToLimit(state.max_bookable_resources);
       limits.max_booking_resources = quotaToLimit(state.max_bookable_resources);
     }
     if (state.hotel_multi_room) {
@@ -1133,6 +2147,9 @@ export function serializePlanFormState(
         limits.max_monthly_bulletins = quotaToLimit(
           state.monthly_bulletin_posts
         );
+        limits.max_active_bulletins = quotaToLimit(
+          state.monthly_bulletin_posts
+        );
       }
     }
     if (state.featured_boost_enabled || isPositiveQuota(state.active_boost_slots)) {
@@ -1144,6 +2161,7 @@ export function serializePlanFormState(
         limit: boostCap,
         monthly_limit: boostCap,
       };
+      features.featured_boost = true;
       features.featured_map_pin = true;
       features.featured_slot_requests = true;
       if (isPositiveQuota(state.active_boost_slots)) {
@@ -1155,9 +2173,11 @@ export function serializePlanFormState(
     }
     if (state.auto_verify_listings) {
       entitlements.auto_verify_listings = true;
+      features.auto_verify_listings = true;
     }
     if (state.auto_verify_bulletins) {
       entitlements.auto_verify_bulletins = true;
+      features.auto_verify_bulletins = true;
     }
   } else {
     // BASE PLAN MODE: Write complete canonical 3-way entitlements, features & limits
@@ -1170,6 +2190,13 @@ export function serializePlanFormState(
       : 0;
     const bulLimQuota = state.can_post_bulletin
       ? quotaToLimit(state.monthly_bulletin_posts)
+      : 0;
+    const activeBulLimQuota = state.can_post_bulletin
+      ? quotaToLimit(
+          isPositiveQuota(state.max_active_bulletins)
+            ? state.max_active_bulletins
+            : state.monthly_bulletin_posts
+        )
       : 0;
     const bookEntQuota = state.can_accept_bookings
       ? quotaToEnt(state.max_bookable_resources)
@@ -1193,6 +2220,7 @@ export function serializePlanFormState(
       max_listings: quotaToEnt(state.max_listings),
       max_real_estate_listings: quotaToEnt(state.max_real_estate_listings),
       max_marketplace_items: quotaToEnt(state.max_marketplace_items),
+      max_menu_items: quotaToEnt(state.max_menu_items),
       max_gallery_photos: quotaToEnt(state.max_gallery_photos),
       max_360_views: panoEntQuota,
       can_use_pos: Boolean(state.can_use_pos),
@@ -1238,12 +2266,14 @@ export function serializePlanFormState(
       pos_counter: Boolean(state.can_use_pos),
       can_use_pos: Boolean(state.can_use_pos),
       online_payment: Boolean(state.online_payment),
+      online_payments: Boolean(state.online_payment),
       shop_basket_checkout: Boolean(state.shop_basket_checkout),
       restaurant_menu_ordering: Boolean(state.restaurant_menu_ordering),
       restaurant_table_booking: Boolean(state.restaurant_table_booking),
       print_online_orders: Boolean(state.print_order),
       print_custom_digital: Boolean(state.print_custom_digital),
       booking_slots: Boolean(state.can_accept_bookings),
+      table_bookings: Boolean(state.can_accept_bookings),
       hotel_multi_room: Boolean(state.hotel_multi_room),
       seat_builder: Boolean(state.can_use_seat_builder),
       pick_n_drop_dispatch: Boolean(state.pnd_dispatch),
@@ -1254,9 +2284,12 @@ export function serializePlanFormState(
       bulletin_posting: Boolean(state.can_post_bulletin),
       panorama_360: panoEnabled,
       panorama_360_showcase: panoEnabled,
+      featured_boost: Boolean(state.featured_boost_enabled),
       featured_map_pin: Boolean(state.featured_boost_enabled),
       featured_slot_requests: Boolean(state.featured_boost_enabled),
       counter_qr_posters: Boolean(state.counter_qr_posters),
+      auto_verify_listings: Boolean(state.auto_verify_listings),
+      auto_verify_bulletins: Boolean(state.auto_verify_bulletins),
     };
 
     limits = {
@@ -1266,9 +2299,11 @@ export function serializePlanFormState(
       max_marketplace_items: quotaToLimit(state.max_marketplace_items),
       max_catalogue_items: quotaToLimit(state.max_marketplace_items),
       max_menu_items: quotaToLimit(state.max_menu_items),
+      max_bookable_resources: bookLimQuota,
       max_booking_resources: bookLimQuota,
       max_staff_members: staffLimQuota,
       max_monthly_bulletins: bulLimQuota,
+      max_active_bulletins: activeBulLimQuota,
       max_media_per_listing: quotaToLimit(state.max_gallery_photos),
       max_gallery_photos: quotaToLimit(state.max_gallery_photos),
       max_360_views: panoLimQuota,
@@ -1313,6 +2348,12 @@ export function serializePlanFormState(
     is_archived: isDefaultFree ? false : Boolean(state.is_archived),
     is_addon: isAddon,
     addon_type: isAddon ? state.addon_type || 'custom' : null,
+    addon_duration_mode: addonDurationMode,
+    addon_applies_to: addonAppliesTo,
+    max_stack_qty: maxStackQty,
+    eligible_base_scope: eligibleBaseScope,
+    eligible_base_plan_ids: eligibleBasePlanIds,
+    prorate_coterm: prorateCoterm,
     is_custom_plan: isCustomPlan,
     is_featured: isFeatured,
     is_popular: Boolean(state.is_popular),
@@ -1359,6 +2400,436 @@ export function serializePlanFormState(
   };
 }
 
+// =============================================================================
+// 5. PURE PREVIEW HELPERS (STACK SIMULATOR & CO-TERM PRORATION)
+// =============================================================================
+
+export interface StackedEntitlementDiff {
+  key: string;
+  label: string;
+  kind: 'quota' | 'feature';
+  scopeLabel?: 'Account-wide' | 'Per Listing';
+  baseDisplay: string;
+  addonDisplay: string;
+  effectiveDisplay: string;
+  formulaText: string;
+}
+
+export interface StackedEntitlementsResult {
+  effective: PlanFormState;
+  stackQty: number;
+  diffs: StackedEntitlementDiff[];
+  summaryLines: string[];
+}
+
+function addQuotaFields(
+  base: PlanQuotaField,
+  delta: PlanQuotaField,
+  stackQty: number
+): PlanQuotaField {
+  if (base.unlimited || delta.unlimited) {
+    return { value: Math.max(base.value, delta.value, 1), unlimited: true };
+  }
+  const addVal = Math.max(0, Math.floor(delta.value || 0)) * stackQty;
+  return {
+    value: Math.max(0, Math.floor(base.value || 0)) + addVal,
+    unlimited: false,
+  };
+}
+
+/**
+ * Mirrors the exact SQL `get_effective_entitlements()` Layer 1 + Layer 2 math:
+ * - Numeric quotas: Base + SUM(Add-On delta * stackQty) with sticky Unlimited
+ * - Boolean capabilities: Logical OR (Base || Add-On) — Add-On only unlocks
+ */
+export function computeStackedEntitlements(
+  basePlanState: PlanFormState,
+  addonState: PlanFormState,
+  stackQty = 1
+): StackedEntitlementsResult {
+  const safeQty = Math.max(1, Math.floor(Number(stackQty) || 1));
+
+  const max_listings = addQuotaFields(
+    basePlanState.max_listings,
+    addonState.max_listings,
+    safeQty
+  );
+  const max_real_estate_listings = addQuotaFields(
+    basePlanState.max_real_estate_listings,
+    addonState.max_real_estate_listings,
+    safeQty
+  );
+  const max_gallery_photos = addQuotaFields(
+    basePlanState.max_gallery_photos,
+    addonState.max_gallery_photos,
+    safeQty
+  );
+  const max_360_views = addQuotaFields(
+    basePlanState.max_360_views,
+    addonState.max_360_views,
+    safeQty
+  );
+  const max_marketplace_items = addQuotaFields(
+    basePlanState.max_marketplace_items,
+    addonState.max_marketplace_items,
+    safeQty
+  );
+  const max_menu_items = addQuotaFields(
+    basePlanState.max_menu_items,
+    addonState.max_menu_items,
+    safeQty
+  );
+  const max_bookable_resources = addQuotaFields(
+    basePlanState.max_bookable_resources,
+    addonState.max_bookable_resources,
+    safeQty
+  );
+  const max_staff = addQuotaFields(
+    basePlanState.max_staff,
+    addonState.max_staff,
+    safeQty
+  );
+  const monthly_bulletin_posts = addQuotaFields(
+    basePlanState.monthly_bulletin_posts,
+    addonState.monthly_bulletin_posts,
+    safeQty
+  );
+  const max_active_bulletins = addQuotaFields(
+    basePlanState.max_active_bulletins,
+    isPositiveQuota(addonState.max_active_bulletins)
+      ? addonState.max_active_bulletins
+      : addonState.monthly_bulletin_posts,
+    safeQty
+  );
+  const active_boost_slots = addQuotaFields(
+    basePlanState.active_boost_slots,
+    addonState.active_boost_slots,
+    safeQty
+  );
+
+  const real_estate_poly =
+    basePlanState.real_estate_poly || addonState.real_estate_poly;
+  const online_payment =
+    basePlanState.online_payment || addonState.online_payment;
+  const shop_basket_checkout =
+    basePlanState.shop_basket_checkout || addonState.shop_basket_checkout;
+  const restaurant_menu_ordering =
+    basePlanState.restaurant_menu_ordering ||
+    addonState.restaurant_menu_ordering;
+  const restaurant_table_booking =
+    basePlanState.restaurant_table_booking ||
+    addonState.restaurant_table_booking;
+  const can_use_pos = basePlanState.can_use_pos || addonState.can_use_pos;
+  const pnd_dispatch = basePlanState.pnd_dispatch || addonState.pnd_dispatch;
+  const can_accept_bookings =
+    basePlanState.can_accept_bookings ||
+    addonState.can_accept_bookings ||
+    isPositiveQuota(addonState.max_bookable_resources);
+  const hotel_multi_room =
+    basePlanState.hotel_multi_room || addonState.hotel_multi_room;
+  const can_use_seat_builder =
+    basePlanState.can_use_seat_builder || addonState.can_use_seat_builder;
+  const print_order = basePlanState.print_order || addonState.print_order;
+  const print_custom_digital =
+    basePlanState.print_custom_digital || addonState.print_custom_digital;
+  const counter_qr_posters =
+    basePlanState.counter_qr_posters || addonState.counter_qr_posters;
+  const staffing_enabled =
+    basePlanState.staffing_enabled ||
+    addonState.staffing_enabled ||
+    isPositiveQuota(addonState.max_staff);
+  const can_post_bulletin =
+    basePlanState.can_post_bulletin ||
+    addonState.can_post_bulletin ||
+    isPositiveQuota(addonState.monthly_bulletin_posts);
+  const allow_youtube = basePlanState.allow_youtube || addonState.allow_youtube;
+  const featured_boost_enabled =
+    basePlanState.featured_boost_enabled ||
+    addonState.featured_boost_enabled ||
+    isPositiveQuota(addonState.active_boost_slots);
+  const auto_verify_listings =
+    basePlanState.auto_verify_listings || addonState.auto_verify_listings;
+  const auto_verify_bulletins =
+    basePlanState.auto_verify_bulletins || addonState.auto_verify_bulletins;
+
+  const effective: PlanFormState = {
+    ...basePlanState,
+    max_listings,
+    max_real_estate_listings,
+    real_estate_poly,
+    max_gallery_photos,
+    max_360_views,
+    online_payment,
+    shop_basket_checkout,
+    max_marketplace_items,
+    restaurant_menu_ordering,
+    restaurant_table_booking,
+    max_menu_items,
+    can_use_pos,
+    pnd_dispatch,
+    can_accept_bookings,
+    hotel_multi_room,
+    max_bookable_resources,
+    can_use_seat_builder,
+    print_order,
+    print_custom_digital,
+    counter_qr_posters,
+    staffing_enabled,
+    max_staff,
+    can_post_bulletin,
+    monthly_bulletin_posts,
+    max_active_bulletins,
+    max_images_per_post: Math.max(
+      basePlanState.max_images_per_post,
+      addonState.max_images_per_post
+    ),
+    allow_youtube,
+    featured_boost_enabled,
+    active_boost_slots,
+    auto_verify_listings,
+    auto_verify_bulletins,
+  };
+
+  const diffs: StackedEntitlementDiff[] = [];
+
+  const pushQuotaDiff = (
+    key: PlanQuotaKey,
+    baseQ: PlanQuotaField,
+    addonQ: PlanQuotaField,
+    effQ: PlanQuotaField
+  ) => {
+    if (!isPositiveQuota(addonQ)) return;
+    const meta = QUOTA_SCOPE_META[key];
+    const baseStr = formatQuotaLabel(baseQ);
+    const addUnit = addonQ.unlimited
+      ? 'Unlimited'
+      : safeQty > 1
+        ? `${addonQ.value} × ${safeQty}`
+        : String(addonQ.value);
+    const effStr = formatQuotaLabel(effQ);
+    const formulaText = baseQ.unlimited
+      ? `${meta.label}: Unlimited (Base Plan already Unlimited)`
+      : addonQ.unlimited
+        ? `${meta.label}: ${baseStr} + Unlimited = Unlimited`
+        : `${meta.label}: ${baseStr} + ${addUnit} = ${effStr}`;
+    diffs.push({
+      key,
+      label: meta.label,
+      kind: 'quota',
+      scopeLabel: meta.scopeLabel,
+      baseDisplay: baseStr,
+      addonDisplay: addonQ.unlimited ? '+Unlimited' : `+${addUnit}`,
+      effectiveDisplay: effStr,
+      formulaText,
+    });
+  };
+
+  pushQuotaDiff(
+    'max_listings',
+    basePlanState.max_listings,
+    addonState.max_listings,
+    max_listings
+  );
+  pushQuotaDiff(
+    'max_real_estate_listings',
+    basePlanState.max_real_estate_listings,
+    addonState.max_real_estate_listings,
+    max_real_estate_listings
+  );
+  pushQuotaDiff(
+    'max_staff_members',
+    basePlanState.max_staff,
+    addonState.max_staff,
+    max_staff
+  );
+  pushQuotaDiff(
+    'monthly_bulletin_posts',
+    basePlanState.monthly_bulletin_posts,
+    addonState.monthly_bulletin_posts,
+    monthly_bulletin_posts
+  );
+  pushQuotaDiff(
+    'active_boost_slots',
+    basePlanState.active_boost_slots,
+    addonState.active_boost_slots,
+    active_boost_slots
+  );
+  pushQuotaDiff(
+    'max_gallery_photos',
+    basePlanState.max_gallery_photos,
+    addonState.max_gallery_photos,
+    max_gallery_photos
+  );
+  pushQuotaDiff(
+    'max_360_views',
+    basePlanState.max_360_views,
+    addonState.max_360_views,
+    max_360_views
+  );
+  pushQuotaDiff(
+    'max_marketplace_items',
+    basePlanState.max_marketplace_items,
+    addonState.max_marketplace_items,
+    max_marketplace_items
+  );
+  pushQuotaDiff(
+    'max_menu_items',
+    basePlanState.max_menu_items,
+    addonState.max_menu_items,
+    max_menu_items
+  );
+  pushQuotaDiff(
+    'max_bookable_resources',
+    basePlanState.max_bookable_resources,
+    addonState.max_bookable_resources,
+    max_bookable_resources
+  );
+
+  const pushFeatureDiff = (
+    key: string,
+    label: string,
+    baseOn: boolean,
+    addonOn: boolean
+  ) => {
+    if (!addonOn) return;
+    diffs.push({
+      key,
+      label,
+      kind: 'feature',
+      baseDisplay: baseOn ? 'Included' : 'Off',
+      addonDisplay: 'Unlock',
+      effectiveDisplay: 'Enabled',
+      formulaText: baseOn
+        ? `${label}: Already included in Base Plan`
+        : `${label}: Unlocked by Add-On`,
+    });
+  };
+
+  pushFeatureDiff('can_use_pos', 'Counter POS Desk', basePlanState.can_use_pos, addonState.can_use_pos);
+  pushFeatureDiff('online_payment', 'Online UPI Payments', basePlanState.online_payment, addonState.online_payment);
+  pushFeatureDiff('shop_basket_checkout', 'Shop Basket Checkout', basePlanState.shop_basket_checkout, addonState.shop_basket_checkout);
+  pushFeatureDiff('restaurant_menu_ordering', 'Restaurant Digital Menu', basePlanState.restaurant_menu_ordering, addonState.restaurant_menu_ordering);
+  pushFeatureDiff('restaurant_table_booking', 'Dine-In Table Booking', basePlanState.restaurant_table_booking, addonState.restaurant_table_booking);
+  pushFeatureDiff('pnd_dispatch', 'Pick N Drop Dispatch', basePlanState.pnd_dispatch, addonState.pnd_dispatch);
+  pushFeatureDiff('can_accept_bookings', 'Online Bookings Engine', basePlanState.can_accept_bookings, addonState.can_accept_bookings);
+  pushFeatureDiff('hotel_multi_room', 'Multi-Room Hotel Inventory', basePlanState.hotel_multi_room, addonState.hotel_multi_room);
+  pushFeatureDiff('can_use_seat_builder', '2D Bus Seat Map Builder', basePlanState.can_use_seat_builder, addonState.can_use_seat_builder);
+  pushFeatureDiff('print_order', 'Online Print Ordering', basePlanState.print_order, addonState.print_order);
+  pushFeatureDiff('print_custom_digital', 'Custom Design & Flex Quotes', basePlanState.print_custom_digital, addonState.print_custom_digital);
+  pushFeatureDiff('real_estate_poly', 'Real Estate Boundary Polygons', basePlanState.real_estate_poly, addonState.real_estate_poly);
+  pushFeatureDiff('counter_qr_posters', 'Counter & Table QR Posters', basePlanState.counter_qr_posters, addonState.counter_qr_posters);
+  pushFeatureDiff('staffing_enabled', 'Staff Delegation', basePlanState.staffing_enabled, addonState.staffing_enabled);
+  pushFeatureDiff('can_post_bulletin', 'Community Bulletins', basePlanState.can_post_bulletin, addonState.can_post_bulletin);
+  pushFeatureDiff('featured_boost_enabled', 'Featured Spotlight Boost', basePlanState.featured_boost_enabled, addonState.featured_boost_enabled);
+  pushFeatureDiff('auto_verify_listings', 'Auto-Verify Listings', basePlanState.auto_verify_listings, addonState.auto_verify_listings);
+  pushFeatureDiff('auto_verify_bulletins', 'Auto-Verify Bulletins', basePlanState.auto_verify_bulletins, addonState.auto_verify_bulletins);
+
+  return {
+    effective,
+    stackQty: safeQty,
+    diffs,
+    summaryLines: diffs.map((d) => d.formulaText),
+  };
+}
+
+export interface CotermProrationInput {
+  addonPriceInr: number;
+  addonCycleDays: number;
+  baseDaysRemaining: number;
+  prorateCoterm: boolean;
+  minFloorInr?: number;
+}
+
+export interface CotermProrationResult {
+  payableInr: number;
+  fullPriceInr: number;
+  rawProratedInr: number;
+  savingsInr: number;
+  effectiveDays: number;
+  isProrated: boolean;
+  minFloorApplied: boolean;
+  recommendCombinedRenewal: boolean;
+  breakdownText: string;
+}
+
+/**
+ * Computes co-term prorated charge for stacking an add-on onto an active base plan.
+ */
+export function computeCotermProration(
+  input: CotermProrationInput
+): CotermProrationResult {
+  const fullPriceInr = Math.max(0, Math.round(Number(input.addonPriceInr) || 0));
+  const cycleDays = Math.max(1, Math.floor(Number(input.addonCycleDays) || 30));
+  const baseDaysRemaining = Math.max(
+    0,
+    Math.floor(Number(input.baseDaysRemaining) || 0)
+  );
+  const minFloorInr = Math.max(0, Math.round(Number(input.minFloorInr ?? 29)));
+  const recommendCombinedRenewal = baseDaysRemaining < 5;
+
+  if (fullPriceInr === 0) {
+    return {
+      payableInr: 0,
+      fullPriceInr: 0,
+      rawProratedInr: 0,
+      savingsInr: 0,
+      effectiveDays: baseDaysRemaining > 0 ? baseDaysRemaining : cycleDays,
+      isProrated: false,
+      minFloorApplied: false,
+      recommendCombinedRenewal,
+      breakdownText: '₹0 (Free add-on — aligns with your active plan cycle).',
+    };
+  }
+
+  if (!input.prorateCoterm) {
+    return {
+      payableInr: fullPriceInr,
+      fullPriceInr,
+      rawProratedInr: fullPriceInr,
+      savingsInr: 0,
+      effectiveDays: baseDaysRemaining > 0 ? baseDaysRemaining : cycleDays,
+      isProrated: false,
+      minFloorApplied: false,
+      recommendCombinedRenewal,
+      breakdownText: recommendCombinedRenewal
+        ? `₹${fullPriceInr.toLocaleString('en-IN')} flat co-term fee for ${baseDaysRemaining} day${baseDaysRemaining === 1 ? '' : 's'} remaining. Fewer than 5 days left — combined base + add-on renewal recommended.`
+        : `₹${fullPriceInr.toLocaleString('en-IN')} flat co-term fee synced to your ${baseDaysRemaining}-day remaining base cycle.`,
+    };
+  }
+
+  const rawExact = (fullPriceInr / cycleDays) * baseDaysRemaining;
+  const rawProratedInr = Math.max(0, Math.round(rawExact));
+  const effectiveFloor = Math.min(fullPriceInr, minFloorInr);
+  const clamped = Math.min(fullPriceInr, Math.max(effectiveFloor, rawProratedInr));
+  const minFloorApplied = rawProratedInr < effectiveFloor && clamped === effectiveFloor;
+  const savingsInr = Math.max(0, fullPriceInr - clamped);
+
+  let breakdownText: string;
+  if (recommendCombinedRenewal) {
+    breakdownText = `₹${clamped.toLocaleString('en-IN')} prorated for ${baseDaysRemaining} day${baseDaysRemaining === 1 ? '' : 's'} remaining${minFloorApplied ? ` (₹${effectiveFloor} min checkout floor)` : ''}. Less than 5 days left on base plan — recommend renewing Base + Add-On together.`;
+  } else if (baseDaysRemaining >= cycleDays) {
+    breakdownText = `₹${clamped.toLocaleString('en-IN')} for ${cycleDays}-day cycle (capped at standard cycle price).`;
+  } else {
+    breakdownText = `₹${clamped.toLocaleString('en-IN')} prorated for ${baseDaysRemaining}/${cycleDays} remaining days${minFloorApplied ? ` (₹${effectiveFloor} minimum floor applied)` : savingsInr > 0 ? ` (save ₹${savingsInr.toLocaleString('en-IN')})` : ''}.`;
+  }
+
+  return {
+    payableInr: clamped,
+    fullPriceInr,
+    rawProratedInr,
+    savingsInr,
+    effectiveDays: baseDaysRemaining,
+    isProrated: baseDaysRemaining < cycleDays,
+    minFloorApplied,
+    recommendCombinedRenewal,
+    breakdownText,
+  };
+}
+
+// =============================================================================
+// 6. DISPLAY FORMATTERS & AUTO-HIGHLIGHTS
+// =============================================================================
+
 /**
  * Formats a PlanQuotaField into a human-friendly label (e.g. "Unlimited" or "5").
  */
@@ -1381,7 +2852,9 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
   if (isPositiveQuota(state.max_listings)) {
     lines.push(
       `${prefix}${formatQuotaLabel(state.max_listings)} Business Storefront${
-        !state.max_listings.unlimited && state.max_listings.value === 1 ? '' : 's'
+        !state.max_listings.unlimited && state.max_listings.value === 1
+          ? ''
+          : 's'
       }`
     );
   }
@@ -1404,7 +2877,10 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
   if (state.online_payment) {
     lines.push('Protected Online UPI Checkout');
   }
-  if (state.shop_basket_checkout && isPositiveQuota(state.max_marketplace_items)) {
+  if (
+    state.shop_basket_checkout &&
+    isPositiveQuota(state.max_marketplace_items)
+  ) {
     lines.push(
       `${prefix}${formatQuotaLabel(state.max_marketplace_items)} Shop & Catalogue Items`
     );
@@ -1449,12 +2925,15 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
       }`
     );
   } else if (isPositiveQuota(state.max_360_views)) {
-    lines.push(`${prefix}${formatQuotaLabel(state.max_360_views)} 360° Virtual Tour Views`);
+    lines.push(
+      `${prefix}${formatQuotaLabel(state.max_360_views)} 360° Virtual Tour Views`
+    );
   }
   if (state.featured_boost_enabled && isPositiveQuota(state.active_boost_slots)) {
     lines.push(
       `${prefix}${formatQuotaLabel(state.active_boost_slots)} Featured Spotlight Boost Slot${
-        !state.active_boost_slots.unlimited && state.active_boost_slots.value === 1
+        !state.active_boost_slots.unlimited &&
+        state.active_boost_slots.value === 1
           ? ''
           : 's'
       }`

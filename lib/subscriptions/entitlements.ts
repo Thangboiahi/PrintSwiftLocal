@@ -2,9 +2,97 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { NestedCategoryNode } from '@/lib/config/types';
+import type {
+  AddonAppliesTo,
+  AddonDurationMode,
+  EligibleBaseScope,
+} from '@/lib/subscriptions/plan-form-serializer';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { categoryNodeMatchesEntitlementScope } from '@/lib/taxonomy/categories';
 import { LISTING_VERTICALS, type ListingVertical } from '@/lib/verticals/types';
+
+export interface SubscriptionPlanAddonRules {
+  addon_duration_mode?: AddonDurationMode | null;
+  addon_applies_to?: AddonAppliesTo | null;
+  max_stack_qty?: number | null;
+  eligible_base_scope?: EligibleBaseScope | null;
+  eligible_base_plan_ids?: string[] | null;
+  prorate_coterm?: boolean | null;
+}
+
+export interface SubscriptionPlanRecord extends SubscriptionPlanAddonRules {
+  id: string;
+  slug: string;
+  name: string;
+  title?: string | null;
+  tagline?: string | null;
+  info?: string | null;
+  highlights?: string[] | null;
+  price_inr: number;
+  original_price_inr?: number | null;
+  duration_days: number;
+  billing_cycle?: string | null;
+  is_active: boolean;
+  is_archived?: boolean | null;
+  is_default_free?: boolean | null;
+  is_addon?: boolean | null;
+  addon_type?: string | null;
+  is_custom_plan?: boolean | null;
+  is_featured?: boolean | null;
+  is_popular?: boolean | null;
+  is_public_comparison?: boolean | null;
+  plan_scope?: string | null;
+  sort_order?: number | null;
+  display_order?: number | null;
+  trial_days?: number | null;
+  auto_trial_on_approval?: boolean | null;
+  grace_period_days?: number | null;
+  applicable_roles?: string[] | null;
+  applicable_root_keys?: string[] | null;
+  applicable_category_ids?: string[] | null;
+  applicable_categories?: string[] | null;
+  applicable_subcategories?: string[] | null;
+  target_verticals?: string[] | null;
+  target_scope?: 'public' | 'selected_users' | string | null;
+  target_user_ids?: string[] | null;
+  can_post_bulletin?: boolean | null;
+  monthly_bulletin_posts?: number | null;
+  max_active_bulletins?: number | null;
+  max_monthly_posts?: number | null;
+  max_images_per_post?: number | null;
+  allow_youtube?: boolean | null;
+  max_gallery_photos?: number | null;
+  max_360_views?: number | null;
+  can_accept_bookings?: boolean | null;
+  can_use_seat_builder?: boolean | null;
+  max_bookable_resources?: number | null;
+  can_use_pos?: boolean | null;
+  entitlements?: Record<string, unknown> | null;
+  features?: Record<string, unknown> | null;
+  limits?: Record<string, unknown> | null;
+}
+
+export interface UserSubscriptionRecord {
+  id: string;
+  user_id: string;
+  plan_id: string;
+  listing_id?: string | null;
+  status: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  expires_at?: string | null;
+  parent_subscription_id?: string | null;
+  stack_quantity?: number | null;
+  custom_overrides?: Record<string, unknown> | null;
+  entitlement_overrides?: Record<string, unknown> | null;
+  override_expires_at?: string | null;
+  plan?: SubscriptionPlanRecord | null;
+}
+
+export interface QuotaScopesSnapshot {
+  account_wide: string[];
+  per_listing: string[];
+}
 
 export interface FeatureToggleLimit {
   enabled: boolean;
@@ -79,6 +167,10 @@ export interface EffectiveEntitlementsSnapshot extends PlanEntitlements {
   ends_at: string | null;
   is_super_admin_bypass: boolean;
   active_plan_ids: string[];
+  /** v40-C1: Active stackable add-on plan UUIDs layered on top of Base Plan */
+  active_addon_ids?: string[];
+  /** v40-C1: Canonical Account-wide vs. Per-Listing quota scope metadata */
+  quota_scopes?: QuotaScopesSnapshot;
   /** v16b hierarchical scope: fixed L1 root_keys covered by active plans (or ['*'] for wildcard) */
   allowed_root_keys: string[];
   /** v16b hierarchical scope: specific L1/L2/L3 category UUIDs covered by active plans */
@@ -253,11 +345,15 @@ function parseNullableLimit(
 ): number | null {
   if (value === null) return null;
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return Math.max(0, Math.floor(value));
+    if (value < 0) return null;
+    return Math.floor(value);
   }
   if (typeof value === 'string' && value.trim() !== '') {
     const parsed = Number(value);
-    if (Number.isFinite(parsed)) return Math.max(0, Math.floor(parsed));
+    if (Number.isFinite(parsed)) {
+      if (parsed < 0) return null;
+      return Math.floor(parsed);
+    }
   }
   return fallback;
 }
@@ -473,6 +569,21 @@ export function normalizeEffectiveSnapshot(
     ? src.allowed_category_ids.map((id) => String(id).trim()).filter(Boolean)
     : [];
 
+  const rawQuotaScopes =
+    src.quota_scopes && typeof src.quota_scopes === 'object'
+      ? (src.quota_scopes as Record<string, unknown>)
+      : null;
+  const quotaScopes: QuotaScopesSnapshot | undefined = rawQuotaScopes
+    ? {
+        account_wide: Array.isArray(rawQuotaScopes.account_wide)
+          ? rawQuotaScopes.account_wide.map((k) => String(k))
+          : [],
+        per_listing: Array.isArray(rawQuotaScopes.per_listing)
+          ? rawQuotaScopes.per_listing.map((k) => String(k))
+          : [],
+      }
+    : undefined;
+
   return {
     ...entitlements,
     is_free_baseline:
@@ -487,6 +598,10 @@ export function normalizeEffectiveSnapshot(
     active_plan_ids: Array.isArray(src.active_plan_ids)
       ? src.active_plan_ids.map((id) => String(id))
       : [],
+    active_addon_ids: Array.isArray(src.active_addon_ids)
+      ? src.active_addon_ids.map((id) => String(id))
+      : [],
+    ...(quotaScopes ? { quota_scopes: quotaScopes } : {}),
     allowed_root_keys:
       rawAllowedRootKeys.length > 0
         ? Array.from(new Set(rawAllowedRootKeys))

@@ -85,6 +85,11 @@ export interface PublicComparisonPlan {
   is_public_comparison: boolean;
   is_addon: boolean;
   addon_type: string | null;
+  addon_duration_mode?: 'co_term_with_base' | 'independent_fixed' | 'user_choice';
+  addon_applies_to?: 'account' | 'single_listing';
+  max_stack_qty?: number;
+  eligible_base_scope?: 'any_including_free' | 'paid_base_only' | 'specific_plans';
+  prorate_coterm?: boolean;
   max_real_estate_listings: number | null;
   target_scope: string;
   trial_days: number;
@@ -190,12 +195,30 @@ export function normalizePublicComparisonPlans(
           Number(entRaw.max_real_estate_listings)
         );
       } else if (isAddon) {
-        maxRealEstateListings = addonType === 'real_estate_pack' ? 5 : 0;
+        maxRealEstateListings =
+          addonType === 'real_estate_pack' || addonType === 'property_pack'
+            ? 5
+            : 0;
       } else if (ent.max_listings === null) {
         maxRealEstateListings = null;
       } else {
         maxRealEstateListings = Math.max(0, Number(ent.max_listings ?? 2));
       }
+
+      const rawDurationMode = String(row.addon_duration_mode || '').trim();
+      const addonDurationMode: 'co_term_with_base' | 'independent_fixed' | 'user_choice' =
+        rawDurationMode === 'independent_fixed' || rawDurationMode === 'user_choice'
+          ? rawDurationMode
+          : 'co_term_with_base';
+      const addonAppliesTo: 'account' | 'single_listing' =
+        row.addon_applies_to === 'single_listing' ? 'single_listing' : 'account';
+      const rawEligibleScope = String(row.eligible_base_scope || '').trim();
+      const eligibleBaseScope: 'any_including_free' | 'paid_base_only' | 'specific_plans' =
+        rawEligibleScope === 'paid_base_only' || rawEligibleScope === 'specific_plans'
+          ? rawEligibleScope
+          : 'any_including_free';
+      const maxStackQty = Math.max(1, Math.round(Number(row.max_stack_qty || 1)));
+      const prorateCoterm = row.prorate_coterm !== false;
 
       const rawBulletinQuota = Math.max(
         0,
@@ -262,6 +285,11 @@ export function normalizePublicComparisonPlans(
         is_public_comparison: row.is_public_comparison !== false,
         is_addon: isAddon,
         addon_type: addonType,
+        addon_duration_mode: addonDurationMode,
+        addon_applies_to: addonAppliesTo,
+        max_stack_qty: maxStackQty,
+        eligible_base_scope: eligibleBaseScope,
+        prorate_coterm: prorateCoterm,
         max_real_estate_listings: maxRealEstateListings,
         target_scope: 'public',
         trial_days: Math.max(0, Number(row.trial_days || 0)),
@@ -324,55 +352,79 @@ const SEEDED_FALLBACK_ADDONS: Array<{
   slug: string;
   title: string;
   addon_type: string;
+  alt_types: string[];
   price_inr: number;
   duration_days: number;
   info: string;
   badge: string;
+  addon_duration_mode: 'co_term_with_base' | 'independent_fixed' | 'user_choice';
+  eligible_base_scope: 'any_including_free' | 'paid_base_only' | 'specific_plans';
+  max_stack_qty: number;
 }> = [
   {
     slug: 'addon-extra-storefront',
     title: '+1 Extra Business Storefront',
-    addon_type: 'extra_storefront',
+    addon_type: 'storefront_slot',
+    alt_types: ['extra_storefront'],
     price_inr: 199,
     duration_days: 30,
     info: 'Add 1 extra active permanent business storefront slot on top of any plan.',
     badge: '+1 Storefront Slot',
+    addon_duration_mode: 'co_term_with_base',
+    eligible_base_scope: 'any_including_free',
+    max_stack_qty: 5,
   },
   {
     slug: 'addon-counter-pos',
     title: 'Counter POS Desk',
-    addon_type: 'counter_pos',
+    addon_type: 'pos_desk',
+    alt_types: ['counter_pos'],
     price_inr: 149,
     duration_days: 30,
     info: 'Unlock Counter POS billing & 80mm thermal receipts on any storefront.',
     badge: 'POS Billing & Receipts',
+    addon_duration_mode: 'co_term_with_base',
+    eligible_base_scope: 'any_including_free',
+    max_stack_qty: 1,
   },
   {
     slug: 'addon-extra-staff-3',
     title: '+3 Extra Staff Seats',
-    addon_type: 'extra_staff',
+    addon_type: 'staff_seats',
+    alt_types: ['extra_staff'],
     price_inr: 149,
     duration_days: 30,
     info: 'Add 3 delegated staff member seats with role-based permissions.',
     badge: '+3 Team Seats',
+    addon_duration_mode: 'co_term_with_base',
+    eligible_base_scope: 'any_including_free',
+    max_stack_qty: 5,
   },
   {
     slug: 'addon-print-suite',
     title: 'Online Print Ordering',
-    addon_type: 'print_suite',
+    addon_type: 'print_ordering',
+    alt_types: ['print_suite'],
     price_inr: 149,
     duration_days: 30,
     info: 'Enable online document & custom print ordering for your business.',
     badge: 'Print & Digital Suite',
+    addon_duration_mode: 'co_term_with_base',
+    eligible_base_scope: 'any_including_free',
+    max_stack_qty: 1,
   },
   {
     slug: 'addon-property-pack-5',
     title: 'Property Pack (+5 Real Estate Slots)',
-    addon_type: 'real_estate_pack',
+    addon_type: 'property_pack',
+    alt_types: ['real_estate_pack'],
     price_inr: 499,
     duration_days: 30,
     info: 'Unlock 5 active Real Estate property slots (reusable when sold or rented).',
     badge: '+5 Property Slots',
+    addon_duration_mode: 'co_term_with_base',
+    eligible_base_scope: 'any_including_free',
+    max_stack_qty: 5,
   },
 ];
 
@@ -559,7 +611,7 @@ export function PricingComparisonClient({
         supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, is_addon, addon_type, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, is_addon, addon_type, addon_duration_mode, addon_applies_to, max_stack_qty, eligible_base_scope, prorate_coterm, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -767,6 +819,10 @@ export function PricingComparisonClient({
       duration_days: number;
       info: string;
       badge: string;
+      addon_duration_mode: 'co_term_with_base' | 'independent_fixed' | 'user_choice';
+      addon_applies_to: 'account' | 'single_listing';
+      eligible_base_scope: 'any_including_free' | 'paid_base_only' | 'specific_plans';
+      max_stack_qty: number;
       livePlan: PublicComparisonPlan | null;
     }> = [];
 
@@ -775,6 +831,7 @@ export function PricingComparisonClient({
       const matched =
         liveBySlug.get(seed.slug.toLowerCase()) ||
         liveByType.get(seed.addon_type.toLowerCase()) ||
+        seed.alt_types.map((t) => liveByType.get(t)).find(Boolean) ||
         null;
       if (matched) usedLiveIds.add(matched.id);
       merged.push({
@@ -786,6 +843,12 @@ export function PricingComparisonClient({
         duration_days: matched?.duration_days ?? seed.duration_days,
         info: matched?.info || seed.info,
         badge: seed.badge,
+        addon_duration_mode:
+          matched?.addon_duration_mode ?? seed.addon_duration_mode,
+        addon_applies_to: matched?.addon_applies_to ?? 'account',
+        eligible_base_scope:
+          matched?.eligible_base_scope ?? seed.eligible_base_scope,
+        max_stack_qty: matched?.max_stack_qty ?? seed.max_stack_qty,
         livePlan: matched,
       });
     }
@@ -796,11 +859,17 @@ export function PricingComparisonClient({
         id: extraLive.id,
         slug: extraLive.slug,
         title: extraLive.title,
-        addon_type: extraLive.addon_type || 'custom_addon',
+        addon_type: extraLive.addon_type || 'custom',
         price_inr: extraLive.price_inr,
         duration_days: extraLive.duration_days,
         info: extraLive.info,
         badge: 'Stackable Add-On',
+        addon_duration_mode:
+          extraLive.addon_duration_mode ?? 'co_term_with_base',
+        addon_applies_to: extraLive.addon_applies_to ?? 'account',
+        eligible_base_scope:
+          extraLive.eligible_base_scope ?? 'any_including_free',
+        max_stack_qty: extraLive.max_stack_qty ?? 1,
         livePlan: extraLive,
       });
     }
@@ -1141,7 +1210,10 @@ export function PricingComparisonClient({
                         </strong>{' '}
                         {vaultItems === null
                           ? 'Shop & Food Items'
-                          : `(+ ${vaultItems} saved drafts) Shop & Food Items`}
+                          : `(+ ${vaultItems} saved drafts) Shop & Food Items`}{' '}
+                        <span className="text-[11px] text-[var(--ps-text-muted)]">
+                          per shop
+                        </span>
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
@@ -1172,7 +1244,10 @@ export function PricingComparisonClient({
                           <>
                             Up to{' '}
                             <strong>{plan.max_bookable_resources || 1}</strong>{' '}
-                            Bookable Units
+                            Bookable Resources{' '}
+                            <span className="text-[11px] text-[var(--ps-text-muted)]">
+                              per listing
+                            </span>
                             {plan.can_use_seat_builder
                               ? ' + Visual Seat Builder'
                               : ''}
@@ -1190,7 +1265,10 @@ export function PricingComparisonClient({
                       <ImageIcon className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                       <span>
                         Up to <strong>{plan.max_gallery_photos}</strong> Gallery Photos &amp;{' '}
-                        <strong>{plan.max_360_views}</strong> 360° Views / listing
+                        <strong>{plan.max_360_views}</strong> 360° Views{' '}
+                        <span className="text-[11px] text-[var(--ps-text-muted)]">
+                          per listing
+                        </span>
                       </span>
                     </li>
                     <li
@@ -1412,7 +1490,10 @@ export function PricingComparisonClient({
               <tbody className="divide-y divide-[var(--ps-border)]/70">
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Permanent Storefronts
+                    <div>Permanent Storefronts</div>
+                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                      Account-wide
+                    </div>
                   </td>
                   {filteredPlans.map((p) => (
                     <td key={p.id} className="py-3 px-4 font-mono font-bold">
@@ -1424,7 +1505,10 @@ export function PricingComparisonClient({
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Real Estate Slots
+                    <div>Real Estate Slots</div>
+                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                      Account-wide
+                    </div>
                   </td>
                   {filteredPlans.map((p) => (
                     <td key={p.id} className="py-3 px-4 font-mono font-bold">
@@ -1442,7 +1526,10 @@ export function PricingComparisonClient({
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Shop &amp; Food Items (Active / Saved Drafts)
+                    <div>Shop &amp; Food Items (Active / Saved Drafts)</div>
+                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                      Per shop / listing
+                    </div>
                   </td>
                   {filteredPlans.map((p) => {
                     const live = p.entitlements.max_marketplace_items;
@@ -1450,7 +1537,7 @@ export function PricingComparisonClient({
                     return (
                       <td key={p.id} className="py-3 px-4 font-mono font-bold">
                         {live === null
-                          ? 'Unlimited Active / Drafts'
+                          ? 'Unlimited / shop'
                           : `${live} Active / ${savedDrafts} Drafts`}
                       </td>
                     );
@@ -1458,7 +1545,10 @@ export function PricingComparisonClient({
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Monthly Community Bulletin Shares
+                    <div>Monthly Community Bulletin Shares</div>
+                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                      Account-wide
+                    </div>
                   </td>
                   {filteredPlans.map((p) => (
                     <td key={p.id} className="py-3 px-4 font-mono font-bold">
@@ -1472,7 +1562,10 @@ export function PricingComparisonClient({
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Bookings &amp; Visual Seat Matrix
+                    <div>Bookings &amp; Visual Seat Matrix</div>
+                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                      Per listing
+                    </div>
                   </td>
                   {filteredPlans.map((p) => (
                     <td key={p.id} className="py-3 px-4">
@@ -1480,7 +1573,7 @@ export function PricingComparisonClient({
                         <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
                           <CheckCircle2 className="h-4 w-4 shrink-0" />
                           <span>
-                            {p.max_bookable_resources || 1} Units
+                            {p.max_bookable_resources || 1} Resources / listing
                             {p.can_use_seat_builder ? ' + Seat Map' : ''}
                           </span>
                         </span>
@@ -1495,17 +1588,23 @@ export function PricingComparisonClient({
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Gallery Photos &amp; 360° Media Caps
+                    <div>Gallery Photos &amp; 360° Media Caps</div>
+                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                      Per listing
+                    </div>
                   </td>
                   {filteredPlans.map((p) => (
                     <td key={p.id} className="py-3 px-4 font-mono">
-                      {p.max_gallery_photos} photos · {p.max_360_views} 360°
+                      {p.max_gallery_photos} photos · {p.max_360_views} 360° / listing
                     </td>
                   ))}
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Team &amp; Staff Seats
+                    <div>Team &amp; Staff Seats</div>
+                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                      Account-wide
+                    </div>
                   </td>
                   {filteredPlans.map((p) => {
                     const seats = p.entitlements.staffing.enabled
@@ -1640,18 +1739,35 @@ export function PricingComparisonClient({
 
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
           {stackableAddons.map((addon) => {
+            const normType = String(addon.addon_type || '').toLowerCase();
             const Icon =
-              addon.addon_type === 'extra_storefront'
+              normType === 'storefront_slot' || normType === 'extra_storefront'
                 ? Store
-                : addon.addon_type === 'counter_pos'
+                : normType === 'pos_desk' || normType === 'counter_pos'
                   ? Receipt
-                  : addon.addon_type === 'extra_staff'
+                  : normType === 'staff_seats' || normType === 'extra_staff'
                     ? Users
-                    : addon.addon_type === 'print_suite'
+                    : normType === 'print_ordering' || normType === 'print_suite'
                       ? Printer
-                      : Home;
+                      : normType === 'property_pack' || normType === 'real_estate_pack'
+                        ? Home
+                        : normType === 'boost'
+                          ? Sparkles
+                          : Layers;
             const isBusy =
               addon.livePlan && checkingOutPlanId === addon.livePlan.id;
+            const eligibilityLabel =
+              addon.eligible_base_scope === 'paid_base_only'
+                ? 'Paid Base Plan'
+                : addon.eligible_base_scope === 'specific_plans'
+                  ? 'Selected Base Plans'
+                  : 'Stacks on any plan';
+            const durationLabel =
+              addon.addon_duration_mode === 'independent_fixed'
+                ? `Fixed ${addon.duration_days}d`
+                : addon.addon_duration_mode === 'user_choice'
+                  ? `Co-term or Fixed ${addon.duration_days}d`
+                  : 'Co-termed with Base Plan';
 
             return (
               <div
@@ -1676,6 +1792,20 @@ export function PricingComparisonClient({
                     <p className="mt-1 text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
                       {addon.info}
                     </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      {eligibilityLabel}
+                    </span>
+                    <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                      {durationLabel}
+                    </span>
+                    {addon.max_stack_qty > 1 && (
+                      <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                        Up to {addon.max_stack_qty}×
+                      </span>
+                    )}
                   </div>
                 </div>
 

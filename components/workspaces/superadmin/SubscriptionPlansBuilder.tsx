@@ -225,6 +225,19 @@ export function SubscriptionPlansBuilder(
     [draftPlans]
   );
 
+  const basePlans = useMemo(
+    () =>
+      draftPlans
+        .filter((p) => !p.is_addon && !p.is_archived)
+        .sort((a, b) => {
+          if (a.is_default_free !== b.is_default_free) {
+            return a.is_default_free ? -1 : 1;
+          }
+          return a.sort_order - b.sort_order;
+        }),
+    [draftPlans]
+  );
+
   const nonFreeActivePlans = useMemo(
     () =>
       draftPlans
@@ -388,6 +401,12 @@ export function SubscriptionPlansBuilder(
       initial.is_addon = true;
       initial.plan_scope = 'addon_pack';
       initial.addon_type = 'custom';
+      initial.addon_duration_mode = 'co_term_with_base';
+      initial.addon_applies_to = 'account';
+      initial.max_stack_qty = 1;
+      initial.eligible_base_scope = 'any_including_free';
+      initial.eligible_base_plan_ids = [];
+      initial.prorate_coterm = true;
       initial.max_listings = { value: 0, unlimited: false };
       initial.max_real_estate_listings = { value: 0, unlimited: false };
       initial.real_estate_poly = false;
@@ -432,6 +451,7 @@ export function SubscriptionPlansBuilder(
       applicable_category_ids: [...plan.applicable_category_ids],
       applicable_categories: [...plan.applicable_categories],
       applicable_subcategories: [...plan.applicable_subcategories],
+      eligible_base_plan_ids: [...plan.eligible_base_plan_ids],
       target_user_ids: [...plan.target_user_ids],
       prices: plan.prices.map((p, idx) => ({
         ...p,
@@ -490,7 +510,7 @@ export function SubscriptionPlansBuilder(
         let savedRow: Record<string, unknown> | null = null;
         let lastErr: { message: string } | null = null;
 
-        while (attempts < 4) {
+        while (attempts < 8) {
           const res = await supabase
             .from('subscription_plans')
             .update(mutablePayload)
@@ -527,7 +547,7 @@ export function SubscriptionPlansBuilder(
         let savedRow: Record<string, unknown> | null = null;
         let lastErr: { message: string } | null = null;
 
-        while (attempts < 4) {
+        while (attempts < 8) {
           const res = await supabase
             .from('subscription_plans')
             .insert(mutablePayload)
@@ -933,6 +953,25 @@ export function SubscriptionPlansBuilder(
 
           {/* Sleek Compact Capability & Scope Chips */}
           <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+            {plan.is_addon && (
+              <>
+                <span className="rounded-md border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 font-bold text-indigo-700 dark:text-indigo-300">
+                  {plan.addon_duration_mode === 'independent_fixed'
+                    ? 'Fixed'
+                    : plan.addon_duration_mode === 'user_choice'
+                      ? 'Co-Term / Fixed'
+                      : 'Co-Term'}
+                </span>
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono font-semibold text-[var(--ps-text)]">
+                  Stack ×{Math.max(1, plan.max_stack_qty)}
+                </span>
+                {plan.addon_applies_to === 'single_listing' && (
+                  <span className="rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
+                    Single Listing
+                  </span>
+                )}
+              </>
+            )}
             {isPrivate && (
               <span className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/12 px-2 py-0.5 font-bold text-violet-700 dark:text-violet-300">
                 <UserCheck className="h-3 w-3" />
@@ -1084,6 +1123,7 @@ export function SubscriptionPlansBuilder(
           open={Boolean(modalState)}
           initialState={modalState}
           existingPlans={existingSlugRefs}
+          basePlans={basePlans}
           allCategories={categories}
           saving={isSaving}
           onClose={() => setModalState(null)}
