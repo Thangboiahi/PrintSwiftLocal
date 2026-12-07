@@ -55,6 +55,21 @@ export interface PayPerAreaBandSqft {
   fee_inr: number;
 }
 
+export interface PayPerIncludedFeatures {
+  max_photos: number | null;
+  allow_panorama_360?: boolean;
+  max_panorama_360?: number | null;
+  allow_boundary_polygon?: boolean;
+  allow_site_visits?: boolean;
+  allow_online_checkout?: boolean;
+  allow_pnd_delivery?: boolean;
+  allow_variants?: boolean;
+  allow_youtube?: boolean;
+  allow_entity_link?: boolean;
+  featured_included: boolean;
+  auto_verify: boolean;
+}
+
 export interface PayPerPricingConfig {
   module_key: PayPerModuleKey;
   label: string;
@@ -65,6 +80,7 @@ export interface PayPerPricingConfig {
   area_bands_sqft: PayPerAreaBandSqft[];
   min_cap_inr: number;
   max_cap_inr: number | null;
+  included_features: PayPerIncludedFeatures;
   updated_at?: string;
 }
 
@@ -161,6 +177,160 @@ export const PAY_PER_MODULE_LABELS: Record<PayPerModuleKey, string> = {
   real_estate_rent: 'Real Estate (For Rent / Lease)',
 };
 
+export const DEFAULT_PAY_PER_INCLUDED_FEATURES: Record<
+  PayPerModuleKey,
+  PayPerIncludedFeatures
+> = {
+  marketplace_item: {
+    max_photos: 6,
+    allow_online_checkout: true,
+    allow_pnd_delivery: true,
+    allow_variants: true,
+    featured_included: false,
+    auto_verify: false,
+  },
+  bulletin_post: {
+    max_photos: 6,
+    allow_youtube: true,
+    allow_entity_link: true,
+    featured_included: false,
+    auto_verify: false,
+  },
+  real_estate_sale: {
+    max_photos: 10,
+    allow_panorama_360: true,
+    max_panorama_360: 2,
+    allow_boundary_polygon: true,
+    allow_site_visits: true,
+    featured_included: false,
+    auto_verify: false,
+  },
+  real_estate_rent: {
+    max_photos: 10,
+    allow_panorama_360: true,
+    max_panorama_360: 2,
+    allow_boundary_polygon: true,
+    allow_site_visits: true,
+    featured_included: false,
+    auto_verify: false,
+  },
+};
+
+export function normalizePayPerIncludedFeatures(
+  raw: unknown,
+  moduleKey: PayPerModuleKey
+): PayPerIncludedFeatures {
+  const base = DEFAULT_PAY_PER_INCLUDED_FEATURES[moduleKey];
+  if (!raw || typeof raw !== 'object') {
+    return { ...base };
+  }
+  const obj = raw as Record<string, unknown>;
+  const parseNullableLimit = (
+    val: unknown,
+    fallbackVal: number | null | undefined
+  ): number | null => {
+    if (val === null) return null;
+    if (val === undefined || val === '') return fallbackVal ?? null;
+    const n = Math.round(Number(val));
+    return Number.isFinite(n) && n >= 0 ? n : (fallbackVal ?? null);
+  };
+
+  return {
+    max_photos: parseNullableLimit(obj.max_photos, base.max_photos),
+    allow_panorama_360:
+      typeof obj.allow_panorama_360 === 'boolean'
+        ? obj.allow_panorama_360
+        : base.allow_panorama_360,
+    max_panorama_360: parseNullableLimit(
+      obj.max_panorama_360,
+      base.max_panorama_360
+    ),
+    allow_boundary_polygon:
+      typeof obj.allow_boundary_polygon === 'boolean'
+        ? obj.allow_boundary_polygon
+        : base.allow_boundary_polygon,
+    allow_site_visits:
+      typeof obj.allow_site_visits === 'boolean'
+        ? obj.allow_site_visits
+        : base.allow_site_visits,
+    allow_online_checkout:
+      typeof obj.allow_online_checkout === 'boolean'
+        ? obj.allow_online_checkout
+        : base.allow_online_checkout,
+    allow_pnd_delivery:
+      typeof obj.allow_pnd_delivery === 'boolean'
+        ? obj.allow_pnd_delivery
+        : base.allow_pnd_delivery,
+    allow_variants:
+      typeof obj.allow_variants === 'boolean'
+        ? obj.allow_variants
+        : base.allow_variants,
+    allow_youtube:
+      typeof obj.allow_youtube === 'boolean'
+        ? obj.allow_youtube
+        : base.allow_youtube,
+    allow_entity_link:
+      typeof obj.allow_entity_link === 'boolean'
+        ? obj.allow_entity_link
+        : base.allow_entity_link,
+    featured_included:
+      typeof obj.featured_included === 'boolean'
+        ? obj.featured_included
+        : base.featured_included,
+    auto_verify:
+      typeof obj.auto_verify === 'boolean' ? obj.auto_verify : base.auto_verify,
+  };
+}
+
+export function summarizePayPerIncludedFeatures(
+  moduleKey: PayPerModuleKey,
+  features?: PayPerIncludedFeatures | null
+): string[] {
+  const f = features || DEFAULT_PAY_PER_INCLUDED_FEATURES[moduleKey];
+  const chips: string[] = [];
+
+  if (moduleKey === 'real_estate_sale' || moduleKey === 'real_estate_rent') {
+    chips.push(
+      f.max_photos === null
+        ? '∞ Gallery Photos'
+        : `${f.max_photos} Gallery Photos`
+    );
+    if (f.allow_panorama_360) {
+      chips.push(
+        f.max_panorama_360 === null
+          ? '∞ 360° Tours'
+          : `${f.max_panorama_360 ?? 2} × 360° Tours`
+      );
+    }
+    if (f.allow_boundary_polygon) chips.push('Map Boundary');
+    if (f.allow_site_visits) chips.push('Site Visits');
+  } else if (moduleKey === 'marketplace_item') {
+    chips.push(
+      f.max_photos === null
+        ? '∞ Product Photos'
+        : `${f.max_photos} Product Photos`
+    );
+    if (f.allow_online_checkout) chips.push('Online Checkout');
+    if (f.allow_pnd_delivery) chips.push('Pick N Drop');
+    if (f.allow_variants) chips.push('Size/Color Variants');
+  } else if (moduleKey === 'bulletin_post') {
+    chips.push(
+      f.max_photos === null ? '∞ Photos/Post' : `${f.max_photos} Photos/Post`
+    );
+    if (f.allow_youtube) chips.push('YouTube Video');
+    if (f.allow_entity_link) chips.push('Business/Product Link');
+  } else {
+    chips.push(f.max_photos === null ? '∞ Photos' : `${f.max_photos} Photos`);
+    if (f.allow_online_checkout) chips.push('Online Checkout');
+    if (f.allow_pnd_delivery) chips.push('Pick N Drop');
+  }
+
+  if (f.featured_included) chips.push('Featured Highlight Included');
+  if (f.auto_verify) chips.push('Auto-Publish');
+
+  return chips;
+}
+
 export function convertAreaToSqft(
   value: number | null | undefined,
   unit: PayPerAreaUnit = 'sqft'
@@ -237,6 +407,7 @@ export const DEFAULT_PAY_PER_CONFIGS: Record<
     area_bands_sqft: [],
     min_cap_inr: 29,
     max_cap_inr: 499,
+    included_features: { ...DEFAULT_PAY_PER_INCLUDED_FEATURES.marketplace_item },
   },
   bulletin_post: {
     module_key: 'bulletin_post',
@@ -266,6 +437,7 @@ export const DEFAULT_PAY_PER_CONFIGS: Record<
     area_bands_sqft: [],
     min_cap_inr: 39,
     max_cap_inr: 599,
+    included_features: { ...DEFAULT_PAY_PER_INCLUDED_FEATURES.bulletin_post },
   },
   real_estate_sale: {
     module_key: 'real_estate_sale',
@@ -299,6 +471,7 @@ export const DEFAULT_PAY_PER_CONFIGS: Record<
     ],
     min_cap_inr: 149,
     max_cap_inr: 1999,
+    included_features: { ...DEFAULT_PAY_PER_INCLUDED_FEATURES.real_estate_sale },
   },
   real_estate_rent: {
     module_key: 'real_estate_rent',
@@ -330,6 +503,7 @@ export const DEFAULT_PAY_PER_CONFIGS: Record<
     ],
     min_cap_inr: 79,
     max_cap_inr: 999,
+    included_features: { ...DEFAULT_PAY_PER_INCLUDED_FEATURES.real_estate_rent },
   },
 };
 
@@ -369,6 +543,7 @@ export function serializePayPerConfigForDb(config: PayPerPricingConfig): {
   addons: Array<Record<string, unknown>>;
   price_bands: Array<Record<string, unknown>>;
   area_bands_sqft: Array<Record<string, unknown>>;
+  included_features: PayPerIncludedFeatures;
 } {
   return {
     module_key: config.module_key,
@@ -409,6 +584,10 @@ export function serializePayPerConfigForDb(config: PayPerPricingConfig): {
     }),
     price_bands: toDbPriceBands(config.price_bands || []),
     area_bands_sqft: toDbAreaBands(config.area_bands_sqft || []),
+    included_features: normalizePayPerIncludedFeatures(
+      config.included_features,
+      config.module_key
+    ),
   };
 }
 
@@ -549,6 +728,10 @@ export function normalizePayPerPricingConfig(
     area_bands_sqft: areaBands,
     min_cap_inr: minCap,
     max_cap_inr: maxCap,
+    included_features: normalizePayPerIncludedFeatures(
+      raw.included_features,
+      moduleKey
+    ),
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : undefined,
   };
 }

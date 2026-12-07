@@ -10,11 +10,13 @@ import {
   CheckCircle2,
   Clock,
   IndianRupee,
+  Infinity as InfinityIcon,
   Layers,
   Loader2,
   Plus,
   Save,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Star,
   Trash2,
@@ -24,20 +26,28 @@ import { useModalLock } from '@/hooks/useModalLock';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import {
   calculateClientPayPerQuote,
+  DEFAULT_PAY_PER_INCLUDED_FEATURES,
   formatAreaEquivalentHint,
+  normalizePayPerIncludedFeatures,
   PAY_PER_MODULE_LABELS,
   type PayPerAddon,
   type PayPerAreaBandSqft,
   type PayPerAreaUnit,
   type PayPerDurationSlab,
+  type PayPerIncludedFeatures,
   type PayPerModuleKey,
   type PayPerPriceBand,
   type PayPerPricingConfig,
   SQFT_PER_ACRE,
   SQFT_PER_SANGAM,
+  summarizePayPerIncludedFeatures,
 } from '@/lib/monetization/pay-per';
 
-export type PayPerEditorSectionId = 'basics' | 'bands_addons' | 'simulator';
+export type PayPerEditorSectionId =
+  | 'basics'
+  | 'included_features'
+  | 'bands_addons'
+  | 'simulator';
 
 export interface PayPerConfigEditorModalProps {
   isOpen: boolean;
@@ -148,6 +158,13 @@ const MODULE_TRIGGER_TAGS: Record<PayPerModuleKey, string> = {
   real_estate_rent: 'Single-property pass without Agent Pro',
 };
 
+const MODULE_READABLE_CATEGORY: Record<PayPerModuleKey, string> = {
+  marketplace_item: 'Shop & Catalogue Item',
+  bulletin_post: 'Community Bulletin Post',
+  real_estate_sale: 'Property For Sale',
+  real_estate_rent: 'Property For Rent',
+};
+
 function cloneConfig(cfg: PayPerPricingConfig): PayPerPricingConfig {
   return {
     ...cfg,
@@ -168,6 +185,10 @@ function cloneConfig(cfg: PayPerPricingConfig): PayPerPricingConfig {
     })),
     price_bands: cfg.price_bands.map((b) => ({ ...b })),
     area_bands_sqft: cfg.area_bands_sqft.map((b) => ({ ...b })),
+    included_features: normalizePayPerIncludedFeatures(
+      cfg.included_features,
+      cfg.module_key
+    ),
   };
 }
 
@@ -204,7 +225,6 @@ export default function PayPerConfigEditorModal({
   useEffect(() => {
     if (isOpen && config) {
       const cloned = cloneConfig(config);
-      // Ensure at least one default slab is marked
       if (
         cloned.duration_slabs.length > 0 &&
         !cloned.duration_slabs.some((s) => s.is_default || s.is_popular)
@@ -218,7 +238,7 @@ export default function PayPerConfigEditorModal({
       setDraft(cloned);
       setSubtitleNote(
         MODULE_TRIGGER_TAGS[config.module_key] ||
-          'Single-item pass that stays live until paid_until without consuming subscription slots.'
+          'Single-item pass that stays live until its expiry date without using plan slots.'
       );
       setActiveSection(initialSection);
       setIsDirty(false);
@@ -263,11 +283,11 @@ export default function PayPerConfigEditorModal({
     const errs: string[] = [];
 
     if (!draft.label || draft.label.trim().length < 3) {
-      errs.push('Module title must be at least 3 characters.');
+      errs.push('Display title must be at least 3 characters.');
     }
 
     if (draft.min_cap_inr < 0) {
-      errs.push('Minimum charge clamp (₹ Min) cannot be negative.');
+      errs.push('Lowest possible price (₹) cannot be negative.');
     }
 
     if (
@@ -276,29 +296,29 @@ export default function PayPerConfigEditorModal({
       draft.max_cap_inr < draft.min_cap_inr
     ) {
       errs.push(
-        'Maximum charge clamp (₹ Max) must be greater than or equal to ₹ Min (or left blank for no ceiling).'
+        'Highest possible price (₹) must be greater than or equal to the lowest possible price (or left blank for no upper limit).'
       );
     }
 
     if (draft.duration_slabs.length === 0) {
-      errs.push('Configure at least one duration slab.');
+      errs.push('Add at least one duration option.');
     } else {
       const seenDays = new Set<number>();
       draft.duration_slabs.forEach((slab, idx) => {
         if (!slab.label || !slab.label.trim()) {
-          errs.push(`Duration slab #${idx + 1} requires a display label.`);
+          errs.push(`Duration option #${idx + 1} needs a display name.`);
         }
         if (!Number.isFinite(slab.days) || slab.days < 1) {
-          errs.push(`Duration slab #${idx + 1} must be at least 1 day.`);
+          errs.push(`Duration option #${idx + 1} must be at least 1 day.`);
         }
         if (seenDays.has(slab.days)) {
           errs.push(
-            `Duplicate duration slab for ${slab.days} days — each slab must have a unique day count.`
+            `Duplicate duration for ${slab.days} days — each duration option must have a unique day count.`
           );
         }
         seenDays.add(slab.days);
         if (!Number.isFinite(slab.price_inr) || slab.price_inr < 0) {
-          errs.push(`Duration slab #${idx + 1} price cannot be negative.`);
+          errs.push(`Duration option #${idx + 1} price cannot be negative.`);
         }
       });
     }
@@ -306,7 +326,7 @@ export default function PayPerConfigEditorModal({
     if (isRealEstate) {
       draft.price_bands.forEach((b, idx) => {
         if (!b.label || !b.label.trim()) {
-          errs.push(`Value band #${idx + 1} requires a label.`);
+          errs.push(`Property value band #${idx + 1} needs a label.`);
         }
         if (
           b.max_price_inr !== null &&
@@ -314,14 +334,14 @@ export default function PayPerConfigEditorModal({
           b.max_price_inr < b.min_price_inr
         ) {
           errs.push(
-            `Value band "${b.label || idx + 1}" Max ₹ must be >= Min ₹.`
+            `Property value band "${b.label || idx + 1}" highest amount must be greater than or equal to lowest amount.`
           );
         }
       });
 
       draft.area_bands_sqft.forEach((b, idx) => {
         if (!b.label || !b.label.trim()) {
-          errs.push(`Area band #${idx + 1} requires a label.`);
+          errs.push(`Area band #${idx + 1} needs a label.`);
         }
         if (
           b.max_sqft !== null &&
@@ -329,7 +349,7 @@ export default function PayPerConfigEditorModal({
           b.max_sqft < b.min_sqft
         ) {
           errs.push(
-            `Area band "${b.label || idx + 1}" Max sq.ft must be >= Min sq.ft.`
+            `Area band "${b.label || idx + 1}" highest sq.ft must be greater than or equal to lowest sq.ft.`
           );
         }
       });
@@ -337,17 +357,17 @@ export default function PayPerConfigEditorModal({
 
     draft.addons.forEach((a, idx) => {
       if (!a.label || !a.label.trim()) {
-        errs.push(`Boost add-on #${idx + 1} requires a display label.`);
+        errs.push(`Add-on extra #${idx + 1} needs a display title.`);
       }
       if (!(a.id || a.key || '').trim()) {
-        errs.push(`Boost add-on #${idx + 1} requires a key/ID.`);
+        errs.push(`Add-on extra #${idx + 1} needs a short identifier.`);
       }
     });
 
     return errs;
   }, [draft, isRealEstate]);
 
-  // Live quote calculation for Section 3
+  // Live quote calculation for Step 4
   const simQuote = useMemo(() => {
     if (!draft) return null;
     return calculateClientPayPerQuote(draft, {
@@ -377,10 +397,32 @@ export default function PayPerConfigEditorModal({
     });
   }, [simQuote?.duration_days, simDurationDays]);
 
+  const includedFeatureSummaryChips = useMemo(() => {
+    if (!draft) return [];
+    return summarizePayPerIncludedFeatures(
+      draft.module_key,
+      draft.included_features
+    );
+  }, [draft]);
+
   if (!mounted || !isOpen || !draft) return null;
 
   const updateDraft = (patch: Partial<PayPerPricingConfig>) => {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+    setIsDirty(true);
+  };
+
+  const updateIncludedFeatures = (patch: Partial<PayPerIncludedFeatures>) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        included_features: {
+          ...prev.included_features,
+          ...patch,
+        },
+      };
+    });
     setIsDirty(true);
   };
 
@@ -426,9 +468,7 @@ export default function PayPerConfigEditorModal({
     description: string;
   }) => {
     if (
-      draft.addons.some(
-        (a) => a.id === preset.key || a.key === preset.key
-      )
+      draft.addons.some((a) => a.id === preset.key || a.key === preset.key)
     ) {
       return;
     }
@@ -448,10 +488,11 @@ export default function PayPerConfigEditorModal({
     setSubmitAttempted(true);
     if (validationErrors.length > 0) {
       if (
-        validationErrors.some((e) =>
-          e.toLowerCase().includes('slab') ||
-          e.toLowerCase().includes('clamp') ||
-          e.toLowerCase().includes('title')
+        validationErrors.some(
+          (e) =>
+            e.toLowerCase().includes('duration') ||
+            e.toLowerCase().includes('price') ||
+            e.toLowerCase().includes('title')
         )
       ) {
         setActiveSection('basics');
@@ -475,6 +516,15 @@ export default function PayPerConfigEditorModal({
   const enabledBoostCount = draft.addons.filter(
     (a) => a.enabled !== false
   ).length;
+  const totalBandsCount =
+    draft.price_bands.length + draft.area_bands_sqft.length;
+  const bandsAndExtrasPillBadge = isRealEstate
+    ? `${totalBandsCount} Bands · ${draft.addons.length} Extras`
+    : `${draft.addons.length} Add-On Extras`;
+
+  const feat =
+    draft.included_features ||
+    DEFAULT_PAY_PER_INCLUDED_FEATURES[draft.module_key];
 
   return createPortal(
     <AnimatePresence>
@@ -507,8 +557,9 @@ export default function PayPerConfigEditorModal({
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--ps-text)]">
-                      {draft.module_key}
+                    <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ps-text)]">
+                      {MODULE_READABLE_CATEGORY[draft.module_key] ||
+                        PAY_PER_MODULE_LABELS[draft.module_key]}
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
@@ -538,7 +589,7 @@ export default function PayPerConfigEditorModal({
                 </button>
               </div>
 
-              {/* 3-Section Pill Rail */}
+              {/* 4-Step Pill Rail */}
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
@@ -550,9 +601,25 @@ export default function PayPerConfigEditorModal({
                   }`}
                 >
                   <Clock className="h-3.5 w-3.5" />
-                  <span>1. Slabs &amp; Charge Caps</span>
+                  <span>1. Pricing &amp; Durations</span>
                   <span className="rounded bg-black/15 px-1.5 py-0.2 text-[10px] font-bold">
-                    {draft.duration_slabs.length}
+                    {draft.duration_slabs.length} Durations
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('included_features')}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition cursor-pointer ${
+                    activeSection === 'included_features'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  <Sliders className="h-3.5 w-3.5" />
+                  <span>2. Included Features &amp; Limits</span>
+                  <span className="rounded bg-black/15 px-1.5 py-0.2 text-[10px] font-bold">
+                    {includedFeatureSummaryChips.length} Active
                   </span>
                 </button>
 
@@ -567,15 +634,11 @@ export default function PayPerConfigEditorModal({
                 >
                   <Layers className="h-3.5 w-3.5" />
                   <span>
-                    2.{' '}
-                    {isRealEstate
-                      ? 'Value/Area Bands & Boosts'
-                      : 'Optional Boost Add-Ons'}
+                    3.{' '}
+                    {isRealEstate ? 'Price Bands & Extras' : 'Add-On Extras'}
                   </span>
                   <span className="rounded bg-black/15 px-1.5 py-0.2 text-[10px] font-bold">
-                    {isRealEstate
-                      ? `${draft.price_bands.length + draft.area_bands_sqft.length}B · ${draft.addons.length}A`
-                      : draft.addons.length}
+                    {bandsAndExtrasPillBadge}
                   </span>
                 </button>
 
@@ -589,7 +652,7 @@ export default function PayPerConfigEditorModal({
                   }`}
                 >
                   <Calculator className="h-3.5 w-3.5" />
-                  <span>3. Live Quote Simulator</span>
+                  <span>4. Live Price Preview</span>
                   {simQuote ? (
                     <span className="rounded bg-black/15 px-1.5 py-0.2 font-mono text-[10px] font-bold">
                       ₹{simQuote.total_inr.toLocaleString('en-IN')}
@@ -619,7 +682,7 @@ export default function PayPerConfigEditorModal({
                 </div>
               ) : null}
 
-              {/* SECTION 1: BASICS, DURATION SLABS & CAPS */}
+              {/* STEP 1: PRICING, DURATIONS & PRICE LIMITS */}
               {activeSection === 'basics' ? (
                 <div className="space-y-4">
                   {/* Module Identity & Active Status */}
@@ -627,11 +690,11 @@ export default function PayPerConfigEditorModal({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-                          Module Identity &amp; Availability
+                          Pass Title &amp; Availability
                         </h3>
                         <p className="text-[11px] text-[var(--ps-text-muted)]">
-                          Controls the checkout title and whether owners can
-                          purchase a single-item Pay-Per pass for this module.
+                          Controls the checkout title and whether customers can
+                          buy a single-item pass for this category.
                         </p>
                       </div>
 
@@ -657,8 +720,8 @@ export default function PayPerConfigEditorModal({
                         />
                         <span>
                           {draft.is_enabled
-                            ? 'Pay-Per Enabled'
-                            : 'Pay-Per Disabled'}
+                            ? 'Pass Enabled'
+                            : 'Pass Disabled'}
                         </span>
                       </button>
                     </div>
@@ -666,7 +729,7 @@ export default function PayPerConfigEditorModal({
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                          Module Display Title *
+                          Pass Display Title *
                         </label>
                         <input
                           type="text"
@@ -691,7 +754,7 @@ export default function PayPerConfigEditorModal({
 
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                          Checkout Context / Trigger Summary
+                          When Customers Use This Pass
                         </label>
                         <input
                           type="text"
@@ -703,24 +766,16 @@ export default function PayPerConfigEditorModal({
                     </div>
                   </div>
 
-                  {/* Min / Max Charge Clamp */}
+                  {/* Minimum & Maximum Price Limits (Plain English) */}
                   <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-                          Min / Max Charge Clamp (₹ Min / ₹ Max)
+                          Minimum &amp; Maximum Price Limits
                         </h3>
                         <p className="text-[11px] text-[var(--ps-text-muted)]">
-                          Final payable quote (Base Slab + Value/Area Band
-                          Surcharges + Boosts) is clamped between{' '}
-                          <strong className="text-[var(--ps-text)]">
-                            ₹ Min
-                          </strong>{' '}
-                          and{' '}
-                          <strong className="text-[var(--ps-text)]">
-                            ₹ Max
-                          </strong>{' '}
-                          by <code className="font-mono">calculate_pay_per_quote</code>.
+                          Keeps the final customer price safely between your
+                          minimum and maximum limits.
                         </p>
                       </div>
                     </div>
@@ -728,7 +783,7 @@ export default function PayPerConfigEditorModal({
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                          Minimum Charge Floor (₹ Min)
+                          Lowest Possible Price (₹)
                         </label>
                         <div className="relative">
                           <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--ps-text-muted)]">
@@ -754,7 +809,7 @@ export default function PayPerConfigEditorModal({
 
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-[var(--ps-text)]">
-                          Maximum Charge Ceiling (₹ Max · blank = no cap)
+                          Highest Possible Price (₹ · blank = no upper limit)
                         </label>
                         <div className="relative">
                           <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--ps-text-muted)]">
@@ -764,7 +819,7 @@ export default function PayPerConfigEditorModal({
                             type="number"
                             min={0}
                             value={draft.max_cap_inr ?? ''}
-                            placeholder="No ceiling (∞)"
+                            placeholder="No upper limit (∞)"
                             onChange={(e) => {
                               const val = e.target.value.trim();
                               updateDraft({
@@ -788,8 +843,8 @@ export default function PayPerConfigEditorModal({
                     draft.max_cap_inr !== null &&
                     draft.max_cap_inr < draft.min_cap_inr ? (
                       <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                        Maximum Charge Ceiling (₹{draft.max_cap_inr}) must be at
-                        least ₹ Min (₹{draft.min_cap_inr}).
+                        Highest Possible Price (₹{draft.max_cap_inr}) must be at
+                        least the Lowest Possible Price (₹{draft.min_cap_inr}).
                       </p>
                     ) : null}
                   </div>
@@ -799,11 +854,11 @@ export default function PayPerConfigEditorModal({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-                          Duration Slabs ({draft.duration_slabs.length})
+                          Duration Options ({draft.duration_slabs.length})
                         </h3>
                         <p className="text-[11px] text-[var(--ps-text-muted)]">
-                          Define pass durations and base fees. Pick one slab as
-                          the default/popular choice pre-selected at checkout.
+                          Define pass lengths and base prices. Pick one option
+                          as the default choice pre-selected at checkout.
                         </p>
                       </div>
 
@@ -849,17 +904,16 @@ export default function PayPerConfigEditorModal({
                           className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--ps-accent)] px-2.5 text-[11px] font-bold text-[var(--ps-accent-fg)] hover:opacity-90 cursor-pointer"
                         >
                           <Plus className="h-3 w-3" />
-                          <span>Custom Slab</span>
+                          <span>Add Duration</span>
                         </button>
                       </div>
                     </div>
 
-                    {/* Column headers on desktop */}
                     <div className="hidden sm:grid sm:grid-cols-12 sm:gap-2 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      <div className="sm:col-span-4">Slab Label</div>
-                      <div className="sm:col-span-2">Duration (Days)</div>
+                      <div className="sm:col-span-4">Option Name</div>
+                      <div className="sm:col-span-2">Days</div>
                       <div className="sm:col-span-2">Price (₹)</div>
-                      <div className="sm:col-span-2">Compare-At (₹)</div>
+                      <div className="sm:col-span-2">Old Price (₹)</div>
                       <div className="sm:col-span-2 text-right">
                         Default / Remove
                       </div>
@@ -881,7 +935,7 @@ export default function PayPerConfigEditorModal({
                           >
                             <div className="sm:col-span-4">
                               <label className="mb-0.5 block text-[10px] font-semibold text-[var(--ps-text-muted)] sm:hidden">
-                                Slab Label
+                                Option Name
                               </label>
                               <input
                                 type="text"
@@ -951,7 +1005,7 @@ export default function PayPerConfigEditorModal({
 
                               <div className="col-span-1 sm:col-span-2">
                                 <label className="mb-0.5 block text-[10px] font-semibold text-[var(--ps-text-muted)] sm:hidden">
-                                  Compare ₹
+                                  Old Price ₹
                                 </label>
                                 <input
                                   type="number"
@@ -983,7 +1037,7 @@ export default function PayPerConfigEditorModal({
                               <button
                                 type="button"
                                 onClick={() => handleSelectDefaultSlab(idx)}
-                                title="Set as default pre-selected slab at checkout"
+                                title="Set as default pre-selected option at checkout"
                                 className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer ${
                                   isDefault
                                     ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
@@ -1032,7 +1086,485 @@ export default function PayPerConfigEditorModal({
                 </div>
               ) : null}
 
-              {/* SECTION 2: VALUE & AREA BANDS (REAL ESTATE) + OPTIONAL BOOST ADD-ONS */}
+              {/* STEP 2: INCLUDED FEATURES & LIMITS (Tailored per module) */}
+              {activeSection === 'included_features' ? (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-3">
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
+                        Included Features &amp; Limits for{' '}
+                        {MODULE_READABLE_CATEGORY[draft.module_key] ||
+                          draft.label}
+                      </h3>
+                      <p className="text-[11px] text-[var(--ps-text-muted)]">
+                        Choose which capabilities and photo allowances are
+                        automatically included when a customer buys this pass.
+                      </p>
+                    </div>
+
+                    {/* Photo Limit Row (All Modules, tailored label) */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-[var(--ps-text)]">
+                          {isRealEstate
+                            ? 'Gallery Photos Allowed'
+                            : draft.module_key === 'marketplace_item'
+                              ? 'Product Photos Allowed'
+                              : draft.module_key === 'bulletin_post'
+                                ? 'Photos per Post'
+                                : 'Max Photos Allowed'}
+                        </div>
+                        <p className="text-[11px] text-[var(--ps-text-muted)]">
+                          {isRealEstate
+                            ? 'Maximum high-resolution property photos allowed on a single pass.'
+                            : draft.module_key === 'marketplace_item'
+                              ? 'Maximum product images a seller can upload for this item.'
+                              : 'Maximum images allowed in the post gallery.'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {feat.max_photos !== null ? (
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            value={feat.max_photos}
+                            onChange={(e) =>
+                              updateIncludedFeatures({
+                                max_photos: Math.max(
+                                  1,
+                                  Math.round(Number(e.target.value) || 1)
+                                ),
+                              })
+                            }
+                            aria-label="Maximum photos allowed"
+                            className="h-8 w-20 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold tabular-nums text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
+                          />
+                        ) : null}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateIncludedFeatures({
+                              max_photos:
+                                feat.max_photos === null
+                                  ? isRealEstate
+                                    ? 10
+                                    : 6
+                                  : null,
+                            })
+                          }
+                          className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-bold transition cursor-pointer ${
+                            feat.max_photos === null
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          <InfinityIcon className="h-3.5 w-3.5" />
+                          <span>Unlimited</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* REAL ESTATE SALE & RENT SPECIFIC TOGGLES */}
+                    {isRealEstate ? (
+                      <div className="space-y-2.5">
+                        {/* 360 Virtual Tour Photos toggle + limit */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              360° Virtual Tour Photos
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Allow interactive 360° panoramic room or land
+                              views on this property listing.
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {feat.allow_panorama_360 ? (
+                              <>
+                                {feat.max_panorama_360 !== null ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                                      Max 360°:
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={50}
+                                      value={feat.max_panorama_360 ?? 2}
+                                      onChange={(e) =>
+                                        updateIncludedFeatures({
+                                          max_panorama_360: Math.max(
+                                            1,
+                                            Math.round(
+                                              Number(e.target.value) || 1
+                                            )
+                                          ),
+                                        })
+                                      }
+                                      aria-label="Maximum 360 virtual tour photos"
+                                      className="h-8 w-16 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs font-bold tabular-nums text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
+                                    />
+                                  </div>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateIncludedFeatures({
+                                      max_panorama_360:
+                                        feat.max_panorama_360 === null
+                                          ? 2
+                                          : null,
+                                    })
+                                  }
+                                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition cursor-pointer ${
+                                    feat.max_panorama_360 === null
+                                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                                  }`}
+                                >
+                                  <InfinityIcon className="h-3 w-3" />
+                                  <span>∞</span>
+                                </button>
+                              </>
+                            ) : null}
+
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={Boolean(feat.allow_panorama_360)}
+                              onClick={() =>
+                                updateIncludedFeatures({
+                                  allow_panorama_360: !feat.allow_panorama_360,
+                                })
+                              }
+                              className={`inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                                feat.allow_panorama_360
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                              }`}
+                            >
+                              <span>
+                                {feat.allow_panorama_360
+                                  ? 'Included'
+                                  : 'Not Included'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Interactive Map Boundary Drawing */}
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              Interactive Map Boundary Drawing
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Let property owners trace exact plot boundaries on
+                              the satellite map.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(feat.allow_boundary_polygon)}
+                            onClick={() =>
+                              updateIncludedFeatures({
+                                allow_boundary_polygon:
+                                  !feat.allow_boundary_polygon,
+                              })
+                            }
+                            className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                              feat.allow_boundary_polygon
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {feat.allow_boundary_polygon
+                              ? 'Included'
+                              : 'Not Included'}
+                          </button>
+                        </div>
+
+                        {/* Direct Site Visit Scheduling */}
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              Direct Site Visit Scheduling
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Allow buyers or tenants to book in-person viewing
+                              appointments directly on the listing page.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(feat.allow_site_visits)}
+                            onClick={() =>
+                              updateIncludedFeatures({
+                                allow_site_visits: !feat.allow_site_visits,
+                              })
+                            }
+                            className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                              feat.allow_site_visits
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {feat.allow_site_visits
+                              ? 'Included'
+                              : 'Not Included'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* SHOP / CATALOGUE ITEM SPECIFIC TOGGLES */}
+                    {draft.module_key === 'marketplace_item' ? (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              Online Basket &amp; Checkout
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Allow customers to add this item to their cart and
+                              place orders directly online.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(feat.allow_online_checkout)}
+                            onClick={() =>
+                              updateIncludedFeatures({
+                                allow_online_checkout:
+                                  !feat.allow_online_checkout,
+                              })
+                            }
+                            className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                              feat.allow_online_checkout
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {feat.allow_online_checkout
+                              ? 'Included'
+                              : 'Not Included'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              Pick N Drop Delivery Option
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Let buyers request doorstep Pick N Drop delivery
+                              when ordering this item.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(feat.allow_pnd_delivery)}
+                            onClick={() =>
+                              updateIncludedFeatures({
+                                allow_pnd_delivery: !feat.allow_pnd_delivery,
+                              })
+                            }
+                            className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                              feat.allow_pnd_delivery
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {feat.allow_pnd_delivery
+                              ? 'Included'
+                              : 'Not Included'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              Size / Color Variants
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Allow multiple size, color, or pack options under
+                              a single product pass.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(feat.allow_variants)}
+                            onClick={() =>
+                              updateIncludedFeatures({
+                                allow_variants: !feat.allow_variants,
+                              })
+                            }
+                            className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                              feat.allow_variants
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {feat.allow_variants ? 'Included' : 'Not Included'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* COMMUNITY BULLETIN POST SPECIFIC TOGGLES */}
+                    {draft.module_key === 'bulletin_post' ? (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              YouTube Video Embed
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Allow posters to attach a playable YouTube video
+                              inside their notice card.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(feat.allow_youtube)}
+                            onClick={() =>
+                              updateIncludedFeatures({
+                                allow_youtube: !feat.allow_youtube,
+                              })
+                            }
+                            className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                              feat.allow_youtube
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {feat.allow_youtube ? 'Included' : 'Not Included'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              Link to Business or Product
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Allow linking the bulletin post directly to a
+                              store page, menu item, or property listing.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(feat.allow_entity_link)}
+                            onClick={() =>
+                              updateIncludedFeatures({
+                                allow_entity_link: !feat.allow_entity_link,
+                              })
+                            }
+                            className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                              feat.allow_entity_link
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {feat.allow_entity_link
+                              ? 'Included'
+                              : 'Not Included'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* UNIVERSAL TOGGLES (Featured Included + Skip Review Queue) */}
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[var(--ps-text)]">
+                            {isRealEstate
+                              ? 'Featured Map Highlight Included'
+                              : draft.module_key === 'bulletin_post'
+                                ? 'Pinned / Featured Post Included'
+                                : 'Featured Badge Included'}
+                          </div>
+                          <p className="text-[11px] text-[var(--ps-text-muted)]">
+                            Automatically include a featured spotlight badge
+                            with the base pass (without charging extra).
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(feat.featured_included)}
+                          onClick={() =>
+                            updateIncludedFeatures({
+                              featured_included: !feat.featured_included,
+                            })
+                          }
+                          className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                            feat.featured_included
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          {feat.featured_included ? 'Included' : 'Optional Extra'}
+                        </button>
+                      </div>
+
+                      <div className="rounded-xl border border-amber-500/35 bg-amber-500/5 p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
+                              <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                              <span>Skip Review Queue (Auto-Publish)</span>
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Keep OFF to require admin payment &amp; content
+                              verification before going live.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(feat.auto_verify)}
+                            onClick={() =>
+                              updateIncludedFeatures({
+                                auto_verify: !feat.auto_verify,
+                              })
+                            }
+                            className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-xs font-bold transition cursor-pointer ${
+                              feat.auto_verify
+                                ? 'border-amber-500/50 bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {feat.auto_verify ? 'Auto-Publish ON' : 'Review Required'}
+                          </button>
+                        </div>
+
+                        {feat.auto_verify ? (
+                          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                            Caution: Items will go live on public feeds as soon
+                            as the customer submits payment, bypassing manual
+                            review.
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* STEP 3: VALUE & AREA BANDS (REAL ESTATE) + ADD-ON EXTRAS */}
               {activeSection === 'bands_addons' ? (
                 <div className="space-y-4">
                   {isRealEstate ? (
@@ -1043,8 +1575,8 @@ export default function PayPerConfigEditorModal({
                           <IndianRupee className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
                           <span className="font-semibold text-[var(--ps-text)]">
                             {isRental
-                              ? 'Real Estate Rental Mode — Value bands evaluate Monthly Rent (₹ / month)'
-                              : 'Real Estate Sale Mode — Value bands evaluate Total Property Price (₹)'}
+                              ? 'Rental Property Mode — Value bands are based on Monthly Rent (₹ / month)'
+                              : 'Property Sale Mode — Value bands are based on Total Property Price (₹)'}
                           </span>
                         </div>
                         <span className="font-mono text-[11px] text-[var(--ps-text-muted)]">
@@ -1059,7 +1591,7 @@ export default function PayPerConfigEditorModal({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-                              Property Value Band Surcharges (
+                              Property Value Price Bands (
                               {isRental
                                 ? 'Monthly Rent ₹/mo'
                                 : 'Total Sale Price ₹'}
@@ -1068,10 +1600,10 @@ export default function PayPerConfigEditorModal({
                             <p className="text-[11px] text-[var(--ps-text-muted)]">
                               Leave{' '}
                               <strong className="text-[var(--ps-text)]">
-                                Max ₹
+                                Highest ₹
                               </strong>{' '}
                               blank (<code className="font-mono">∞</code>) for
-                              the open-ended top bracket.
+                              the highest open-ended bracket.
                             </p>
                           </div>
 
@@ -1105,10 +1637,12 @@ export default function PayPerConfigEditorModal({
                         </div>
 
                         <div className="hidden sm:grid sm:grid-cols-12 sm:gap-2 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                          <div className="sm:col-span-4">Band Label</div>
-                          <div className="sm:col-span-3">Min ₹</div>
-                          <div className="sm:col-span-3">Max ₹ (blank = ∞)</div>
-                          <div className="sm:col-span-2">+ Surcharge ₹</div>
+                          <div className="sm:col-span-4">Band Name</div>
+                          <div className="sm:col-span-3">Lowest ₹</div>
+                          <div className="sm:col-span-3">
+                            Highest ₹ (blank = ∞)
+                          </div>
+                          <div className="sm:col-span-2">+ Extra Fee ₹</div>
                         </div>
 
                         <div className="space-y-2">
@@ -1150,7 +1684,7 @@ export default function PayPerConfigEditorModal({
                                     };
                                     updateDraft({ price_bands: next });
                                   }}
-                                  placeholder="Min ₹"
+                                  placeholder="Lowest ₹"
                                   className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold tabular-nums text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
                                 />
                                 <input
@@ -1221,16 +1755,11 @@ export default function PayPerConfigEditorModal({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-                              Land / Floor Area Band Surcharges (Normalized to
-                              sq.ft)
+                              Land / Floor Area Price Bands (in sq.ft)
                             </h3>
                             <p className="text-[11px] text-[var(--ps-text-muted)]">
-                              Customer inputs in{' '}
-                              <code className="font-mono">Sangam</code>,{' '}
-                              <code className="font-mono">Acre</code>, or{' '}
-                              <code className="font-mono">sq.m</code> are
-                              normalized to <code className="font-mono">sq.ft</code>{' '}
-                              before matching.
+                              Areas entered in Sangam, Acre, or sq.m are
+                              automatically converted to sq.ft at checkout.
                             </p>
                           </div>
 
@@ -1266,12 +1795,12 @@ export default function PayPerConfigEditorModal({
                         </div>
 
                         <div className="hidden sm:grid sm:grid-cols-12 sm:gap-2 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                          <div className="sm:col-span-4">Area Band Label</div>
-                          <div className="sm:col-span-3">Min sq.ft</div>
+                          <div className="sm:col-span-4">Area Band Name</div>
+                          <div className="sm:col-span-3">Lowest sq.ft</div>
                           <div className="sm:col-span-3">
-                            Max sq.ft (blank = ∞)
+                            Highest sq.ft (blank = ∞)
                           </div>
-                          <div className="sm:col-span-2">+ Surcharge ₹</div>
+                          <div className="sm:col-span-2">+ Extra Fee ₹</div>
                         </div>
 
                         <div className="space-y-2">
@@ -1313,7 +1842,7 @@ export default function PayPerConfigEditorModal({
                                     };
                                     updateDraft({ area_bands_sqft: next });
                                   }}
-                                  placeholder="Min sq.ft"
+                                  placeholder="Lowest sq.ft"
                                   className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold tabular-nums text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
                                 />
                                 <input
@@ -1385,8 +1914,8 @@ export default function PayPerConfigEditorModal({
                       <strong className="text-[var(--ps-text)]">
                         {PAY_PER_MODULE_LABELS[draft.module_key]}
                       </strong>{' '}
-                      uses flat Duration Slabs + Optional Boost Add-Ons (Property
-                      Value &amp; Land Area Band tables apply strictly to Real
+                      uses flat duration options plus optional add-on extras
+                      (Property value and land area bands apply only to Real
                       Estate Sale &amp; Rent passes).
                     </div>
                   )}
@@ -1396,19 +1925,18 @@ export default function PayPerConfigEditorModal({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-                          Optional Boost Add-Ons ({draft.addons.length})
+                          Optional Add-On Extras ({draft.addons.length})
                         </h3>
                         <p className="text-[11px] text-[var(--ps-text-muted)]">
-                          Optional checkout upsells owners can toggle on top of
-                          their duration pass.
+                          Optional spotlight upgrades customers can add on top
+                          of their pass at checkout.
                         </p>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1">
                         {BOOST_ADDON_PRESETS.map((preset) => {
                           const exists = draft.addons.some(
-                            (a) =>
-                              a.id === preset.key || a.key === preset.key
+                            (a) => a.id === preset.key || a.key === preset.key
                           );
                           return (
                             <button
@@ -1432,7 +1960,7 @@ export default function PayPerConfigEditorModal({
                             const nextAddon: PayPerAddon = {
                               id: `boost_${Date.now().toString(36).slice(-4)}`,
                               key: `boost_${Date.now().toString(36).slice(-4)}`,
-                              label: 'Custom Spotlight Boost',
+                              label: 'Custom Spotlight Extra',
                               price_inr: 49,
                               description: 'Priority visibility highlight',
                               enabled: true,
@@ -1444,16 +1972,15 @@ export default function PayPerConfigEditorModal({
                           className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--ps-accent)] px-2.5 text-[11px] font-bold text-[var(--ps-accent-fg)] hover:opacity-90 cursor-pointer"
                         >
                           <Plus className="h-3 w-3" />
-                          <span>Add Boost</span>
+                          <span>Add Extra</span>
                         </button>
                       </div>
                     </div>
 
                     {draft.addons.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
-                        No optional boost add-ons configured for this module.
-                        Use the quick preset chips above to add checkout
-                        upsells.
+                        No optional add-on extras configured. Use the preset
+                        buttons above to add checkout upgrades.
                       </div>
                     ) : (
                       <div className="space-y-2">
@@ -1484,7 +2011,7 @@ export default function PayPerConfigEditorModal({
                                     };
                                     updateDraft({ addons: next });
                                   }}
-                                  placeholder="boost_key"
+                                  placeholder="extra_id"
                                   className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-[11px] text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
                                 />
                               </div>
@@ -1501,7 +2028,7 @@ export default function PayPerConfigEditorModal({
                                     };
                                     updateDraft({ addons: next });
                                   }}
-                                  placeholder="Boost Title"
+                                  placeholder="Extra Title"
                                   className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
                                 />
                               </div>
@@ -1518,7 +2045,7 @@ export default function PayPerConfigEditorModal({
                                     };
                                     updateDraft({ addons: next });
                                   }}
-                                  placeholder="Checkout description"
+                                  placeholder="Short checkout description"
                                   className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
                                 />
                               </div>
@@ -1588,28 +2115,25 @@ export default function PayPerConfigEditorModal({
                 </div>
               ) : null}
 
-              {/* SECTION 3: LIVE RUPEE QUOTE SIMULATOR & CHECKOUT PREVIEW */}
+              {/* STEP 4: LIVE PRICE PREVIEW & CHECKOUT SIMULATOR */}
               {activeSection === 'simulator' ? (
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                   {/* Left column: Simulator Inputs */}
                   <div className="space-y-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 lg:col-span-7">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-                        Interactive Checkout Inputs
+                        Test Customer Checkout Price
                       </h3>
                       <p className="text-[11px] text-[var(--ps-text-muted)]">
-                        Tests your current unsaved draft live against{' '}
-                        <code className="font-mono">
-                          calculate_pay_per_quote
-                        </code>{' '}
-                        rules.
+                        Preview how your current duration options, price bands,
+                        and limits calculate the final customer price.
                       </p>
                     </div>
 
-                    {/* 1. Duration Slab Selector Pills */}
+                    {/* 1. Duration Option Selector Pills */}
                     <div className="space-y-1.5">
                       <label className="block text-xs font-semibold text-[var(--ps-text)]">
-                        1. Select Duration Slab
+                        1. Choose Pass Duration
                       </label>
                       <div className="flex flex-wrap gap-1.5">
                         {draft.duration_slabs.map((slab) => {
@@ -1698,7 +2222,7 @@ export default function PayPerConfigEditorModal({
                         <div>
                           <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                             <label className="text-xs font-semibold text-[var(--ps-text)]">
-                              3. Land / Floor Area &amp; Unit Switcher
+                              3. Land / Floor Area &amp; Unit
                             </label>
                             <div className="inline-flex items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5">
                               {(
@@ -1739,7 +2263,7 @@ export default function PayPerConfigEditorModal({
 
                           {simQuote ? (
                             <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-                              Normalized for Band Lookup:{' '}
+                              Converted Area:{' '}
                               <strong className="font-mono text-[var(--ps-text)]">
                                 {formatAreaEquivalentHint(
                                   simQuote.normalized_area_sqft
@@ -1751,15 +2275,15 @@ export default function PayPerConfigEditorModal({
                       </div>
                     ) : null}
 
-                    {/* Optional Boost Add-Ons Toggle Chips */}
+                    {/* Optional Add-On Extras Toggle Chips */}
                     <div className="space-y-1.5 border-t border-[var(--ps-border)] pt-3">
                       <label className="block text-xs font-semibold text-[var(--ps-text)]">
-                        {isRealEstate ? '4.' : '2.'} Optional Boost Add-Ons
+                        {isRealEstate ? '4.' : '2.'} Optional Add-On Extras
                       </label>
                       {draft.addons.filter((a) => a.enabled !== false).length ===
                       0 ? (
                         <p className="text-xs text-[var(--ps-text-muted)]">
-                          No enabled boost add-ons configured.
+                          No active add-on extras configured.
                         </p>
                       ) : (
                         <div className="flex flex-wrap gap-1.5">
@@ -1798,7 +2322,7 @@ export default function PayPerConfigEditorModal({
                     </div>
                   </div>
 
-                  {/* Right column: Itemized Live Breakdown Card */}
+                  {/* Right column: Itemized Live Breakdown Card + Included Features Summary */}
                   <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3 lg:col-span-5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
@@ -1848,7 +2372,7 @@ export default function PayPerConfigEditorModal({
 
                         <div className="flex items-center justify-between text-[var(--ps-text-muted)]">
                           <span>
-                            Selected Boosts ({simQuote.selected_addons.length})
+                            Selected Extras ({simQuote.selected_addons.length})
                           </span>
                           <span className="font-mono font-semibold text-[var(--ps-text)]">
                             +₹{simQuote.addons_inr.toLocaleString('en-IN')}
@@ -1856,7 +2380,7 @@ export default function PayPerConfigEditorModal({
                         </div>
 
                         <div className="flex items-center justify-between border-t border-dashed border-[var(--ps-border)] pt-2 text-[var(--ps-text-muted)]">
-                          <span>Unclamped Subtotal</span>
+                          <span>Subtotal Before Limits</span>
                           <span className="font-mono font-semibold text-[var(--ps-text)]">
                             ₹
                             {simQuote.raw_subtotal_inr.toLocaleString('en-IN')}
@@ -1870,8 +2394,8 @@ export default function PayPerConfigEditorModal({
                           <div className="flex items-center justify-between rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                             <span>
                               {simQuote.raw_subtotal_inr < simQuote.min_cap_inr
-                                ? `Min Floor Clamp Applied (₹${simQuote.min_cap_inr})`
-                                : `Max Ceiling Clamp Applied (₹${simQuote.max_cap_inr})`}
+                                ? `Lowest Price Limit Applied (₹${simQuote.min_cap_inr})`
+                                : `Highest Price Limit Applied (₹${simQuote.max_cap_inr})`}
                             </span>
                             <span className="font-mono font-bold">
                               ₹{simQuote.total_inr.toLocaleString('en-IN')}
@@ -1882,10 +2406,10 @@ export default function PayPerConfigEditorModal({
                         <div className="flex items-center justify-between border-t border-[var(--ps-border)] pt-3">
                           <div>
                             <div className="text-xs font-bold text-[var(--ps-text)]">
-                              Clamped Final Payable
+                              Final Customer Price
                             </div>
                             <div className="text-[10px] text-[var(--ps-text-muted)]">
-                              Clamp window: ₹
+                              Price limits: ₹
                               {draft.min_cap_inr.toLocaleString('en-IN')} –{' '}
                               {draft.max_cap_inr != null
                                 ? `₹${draft.max_cap_inr.toLocaleString('en-IN')}`
@@ -1897,8 +2421,26 @@ export default function PayPerConfigEditorModal({
                           </div>
                         </div>
 
-                        {/* paid_until Expiry Preview */}
+                        {/* Included Features & Limits Compact Summary Strip */}
                         <div className="mt-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 space-y-1.5">
+                          <div className="text-[11px] font-bold text-[var(--ps-text)]">
+                            Included with This Pass
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {includedFeatureSummaryChips.map((chip) => (
+                              <span
+                                key={chip}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]"
+                              >
+                                <CheckCircle2 className="h-2.5 w-2.5 text-emerald-600 dark:text-emerald-400" />
+                                <span>{chip}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Expiry Preview */}
+                        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 space-y-1.5">
                           <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
                             <Calendar className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                             <span>
@@ -1909,9 +2451,9 @@ export default function PayPerConfigEditorModal({
                           <div className="flex items-start gap-1.5 text-[11px] text-[var(--ps-text-muted)]">
                             <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                             <span>
-                              Does not use subscription quota and remains live
-                              until <code className="font-mono">paid_until</code>{' '}
-                              even if the owner&apos;s Base Plan expires.
+                              Does not use subscription plan slots and stays
+                              live until its expiry date even if the
+                              owner&apos;s plan changes.
                             </span>
                           </div>
                         </div>
@@ -1926,17 +2468,17 @@ export default function PayPerConfigEditorModal({
             <div className="flex items-center justify-between gap-3 border-t border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3 sm:px-5">
               <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--ps-text-muted)]">
                 <span>
-                  {draft.duration_slabs.length} Slabs ({slabRangeLabel})
+                  {draft.duration_slabs.length} Durations ({slabRangeLabel})
                 </span>
                 <span>·</span>
                 <span>
-                  Clamp ₹{draft.min_cap_inr.toLocaleString('en-IN')} –{' '}
+                  Price Limits ₹{draft.min_cap_inr.toLocaleString('en-IN')} –{' '}
                   {draft.max_cap_inr != null
                     ? `₹${draft.max_cap_inr.toLocaleString('en-IN')}`
                     : '∞'}
                 </span>
                 <span>·</span>
-                <span>{enabledBoostCount} Active Boosts</span>
+                <span>{enabledBoostCount} Active Extras</span>
               </div>
 
               <div className="flex flex-1 sm:flex-initial items-center justify-end gap-2">
@@ -1968,8 +2510,8 @@ export default function PayPerConfigEditorModal({
           {/* Discard Unsaved Changes ConfirmDialog */}
           <ConfirmDialog
             isOpen={discardConfirmOpen}
-            title="Discard Unsaved Pay-Per Edits?"
-            description="You have unsaved changes to this Pay-Per module's slabs, bands, or boost add-ons. Discard them and close?"
+            title="Discard Unsaved Changes?"
+            description="You have unsaved edits to this Pay-Per pass. Discard your changes and close?"
             confirmLabel="Discard Changes"
             cancelLabel="Keep Editing"
             variant="danger"
@@ -1985,23 +2527,24 @@ export default function PayPerConfigEditorModal({
           <ConfirmDialog
             isOpen={saveConfirmOpen}
             title={`Save ${draft.label}?`}
-            description={`Persist updated Pay-Per pricing rules for ${draft.module_key} (${
-              draft.is_enabled ? 'ENABLED' : 'DISABLED'
+            description={`Update pricing, duration options, and included features for ${draft.label} (${
+              draft.is_enabled ? 'Enabled' : 'Disabled'
             }).`}
             impactSummary={[
-              `Module Key: ${draft.module_key} (${draft.is_enabled ? 'ENABLED' : 'DISABLED'})`,
-              `Duration Slabs: ${draft.duration_slabs.length} configured (${slabRangeLabel})`,
-              `Min / Max Clamp: ₹${draft.min_cap_inr.toLocaleString('en-IN')} – ${
+              `Pass Status: ${draft.is_enabled ? 'Enabled for checkout' : 'Disabled'}`,
+              `Duration Options: ${draft.duration_slabs.length} configured (${slabRangeLabel})`,
+              `Minimum & Maximum Price Limits: ₹${draft.min_cap_inr.toLocaleString('en-IN')} – ${
                 draft.max_cap_inr != null
                   ? `₹${draft.max_cap_inr.toLocaleString('en-IN')}`
-                  : '∞'
+                  : 'No upper limit (∞)'
               }`,
+              `Included Features: ${includedFeatureSummaryChips.join(' · ')}`,
               ...(isRealEstate
                 ? [
-                    `Real Estate Bands: ${draft.price_bands.length} Value Bands · ${draft.area_bands_sqft.length} Area Bands`,
+                    `Price Bands: ${draft.price_bands.length} Property Value Bands · ${draft.area_bands_sqft.length} Area Bands`,
                   ]
                 : []),
-              `Optional Boost Add-Ons: ${enabledBoostCount} enabled (${draft.addons.length} total)`,
+              `Add-On Extras: ${enabledBoostCount} enabled (${draft.addons.length} total)`,
             ]}
             confirmLabel="Confirm & Save"
             cancelLabel="Review Again"

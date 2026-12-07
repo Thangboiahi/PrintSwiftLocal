@@ -17,6 +17,7 @@ import {
   Settings2,
   ShieldCheck,
   ShoppingBag,
+  Sliders,
   Sparkles,
   Tag,
   X,
@@ -40,6 +41,7 @@ import {
   type PayPerOrderRow,
   type PayPerPricingConfig,
   serializePayPerConfigForDb,
+  summarizePayPerIncludedFeatures,
 } from '@/lib/monetization/pay-per';
 
 const MODULE_ORDER: PayPerModuleKey[] = [
@@ -50,10 +52,10 @@ const MODULE_ORDER: PayPerModuleKey[] = [
 ];
 
 const MODULE_SUBSCRIPTION_TRIGGERS: Record<PayPerModuleKey, string> = {
-  marketplace_item: 'Triggered above per-listing quota or on Free Tier',
-  bulletin_post: 'Triggered above monthly allowance or on Free Tier',
-  real_estate_sale: 'Single-property pass without Agent Pro',
-  real_estate_rent: 'Single-property pass without Agent Pro',
+  marketplace_item: 'Available above plan item quota or on the Free Plan',
+  bulletin_post: 'Available above monthly post allowance or on the Free Plan',
+  real_estate_sale: 'Single-property pass without an Agent Plan',
+  real_estate_rent: 'Single-property pass without an Agent Plan',
 };
 
 type ModuleStatusFilter = 'all' | 'enabled' | 'disabled';
@@ -89,15 +91,15 @@ function getModuleIcon(moduleKey: PayPerModuleKey) {
 
 function formatSlabRangeSummary(config: PayPerPricingConfig): string {
   if (!config.duration_slabs || config.duration_slabs.length === 0) {
-    return '0 Slabs';
+    return '0 Durations';
   }
   const sorted = [...config.duration_slabs].sort((a, b) => a.days - b.days);
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
   if (sorted.length === 1) {
-    return `1 Slab (${first.days}d ₹${first.price_inr.toLocaleString('en-IN')})`;
+    return `1 Duration (${first.days}d ₹${first.price_inr.toLocaleString('en-IN')})`;
   }
-  return `${sorted.length} Slabs (${first.days}d ₹${first.price_inr.toLocaleString('en-IN')} – ${last.days}d ₹${last.price_inr.toLocaleString('en-IN')})`;
+  return `${sorted.length} Durations (${first.days}d ₹${first.price_inr.toLocaleString('en-IN')} – ${last.days}d ₹${last.price_inr.toLocaleString('en-IN')})`;
 }
 
 export function PayPerMonetizationStudio({
@@ -122,7 +124,7 @@ export function PayPerMonetizationStudio({
   >(DEFAULT_PAY_PER_CONFIGS);
   const [freeTierSnapshot, setFreeTierSnapshot] =
     useState<FreeTierSynergySnapshot>({
-      planName: 'Default Free Tier',
+      planName: 'Default Free Plan',
       maxMarketplaceItems: 5,
       monthlyBulletinPosts: 1,
       maxRealEstateListings: 0,
@@ -138,7 +140,7 @@ export function PayPerMonetizationStudio({
   const [pendingToggleModule, setPendingToggleModule] =
     useState<PayPerModuleKey | null>(null);
 
-  // Renovated 3-Section Pay-Per Editor Modal state
+  // 4-Section Pay-Per Editor Modal state
   const [editingModuleKey, setEditingModuleKey] =
     useState<PayPerModuleKey | null>(null);
   const [editorInitialSection, setEditorInitialSection] =
@@ -203,7 +205,7 @@ export function PayPerMonetizationStudio({
       if (freePlanRes.data) {
         const row = freePlanRes.data as Record<string, unknown>;
         setFreeTierSnapshot({
-          planName: String(row.name || 'Default Free Tier'),
+          planName: String(row.name || 'Default Free Plan'),
           maxMarketplaceItems:
             typeof row.max_marketplace_items === 'number'
               ? row.max_marketplace_items
@@ -343,7 +345,7 @@ export function PayPerMonetizationStudio({
       if (error || !savedRow) {
         notify(
           error?.message ||
-            'Failed to update Pay-Per module status (check Superadmin RLS).',
+            'Failed to update Pay-Per module status.',
           'error'
         );
         return;
@@ -393,7 +395,7 @@ export function PayPerMonetizationStudio({
       if (error || !savedRow) {
         notify(
           error?.message ||
-            'Failed to save Pay-Per configuration (check Superadmin RLS).',
+            'Failed to save Pay-Per configuration.',
           'error'
         );
         return;
@@ -439,7 +441,7 @@ export function PayPerMonetizationStudio({
       }
 
       notify(
-        `Order approved! Target ${order.target_table} unlocked for ${order.duration_days} days.`,
+        `Order approved! Pass unlocked for ${order.duration_days} days.`,
         'success'
       );
       await loadOrders();
@@ -479,7 +481,7 @@ export function PayPerMonetizationStudio({
         return;
       }
 
-      notify('Pay-Per order rejected and audit logged.', 'info');
+      notify('Pay-Per order rejected.', 'info');
       setRejectingOrder(null);
       await loadOrders();
     } catch (err) {
@@ -508,7 +510,7 @@ export function PayPerMonetizationStudio({
       if (statusFilter === 'enabled' && !cfg.is_enabled) return false;
       if (statusFilter === 'disabled' && cfg.is_enabled) return false;
       if (!q) return true;
-      const haystack = `${cfg.label} ${cfg.module_key} ${
+      const haystack = `${cfg.label} ${
         MODULE_SUBSCRIPTION_TRIGGERS[moduleKey]
       }`.toLowerCase();
       return haystack.includes(q);
@@ -527,7 +529,7 @@ export function PayPerMonetizationStudio({
 
   return (
     <section
-      aria-label="Pay-Per Slabs & Subscription Synergy Studio"
+      aria-label="Pay-Per Slabs & Plan Synergy Studio"
       className="space-y-4 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs"
     >
       {/* 1. Consolidated Plan Synergy Strip (Top of Sub-Tab) */}
@@ -536,7 +538,7 @@ export function PayPerMonetizationStudio({
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-[var(--ps-accent)]" />
             <span className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-              Subscription &amp; Pay-Per Synergy Rules
+              How Single-Item Passes Work With Subscriptions
             </span>
           </div>
           <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ps-text-muted)]">
@@ -563,11 +565,9 @@ export function PayPerMonetizationStudio({
               <span>Quota-Free</span>
             </div>
             <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
-              Active Pay-Per items (<code className="font-mono">paid_until &gt; now()</code>)
-              never consume subscription slots (
-              <code className="font-mono">max_marketplace_items</code>,{' '}
-              <code className="font-mono">monthly_bulletin_posts</code>,{' '}
-              <code className="font-mono">max_real_estate_listings</code>).
+              Active single-item passes never use up a business owner&apos;s
+              monthly subscription slots for shop items, community bulletins, or
+              property listings.
             </p>
           </div>
 
@@ -577,22 +577,22 @@ export function PayPerMonetizationStudio({
               <span>Expiry-Safe</span>
             </div>
             <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
-              Pay-Per passes remain publicly live until their own{' '}
-              <code className="font-mono">paid_until</code> timestamp even if an
-              owner&apos;s Base Plan expires back to Default Free Tier.
+              Paid single-item passes stay publicly visible until their full
+              paid duration ends, even if the owner&apos;s main subscription plan
+              expires.
             </p>
           </div>
 
           <div className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs">
             <div className="flex items-center gap-1.5 font-bold text-amber-700 dark:text-amber-300">
               <Tag className="h-3.5 w-3.5 shrink-0" />
-              <span>Non-Transferable Property Pass</span>
+              <span>One Pass Per Property</span>
             </div>
             <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
               Marking a Pay-Per Real Estate listing{' '}
               <strong className="text-[var(--ps-text)]">Sold</strong> or{' '}
               <strong className="text-[var(--ps-text)]">Rented</strong> closes
-              that single-property pass (cannot be recycled to a new plot).
+              that single-property pass so it cannot be reused on a different plot.
             </p>
           </div>
         </div>
@@ -686,7 +686,7 @@ export function PayPerMonetizationStudio({
       {isLoading ? (
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="dd-shimmer h-52 w-full rounded-2xl" />
+            <div key={i} className="dd-shimmer h-56 w-full rounded-2xl" />
           ))}
         </div>
       ) : filteredModules.length === 0 ? (
@@ -716,6 +716,10 @@ export function PayPerMonetizationStudio({
             const enabledBoostCount = cfg.addons.filter(
               (a) => a.enabled !== false
             ).length;
+            const featureChips = summarizePayPerIncludedFeatures(
+              moduleKey,
+              cfg.included_features
+            );
 
             // Dynamic trigger detail with live Free Tier quota when applicable
             const dynamicTriggerTag =
@@ -731,7 +735,7 @@ export function PayPerMonetizationStudio({
                 className="flex min-w-0 flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 transition hover:border-[var(--ps-accent)]/50"
               >
                 <div className="space-y-3">
-                  {/* Card Header: Icon + Title + module_key mono badge + Status pill + Quick Toggle */}
+                  {/* Card Header: Icon + Title + Status pill + Quick Toggle */}
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="flex min-w-0 items-start gap-2.5">
                       <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)]">
@@ -739,9 +743,6 @@ export function PayPerMonetizationStudio({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                            {cfg.module_key}
-                          </span>
                           <span
                             className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                               cfg.is_enabled
@@ -798,10 +799,10 @@ export function PayPerMonetizationStudio({
                     <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-1 font-medium text-[var(--ps-text)]">
                       <IndianRupee className="h-3 w-3 text-[var(--ps-accent)]" />
                       <span>
-                        Cap: ₹{cfg.min_cap_inr.toLocaleString('en-IN')} –{' '}
+                        Price Limits: ₹{cfg.min_cap_inr.toLocaleString('en-IN')} –{' '}
                         {cfg.max_cap_inr != null
                           ? `₹${cfg.max_cap_inr.toLocaleString('en-IN')}`
-                          : '∞'}
+                          : 'No Max'}
                       </span>
                     </span>
 
@@ -817,11 +818,45 @@ export function PayPerMonetizationStudio({
 
                     <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-1 font-medium text-[var(--ps-text)]">
                       <Sparkles className="h-3 w-3 text-[var(--ps-accent)]" />
-                      <span>{enabledBoostCount} Boost Add-Ons</span>
+                      <span>
+                        {enabledBoostCount} Add-On Extra
+                        {enabledBoostCount === 1 ? '' : 's'}
+                      </span>
                     </span>
                   </div>
 
-                  {/* Compact Slab Pills Preview */}
+                  {/* Compact Included Features & Limits Summary Strip */}
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Included Features &amp; Limits
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditorInitialSection('included_features');
+                          setEditingModuleKey(moduleKey);
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                      >
+                        <Sliders className="h-3 w-3" />
+                        <span>Edit Features</span>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {featureChips.map((chip) => (
+                        <span
+                          key={chip}
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                        >
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          <span>{chip}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Compact Duration Slab Pills Preview */}
                   <div className="flex flex-wrap gap-1.5">
                     {cfg.duration_slabs.map((slab) => {
                       const isDef = Boolean(slab.is_default ?? slab.is_popular);
@@ -845,7 +880,7 @@ export function PayPerMonetizationStudio({
                 </div>
 
                 {/* Action Footer */}
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-[var(--ps-border)] pt-3">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)] pt-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -855,7 +890,7 @@ export function PayPerMonetizationStudio({
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition cursor-pointer"
                   >
                     <Calculator className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                    <span>Simulator</span>
+                    <span>Price Preview</span>
                   </button>
 
                   <button
@@ -867,7 +902,7 @@ export function PayPerMonetizationStudio({
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-90 transition cursor-pointer"
                   >
                     <Settings2 className="h-3.5 w-3.5" />
-                    <span>Configure Slabs &amp; Simulator</span>
+                    <span>Configure Pass Rules</span>
                   </button>
                 </div>
               </div>
@@ -889,8 +924,8 @@ export function PayPerMonetizationStudio({
         description={
           pendingToggleModule
             ? configs[pendingToggleModule]?.is_enabled
-              ? `Disabling ${configs[pendingToggleModule]?.label} prevents new single-item Pay-Per checkouts for this module. Existing paid items remain live until their paid_until date.`
-              : `Enabling ${configs[pendingToggleModule]?.label} allows owners to purchase single-item Pay-Per passes using the configured duration slabs and caps.`
+              ? `Disabling ${configs[pendingToggleModule]?.label} prevents new single-item pass purchases for this category. Existing paid passes stay live until their paid duration finishes.`
+              : `Enabling ${configs[pendingToggleModule]?.label} allows owners to buy single-item passes using your configured durations, included features, and price limits.`
             : ''
         }
         confirmLabel={
@@ -917,7 +952,7 @@ export function PayPerMonetizationStudio({
         onCancel={() => setPendingToggleModule(null)}
       />
 
-      {/* Renovated 3-Section Pay-Per Editor Modal */}
+      {/* Renovated 4-Section Pay-Per Editor Modal */}
       <PayPerConfigEditorModal
         isOpen={Boolean(editingModuleKey)}
         config={editingModuleKey ? configs[editingModuleKey] : null}
@@ -960,9 +995,8 @@ export function PayPerMonetizationStudio({
                     pending)
                   </h3>
                   <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
-                    Verify UPI UTR references or Hub Desk payments to stamp{' '}
-                    <code className="font-mono">paid_until</code> and activate
-                    target records.
+                    Verify payment references or Hub Desk cash receipts to
+                    activate single-item passes immediately.
                   </p>
                 </div>
                 <button
@@ -1006,8 +1040,8 @@ export function PayPerMonetizationStudio({
                       No Pay-Per Orders in This View
                     </div>
                     <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-                      Submitted Marketplace, Bulletin, and Real Estate Pay-Per
-                      orders appear here for 1-click UTR approval.
+                      Submitted Marketplace, Bulletin, and Real Estate single-item
+                      pass orders appear here for 1-click approval.
                     </p>
                   </div>
                 ) : (
@@ -1028,8 +1062,7 @@ export function PayPerMonetizationStudio({
                                 order.module_key}
                             </span>
                             <span className="font-mono text-[11px] text-[var(--ps-text-muted)]">
-                              {order.target_table} ·{' '}
-                              {order.target_id.slice(0, 8)}
+                              Item #{order.target_id.slice(0, 8)}
                             </span>
                             <span
                               className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
@@ -1057,7 +1090,7 @@ export function PayPerMonetizationStudio({
                             </span>
                             {order.upi_utr_ref ? (
                               <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--ps-text)]">
-                                UTR: {order.upi_utr_ref}
+                                Ref: {order.upi_utr_ref}
                               </span>
                             ) : null}
                           </div>
@@ -1066,7 +1099,7 @@ export function PayPerMonetizationStudio({
                             <div className="text-[11px] text-[var(--ps-text-muted)]">
                               Base ₹{String(qb.base_slab_inr ?? 0)}
                               {qb.price_band_label
-                                ? ` + Price (${String(qb.price_band_label)}: ₹${String(qb.price_band_inr ?? 0)})`
+                                ? ` + Value (${String(qb.price_band_label)}: ₹${String(qb.price_band_inr ?? 0)})`
                                 : ''}
                               {qb.area_band_label
                                 ? ` + Area (${String(qb.area_band_label)}: ₹${String(qb.area_band_inr ?? 0)})`
@@ -1104,7 +1137,7 @@ export function PayPerMonetizationStudio({
                           </div>
                         ) : order.ends_at ? (
                           <div className="text-[11px] text-[var(--ps-text-muted)]">
-                            Paid Until:{' '}
+                            Active Until:{' '}
                             {new Date(order.ends_at).toLocaleDateString('en-IN')}
                           </div>
                         ) : null}
@@ -1127,7 +1160,7 @@ export function PayPerMonetizationStudio({
           rejectingOrder
             ? `Order ₹${Number(rejectingOrder.amount_inr).toLocaleString('en-IN')} (${rejectingOrder.payment_method.toUpperCase()}${
                 rejectingOrder.upi_utr_ref
-                  ? ` · UTR: ${rejectingOrder.upi_utr_ref}`
+                  ? ` · Ref: ${rejectingOrder.upi_utr_ref}`
                   : ''
               })`
             : ''
@@ -1162,7 +1195,7 @@ export function PayPerMonetizationStudio({
               setRejectionTouched(true);
             }}
             onBlur={() => setRejectionTouched(true)}
-            placeholder="e.g., UTR not found in bank statement or amount mismatch."
+            placeholder="e.g., Payment reference not found in bank statement or amount mismatch."
             className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] outline-none focus:border-[var(--ps-accent)]"
           />
           {(rejectionTouched || rejectionSubmitAttempted) &&
