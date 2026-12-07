@@ -116,13 +116,64 @@ const ADDON_PRICE_PRESETS: ReadonlyArray<{
   days: number;
   defaultPrice: number;
 }> = [
+  { label: '7 Days', shortChip: '+ 7d', days: 7, defaultPrice: 49 },
   { label: 'Monthly', shortChip: '+ Monthly', days: 30, defaultPrice: 149 },
   { label: 'Quarterly', shortChip: '+ Quarterly', days: 90, defaultPrice: 399 },
   { label: 'Annual', shortChip: '+ Annual', days: 365, defaultPrice: 1499 },
 ];
 
-const STACK_QTY_PRESETS = [1, 3, 5, 10] as const;
 const SIM_REMAINING_DAYS_PRESETS = [3, 10, 18, 25] as const;
+
+const NUMERIC_DELTA_FIELDS: ReadonlyArray<{
+  key:
+    | 'max_listings'
+    | 'max_real_estate_listings'
+    | 'max_staff'
+    | 'max_marketplace_items'
+    | 'max_menu_items'
+    | 'max_bookable_resources'
+    | 'max_gallery_photos'
+    | 'max_360_views'
+    | 'monthly_bulletin_posts'
+    | 'active_boost_slots';
+  singular: string;
+  plural: string;
+}> = [
+  { key: 'max_listings', singular: 'storefront', plural: 'storefronts' },
+  {
+    key: 'max_real_estate_listings',
+    singular: 'Real Estate slot',
+    plural: 'Real Estate slots',
+  },
+  { key: 'max_staff', singular: 'staff seat', plural: 'staff seats' },
+  {
+    key: 'max_marketplace_items',
+    singular: 'shop item',
+    plural: 'shop items',
+  },
+  { key: 'max_menu_items', singular: 'menu dish', plural: 'menu dishes' },
+  {
+    key: 'max_bookable_resources',
+    singular: 'bookable unit',
+    plural: 'bookable units',
+  },
+  {
+    key: 'max_gallery_photos',
+    singular: 'gallery photo',
+    plural: 'gallery photos',
+  },
+  { key: 'max_360_views', singular: '360° view', plural: '360° views' },
+  {
+    key: 'monthly_bulletin_posts',
+    singular: 'monthly bulletin',
+    plural: 'monthly bulletins',
+  },
+  {
+    key: 'active_boost_slots',
+    singular: 'spotlight boost slot',
+    plural: 'spotlight boost slots',
+  },
+];
 
 interface AddonQuickPreset {
   id: string;
@@ -690,8 +741,43 @@ export function AddonPackEditorModal({
   const [simStackQty, setSimStackQty] = useState<number>(1);
   const [simDaysRemaining, setSimDaysRemaining] = useState<number>(18);
 
+  const activeNumericDeltas = useMemo(
+    () =>
+      NUMERIC_DELTA_FIELDS.map((meta) => {
+        const q = state[meta.key];
+        return !q.unlimited && q.value > 0
+          ? { ...meta, perPack: Math.floor(q.value) }
+          : null;
+      }).filter(
+        (
+          item
+        ): item is (typeof NUMERIC_DELTA_FIELDS)[number] & {
+          perPack: number;
+        } => item !== null
+      ),
+    [state]
+  );
+
+  const hasNumericDelta = activeNumericDeltas.length > 0;
+  const effectiveMaxStackQty = hasNumericDelta
+    ? Math.max(1, Math.min(50, Math.floor(state.max_stack_qty || 1)))
+    : 1;
+
+  const repeatableReadoutText = useMemo(() => {
+    if (!hasNumericDelta || effectiveMaxStackQty <= 1) return '';
+    const parts = activeNumericDeltas.slice(0, 2).map((d) => {
+      const total = d.perPack * effectiveMaxStackQty;
+      return `+${total} extra ${total === 1 ? d.singular : d.plural}`;
+    });
+    const moreSuffix =
+      activeNumericDeltas.length > 2
+        ? ` (+${activeNumericDeltas.length - 2} more)`
+        : '';
+    return `Up to ${effectiveMaxStackQty} packs = max ${parts.join(', ')}${moreSuffix}`;
+  }, [activeNumericDeltas, effectiveMaxStackQty, hasNumericDelta]);
+
   const clampedSimQty = Math.min(
-    Math.max(1, state.max_stack_qty || 1),
+    effectiveMaxStackQty,
     Math.max(1, simStackQty)
   );
 
@@ -988,6 +1074,43 @@ export function AddonPackEditorModal({
     });
   };
 
+  const updatePrimaryCotermRate = (patch: {
+    price_inr?: number;
+    compare_at_inr?: number | null;
+  }) => {
+    setState((prev) => {
+      const target =
+        prev.prices.find((p) => p.is_default && p.is_active) ||
+        prev.prices.find((p) => p.is_default) ||
+        prev.prices[0];
+      if (!target) {
+        return {
+          ...prev,
+          prices: [
+            {
+              localKey: 'coterm-default-30',
+              duration_label: 'Co-Term (30d rate)',
+              duration_days: 30,
+              price_inr: patch.price_inr ?? 0,
+              compare_at_inr: patch.compare_at_inr ?? null,
+              is_default: true,
+              is_active: true,
+              sort_order: 10,
+            },
+          ],
+        };
+      }
+      return {
+        ...prev,
+        prices: prev.prices.map((row) =>
+          row.localKey === target.localKey
+            ? { ...row, ...patch, is_default: true, is_active: true }
+            : row
+        ),
+      };
+    });
+  };
+
   const handleSaveClick = async () => {
     setSubmitAttempted(true);
     if (validationErrors.length > 0) {
@@ -1006,17 +1129,38 @@ export function AddonPackEditorModal({
       state.prices.find((p) => p.is_default && p.is_active) ||
       state.prices.find((p) => p.is_default) ||
       state.prices[0];
+    const primaryPriceInr = Math.max(
+      0,
+      Math.round(Number(primarySlab?.price_inr ?? 0) || 0)
+    );
+    const primaryCompareAt =
+      primarySlab?.compare_at_inr !== null &&
+      primarySlab?.compare_at_inr !== undefined &&
+      Number(primarySlab.compare_at_inr) > 0
+        ? Math.round(Number(primarySlab.compare_at_inr))
+        : null;
+
+    const isCoTermed = state.addon_duration_mode === 'co_term_with_base';
+    const purchaseLimitSummary = !hasNumericDelta
+      ? 'Single unlock (1×)'
+      : effectiveMaxStackQty === 1
+        ? 'Once only (1×)'
+        : `Repeatable up to ${effectiveMaxStackQty}×`;
+    const rateSummary = isCoTermed
+      ? state.prorate_coterm
+        ? `Rate: ₹${primaryPriceInr.toLocaleString('en-IN')} / 30d (Co-Termed · Prorated)`
+        : `Rate: ₹${primaryPriceInr.toLocaleString('en-IN')} / cycle (Co-Termed · Flat)`
+      : `Primary Price: ₹${primaryPriceInr.toLocaleString('en-IN')} / ${primarySlab?.duration_label ?? '30d'} (${state.prices.length} slab${state.prices.length === 1 ? '' : 's'})`;
 
     const confirmed = await confirm({
       title: state.id
         ? `Save Changes to Add-On "${cleanTitle}"?`
         : `Create Stackable Add-On "${cleanTitle}"?`,
       description:
-        'Saves only positive capability/quota deltas + stacking & co-term rules to subscription_plans and syncs subscription_plan_prices.',
+        'Saves only positive capability/quota deltas + purchase limit & co-term rules atomically to subscription_plans and subscription_plan_prices.',
       impactSummary: [
-        `Category: ${state.addon_type} · Applies: ${state.addon_applies_to === 'single_listing' ? 'Single Listing' : 'Account-Wide'} · Stack ×${state.max_stack_qty}`,
-        `Duration Mode: ${state.addon_duration_mode}${state.addon_duration_mode === 'co_term_with_base' && state.prorate_coterm ? ' (Prorated)' : ''}`,
-        `Primary Price: ₹${primarySlab?.price_inr ?? 0} / ${primarySlab?.duration_label ?? '30d'} (${state.prices.length} slab${state.prices.length === 1 ? '' : 's'})`,
+        `Category: ${state.addon_type} · Applies: ${state.addon_applies_to === 'single_listing' ? 'Single Listing' : 'Account-Wide'} · ${purchaseLimitSummary}`,
+        rateSummary,
       ],
       confirmLabel: state.id ? 'Save Add-On Pack' : 'Create Add-On Pack',
       cancelLabel: 'Back to Editor',
@@ -1024,8 +1168,30 @@ export function AddonPackEditorModal({
     });
     if (!confirmed) return;
 
+    const normalizedPrices: PlanPriceTierDraft[] = isCoTermed
+      ? [
+          {
+            ...(primarySlab?.id ? { id: primarySlab.id } : {}),
+            localKey: primarySlab?.localKey || 'coterm-default-30',
+            duration_label: 'Co-Term (30d rate)',
+            duration_days: 30,
+            price_inr: primaryPriceInr,
+            compare_at_inr: primaryCompareAt,
+            is_default: true,
+            is_active: true,
+            sort_order: 10,
+          },
+        ]
+      : state.prices;
+
     await onSave(
-      lockAddonPackState({ ...state, title: cleanTitle, slug: cleanSlug }),
+      lockAddonPackState({
+        ...state,
+        title: cleanTitle,
+        slug: cleanSlug,
+        max_stack_qty: effectiveMaxStackQty,
+        prices: normalizedPrices,
+      }),
       removedPriceIds
     );
   };
@@ -1051,15 +1217,18 @@ export function AddonPackEditorModal({
     () =>
       computeStackedEntitlements(
         selectedSimBasePlan,
-        lockAddonPackState(state),
+        lockAddonPackState({ ...state, max_stack_qty: effectiveMaxStackQty }),
         clampedSimQty
       ),
-    [selectedSimBasePlan, state, clampedSimQty]
+    [selectedSimBasePlan, state, effectiveMaxStackQty, clampedSimQty]
   );
 
   const cotermProrationPreview = useMemo(() => {
     const unitPrice = primaryPriceSlab?.price_inr ?? 0;
-    const cycleDays = primaryPriceSlab?.duration_days ?? 30;
+    const cycleDays =
+      state.addon_duration_mode === 'co_term_with_base'
+        ? 30
+        : primaryPriceSlab?.duration_days ?? 30;
     return computeCotermProration({
       addonPriceInr: unitPrice * clampedSimQty,
       addonCycleDays: cycleDays,
@@ -1067,7 +1236,13 @@ export function AddonPackEditorModal({
       prorateCoterm: state.prorate_coterm,
       minFloorInr: 29,
     });
-  }, [primaryPriceSlab, clampedSimQty, simDaysRemaining, state.prorate_coterm]);
+  }, [
+    primaryPriceSlab,
+    state.addon_duration_mode,
+    clampedSimQty,
+    simDaysRemaining,
+    state.prorate_coterm,
+  ]);
 
   const previewHighlights = useMemo(
     () => derivePlanHighlights(lockAddonPackState(state)),
@@ -1820,88 +1995,104 @@ export function AddonPackEditorModal({
                           </div>
                         </div>
 
-                        {/* Max Stack Qty */}
+                        {/* Purchase Limit (replaces confusing Max Stack Qty) */}
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
-                              Max Stack Qty
-                            </span>
-                            <span className="text-[10px] text-[var(--ps-text-muted)]">
-                              1 = feature unlock · 5+ = slot packs
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setState((prev) => ({
-                                  ...prev,
-                                  max_stack_qty: Math.max(
-                                    1,
-                                    prev.max_stack_qty - 1
-                                  ),
-                                }))
-                              }
-                              disabled={state.max_stack_qty <= 1}
-                              aria-label="Decrease max stack quantity"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                          <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
+                            Purchase Limit
+                          </span>
+
+                          {!hasNumericDelta ? (
+                            <div
+                              data-testid="addon-single-unlock-badge"
+                              className="flex min-h-[36px] items-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/8 px-3 py-1.5 text-[11.5px] font-semibold text-indigo-800 dark:text-indigo-200"
                             >
-                              <Minus className="h-3.5 w-3.5" />
-                            </button>
-                            <input
-                              type="number"
-                              min={1}
-                              max={50}
-                              value={state.max_stack_qty}
-                              onChange={(e) =>
-                                setState((prev) => ({
-                                  ...prev,
-                                  max_stack_qty: Math.min(
-                                    50,
-                                    Math.max(1, parseInt(e.target.value, 10) || 1)
-                                  ),
-                                }))
-                              }
-                              className="h-8 w-14 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-center font-mono text-xs font-bold text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setState((prev) => ({
-                                  ...prev,
-                                  max_stack_qty: Math.min(
-                                    50,
-                                    prev.max_stack_qty + 1
-                                  ),
-                                }))
-                              }
-                              aria-label="Increase max stack quantity"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] cursor-pointer"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                            <div className="flex items-center gap-1 ml-1">
-                              {STACK_QTY_PRESETS.map((qty) => (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                              <span>
+                                Single unlock per account/listing (cannot be purchased twice).
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-2 gap-1.5">
                                 <button
-                                  key={qty}
                                   type="button"
+                                  data-testid="addon-purchase-limit-once"
                                   onClick={() =>
                                     setState((prev) => ({
                                       ...prev,
-                                      max_stack_qty: qty,
+                                      max_stack_qty: 1,
                                     }))
                                   }
-                                  className={`inline-flex h-8 items-center rounded-lg border px-2 font-mono text-[11px] font-bold cursor-pointer ${
-                                    state.max_stack_qty === qty
-                                      ? 'border-indigo-500 bg-indigo-600 text-white'
+                                  className={`flex h-9 items-center justify-center rounded-xl border px-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                    effectiveMaxStackQty === 1
+                                      ? 'border-indigo-500 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
                                       : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                                   }`}
                                 >
-                                  {qty}×
+                                  Once only (1×)
                                 </button>
-                              ))}
+                                <button
+                                  type="button"
+                                  data-testid="addon-purchase-limit-repeatable"
+                                  onClick={() =>
+                                    setState((prev) => ({
+                                      ...prev,
+                                      max_stack_qty:
+                                        prev.max_stack_qty > 1
+                                          ? prev.max_stack_qty
+                                          : 5,
+                                    }))
+                                  }
+                                  className={`flex h-9 items-center justify-center rounded-xl border px-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                    effectiveMaxStackQty > 1
+                                      ? 'border-indigo-500 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                  }`}
+                                >
+                                  Repeatable (Buy Multiple)
+                                </button>
+                              </div>
+
+                              {effectiveMaxStackQty > 1 && (
+                                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-2">
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                                      Max packs:
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={2}
+                                      max={50}
+                                      aria-label="Maximum repeatable packs"
+                                      data-testid="addon-repeatable-max-input"
+                                      value={effectiveMaxStackQty}
+                                      onChange={(e) => {
+                                        const parsed = parseInt(
+                                          e.target.value,
+                                          10
+                                        );
+                                        setState((prev) => ({
+                                          ...prev,
+                                          max_stack_qty: Number.isFinite(parsed)
+                                            ? Math.min(50, Math.max(2, parsed))
+                                            : 5,
+                                        }));
+                                      }}
+                                      className="h-8 w-16 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-center font-mono text-xs font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                    />
+                                  </div>
+                                  {repeatableReadoutText && (
+                                    <span
+                                      data-testid="addon-repeatable-readout"
+                                      className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300"
+                                    >
+                                      {repeatableReadoutText}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                          </div>
+                          )}
                         </div>
                       </div>
 
@@ -2287,178 +2478,264 @@ export function AddonPackEditorModal({
                       )}
                     </div>
 
-                    {/* Price Slabs */}
-                    <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/50 p-3.5 space-y-3">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <div className="text-xs font-bold text-[var(--ps-text)]">
-                            Add-On Price Slabs
+                    {/* Smart Pricing: Single Co-Term Rate Card OR Multi-Duration Price Slabs */}
+                    {state.addon_duration_mode === 'co_term_with_base' ? (
+                      <div
+                        data-testid="addon-coterm-rate-card"
+                        className="rounded-2xl border border-indigo-500/35 bg-[var(--ps-surface)] p-4 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-extrabold text-[var(--ps-text)]">
+                            Co-Term Rate
                           </div>
-                          <p className="text-[11px] text-[var(--ps-text-muted)]">
-                            Base cycle rates used for standalone checkout &amp; co-term proration.
-                          </p>
+                          <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300">
+                            {state.prorate_coterm
+                              ? 'Prorated per 30d'
+                              : 'Flat per Base Cycle'}
+                          </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {ADDON_PRICE_PRESETS.map((preset) => (
-                            <button
-                              key={preset.label}
-                              type="button"
-                              onClick={() => addPricePreset(preset)}
-                              className="inline-flex h-7 items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-[var(--ps-text)]">
+                              {state.prorate_coterm
+                                ? 'Monthly Reference Rate (₹ per 30 days)'
+                                : 'Flat Fee per Base Cycle (₹)'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={999999}
+                              data-testid="addon-coterm-price-input"
+                              value={primaryPriceSlab?.price_inr ?? 0}
+                              onChange={(e) =>
+                                updatePrimaryCotermRate({
+                                  price_inr: Math.max(
+                                    0,
+                                    parseInt(e.target.value, 10) || 0
+                                  ),
+                                })
+                              }
+                              className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-sm font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-[var(--ps-text-muted)]">
+                              Compare-At (₹) <span className="font-normal">(optional)</span>
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={999999}
+                              placeholder="Optional strike-through price"
+                              data-testid="addon-coterm-compare-input"
+                              value={primaryPriceSlab?.compare_at_inr ?? ''}
+                              onChange={(e) => {
+                                const raw = e.target.value.trim();
+                                updatePrimaryCotermRate({
+                                  compare_at_inr:
+                                    raw === ''
+                                      ? null
+                                      : Math.max(0, parseInt(raw, 10) || 0),
+                                });
+                              }}
+                              className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-sm tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                          {state.prorate_coterm
+                            ? "Snaps to the customer's Base Plan expiry and prorates automatically by remaining days (₹29 floor; combined renewal suggested if < 5 days left)."
+                            : "One flat fee valid until the customer's active Base Plan expires."}
+                        </p>
+
+                        {state.eligible_base_scope === 'any_including_free' && (
+                          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)]/70 px-2.5 py-1.5 text-[11px] text-[var(--ps-text-muted)]">
+                            <Info className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                            <span>
+                              Fallback for Free Tier users: valid for 30 days at this rate.
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="addon-multi-duration-slabs"
+                        className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/50 p-3.5 space-y-3"
+                      >
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <div>
+                            <div className="text-xs font-bold text-[var(--ps-text)]">
+                              Add-On Price Slabs
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Standalone duration slabs available to customers at checkout.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {ADDON_PRICE_PRESETS.map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => addPricePreset(preset)}
+                                className="inline-flex h-7 items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                              >
+                                {preset.shortChip}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          {state.prices.map((row) => (
+                            <div
+                              key={row.localKey}
+                              className={`grid grid-cols-12 items-center gap-2 rounded-xl border p-2.5 ${
+                                row.is_default
+                                  ? 'border-indigo-500/50 bg-indigo-500/6'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)]'
+                              }`}
                             >
-                              {preset.shortChip}
-                            </button>
+                              <div className="col-span-6 sm:col-span-3 space-y-0.5">
+                                <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                                  Label
+                                </span>
+                                <input
+                                  type="text"
+                                  value={row.duration_label}
+                                  onChange={(e) =>
+                                    updatePriceRow(row.localKey, {
+                                      duration_label: e.target.value,
+                                    })
+                                  }
+                                  className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs font-semibold text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="col-span-6 sm:col-span-2 space-y-0.5">
+                                <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                                  Days
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={3650}
+                                  value={row.duration_days}
+                                  onChange={(e) =>
+                                    updatePriceRow(row.localKey, {
+                                      duration_days: Math.max(
+                                        1,
+                                        parseInt(e.target.value, 10) || 1
+                                      ),
+                                    })
+                                  }
+                                  className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="col-span-6 sm:col-span-2 space-y-0.5">
+                                <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                                  Price (₹)
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999999}
+                                  value={row.price_inr}
+                                  onChange={(e) =>
+                                    updatePriceRow(row.localKey, {
+                                      price_inr: Math.max(
+                                        0,
+                                        parseInt(e.target.value, 10) || 0
+                                      ),
+                                    })
+                                  }
+                                  className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="col-span-6 sm:col-span-2 space-y-0.5">
+                                <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                                  Compare (₹)
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999999}
+                                  placeholder="—"
+                                  value={row.compare_at_inr ?? ''}
+                                  onChange={(e) => {
+                                    const raw = e.target.value.trim();
+                                    updatePriceRow(row.localKey, {
+                                      compare_at_inr:
+                                        raw === ''
+                                          ? null
+                                          : Math.max(
+                                              0,
+                                              parseInt(raw, 10) || 0
+                                            ),
+                                    });
+                                  }}
+                                  className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="col-span-12 sm:col-span-3 flex items-center justify-end gap-1.5 pt-1 sm:pt-4">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updatePriceRow(row.localKey, {
+                                      is_default: true,
+                                    })
+                                  }
+                                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold cursor-pointer ${
+                                    row.is_default
+                                      ? 'border-indigo-500 bg-indigo-600 text-white'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                  }`}
+                                >
+                                  <Star
+                                    className={`h-3 w-3 ${
+                                      row.is_default ? 'fill-current' : ''
+                                    }`}
+                                  />
+                                  <span>Primary</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updatePriceRow(row.localKey, {
+                                      is_active: !row.is_active,
+                                    })
+                                  }
+                                  disabled={row.is_default}
+                                  className={`inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                                    row.is_active
+                                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                                  }`}
+                                >
+                                  {row.is_active ? 'On' : 'Off'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => removePriceRow(row)}
+                                  disabled={state.prices.length <= 1}
+                                  aria-label={`Remove ${row.duration_label} price slab`}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 disabled:opacity-40 dark:text-rose-300 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
                           ))}
                         </div>
                       </div>
-
-                      <div className="space-y-2">
-                        {state.prices.map((row) => (
-                          <div
-                            key={row.localKey}
-                            className={`grid grid-cols-12 items-center gap-2 rounded-xl border p-2.5 ${
-                              row.is_default
-                                ? 'border-indigo-500/50 bg-indigo-500/6'
-                                : 'border-[var(--ps-border)] bg-[var(--ps-surface)]'
-                            }`}
-                          >
-                            <div className="col-span-6 sm:col-span-3 space-y-0.5">
-                              <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                                Label
-                              </span>
-                              <input
-                                type="text"
-                                value={row.duration_label}
-                                onChange={(e) =>
-                                  updatePriceRow(row.localKey, {
-                                    duration_label: e.target.value,
-                                  })
-                                }
-                                className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs font-semibold text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                              />
-                            </div>
-
-                            <div className="col-span-6 sm:col-span-2 space-y-0.5">
-                              <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                                Days
-                              </span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={3650}
-                                value={row.duration_days}
-                                onChange={(e) =>
-                                  updatePriceRow(row.localKey, {
-                                    duration_days: Math.max(
-                                      1,
-                                      parseInt(e.target.value, 10) || 1
-                                    ),
-                                  })
-                                }
-                                className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                              />
-                            </div>
-
-                            <div className="col-span-6 sm:col-span-2 space-y-0.5">
-                              <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                                Price (₹)
-                              </span>
-                              <input
-                                type="number"
-                                min={0}
-                                max={999999}
-                                value={row.price_inr}
-                                onChange={(e) =>
-                                  updatePriceRow(row.localKey, {
-                                    price_inr: Math.max(
-                                      0,
-                                      parseInt(e.target.value, 10) || 0
-                                    ),
-                                  })
-                                }
-                                className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                              />
-                            </div>
-
-                            <div className="col-span-6 sm:col-span-2 space-y-0.5">
-                              <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                                Compare (₹)
-                              </span>
-                              <input
-                                type="number"
-                                min={0}
-                                max={999999}
-                                placeholder="—"
-                                value={row.compare_at_inr ?? ''}
-                                onChange={(e) => {
-                                  const raw = e.target.value.trim();
-                                  updatePriceRow(row.localKey, {
-                                    compare_at_inr:
-                                      raw === ''
-                                        ? null
-                                        : Math.max(
-                                            0,
-                                            parseInt(raw, 10) || 0
-                                          ),
-                                  });
-                                }}
-                                className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                              />
-                            </div>
-
-                            <div className="col-span-12 sm:col-span-3 flex items-center justify-end gap-1.5 pt-1 sm:pt-4">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updatePriceRow(row.localKey, {
-                                    is_default: true,
-                                  })
-                                }
-                                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold cursor-pointer ${
-                                  row.is_default
-                                    ? 'border-indigo-500 bg-indigo-600 text-white'
-                                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                                }`}
-                              >
-                                <Star
-                                  className={`h-3 w-3 ${
-                                    row.is_default ? 'fill-current' : ''
-                                  }`}
-                                />
-                                <span>Primary</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updatePriceRow(row.localKey, {
-                                    is_active: !row.is_active,
-                                  })
-                                }
-                                disabled={row.is_default}
-                                className={`inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
-                                  row.is_active
-                                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                                }`}
-                              >
-                                {row.is_active ? 'On' : 'Off'}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => removePriceRow(row)}
-                                disabled={state.prices.length <= 1}
-                                aria-label={`Remove ${row.duration_label} price slab`}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 disabled:opacity-40 dark:text-rose-300 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    )}
                   </div>
                 )}
 
@@ -2512,39 +2789,47 @@ export function AddonPackEditorModal({
 
                         <div className="sm:col-span-5 space-y-1">
                           <span className="text-[10.5px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
-                            Stack Qty (1–{Math.max(1, state.max_stack_qty)})
+                            {hasNumericDelta && effectiveMaxStackQty > 1
+                              ? `Purchase Qty (1–${effectiveMaxStackQty})`
+                              : 'Purchase Limit'}
                           </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={clampedSimQty <= 1}
-                              onClick={() =>
-                                setSimStackQty((q) => Math.max(1, q - 1))
-                              }
-                              aria-label="Decrease simulated stack quantity"
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
-                            >
-                              <Minus className="h-3.5 w-3.5" />
-                            </button>
-                            <span className="inline-flex h-9 min-w-[54px] items-center justify-center rounded-xl border border-indigo-500/40 bg-[var(--ps-surface)] px-3 font-mono text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
-                              {clampedSimQty}×
-                            </span>
-                            <button
-                              type="button"
-                              disabled={
-                                clampedSimQty >= Math.max(1, state.max_stack_qty)
-                              }
-                              onClick={() =>
-                                setSimStackQty((q) =>
-                                  Math.min(Math.max(1, state.max_stack_qty), q + 1)
-                                )
-                              }
-                              aria-label="Increase simulated stack quantity"
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          {hasNumericDelta && effectiveMaxStackQty > 1 ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={clampedSimQty <= 1}
+                                onClick={() =>
+                                  setSimStackQty((q) => Math.max(1, q - 1))
+                                }
+                                aria-label="Decrease simulated purchase quantity"
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="inline-flex h-9 min-w-[54px] items-center justify-center rounded-xl border border-indigo-500/40 bg-[var(--ps-surface)] px-3 font-mono text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                                {clampedSimQty}×
+                              </span>
+                              <button
+                                type="button"
+                                disabled={clampedSimQty >= effectiveMaxStackQty}
+                                onClick={() =>
+                                  setSimStackQty((q) =>
+                                    Math.min(effectiveMaxStackQty, q + 1)
+                                  )
+                                }
+                                aria-label="Increase simulated purchase quantity"
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex h-9 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text-muted)]">
+                              {hasNumericDelta
+                                ? 'Once only (1×)'
+                                : '1× Single Unlock'}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -2637,7 +2922,10 @@ export function AddonPackEditorModal({
                           <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-indigo-500/25 bg-indigo-500/6 px-3 py-2">
                             <div className="text-xs font-medium text-[var(--ps-text)]">
                               {simDaysRemaining} of{' '}
-                              {primaryPriceSlab?.duration_days ?? 30} days remaining →{' '}
+                              {state.addon_duration_mode === 'co_term_with_base'
+                                ? 30
+                                : primaryPriceSlab?.duration_days ?? 30}{' '}
+                              days remaining →{' '}
                               <strong className="font-mono text-indigo-700 dark:text-indigo-300">
                                 ₹{cotermProrationPreview.payableInr.toLocaleString('en-IN')}
                               </strong>{' '}
@@ -2696,9 +2984,9 @@ export function AddonPackEditorModal({
                                   ? `Co-term or Fixed ${primaryPriceSlab?.duration_days ?? 30}d`
                                   : 'Co-termed with Base Plan'}
                             </span>
-                            {state.max_stack_qty > 1 && (
+                            {hasNumericDelta && effectiveMaxStackQty > 1 && (
                               <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                                Up to {state.max_stack_qty}×
+                                Up to {effectiveMaxStackQty}×
                               </span>
                             )}
                           </div>
@@ -2709,7 +2997,11 @@ export function AddonPackEditorModal({
                             ₹{(primaryPriceSlab?.price_inr ?? 0).toLocaleString('en-IN')}
                           </div>
                           <div className="text-[11px] text-[var(--ps-text-muted)]">
-                            / {primaryPriceSlab?.duration_days ?? 30} days
+                            {state.addon_duration_mode === 'co_term_with_base'
+                              ? state.prorate_coterm
+                                ? '/ 30d (co-termed)'
+                                : '/ cycle (co-termed)'
+                              : `/ ${primaryPriceSlab?.duration_days ?? 30} days`}
                           </div>
                         </div>
                       </div>
@@ -2744,7 +3036,12 @@ export function AddonPackEditorModal({
                         : state.prorate_coterm
                           ? 'Co-Term · Prorated'
                           : 'Co-Term · Flat'}{' '}
-                    · Stack ×{Math.max(1, state.max_stack_qty)}
+                    ·{' '}
+                    {!hasNumericDelta
+                      ? 'Single Unlock'
+                      : effectiveMaxStackQty > 1
+                        ? `Up to ${effectiveMaxStackQty}×`
+                        : 'Once Only (1×)'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">

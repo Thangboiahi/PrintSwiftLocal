@@ -1940,27 +1940,48 @@ export function serializePlanFormState(
           sort_order: 10,
         },
       ]
-    : rawPrices.map((row, idx) => {
-        const days = Math.max(1, Math.floor(Number(row.duration_days) || 30));
-        const priceInr = Math.max(0, Math.round(Number(row.price_inr) || 0));
-        const compareAt =
-          row.compare_at_inr !== null &&
-          Number.isFinite(Number(row.compare_at_inr)) &&
-          Number(row.compare_at_inr) > 0
-            ? Math.round(Number(row.compare_at_inr))
-            : null;
-        return {
-          ...(row.id ? { id: row.id } : {}),
-          duration_label:
-            row.duration_label.trim() || inferDurationLabel(days),
-          duration_days: days,
-          price_inr: priceInr,
-          compare_at_inr: compareAt,
-          is_default: row.localKey === defaultActiveRow.localKey,
-          is_active: row.is_active !== false,
-          sort_order: (idx + 1) * 10,
-        };
-      });
+    : isAddon && addonDurationMode === 'co_term_with_base'
+      ? [
+          {
+            ...(defaultActiveRow.id ? { id: defaultActiveRow.id } : {}),
+            duration_label: 'Co-Term (30d rate)',
+            duration_days: 30,
+            price_inr: Math.max(
+              0,
+              Math.round(Number(defaultActiveRow.price_inr) || 0)
+            ),
+            compare_at_inr:
+              defaultActiveRow.compare_at_inr !== null &&
+              Number.isFinite(Number(defaultActiveRow.compare_at_inr)) &&
+              Number(defaultActiveRow.compare_at_inr) > 0
+                ? Math.round(Number(defaultActiveRow.compare_at_inr))
+                : null,
+            is_default: true,
+            is_active: true,
+            sort_order: 10,
+          },
+        ]
+      : rawPrices.map((row, idx) => {
+          const days = Math.max(1, Math.floor(Number(row.duration_days) || 30));
+          const priceInr = Math.max(0, Math.round(Number(row.price_inr) || 0));
+          const compareAt =
+            row.compare_at_inr !== null &&
+            Number.isFinite(Number(row.compare_at_inr)) &&
+            Number(row.compare_at_inr) > 0
+              ? Math.round(Number(row.compare_at_inr))
+              : null;
+          return {
+            ...(row.id ? { id: row.id } : {}),
+            duration_label:
+              row.duration_label.trim() || inferDurationLabel(days),
+            duration_days: days,
+            price_inr: priceInr,
+            compare_at_inr: compareAt,
+            is_default: row.localKey === defaultActiveRow.localKey,
+            is_active: row.is_active !== false,
+            sort_order: (idx + 1) * 10,
+          };
+        });
 
   const primaryPrice = priceRows.find((r) => r.is_default) || priceRows[0];
   const primaryPriceInr = isDefaultFree ? 0 : primaryPrice.price_inr;

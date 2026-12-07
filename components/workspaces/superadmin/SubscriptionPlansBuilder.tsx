@@ -34,7 +34,6 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
-import { guardWrite } from '@/lib/supabase/write-guard';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/ToastProvider';
 import {
@@ -429,29 +428,19 @@ export function SubscriptionPlansBuilder(
     try {
       const results = await Promise.all(
         pendingOrderDiff.changed.map((row) =>
-          guardWrite(
-            supabase
-              .from('subscription_plans')
-              .update({
-                sort_order: row.sort_order,
-                display_order: row.sort_order,
-              })
-              .eq('id', row.id)
-              .select('id'),
-            `Reorder plan ${row.id}`
-          )
+          supabase.rpc('superadmin_manage_subscription_plan', {
+            p_action: 'reorder',
+            p_plan_id: row.id,
+            p_payload: {
+              sort_order: row.sort_order,
+              display_order: row.sort_order,
+            },
+          })
         )
       );
       const firstErr = results.find((r) => r.error)?.error;
       if (firstErr) {
-        throw firstErr instanceof Error
-          ? firstErr
-          : new Error(
-              String(
-                (firstErr as { message?: string }).message ||
-                  'Failed to reorder plans.'
-              )
-            );
+        throw new Error(firstErr.message || 'Failed to reorder plans.');
       }
 
       toast.success(
@@ -496,7 +485,7 @@ export function SubscriptionPlansBuilder(
     initial.prices = [
       {
         localKey: `new-addon-${nextSeq}-30`,
-        duration_label: 'Monthly',
+        duration_label: 'Co-Term (30d rate)',
         duration_days: 30,
         price_inr: 149,
         compare_at_inr: null,
@@ -539,8 +528,9 @@ export function SubscriptionPlansBuilder(
 
   const handleSavePlan = async (
     nextState: PlanFormState,
-    removedPriceIds: string[]
+    _removedPriceIds: string[]
   ) => {
+    void _removedPriceIds;
     // Hard protection for Default Free Tier + immutable plan kind (Base vs Add-On) on edit
     const existingTarget = nextState.id
       ? dbPlans.find((p) => p.id === nextState.id)
@@ -563,195 +553,51 @@ export function SubscriptionPlansBuilder(
         };
 
     const { planPayload, priceRows } = serializePlanFormState(enforcedState);
-    const mutablePayload: Record<string, unknown> = { ...planPayload };
 
     setIsSaving(true);
     try {
-      const stripMissingColumn = (errMsg: string): boolean => {
-        const match = errMsg.match(
-          /column ["']?([a-z0-9_]+)["']?(?: of relation| does not exist)/i
-        );
-        const schemaMatch = errMsg.match(
-          /Could not find the ['"]([a-z0-9_]+)['"] column/i
-        );
-        const colName = match?.[1] || schemaMatch?.[1];
-        if (colName && colName in mutablePayload) {
-          delete mutablePayload[colName];
-          return true;
+      const { data, error } = await supabase.rpc(
+        'superadmin_save_subscription_plan',
+        {
+          p_plan_id: enforcedState.id ?? null,
+          p_plan_payload: planPayload,
+          p_price_rows: priceRows,
         }
-        return false;
-      };
+      );
 
-      let savedPlanId = enforcedState.id;
-
-      if (savedPlanId) {
-        let attempts = 0;
-        let savedRow: Record<string, unknown> | null = null;
-        let lastErr: { message: string } | null = null;
-
-        while (attempts < 8) {
-          const res = await supabase
-            .from('subscription_plans')
-            .update(mutablePayload)
-            .eq('id', savedPlanId)
-            .select()
-            .single();
-
-          if (!res.error && res.data) {
-            savedRow = res.data as Record<string, unknown>;
-            lastErr = null;
-            break;
-          }
-          lastErr = res.error
-            ? { message: res.error.message }
-            : {
-                message:
-                  'Update blocked by permissions (RLS) or plan no longer exists.',
-              };
-          if (res.error && stripMissingColumn(res.error.message)) {
-            attempts += 1;
-            continue;
-          }
-          break;
-        }
-
-        if (lastErr || !savedRow?.id) {
-          throw new Error(
-            lastErr?.message || 'Unable to update subscription plan.'
-          );
-        }
-        savedPlanId = String(savedRow.id);
-      } else {
-        let attempts = 0;
-        let savedRow: Record<string, unknown> | null = null;
-        let lastErr: { message: string } | null = null;
-
-        while (attempts < 8) {
-          const res = await supabase
-            .from('subscription_plans')
-            .insert(mutablePayload)
-            .select()
-            .single();
-
-          if (!res.error && res.data) {
-            savedRow = res.data as Record<string, unknown>;
-            lastErr = null;
-            break;
-          }
-          lastErr = res.error
-            ? { message: res.error.message }
-            : {
-                message:
-                  'Insert blocked by permissions (RLS) on subscription_plans.',
-              };
-          if (res.error && stripMissingColumn(res.error.message)) {
-            attempts += 1;
-            continue;
-          }
-          break;
-        }
-
-        if (lastErr || !savedRow?.id) {
-          throw new Error(
-            lastErr?.message || 'Unable to create subscription plan.'
-          );
-        }
-        savedPlanId = String(savedRow.id);
+      if (error) {
+        throw new Error(error.message || 'Unable to save subscription plan.');
       }
 
-      // Sync public.subscription_plan_prices cleanly
-      if (removedPriceIds.length > 0) {
-        const { error: delErr } = await guardWrite(
-          supabase
-            .from('subscription_plan_prices')
-            .delete()
-            .eq('plan_id', savedPlanId)
-            .in('id', removedPriceIds)
-            .select('id'),
-          'Remove deleted plan price slabs'
+      if (
+        data &&
+        typeof data === 'object' &&
+        'ok' in data &&
+        (data as { ok?: boolean }).ok === false
+      ) {
+        throw new Error(
+          String(
+            (data as { error?: string; message?: string }).error ||
+              (data as { message?: string }).message ||
+              'Unable to save subscription plan.'
+          )
         );
-        if (delErr) {
-          throw delErr instanceof Error
-            ? delErr
-            : new Error(
-                String(
-                  (delErr as { message?: string }).message ||
-                    'Failed to delete removed price rows.'
-                )
-              );
-        }
-      }
-
-      const orderedRows = [
-        ...priceRows.filter((r) => !r.is_default),
-        ...priceRows.filter((r) => r.is_default),
-      ];
-
-      if (enforcedState.id && orderedRows.some((r) => r.is_default)) {
-        await supabase
-          .from('subscription_plan_prices')
-          .update({ is_default: false })
-          .eq('plan_id', savedPlanId);
-      }
-
-      for (const row of orderedRows) {
-        const rowPayload = {
-          plan_id: savedPlanId,
-          duration_label: row.duration_label,
-          duration_days: row.duration_days,
-          price_inr: row.price_inr,
-          compare_at_inr: row.compare_at_inr,
-          is_default: row.is_default,
-          is_active: row.is_active,
-          sort_order: row.sort_order,
-        };
-
-        if (row.id) {
-          const { error: updPriceErr } = await guardWrite(
-            supabase
-              .from('subscription_plan_prices')
-              .update(rowPayload)
-              .eq('id', row.id)
-              .eq('plan_id', savedPlanId)
-              .select('id'),
-            'Update plan price slab'
-          );
-          if (updPriceErr) {
-            throw updPriceErr instanceof Error
-              ? updPriceErr
-              : new Error(
-                  String(
-                    (updPriceErr as { message?: string }).message ||
-                      'Failed to update price slab.'
-                  )
-                );
-          }
-        } else {
-          const { error: insPriceErr } = await guardWrite(
-            supabase
-              .from('subscription_plan_prices')
-              .insert(rowPayload)
-              .select('id'),
-            'Insert plan price slab'
-          );
-          if (insPriceErr) {
-            throw insPriceErr instanceof Error
-              ? insPriceErr
-              : new Error(
-                  String(
-                    (insPriceErr as { message?: string }).message ||
-                      'Failed to insert price slab.'
-                  )
-                );
-          }
-        }
       }
 
       await loadData();
       setEditingBaseState(null);
       setEditingAddonState(null);
+
+      const rateSummary =
+        enforcedState.is_addon &&
+        enforcedState.addon_duration_mode === 'co_term_with_base'
+          ? enforcedState.prorate_coterm
+            ? 'Co-Termed · Prorated'
+            : 'Co-Termed · Flat'
+          : `${priceRows.length} duration slab${priceRows.length === 1 ? '' : 's'}`;
+
       toast.success(
-        `Saved ${enforcedState.is_addon ? 'Add-On Pack' : 'Base Plan'} "${enforcedState.title.trim()}" (${priceRows.length} duration slab${priceRows.length === 1 ? '' : 's'}).`
+        `Saved ${enforcedState.is_addon ? 'Add-On Pack' : 'Base Plan'} "${enforcedState.title.trim()}" (${rateSummary}).`
       );
     } catch (err) {
       toast.error(
@@ -774,7 +620,9 @@ export function SubscriptionPlansBuilder(
         : 'Hides from new checkouts while preserving existing subscribers.',
       impactSummary: [
         `Slug: ${plan.slug}`,
-        `Duration slabs: ${plan.prices.length}`,
+        plan.is_addon && plan.addon_duration_mode === 'co_term_with_base'
+          ? `Rate: Co-Termed (${plan.prorate_coterm ? 'Prorated' : 'Flat'})`
+          : `Duration slabs: ${plan.prices.length}`,
       ],
       confirmLabel: nextActive ? 'Activate' : 'Pause',
       variant: nextActive ? 'info' : 'warning',
@@ -782,15 +630,17 @@ export function SubscriptionPlansBuilder(
     if (!ok) return;
 
     try {
-      const { data, error } = await supabase
-        .from('subscription_plans')
-        .update({ is_active: nextActive })
-        .eq('id', plan.id)
-        .select('id')
-        .single();
-      if (error || !data?.id) {
+      const { error } = await supabase.rpc(
+        'superadmin_manage_subscription_plan',
+        {
+          p_action: 'toggle_active',
+          p_plan_id: plan.id,
+          p_payload: { is_active: nextActive },
+        }
+      );
+      if (error) {
         throw new Error(
-          error?.message || 'Permission denied or plan not found.'
+          error.message || 'Permission denied or plan not found.'
         );
       }
       toast.success(
@@ -820,21 +670,23 @@ export function SubscriptionPlansBuilder(
     if (!ok) return;
 
     try {
-      const { data, error } = await supabase
-        .from('subscription_plans')
-        .update({
-          is_archived: nextArchived,
-          is_active: nextArchived ? false : plan.is_active,
-          is_public_comparison: nextArchived
-            ? false
-            : plan.is_public_comparison,
-        })
-        .eq('id', plan.id)
-        .select('id')
-        .single();
-      if (error || !data?.id) {
+      const { error } = await supabase.rpc(
+        'superadmin_manage_subscription_plan',
+        {
+          p_action: nextArchived ? 'archive' : 'restore',
+          p_plan_id: plan.id,
+          p_payload: {
+            is_archived: nextArchived,
+            is_active: nextArchived ? false : plan.is_active,
+            is_public_comparison: nextArchived
+              ? false
+              : plan.is_public_comparison,
+          },
+        }
+      );
+      if (error) {
         throw new Error(
-          error?.message || 'Permission denied or plan not found.'
+          error.message || 'Permission denied or plan not found.'
         );
       }
       toast.success(
@@ -855,40 +707,43 @@ export function SubscriptionPlansBuilder(
     const ok = await confirm({
       title: `Permanently Delete "${plan.title}"?`,
       description:
-        'Permanently deletes this plan and its duration price rows. Prefer Archiving if users have ever subscribed.',
-      caution:
-        'Deleting fails automatically if active user_subscriptions reference this plan.',
+        'Permanently deletes this plan and its duration price rows if unused. If subscribers exist, it will be safely archived instead.',
       impactSummary: [
         `Slug: ${plan.slug}`,
-        `Deletes ${plan.prices.length} duration slab(s)`,
+        plan.is_addon && plan.addon_duration_mode === 'co_term_with_base'
+          ? 'Co-Termed Add-On Pack'
+          : `Removes ${plan.prices.length} duration slab(s)`,
       ],
-      confirmLabel: 'Delete Permanently',
+      confirmLabel: 'Delete Plan',
       variant: 'danger',
     });
     if (!ok) return;
 
     setDeletingPlanId(plan.id);
     try {
-      const { error } = await guardWrite(
-        supabase
-          .from('subscription_plans')
-          .delete()
-          .eq('id', plan.id)
-          .eq('is_default_free', false)
-          .select('id'),
-        'Subscription plan'
+      const { data, error } = await supabase.rpc(
+        'superadmin_manage_subscription_plan',
+        {
+          p_action: 'delete',
+          p_plan_id: plan.id,
+          p_payload: {},
+        }
       );
       if (error) {
-        throw error instanceof Error
-          ? error
-          : new Error(
-              String(
-                (error as { message?: string }).message ||
-                  'Unable to delete plan.'
-              )
-            );
+        throw new Error(error.message || 'Unable to delete plan.');
       }
-      toast.info(`Deleted "${plan.title}".`);
+      const archivedInstead = Boolean(
+        data &&
+          typeof data === 'object' &&
+          (data as { archived_instead?: boolean }).archived_instead
+      );
+      if (archivedInstead) {
+        toast.info(
+          'Plan has existing subscribers, so it was archived safely instead of deleted.'
+        );
+      } else {
+        toast.info(`Deleted "${plan.title}".`);
+      }
       await loadData();
     } catch (err) {
       toast.error(
@@ -1030,11 +885,21 @@ export function SubscriptionPlansBuilder(
               <div className="font-mono text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
                 ₹{(primaryPrice?.price_inr ?? 0).toLocaleString('en-IN')}
                 <span className="font-sans text-[10.5px] font-medium text-[var(--ps-text-muted)]">
-                  /{primaryPrice?.duration_days ?? 30}d
+                  {plan.is_addon &&
+                  plan.addon_duration_mode === 'co_term_with_base'
+                    ? plan.prorate_coterm
+                      ? '/30d'
+                      : '/cycle'
+                    : `/${primaryPrice?.duration_days ?? 30}d`}
                 </span>
               </div>
               <div className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                {plan.prices.length} duration{plan.prices.length === 1 ? '' : 's'}
+                {plan.is_addon &&
+                plan.addon_duration_mode === 'co_term_with_base'
+                  ? plan.prorate_coterm
+                    ? 'Co-Term · Prorated'
+                    : 'Co-Term · Flat'
+                  : `${plan.prices.length} duration${plan.prices.length === 1 ? '' : 's'}`}
               </div>
             </div>
           </div>
@@ -1045,24 +910,29 @@ export function SubscriptionPlansBuilder(
             </p>
           )}
 
-          {/* Duration Price Slabs Strip */}
-          {plan.prices.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {plan.prices.map((pr) => (
-                <span
-                  key={pr.localKey}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10.5px] tabular-nums ${
-                    pr.is_default
-                      ? 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 font-bold text-[var(--ps-text)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                  }`}
-                >
-                  <span>{pr.duration_label}</span>
-                  <span>₹{pr.price_inr}</span>
-                </span>
-              ))}
-            </div>
-          )}
+          {/* Duration Price Slabs Strip (hidden for single co-termed add-on rate) */}
+          {plan.prices.length > 0 &&
+            !(
+              plan.is_addon &&
+              plan.addon_duration_mode === 'co_term_with_base' &&
+              plan.prices.length === 1
+            ) && (
+              <div className="flex flex-wrap gap-1">
+                {plan.prices.map((pr) => (
+                  <span
+                    key={pr.localKey}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10.5px] tabular-nums ${
+                      pr.is_default
+                        ? 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 font-bold text-[var(--ps-text)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                    }`}
+                  >
+                    <span>{pr.duration_label}</span>
+                    <span>₹{pr.price_inr}</span>
+                  </span>
+                ))}
+              </div>
+            )}
 
           {/* Sleek Compact Capability & Scope Chips */}
           <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
@@ -1076,7 +946,9 @@ export function SubscriptionPlansBuilder(
                       : 'Co-Term'}
                 </span>
                 <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono font-semibold text-[var(--ps-text)]">
-                  Stack ×{Math.max(1, plan.max_stack_qty)}
+                  {Math.max(1, plan.max_stack_qty) > 1
+                    ? `Up to ${plan.max_stack_qty}×`
+                    : '1× Single'}
                 </span>
                 {plan.addon_applies_to === 'single_listing' && (
                   <span className="rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
