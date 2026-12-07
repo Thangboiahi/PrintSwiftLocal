@@ -15,10 +15,13 @@ import {
   Infinity as InfinityIcon,
   Info,
   Layers,
+  Link2,
   Loader2,
   Minus,
   Plus,
+  RefreshCw,
   Repeat,
+  RotateCcw,
   Save,
   Sliders,
   Sparkles,
@@ -52,7 +55,10 @@ import {
   computeStackedEntitlements,
   createDefaultPlanFormState,
   createZeroedAddonDraft,
+  deriveCoTermCyclesFromBasePlans,
+  deriveInheritedAddonAudience,
   derivePlanHighlights,
+  formatQuotaLabel,
   slugifyPlanTitle,
   type AddonAppliesTo,
   type AddonDurationMode,
@@ -70,6 +76,7 @@ export interface AddonPackEditorModalProps {
   initialState: PlanFormState;
   existingPlans: ExistingPlanSlugRef[];
   basePlans?: PlanFormState[];
+  basePricesMap?: Record<string, PlanPriceTierDraft[]>;
   allCategories: PlanCategoryOption[];
   saving: boolean;
   onClose: () => void;
@@ -122,7 +129,61 @@ const ADDON_PRICE_PRESETS: ReadonlyArray<{
   { label: 'Annual', shortChip: '+ Annual', days: 365, defaultPrice: 1499 },
 ];
 
-const SIM_REMAINING_DAYS_PRESETS = [3, 10, 18, 25] as const;
+function getRemainingDaysPresetsForCycle(cycleDays: number): number[] {
+  if (cycleDays <= 35) return [3, 10, 18, 25];
+  if (cycleDays <= 120) return [4, 30, 60, 75];
+  return [4, 60, 180, 300];
+}
+
+function getBasePlanCapabilityChips(basePlan: PlanFormState): string[] {
+  const chips: string[] = [];
+  chips.push(
+    `Storefronts: ${formatQuotaLabel(basePlan.max_listings)}`
+  );
+  if (
+    basePlan.max_real_estate_listings.unlimited ||
+    basePlan.max_real_estate_listings.value > 0
+  ) {
+    chips.push(
+      `Property Slots: ${formatQuotaLabel(basePlan.max_real_estate_listings)}`
+    );
+  }
+  chips.push(`Gallery: ${formatQuotaLabel(basePlan.max_gallery_photos)} photos`);
+  if (basePlan.max_360_views.unlimited || basePlan.max_360_views.value > 0) {
+    chips.push(`360° Views: ${formatQuotaLabel(basePlan.max_360_views)}`);
+  }
+  if (basePlan.can_use_pos) chips.push('Counter POS');
+  if (basePlan.online_payment) chips.push('Online UPI');
+  if (basePlan.shop_basket_checkout) {
+    chips.push(
+      `Shop Catalogue: ${formatQuotaLabel(basePlan.max_marketplace_items)}`
+    );
+  }
+  if (basePlan.restaurant_menu_ordering) {
+    chips.push(`Menu Dishes: ${formatQuotaLabel(basePlan.max_menu_items)}`);
+  }
+  if (basePlan.can_accept_bookings) {
+    chips.push(
+      `Bookings: ${formatQuotaLabel(basePlan.max_bookable_resources)} units`
+    );
+  }
+  if (basePlan.print_order) chips.push('Online Print Desk');
+  if (basePlan.pnd_dispatch) chips.push('Pick N Drop');
+  if (basePlan.staffing_enabled) {
+    chips.push(`Staff Seats: ${formatQuotaLabel(basePlan.max_staff)}`);
+  }
+  if (basePlan.can_post_bulletin) {
+    chips.push(
+      `Bulletins: ${formatQuotaLabel(basePlan.monthly_bulletin_posts)}/mo`
+    );
+  }
+  if (basePlan.featured_boost_enabled) {
+    chips.push(
+      `Spotlight Slots: ${formatQuotaLabel(basePlan.active_boost_slots)}`
+    );
+  }
+  return chips;
+}
 
 const NUMERIC_DELTA_FIELDS: ReadonlyArray<{
   key:
@@ -671,6 +732,7 @@ export function AddonPackEditorModal({
   initialState,
   existingPlans,
   basePlans = [],
+  basePricesMap,
   allCategories,
   saving,
   onClose,
@@ -693,12 +755,11 @@ export function AddonPackEditorModal({
   const [showComboDrawer, setShowComboDrawer] = useState(
     lockedInitial.addon_type === 'custom'
   );
-  const [showAudienceDrawer, setShowAudienceDrawer] = useState(
-    lockedInitial.target_scope === 'selected_users'
-  );
   const [showCategoryPicker, setShowCategoryPicker] = useState(
     lockedInitial.applicable_category_ids.length > 0
   );
+  const [showInheritedBaseHighlights, setShowInheritedBaseHighlights] =
+    useState(false);
   const [titleTouched, setTitleTouched] = useState(false);
   const [slugTouched, setSlugTouched] = useState(Boolean(lockedInitial.id));
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -738,6 +799,7 @@ export function AddonPackEditorModal({
       simulatorBaseOptions[0]?.id ||
       '__synthetic_default_free__'
   );
+  const [simBaseCycleKey, setSimBaseCycleKey] = useState<string>('');
   const [simStackQty, setSimStackQty] = useState<number>(1);
   const [simDaysRemaining, setSimDaysRemaining] = useState<number>(18);
 
@@ -846,11 +908,12 @@ export function AddonPackEditorModal({
       );
     }
     if (
+      !state.inherit_base_audience &&
       state.target_scope === 'selected_users' &&
       state.target_user_ids.length === 0
     ) {
       errs.push(
-        'Select at least one VIP user when Target Audience is Private.'
+        'Select at least one VIP user when Target Audience Override is Private.'
       );
     }
     return errs;
@@ -860,12 +923,71 @@ export function AddonPackEditorModal({
     state.prices.length,
     state.eligible_base_scope,
     state.eligible_base_plan_ids.length,
+    state.inherit_base_audience,
     state.target_scope,
     state.target_user_ids.length,
   ]);
 
+  const derivedInheritedAudience = useMemo(
+    () =>
+      deriveInheritedAddonAudience(
+        state.eligible_base_scope,
+        state.eligible_base_plan_ids,
+        basePlans
+      ),
+    [state.eligible_base_scope, state.eligible_base_plan_ids, basePlans]
+  );
+
+  const derivedCotermCycles = useMemo(
+    () =>
+      deriveCoTermCyclesFromBasePlans(
+        state.eligible_base_scope,
+        state.eligible_base_plan_ids,
+        basePlans,
+        basePricesMap
+      ),
+    [
+      state.eligible_base_scope,
+      state.eligible_base_plan_ids,
+      basePlans,
+      basePricesMap,
+    ]
+  );
+
   const applyQuickPreset = (preset: AddonQuickPreset) => {
     const populated = preset.apply(state);
+    // Seed per-cycle rates from eligible base plans when co-termed
+    if (
+      populated.addon_duration_mode === 'co_term_with_base' &&
+      derivedCotermCycles.length > 1
+    ) {
+      const refRow = populated.prices[0];
+      const refDays = Math.max(1, refRow?.duration_days ?? 30);
+      const refPrice = Math.max(0, refRow?.price_inr ?? 149);
+      const refCompare = refRow?.compare_at_inr ?? null;
+      populated.prices = derivedCotermCycles.map((cycle, idx) => {
+        const isRef = cycle.duration_days === refDays;
+        const scaledPrice = isRef
+          ? refPrice
+          : Math.max(0, Math.round((cycle.duration_days / refDays) * refPrice));
+        const scaledCompare =
+          refCompare && refCompare > 0
+            ? isRef
+              ? refCompare
+              : Math.round((cycle.duration_days / refDays) * refCompare)
+            : null;
+        return {
+          localKey: `tpl-cycle-${preset.id}-${cycle.duration_days}`,
+          duration_label: cycle.duration_label,
+          duration_days: cycle.duration_days,
+          price_inr: scaledPrice,
+          compare_at_inr: scaledCompare,
+          is_default: isRef || (idx === 0 && !derivedCotermCycles.some((c) => c.duration_days === refDays)),
+          is_active: true,
+          sort_order: cycle.sort_order,
+        };
+      });
+    }
     setState(populated);
     setAppliedPresetId(preset.id);
     setSlugTouched(false);
@@ -910,7 +1032,14 @@ export function AddonPackEditorModal({
   const isPrivateTarget = state.target_scope === 'selected_users';
   const isNewAddon = !state.id;
 
+  const effectiveAudienceIsPrivate = state.inherit_base_audience
+    ? derivedInheritedAudience.target_scope === 'selected_users'
+    : isPrivateTarget;
+
   const audienceSummaryText = useMemo(() => {
+    if (state.inherit_base_audience) {
+      return derivedInheritedAudience.summaryLabel;
+    }
     const roleNames =
       state.applicable_roles.length === 0 ||
       (state.applicable_roles.length === 2 &&
@@ -934,12 +1063,58 @@ export function AddonPackEditorModal({
       : 'Public';
     return `${roleNames} · ${verticalNames} · ${audienceName}`;
   }, [
+    state.inherit_base_audience,
+    derivedInheritedAudience.summaryLabel,
     state.applicable_roles,
     state.applicable_root_keys,
     state.target_user_ids.length,
     isAllVerticals,
     isPrivateTarget,
   ]);
+
+  const handleToggleOverrideAudience = (overrideOn: boolean) => {
+    setState((prev) => {
+      if (!overrideOn) {
+        return {
+          ...prev,
+          inherit_base_audience: true,
+        };
+      }
+      // Seed manual controls from derived inheritance when enabling Override for the first time
+      return {
+        ...prev,
+        inherit_base_audience: false,
+        applicable_roles:
+          prev.inherit_base_audience && !derivedInheritedAudience.isDynamic
+            ? [...derivedInheritedAudience.applicable_roles]
+            : prev.applicable_roles,
+        applicable_root_keys:
+          prev.inherit_base_audience && !derivedInheritedAudience.isDynamic
+            ? [...derivedInheritedAudience.applicable_root_keys]
+            : prev.applicable_root_keys,
+        applicable_category_ids:
+          prev.inherit_base_audience && !derivedInheritedAudience.isDynamic
+            ? [...derivedInheritedAudience.applicable_category_ids]
+            : prev.applicable_category_ids,
+        applicable_categories:
+          prev.inherit_base_audience && !derivedInheritedAudience.isDynamic
+            ? [...derivedInheritedAudience.applicable_categories]
+            : prev.applicable_categories,
+        applicable_subcategories:
+          prev.inherit_base_audience && !derivedInheritedAudience.isDynamic
+            ? [...derivedInheritedAudience.applicable_subcategories]
+            : prev.applicable_subcategories,
+        target_scope:
+          prev.inherit_base_audience && !derivedInheritedAudience.isDynamic
+            ? derivedInheritedAudience.target_scope
+            : prev.target_scope,
+        target_user_ids:
+          prev.inherit_base_audience && !derivedInheritedAudience.isDynamic
+            ? [...derivedInheritedAudience.target_user_ids]
+            : prev.target_user_ids,
+      };
+    });
+  };
 
   const toggleEligibleBasePlanId = (planId: string) => {
     setState((prev) => {
@@ -1023,19 +1198,120 @@ export function AddonPackEditorModal({
     days: number;
     defaultPrice: number;
   }) => {
+    if (
+      state.addon_duration_mode === 'co_term_with_base' &&
+      state.prices.some((p) => p.duration_days === preset.days)
+    ) {
+      toast.info(`${preset.label} (${preset.days}d) cycle rate is already listed.`);
+      return;
+    }
     const seq = priceSeq + 1;
     setPriceSeq(seq);
+
+    const refRow =
+      state.prices.find((p) => p.is_default && p.is_active) ||
+      state.prices.find((p) => p.is_default) ||
+      state.prices[0];
+    const scaledDefaultPrice =
+      state.addon_duration_mode === 'co_term_with_base' && refRow
+        ? Math.max(
+            0,
+            Math.round(
+              (preset.days / Math.max(1, refRow.duration_days)) *
+                (refRow.price_inr || preset.defaultPrice)
+            )
+          )
+        : preset.defaultPrice;
+
     const nextRow: PlanPriceTierDraft = {
       localKey: `addon-slab-${seq}-${preset.days}`,
       duration_label: preset.label,
       duration_days: preset.days,
-      price_inr: preset.defaultPrice,
+      price_inr: scaledDefaultPrice,
       compare_at_inr: null,
       is_default: state.prices.length === 0,
       is_active: true,
       sort_order: (state.prices.length + 1) * 10,
     };
     setState((prev) => ({ ...prev, prices: [...prev.prices, nextRow] }));
+  };
+
+  const handleSyncCyclesFromBasePlans = () => {
+    const cycles = derivedCotermCycles;
+    if (cycles.length === 0) return;
+
+    const existingByDays = new Map<number, PlanPriceTierDraft>();
+    for (const row of state.prices) {
+      if (!existingByDays.has(row.duration_days)) {
+        existingByDays.set(row.duration_days, row);
+      }
+    }
+
+    const refRow =
+      state.prices.find((p) => p.is_default && p.is_active) ||
+      state.prices.find((p) => p.is_default) ||
+      state.prices[0];
+    const refDays = Math.max(1, refRow?.duration_days ?? 30);
+    const refPrice = Math.max(0, refRow?.price_inr ?? 149);
+    const refCompare = refRow?.compare_at_inr ?? null;
+
+    let seq = priceSeq;
+    const syncedRows: PlanPriceTierDraft[] = cycles.map((cycle, idx) => {
+      const existing = existingByDays.get(cycle.duration_days);
+      if (existing) {
+        return {
+          ...existing,
+          duration_label:
+            existing.duration_label.trim() &&
+            !/co-term\s*\(30d rate\)/i.test(existing.duration_label)
+              ? existing.duration_label
+              : cycle.duration_label,
+          is_active: true,
+          sort_order: (idx + 1) * 10,
+        };
+      }
+      seq += 1;
+      const scaledPrice = Math.max(
+        0,
+        Math.round((cycle.duration_days / refDays) * refPrice)
+      );
+      const scaledCompare =
+        refCompare && refCompare > 0
+          ? Math.round((cycle.duration_days / refDays) * refCompare)
+          : null;
+      return {
+        localKey: `synced-cycle-${seq}-${cycle.duration_days}`,
+        duration_label: cycle.duration_label,
+        duration_days: cycle.duration_days,
+        price_inr: scaledPrice,
+        compare_at_inr: scaledCompare,
+        is_default: false,
+        is_active: true,
+        sort_order: (idx + 1) * 10,
+      };
+    });
+
+    if (!syncedRows.some((r) => r.is_default) && syncedRows.length > 0) {
+      const thirtyIdx = syncedRows.findIndex((r) => r.duration_days === 30);
+      const targetIdx = thirtyIdx >= 0 ? thirtyIdx : 0;
+      syncedRows[targetIdx] = { ...syncedRows[targetIdx], is_default: true };
+    }
+
+    const keptIds = new Set(syncedRows.map((r) => r.id).filter(Boolean));
+    const newlyRemovedIds = state.prices
+      .map((p) => p.id)
+      .filter((id): id is string => Boolean(id) && !keptIds.has(id));
+    if (newlyRemovedIds.length > 0) {
+      setRemovedPriceIds((prev) =>
+        Array.from(new Set([...prev, ...newlyRemovedIds]))
+      );
+    }
+
+    setPriceSeq(seq);
+    setState((prev) => ({ ...prev, prices: syncedRows }));
+    toast.success(
+      `Synced ${syncedRows.length} billing cycle${syncedRows.length === 1 ? '' : 's'} from eligible Base Plan(s).`
+    );
   };
 
   const updatePriceRow = (
@@ -1057,7 +1333,7 @@ export function AddonPackEditorModal({
 
   const removePriceRow = (row: PlanPriceTierDraft) => {
     if (state.prices.length <= 1) {
-      toast.warning('Each Add-On Pack must keep at least one duration slab.');
+      toast.warning('Each Add-On Pack must keep at least one cycle rate.');
       return;
     }
     if (row.id) {
@@ -1071,43 +1347,6 @@ export function AddonPackEditorModal({
         remaining[idx] = { ...remaining[idx], is_default: true };
       }
       return { ...prev, prices: remaining };
-    });
-  };
-
-  const updatePrimaryCotermRate = (patch: {
-    price_inr?: number;
-    compare_at_inr?: number | null;
-  }) => {
-    setState((prev) => {
-      const target =
-        prev.prices.find((p) => p.is_default && p.is_active) ||
-        prev.prices.find((p) => p.is_default) ||
-        prev.prices[0];
-      if (!target) {
-        return {
-          ...prev,
-          prices: [
-            {
-              localKey: 'coterm-default-30',
-              duration_label: 'Co-Term (30d rate)',
-              duration_days: 30,
-              price_inr: patch.price_inr ?? 0,
-              compare_at_inr: patch.compare_at_inr ?? null,
-              is_default: true,
-              is_active: true,
-              sort_order: 10,
-            },
-          ],
-        };
-      }
-      return {
-        ...prev,
-        prices: prev.prices.map((row) =>
-          row.localKey === target.localKey
-            ? { ...row, ...patch, is_default: true, is_active: true }
-            : row
-        ),
-      };
     });
   };
 
@@ -1125,20 +1364,29 @@ export function AddonPackEditorModal({
 
     const cleanTitle = state.title.trim();
     const cleanSlug = slugifyPlanTitle(state.slug || cleanTitle);
+    const normalizedPrices: PlanPriceTierDraft[] = state.prices.map((row, idx) => {
+      const days = Math.max(1, Math.floor(Number(row.duration_days) || 30));
+      const priceInr = Math.max(0, Math.round(Number(row.price_inr) || 0));
+      const compareAt =
+        row.compare_at_inr !== null &&
+        row.compare_at_inr !== undefined &&
+        Number(row.compare_at_inr) > 0
+          ? Math.round(Number(row.compare_at_inr))
+          : null;
+      return {
+        ...row,
+        duration_label: row.duration_label.trim() || `${days} Days`,
+        duration_days: days,
+        price_inr: priceInr,
+        compare_at_inr: compareAt,
+        sort_order: (idx + 1) * 10,
+      };
+    });
+
     const primarySlab =
-      state.prices.find((p) => p.is_default && p.is_active) ||
-      state.prices.find((p) => p.is_default) ||
-      state.prices[0];
-    const primaryPriceInr = Math.max(
-      0,
-      Math.round(Number(primarySlab?.price_inr ?? 0) || 0)
-    );
-    const primaryCompareAt =
-      primarySlab?.compare_at_inr !== null &&
-      primarySlab?.compare_at_inr !== undefined &&
-      Number(primarySlab.compare_at_inr) > 0
-        ? Math.round(Number(primarySlab.compare_at_inr))
-        : null;
+      normalizedPrices.find((p) => p.is_default && p.is_active) ||
+      normalizedPrices.find((p) => p.is_default) ||
+      normalizedPrices[0];
 
     const isCoTermed = state.addon_duration_mode === 'co_term_with_base';
     const purchaseLimitSummary = !hasNumericDelta
@@ -1146,21 +1394,33 @@ export function AddonPackEditorModal({
       : effectiveMaxStackQty === 1
         ? 'Once only (1×)'
         : `Repeatable up to ${effectiveMaxStackQty}×`;
+
+    const activeCycleBadges = normalizedPrices
+      .filter((p) => p.is_active !== false)
+      .map(
+        (p) =>
+          `${p.duration_label} ₹${p.price_inr.toLocaleString('en-IN')}`
+      )
+      .join(', ');
+
     const rateSummary = isCoTermed
-      ? state.prorate_coterm
-        ? `Rate: ₹${primaryPriceInr.toLocaleString('en-IN')} / 30d (Co-Termed · Prorated)`
-        : `Rate: ₹${primaryPriceInr.toLocaleString('en-IN')} / cycle (Co-Termed · Flat)`
-      : `Primary Price: ₹${primaryPriceInr.toLocaleString('en-IN')} / ${primarySlab?.duration_label ?? '30d'} (${state.prices.length} slab${state.prices.length === 1 ? '' : 's'})`;
+      ? `${state.prorate_coterm ? 'Co-Termed (Prorated)' : 'Co-Termed (Flat)'} · ${activeCycleBadges || `₹${(primarySlab?.price_inr ?? 0).toLocaleString('en-IN')}`}`
+      : `Primary: ₹${(primarySlab?.price_inr ?? 0).toLocaleString('en-IN')} / ${primarySlab?.duration_label ?? '30d'} (${normalizedPrices.length} slab${normalizedPrices.length === 1 ? '' : 's'})`;
+
+    const scopeSummary = state.inherit_base_audience
+      ? derivedInheritedAudience.summaryLabel
+      : `Override: ${audienceSummaryText}`;
 
     const confirmed = await confirm({
       title: state.id
         ? `Save Changes to Add-On "${cleanTitle}"?`
         : `Create Stackable Add-On "${cleanTitle}"?`,
       description:
-        'Saves only positive capability/quota deltas + purchase limit & co-term rules atomically to subscription_plans and subscription_plan_prices.',
+        'Saves only positive capability/quota deltas + purchase limit, audience inheritance & per-cycle co-term rates atomically to subscription_plans and subscription_plan_prices.',
       impactSummary: [
         `Category: ${state.addon_type} · Applies: ${state.addon_applies_to === 'single_listing' ? 'Single Listing' : 'Account-Wide'} · ${purchaseLimitSummary}`,
         rateSummary,
+        scopeSummary,
       ],
       confirmLabel: state.id ? 'Save Add-On Pack' : 'Create Add-On Pack',
       cancelLabel: 'Back to Editor',
@@ -1168,25 +1428,26 @@ export function AddonPackEditorModal({
     });
     if (!confirmed) return;
 
-    const normalizedPrices: PlanPriceTierDraft[] = isCoTermed
-      ? [
-          {
-            ...(primarySlab?.id ? { id: primarySlab.id } : {}),
-            localKey: primarySlab?.localKey || 'coterm-default-30',
-            duration_label: 'Co-Term (30d rate)',
-            duration_days: 30,
-            price_inr: primaryPriceInr,
-            compare_at_inr: primaryCompareAt,
-            is_default: true,
-            is_active: true,
-            sort_order: 10,
-          },
-        ]
-      : state.prices;
+    const audienceSyncedState: PlanFormState = state.inherit_base_audience
+      ? {
+          ...state,
+          applicable_roles: derivedInheritedAudience.applicable_roles,
+          applicable_root_keys: derivedInheritedAudience.applicable_root_keys,
+          applicable_category_ids:
+            derivedInheritedAudience.applicable_category_ids,
+          applicable_categories: derivedInheritedAudience.applicable_categories,
+          applicable_subcategories:
+            derivedInheritedAudience.applicable_subcategories,
+          target_scope: derivedInheritedAudience.target_scope,
+          target_user_ids: derivedInheritedAudience.target_user_ids,
+          is_custom_plan:
+            derivedInheritedAudience.target_scope === 'selected_users',
+        }
+      : state;
 
     await onSave(
       lockAddonPackState({
-        ...state,
+        ...audienceSyncedState,
         title: cleanTitle,
         slug: cleanSlug,
         max_stack_qty: effectiveMaxStackQty,
@@ -1213,6 +1474,84 @@ export function AddonPackEditorModal({
     [simulatorBaseOptions, simBasePlanId]
   );
 
+  const simBaseCycles = useMemo(() => {
+    if (selectedSimBasePlan.is_default_free) return [];
+    const mapKey = selectedSimBasePlan.id || selectedSimBasePlan.slug;
+    const raw =
+      (mapKey && basePricesMap?.[mapKey]) || selectedSimBasePlan.prices || [];
+    const active = raw.filter((p) => p.is_active !== false);
+    const list = active.length > 0 ? active : raw;
+    return [...list].sort((a, b) => a.duration_days - b.duration_days);
+  }, [selectedSimBasePlan, basePricesMap]);
+
+  const selectedSimBaseCycle = useMemo(() => {
+    if (selectedSimBasePlan.is_default_free || simBaseCycles.length === 0) {
+      return null;
+    }
+    return (
+      simBaseCycles.find(
+        (c) => (c.id || c.localKey || String(c.duration_days)) === simBaseCycleKey
+      ) ||
+      simBaseCycles.find((c) => c.is_default) ||
+      simBaseCycles[0]
+    );
+  }, [selectedSimBasePlan.is_default_free, simBaseCycles, simBaseCycleKey]);
+
+  const simCycleDays = selectedSimBasePlan.is_default_free
+    ? primaryPriceSlab?.duration_days ?? 30
+    : selectedSimBaseCycle?.duration_days ?? 30;
+
+  const simRemainingDaysPresets = useMemo(
+    () => getRemainingDaysPresetsForCycle(simCycleDays),
+    [simCycleDays]
+  );
+
+  const effectiveSimDaysRemaining = useMemo(() => {
+    if (simDaysRemaining > 0 && simDaysRemaining <= simCycleDays) {
+      return simDaysRemaining;
+    }
+    return (
+      simRemainingDaysPresets[2] ??
+      simRemainingDaysPresets[0] ??
+      Math.max(1, Math.floor(simCycleDays / 2))
+    );
+  }, [simDaysRemaining, simCycleDays, simRemainingDaysPresets]);
+
+  const handleSelectSimBasePlan = (nextId: string) => {
+    setSimBasePlanId(nextId);
+    const target =
+      simulatorBaseOptions.find((p) => (p.id || p.slug) === nextId) ||
+      simulatorBaseOptions[0];
+    if (!target || target.is_default_free) {
+      setSimBaseCycleKey('');
+      setSimDaysRemaining(18);
+      return;
+    }
+    const mapKey = target.id || target.slug;
+    const slabs =
+      ((mapKey && basePricesMap?.[mapKey]) || target.prices || []).filter(
+        (p) => p.is_active !== false
+      );
+    const defaultSlab = slabs.find((c) => c.is_default) || slabs[0];
+    const nextKey = defaultSlab
+      ? defaultSlab.id || defaultSlab.localKey || String(defaultSlab.duration_days)
+      : '';
+    setSimBaseCycleKey(nextKey);
+    const nextPresets = getRemainingDaysPresetsForCycle(
+      defaultSlab?.duration_days ?? 30
+    );
+    setSimDaysRemaining(nextPresets[2] ?? nextPresets[0] ?? 18);
+  };
+
+  const handleSelectSimBaseCycle = (cycle: PlanPriceTierDraft) => {
+    const key = cycle.id || cycle.localKey || String(cycle.duration_days);
+    setSimBaseCycleKey(key);
+    const nextPresets = getRemainingDaysPresetsForCycle(cycle.duration_days);
+    setSimDaysRemaining((prev) =>
+      nextPresets.includes(prev) ? prev : (nextPresets[2] ?? nextPresets[0] ?? 18)
+    );
+  };
+
   const stackSimulation = useMemo(
     () =>
       computeStackedEntitlements(
@@ -1223,26 +1562,49 @@ export function AddonPackEditorModal({
     [selectedSimBasePlan, state, effectiveMaxStackQty, clampedSimQty]
   );
 
+  const activeAddonCycleRates = useMemo(() => {
+    const active = state.prices.filter((p) => p.is_active !== false);
+    const source = active.length > 0 ? active : state.prices;
+    return source.map((p) => ({
+      duration_label: p.duration_label,
+      duration_days: p.duration_days,
+      price_inr: p.price_inr,
+    }));
+  }, [state.prices]);
+
   const cotermProrationPreview = useMemo(() => {
-    const unitPrice = primaryPriceSlab?.price_inr ?? 0;
-    const cycleDays =
-      state.addon_duration_mode === 'co_term_with_base'
-        ? 30
-        : primaryPriceSlab?.duration_days ?? 30;
+    const isFixedMode = state.addon_duration_mode === 'independent_fixed';
+    const isFreeBase = selectedSimBasePlan.is_default_free;
     return computeCotermProration({
-      addonPriceInr: unitPrice * clampedSimQty,
-      addonCycleDays: cycleDays,
-      baseDaysRemaining: simDaysRemaining,
-      prorateCoterm: state.prorate_coterm,
+      addonCycleRates: activeAddonCycleRates,
+      baseCycleDays:
+        isFreeBase || isFixedMode
+          ? primaryPriceSlab?.duration_days ?? 30
+          : simCycleDays,
+      baseDaysRemaining:
+        isFreeBase || isFixedMode
+          ? primaryPriceSlab?.duration_days ?? 30
+          : effectiveSimDaysRemaining,
+      stackQty: clampedSimQty,
+      prorateCoterm:
+        !isFreeBase && !isFixedMode && Boolean(state.prorate_coterm),
       minFloorInr: 29,
     });
   }, [
-    primaryPriceSlab,
+    activeAddonCycleRates,
     state.addon_duration_mode,
-    clampedSimQty,
-    simDaysRemaining,
     state.prorate_coterm,
+    selectedSimBasePlan.is_default_free,
+    primaryPriceSlab?.duration_days,
+    simCycleDays,
+    effectiveSimDaysRemaining,
+    clampedSimQty,
   ]);
+
+  const inheritedBaseCapabilityChips = useMemo(
+    () => getBasePlanCapabilityChips(selectedSimBasePlan),
+    [selectedSimBasePlan]
+  );
 
   const previewHighlights = useMemo(
     () => derivePlanHighlights(lockAddonPackState(state)),
@@ -1937,11 +2299,17 @@ export function AddonPackEditorModal({
                       />
                       <PillSwitch
                         label="Show on /pricing"
-                        description="Display in the public Stackable Add-Ons strip"
-                        checked={
-                          isPrivateTarget ? false : state.is_public_comparison
+                        description={
+                          effectiveAudienceIsPrivate
+                            ? 'Disabled while audience is Private VIP'
+                            : 'Display in the public Stackable Add-Ons strip'
                         }
-                        disabled={isPrivateTarget}
+                        checked={
+                          effectiveAudienceIsPrivate
+                            ? false
+                            : state.is_public_comparison
+                        }
+                        disabled={effectiveAudienceIsPrivate}
                         onChange={(next) =>
                           setState((prev) => ({
                             ...prev,
@@ -2181,33 +2549,105 @@ export function AddonPackEditorModal({
                       </div>
                     </div>
 
-                    {/* Optional Collapsible Audience Restrictions (Roles / Verticals / Private VIP) */}
-                    <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/40 overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() => setShowAudienceDrawer((prev) => !prev)}
-                        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-[var(--ps-surface-alt)]/50 transition-colors cursor-pointer"
-                      >
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span className="text-xs font-bold text-[var(--ps-text)]">
-                            Optional Audience Restrictions
+                    {/* Audience & Eligibility Scope (Inherit from Base Plan by default) */}
+                    <div
+                      data-testid="addon-audience-scope-card"
+                      className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/45 p-3.5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Link2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                          <span className="text-xs font-extrabold text-[var(--ps-text)]">
+                            Audience &amp; Eligibility Scope
                           </span>
-                          <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
-                            {audienceSummaryText}
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                              state.inherit_base_audience
+                                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                : 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {state.inherit_base_audience
+                              ? 'Inherits from Base Plan'
+                              : 'Custom Override'}
                           </span>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ps-text-muted)] shrink-0">
-                          <span>{showAudienceDrawer ? 'Hide' : 'Customize'}</span>
-                          {showAudienceDrawer ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                        </span>
-                      </button>
 
-                      {showAudienceDrawer && (
-                        <div className="border-t border-[var(--ps-border)]/70 p-3.5 space-y-3.5">
+                        {!state.inherit_base_audience && (
+                          <button
+                            type="button"
+                            data-testid="addon-reset-inherit-audience-btn"
+                            onClick={() => handleToggleOverrideAudience(false)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-indigo-700 hover:border-indigo-500 dark:text-indigo-300 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Reset to Inherit</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Read-only live summary strip when inheriting */}
+                      {state.inherit_base_audience && (
+                        <div
+                          data-testid="addon-inherited-audience-strip"
+                          className="rounded-xl border border-indigo-500/25 bg-[var(--ps-surface)] px-3 py-2.5 space-y-1.5"
+                        >
+                          <div className="text-xs font-semibold text-[var(--ps-text)]">
+                            {derivedInheritedAudience.summaryLabel}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--ps-text-muted)]">
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                              Roles:{' '}
+                              {derivedInheritedAudience.isDynamic
+                                ? 'Matched from active Base Plan'
+                                : derivedInheritedAudience.applicable_roles
+                                    .map(
+                                      (id) =>
+                                        PLAN_ROLE_OPTIONS.find((r) => r.id === id)
+                                          ?.label || id
+                                    )
+                                    .join(', ')}
+                            </span>
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                              Verticals:{' '}
+                              {derivedInheritedAudience.isDynamic
+                                ? 'Matched from active Base Plan'
+                                : derivedInheritedAudience.applicable_root_keys.includes(
+                                      '*'
+                                    )
+                                  ? 'All Verticals'
+                                  : derivedInheritedAudience.applicable_root_keys
+                                      .map(
+                                        (k) =>
+                                          PLAN_VERTICAL_OPTIONS.find(
+                                            (v) => v.key === k
+                                          )?.label || k
+                                      )
+                                      .join(', ')}
+                            </span>
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                              Visibility:{' '}
+                              {derivedInheritedAudience.target_scope ===
+                              'selected_users'
+                                ? `VIP (${derivedInheritedAudience.target_user_ids.length})`
+                                : 'Public'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      <PillSwitch
+                        testId="addon-override-audience-switch"
+                        label="Override Audience"
+                        description="Keep off to automatically inherit roles, verticals & visibility from the eligible Base Plan(s). Turn on only for custom VIP or vertical-locked packs."
+                        checked={!state.inherit_base_audience}
+                        onChange={(overrideOn) =>
+                          handleToggleOverrideAudience(overrideOn)
+                        }
+                      />
+
+                      {!state.inherit_base_audience && (
+                        <div className="border-t border-[var(--ps-border)]/70 pt-3 space-y-3.5">
                           {/* Roles */}
                           <div className="space-y-1.5">
                             <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
@@ -2478,84 +2918,219 @@ export function AddonPackEditorModal({
                       )}
                     </div>
 
-                    {/* Smart Pricing: Single Co-Term Rate Card OR Multi-Duration Price Slabs */}
+                    {/* Smart Pricing: Co-Term Rates by Base Plan Cycle OR Multi-Duration Price Slabs */}
                     {state.addon_duration_mode === 'co_term_with_base' ? (
                       <div
-                        data-testid="addon-coterm-rate-card"
+                        data-testid="addon-coterm-cycles-table"
                         className="rounded-2xl border border-indigo-500/35 bg-[var(--ps-surface)] p-4 space-y-3"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="text-xs font-extrabold text-[var(--ps-text)]">
-                            Co-Term Rate
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-extrabold text-[var(--ps-text)]">
+                                Co-Term Rates by Base Plan Cycle
+                              </span>
+                              <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                                {state.prorate_coterm
+                                  ? 'Prorated by Cycle'
+                                  : 'Flat by Cycle'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Set the full cycle rate per Base Plan billing cycle (e.g. Monthly vs Annual).
+                            </p>
                           </div>
-                          <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300">
-                            {state.prorate_coterm
-                              ? 'Prorated per 30d'
-                              : 'Flat per Base Cycle'}
-                          </span>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid="addon-sync-base-cycles-btn"
+                              onClick={handleSyncCyclesFromBasePlans}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-500/18 dark:text-indigo-300 cursor-pointer"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>Sync cycles from eligible Base Plan(s)</span>
+                            </button>
+                            {ADDON_PRICE_PRESETS.filter(
+                              (p) => p.days >= 30
+                            ).map((preset) => {
+                              const alreadyAdded = state.prices.some(
+                                (r) => r.duration_days === preset.days
+                              );
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() => addPricePreset(preset)}
+                                  className={`inline-flex h-7 items-center rounded-lg border px-2 text-[11px] font-semibold cursor-pointer ${
+                                    alreadyAdded
+                                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-300'
+                                  }`}
+                                >
+                                  {preset.shortChip}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
 
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div className="space-y-1">
-                            <label className="text-[11px] font-bold text-[var(--ps-text)]">
-                              {state.prorate_coterm
-                                ? 'Monthly Reference Rate (₹ per 30 days)'
-                                : 'Flat Fee per Base Cycle (₹)'}
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              max={999999}
-                              data-testid="addon-coterm-price-input"
-                              value={primaryPriceSlab?.price_inr ?? 0}
-                              onChange={(e) =>
-                                updatePrimaryCotermRate({
-                                  price_inr: Math.max(
-                                    0,
-                                    parseInt(e.target.value, 10) || 0
-                                  ),
-                                })
-                              }
-                              className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-sm font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                            />
-                          </div>
+                        <div className="space-y-2">
+                          {state.prices.map((row) => (
+                            <div
+                              key={row.localKey}
+                              className={`grid grid-cols-12 items-center gap-2 rounded-xl border p-2.5 ${
+                                row.is_default
+                                  ? 'border-indigo-500/50 bg-indigo-500/6'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)]/50'
+                              }`}
+                            >
+                              <div className="col-span-6 sm:col-span-3 space-y-0.5">
+                                <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                                  Cycle Label
+                                </span>
+                                <input
+                                  type="text"
+                                  value={row.duration_label}
+                                  onChange={(e) =>
+                                    updatePriceRow(row.localKey, {
+                                      duration_label: e.target.value,
+                                    })
+                                  }
+                                  className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs font-semibold text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
 
-                          <div className="space-y-1">
-                            <label className="text-[11px] font-bold text-[var(--ps-text-muted)]">
-                              Compare-At (₹) <span className="font-normal">(optional)</span>
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              max={999999}
-                              placeholder="Optional strike-through price"
-                              data-testid="addon-coterm-compare-input"
-                              value={primaryPriceSlab?.compare_at_inr ?? ''}
-                              onChange={(e) => {
-                                const raw = e.target.value.trim();
-                                updatePrimaryCotermRate({
-                                  compare_at_inr:
-                                    raw === ''
-                                      ? null
-                                      : Math.max(0, parseInt(raw, 10) || 0),
-                                });
-                              }}
-                              className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-sm tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
-                            />
-                          </div>
+                              <div className="col-span-6 sm:col-span-2 space-y-0.5">
+                                <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                                  Days
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={3650}
+                                  value={row.duration_days}
+                                  onChange={(e) =>
+                                    updatePriceRow(row.localKey, {
+                                      duration_days: Math.max(
+                                        1,
+                                        parseInt(e.target.value, 10) || 1
+                                      ),
+                                    })
+                                  }
+                                  className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="col-span-6 sm:col-span-2 space-y-0.5">
+                                <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                                  Rate (₹)
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999999}
+                                  value={row.price_inr}
+                                  onChange={(e) =>
+                                    updatePriceRow(row.localKey, {
+                                      price_inr: Math.max(
+                                        0,
+                                        parseInt(e.target.value, 10) || 0
+                                      ),
+                                    })
+                                  }
+                                  className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs font-bold tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="col-span-6 sm:col-span-2 space-y-0.5">
+                                <span className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                                  Compare (₹)
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999999}
+                                  placeholder="—"
+                                  value={row.compare_at_inr ?? ''}
+                                  onChange={(e) => {
+                                    const raw = e.target.value.trim();
+                                    updatePriceRow(row.localKey, {
+                                      compare_at_inr:
+                                        raw === ''
+                                          ? null
+                                          : Math.max(
+                                              0,
+                                              parseInt(raw, 10) || 0
+                                            ),
+                                    });
+                                  }}
+                                  className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="col-span-12 sm:col-span-3 flex items-center justify-end gap-1.5 pt-1 sm:pt-4">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updatePriceRow(row.localKey, {
+                                      is_default: true,
+                                    })
+                                  }
+                                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold cursor-pointer ${
+                                    row.is_default
+                                      ? 'border-indigo-500 bg-indigo-600 text-white'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                  }`}
+                                >
+                                  <Star
+                                    className={`h-3 w-3 ${
+                                      row.is_default ? 'fill-current' : ''
+                                    }`}
+                                  />
+                                  <span>Primary</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updatePriceRow(row.localKey, {
+                                      is_active: !row.is_active,
+                                    })
+                                  }
+                                  disabled={row.is_default}
+                                  className={`inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                                    row.is_active
+                                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                  }`}
+                                >
+                                  {row.is_active ? 'On' : 'Off'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => removePriceRow(row)}
+                                  disabled={state.prices.length <= 1}
+                                  aria-label={`Remove ${row.duration_label} cycle rate`}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 disabled:opacity-40 dark:text-rose-300 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
                         </div>
 
                         <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
-                          {state.prorate_coterm
-                            ? "Snaps to the customer's Base Plan expiry and prorates automatically by remaining days (₹29 floor; combined renewal suggested if < 5 days left)."
-                            : "One flat fee valid until the customer's active Base Plan expires."}
+                          Matches the customer&apos;s active Base Plan cycle automatically (e.g. Monthly base uses Monthly rate, Annual base uses Annual rate), then prorates by remaining days when enabled (₹29 min floor).
                         </p>
 
                         {state.eligible_base_scope === 'any_including_free' && (
                           <div className="flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)]/70 px-2.5 py-1.5 text-[11px] text-[var(--ps-text-muted)]">
                             <Info className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300" />
                             <span>
-                              Fallback for Free Tier users: valid for 30 days at this rate.
+                              Default Free Tier fallback: uses the Primary cycle ({primaryPriceSlab?.duration_label ?? 'Monthly'} · {primaryPriceSlab?.duration_days ?? 30}d at ₹{(primaryPriceSlab?.price_inr ?? 0).toLocaleString('en-IN')}).
                             </span>
                           </div>
                         )}
@@ -2757,44 +3332,136 @@ export function AddonPackEditorModal({
                               Interactive Add-On Stack Simulator
                             </h3>
                             <p className="text-[11px] text-[var(--ps-text-muted)]">
-                              Mirrors live SQL get_effective_entitlements() Base + Add-On stacking &amp; co-term proration.
+                              Mirrors live SQL get_effective_entitlements() Base + Add-On stacking, cycle matching &amp; co-term proration.
                             </p>
                           </div>
                         </div>
                       </div>
 
-                      {/* Controls: Base Plan Picker + Stack Qty Stepper */}
+                      {/* 3 Synced Controls: Base Plan + Base Billing Cycle (paid only) + Purchase Qty */}
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end">
-                        <div className="sm:col-span-7 space-y-1">
+                        <div
+                          className={
+                            selectedSimBasePlan.is_default_free
+                              ? 'sm:col-span-7 space-y-1'
+                              : 'sm:col-span-5 space-y-1'
+                          }
+                        >
                           <span className="text-[10.5px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
                             Simulate Stacked On
                           </span>
                           <CustomSelectModal
                             value={selectedSimBasePlan.id || selectedSimBasePlan.slug}
-                            onChange={(val) => setSimBasePlanId(val)}
+                            onChange={(val) => handleSelectSimBasePlan(val)}
                             label="Choose Base Plan to Simulate Stacking"
                             hideLabel
-                            options={simulatorBaseOptions.map((bp) => ({
-                              value: bp.id || bp.slug,
-                              label: bp.is_default_free
-                                ? `${bp.title} (₹0 Baseline)`
-                                : `${bp.title} (₹${(bp.prices.find((p) => p.is_default)?.price_inr ?? 0).toLocaleString('en-IN')})`,
-                              description:
-                                bp.tagline ||
-                                `${bp.max_listings.unlimited ? '∞' : bp.max_listings.value} storefronts · ${bp.max_real_estate_listings.unlimited ? '∞' : bp.max_real_estate_listings.value} property slots`,
-                            }))}
+                            options={simulatorBaseOptions.map((bp) => {
+                              const bpKey = bp.id || bp.slug;
+                              const bpSlabs =
+                                (bpKey && basePricesMap?.[bpKey]) || bp.prices || [];
+                              const bpPrimary =
+                                bpSlabs.find((p) => p.is_default && p.is_active) ||
+                                bpSlabs.find((p) => p.is_default) ||
+                                bpSlabs[0];
+                              return {
+                                value: bpKey,
+                                label: bp.is_default_free
+                                  ? `${bp.title} (₹0 Baseline)`
+                                  : `${bp.title} (₹${(bpPrimary?.price_inr ?? 0).toLocaleString('en-IN')}/${bpPrimary?.duration_label ?? 'Monthly'})`,
+                                description:
+                                  bp.tagline ||
+                                  `${bp.max_listings.unlimited ? '∞' : bp.max_listings.value} storefronts · ${bp.max_real_estate_listings.unlimited ? '∞' : bp.max_real_estate_listings.value} property slots`,
+                              };
+                            })}
                             triggerClassName="!min-h-0 h-9 !rounded-xl !px-3 !py-1.5 !text-xs"
                           />
                         </div>
 
-                        <div className="sm:col-span-5 space-y-1">
+                        {!selectedSimBasePlan.is_default_free && (
+                          <div className="sm:col-span-4 space-y-1">
+                            <span className="text-[10.5px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
+                              Base Billing Cycle
+                            </span>
+                            {simBaseCycles.length <= 3 ? (
+                              <div
+                                data-testid="sim-base-cycle-pills"
+                                className="flex flex-wrap items-center gap-1"
+                              >
+                                {simBaseCycles.map((cycle) => {
+                                  const key =
+                                    cycle.id ||
+                                    cycle.localKey ||
+                                    String(cycle.duration_days);
+                                  const selected =
+                                    (selectedSimBaseCycle?.id ||
+                                      selectedSimBaseCycle?.localKey ||
+                                      String(
+                                        selectedSimBaseCycle?.duration_days
+                                      )) === key;
+                                  return (
+                                    <button
+                                      key={key}
+                                      type="button"
+                                      onClick={() =>
+                                        handleSelectSimBaseCycle(cycle)
+                                      }
+                                      className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                                        selected
+                                          ? 'border-indigo-500 bg-indigo-600 text-white'
+                                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-indigo-500/60'
+                                      }`}
+                                    >
+                                      <span>{cycle.duration_label}</span>
+                                      <span className="font-mono text-[10px] opacity-85">
+                                        {cycle.duration_days}d
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <CustomSelectModal
+                                value={
+                                  selectedSimBaseCycle?.id ||
+                                  selectedSimBaseCycle?.localKey ||
+                                  String(selectedSimBaseCycle?.duration_days ?? 30)
+                                }
+                                onChange={(val) => {
+                                  const match = simBaseCycles.find(
+                                    (c) =>
+                                      (c.id ||
+                                        c.localKey ||
+                                        String(c.duration_days)) === val
+                                  );
+                                  if (match) handleSelectSimBaseCycle(match);
+                                }}
+                                label="Base Billing Cycle"
+                                hideLabel
+                                options={simBaseCycles.map((c) => ({
+                                  value:
+                                    c.id || c.localKey || String(c.duration_days),
+                                  label: `${c.duration_label} (${c.duration_days}d · ₹${c.price_inr.toLocaleString('en-IN')})`,
+                                }))}
+                                triggerClassName="!min-h-0 h-9 !rounded-xl !px-3 !py-1.5 !text-xs"
+                              />
+                            )}
+                          </div>
+                        )}
+
+                        <div
+                          className={
+                            selectedSimBasePlan.is_default_free
+                              ? 'sm:col-span-5 space-y-1'
+                              : 'sm:col-span-3 space-y-1'
+                          }
+                        >
                           <span className="text-[10.5px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
                             {hasNumericDelta && effectiveMaxStackQty > 1
                               ? `Purchase Qty (1–${effectiveMaxStackQty})`
                               : 'Purchase Limit'}
                           </span>
                           {hasNumericDelta && effectiveMaxStackQty > 1 ? (
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 disabled={clampedSimQty <= 1}
@@ -2806,7 +3473,7 @@ export function AddonPackEditorModal({
                               >
                                 <Minus className="h-3.5 w-3.5" />
                               </button>
-                              <span className="inline-flex h-9 min-w-[54px] items-center justify-center rounded-xl border border-indigo-500/40 bg-[var(--ps-surface)] px-3 font-mono text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                              <span className="inline-flex h-9 min-w-[46px] items-center justify-center rounded-xl border border-indigo-500/40 bg-[var(--ps-surface)] px-2 font-mono text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
                                 {clampedSimQty}×
                               </span>
                               <button
@@ -2833,10 +3500,43 @@ export function AddonPackEditorModal({
                         </div>
                       </div>
 
-                      {/* Side-by-Side Additive Math & Unlocked Features */}
+                      {/* Inherited Scope Strip */}
+                      <div
+                        data-testid="sim-inherited-scope-strip"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-[11px]"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Link2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                          <span className="font-semibold text-[var(--ps-text)] truncate">
+                            {state.inherit_base_audience
+                              ? derivedInheritedAudience.summaryLabel
+                              : `Override: ${audienceSummaryText}`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                            {state.addon_applies_to === 'single_listing'
+                              ? 'Single Listing'
+                              : 'Account-Wide'}
+                          </span>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                              state.inherit_base_audience
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {state.inherit_base_audience
+                              ? 'Inherits Base Plan'
+                              : 'Custom Override'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Changed / Added Deltas on Top */}
                       <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 space-y-2">
                         <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
-                          Effective Stacked Result ({selectedSimBasePlan.title} + {clampedSimQty}× {state.title.trim() || 'This Add-On'})
+                          Changed &amp; Added Deltas ({selectedSimBasePlan.title} + {clampedSimQty}× {state.title.trim() || 'This Add-On'})
                         </div>
                         {stackSimulation.diffs.length === 0 ? (
                           <p className="text-xs text-amber-700 dark:text-amber-300">
@@ -2894,21 +3594,74 @@ export function AddonPackEditorModal({
                         )}
                       </div>
 
-                      {/* Co-Term Proration Breakdown */}
-                      {state.addon_duration_mode !== 'independent_fixed' && (
-                        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
+                      {/* Compact / Collapsible Inherited Base Plan Highlights */}
+                      <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowInheritedBaseHighlights((p) => !p)
+                          }
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--ps-surface-alt)]/50 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
                             <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
-                              Sample Co-Term Proration
+                              Inherited {selectedSimBasePlan.title} Highlights
                             </span>
-                            <div className="flex items-center gap-1">
-                              {SIM_REMAINING_DAYS_PRESETS.map((d) => (
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                              {inheritedBaseCapabilityChips.length} included
+                            </span>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ps-text-muted)] shrink-0">
+                            <span>
+                              {showInheritedBaseHighlights ? 'Hide' : 'Show'}
+                            </span>
+                            {showInheritedBaseHighlights ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                        </button>
+                        {showInheritedBaseHighlights && (
+                          <div className="border-t border-[var(--ps-border)]/70 px-3 py-2.5 flex flex-wrap gap-1.5">
+                            {inheritedBaseCapabilityChips.map((chip) => (
+                              <span
+                                key={chip}
+                                className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ps-text)]"
+                              >
+                                {chip}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Cycle-Aware Co-Term Proration & Checkout Breakdown */}
+                      {!selectedSimBasePlan.is_default_free &&
+                      state.addon_duration_mode !== 'independent_fixed' ? (
+                        <div
+                          data-testid="sim-coterm-proration-box"
+                          className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
+                                Co-Term Proration ({selectedSimBaseCycle?.duration_label ?? `${simCycleDays}d`})
+                              </span>
+                              {cotermProrationPreview.wasScaledFromFallback && (
+                                <span className="rounded-md border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                  Scaled rate
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {simRemainingDaysPresets.map((d) => (
                                 <button
                                   key={d}
                                   type="button"
                                   onClick={() => setSimDaysRemaining(d)}
                                   className={`h-6 rounded-md border px-2 font-mono text-[10.5px] font-bold cursor-pointer ${
-                                    simDaysRemaining === d
+                                    effectiveSimDaysRemaining === d
                                       ? 'border-indigo-500 bg-indigo-600 text-white'
                                       : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
                                   }`}
@@ -2921,11 +3674,7 @@ export function AddonPackEditorModal({
 
                           <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-indigo-500/25 bg-indigo-500/6 px-3 py-2">
                             <div className="text-xs font-medium text-[var(--ps-text)]">
-                              {simDaysRemaining} of{' '}
-                              {state.addon_duration_mode === 'co_term_with_base'
-                                ? 30
-                                : primaryPriceSlab?.duration_days ?? 30}{' '}
-                              days remaining →{' '}
+                              {effectiveSimDaysRemaining} of {simCycleDays} days remaining →{' '}
                               <strong className="font-mono text-indigo-700 dark:text-indigo-300">
                                 ₹{cotermProrationPreview.payableInr.toLocaleString('en-IN')}
                               </strong>{' '}
@@ -2939,15 +3688,44 @@ export function AddonPackEditorModal({
                               </span>
                             )}
                           </div>
+
                           <p className="text-[11px] text-[var(--ps-text-muted)]">
                             {cotermProrationPreview.breakdownText}
                           </p>
+
+                          {cotermProrationPreview.recommendCombinedRenewal && (
+                            <div
+                              data-testid="sim-short-cycle-renewal-warning"
+                              className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/12 px-2.5 py-2 text-[11px] font-medium text-amber-900 dark:text-amber-200"
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300 mt-0.5" />
+                              <span>
+                                Fewer than 5 days remain on this base plan cycle — combined Base + Add-On renewal is recommended (₹29 minimum checkout floor applies).
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2.5 text-xs text-[var(--ps-text)]">
+                          <span className="font-bold">Checkout Total: </span>
+                          <span className="font-mono font-extrabold text-indigo-700 dark:text-indigo-300">
+                            ₹{cotermProrationPreview.payableInr.toLocaleString('en-IN')}
+                          </span>{' '}
+                          <span className="text-[11px] text-[var(--ps-text-muted)]">
+                            ({selectedSimBasePlan.is_default_free
+                              ? `Default Free Tier fallback: ${primaryPriceSlab?.duration_label ?? 'Monthly'} (${primaryPriceSlab?.duration_days ?? 30}d)`
+                              : `Independent fixed cycle: ${primaryPriceSlab?.duration_label ?? 'Monthly'} (${primaryPriceSlab?.duration_days ?? 30}d)`}
+                            {clampedSimQty > 1 ? ` × ${clampedSimQty}` : ''})
+                          </span>
                         </div>
                       )}
                     </div>
 
-                    {/* Compact /pricing Add-On Card Preview */}
-                    <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3">
+                    {/* Compact /pricing Add-On Card Preview synced to active cycle & rate */}
+                    <div
+                      data-testid="addon-public-card-preview"
+                      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
                           <Eye className="h-3 w-3 text-indigo-600 dark:text-indigo-300" />
@@ -2990,17 +3768,39 @@ export function AddonPackEditorModal({
                               </span>
                             )}
                           </div>
+                          {activeAddonCycleRates.length > 1 && (
+                            <div className="flex flex-wrap gap-1 pt-1">
+                              {activeAddonCycleRates.map((rate) => (
+                                <span
+                                  key={`${rate.duration_label}-${rate.duration_days}`}
+                                  className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                    rate.duration_days ===
+                                    cotermProrationPreview.matchedCycleDays
+                                      ? 'border-indigo-500/50 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                  }`}
+                                >
+                                  {rate.duration_label}: ₹{rate.price_inr.toLocaleString('en-IN')}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
                         <div className="shrink-0 sm:text-right">
                           <div className="font-mono text-xl font-extrabold tabular-nums text-[var(--ps-text)]">
-                            ₹{(primaryPriceSlab?.price_inr ?? 0).toLocaleString('en-IN')}
+                            ₹
+                            {(state.addon_duration_mode === 'co_term_with_base' &&
+                            !selectedSimBasePlan.is_default_free
+                              ? cotermProrationPreview.unitCyclePriceInr
+                              : primaryPriceSlab?.price_inr ?? 0
+                            ).toLocaleString('en-IN')}
                           </div>
                           <div className="text-[11px] text-[var(--ps-text-muted)]">
                             {state.addon_duration_mode === 'co_term_with_base'
-                              ? state.prorate_coterm
-                                ? '/ 30d (co-termed)'
-                                : '/ cycle (co-termed)'
+                              ? !selectedSimBasePlan.is_default_free
+                                ? `/ ${selectedSimBaseCycle?.duration_label ?? `${simCycleDays}d`} (co-termed)`
+                                : `/ ${primaryPriceSlab?.duration_label ?? '30d'} (co-termed)`
                               : `/ ${primaryPriceSlab?.duration_days ?? 30} days`}
                           </div>
                         </div>

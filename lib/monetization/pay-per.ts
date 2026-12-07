@@ -26,13 +26,17 @@ export interface PayPerDurationSlab {
   days: number;
   price_inr: number;
   is_popular?: boolean;
+  is_default?: boolean;
+  compare_at_inr?: number | null;
 }
 
 export interface PayPerAddon {
   id: string;
+  key?: string;
   label: string;
   price_inr: number;
   description?: string;
+  enabled?: boolean;
 }
 
 export interface PayPerPriceBand {
@@ -355,6 +359,59 @@ export function toDbAreaBands(
   }));
 }
 
+export function serializePayPerConfigForDb(config: PayPerPricingConfig): {
+  module_key: PayPerModuleKey;
+  label: string;
+  is_enabled: boolean;
+  min_cap_inr: number;
+  max_cap_inr: number | null;
+  duration_slabs: Array<Record<string, unknown>>;
+  addons: Array<Record<string, unknown>>;
+  price_bands: Array<Record<string, unknown>>;
+  area_bands_sqft: Array<Record<string, unknown>>;
+} {
+  return {
+    module_key: config.module_key,
+    label: config.label.trim() || PAY_PER_MODULE_LABELS[config.module_key],
+    is_enabled: Boolean(config.is_enabled),
+    min_cap_inr: Math.max(0, Math.round(Number(config.min_cap_inr) || 0)),
+    max_cap_inr:
+      config.max_cap_inr === null || config.max_cap_inr === undefined
+        ? null
+        : Math.max(0, Math.round(Number(config.max_cap_inr) || 0)),
+    duration_slabs: config.duration_slabs.map((s, idx) => {
+      const days = Math.max(1, Math.round(Number(s.days) || 7));
+      const isDefaultOrPopular = Boolean(s.is_default ?? s.is_popular);
+      const compareAt =
+        s.compare_at_inr != null && Number(s.compare_at_inr) > 0
+          ? Math.round(Number(s.compare_at_inr))
+          : null;
+      return {
+        id: (s.id || `${config.module_key}_${days}d_${idx}`).trim(),
+        label: (s.label || `${days} Days`).trim(),
+        days,
+        price_inr: Math.max(0, Math.round(Number(s.price_inr) || 0)),
+        is_popular: isDefaultOrPopular,
+        is_default: isDefaultOrPopular,
+        ...(compareAt ? { compare_at_inr: compareAt } : {}),
+      };
+    }),
+    addons: config.addons.map((a, idx) => {
+      const resolvedKey = (a.id || a.key || `boost_${idx + 1}`).trim();
+      return {
+        id: resolvedKey,
+        key: resolvedKey,
+        label: (a.label || 'Featured Boost').trim(),
+        price_inr: Math.max(0, Math.round(Number(a.price_inr) || 0)),
+        description: (a.description || '').trim(),
+        enabled: a.enabled !== false,
+      };
+    }),
+    price_bands: toDbPriceBands(config.price_bands || []),
+    area_bands_sqft: toDbAreaBands(config.area_bands_sqft || []),
+  };
+}
+
 export function normalizePayPerPricingConfig(
   raw: Record<string, unknown>,
   fallbackModuleKey?: PayPerModuleKey
@@ -375,12 +432,23 @@ export function normalizePayPerPricingConfig(
           const obj = item as Record<string, unknown>;
           const days = Math.max(1, Math.round(Number(obj.days) || 7));
           const price_inr = Math.max(0, Math.round(Number(obj.price_inr) || 0));
+          const isDefaultOrPopular = Boolean(obj.is_popular ?? obj.is_default);
+          const compareRaw = obj.compare_at_inr;
+          const compare_at_inr =
+            compareRaw !== null &&
+            compareRaw !== undefined &&
+            compareRaw !== '' &&
+            Number(compareRaw) > 0
+              ? Math.round(Number(compareRaw))
+              : null;
           return {
             id: String(obj.id || `${moduleKey}_${days}d_${idx}`),
             label: String(obj.label || `${days} Days`),
             days,
             price_inr,
-            is_popular: Boolean(obj.is_popular),
+            is_popular: isDefaultOrPopular,
+            is_default: isDefaultOrPopular,
+            compare_at_inr,
           };
         })
         .filter((x): x is PayPerDurationSlab => x !== null)
@@ -391,11 +459,14 @@ export function normalizePayPerPricingConfig(
         .map((item, idx): PayPerAddon | null => {
           if (!item || typeof item !== 'object') return null;
           const obj = item as Record<string, unknown>;
+          const resolvedId = String(obj.id || obj.key || `addon_${idx}`);
           return {
-            id: String(obj.id || `addon_${idx}`),
+            id: resolvedId,
+            key: resolvedId,
             label: String(obj.label || 'Add-on'),
             price_inr: Math.max(0, Math.round(Number(obj.price_inr) || 0)),
             description: obj.description ? String(obj.description) : undefined,
+            enabled: obj.enabled === undefined ? true : Boolean(obj.enabled),
           };
         })
         .filter((x): x is PayPerAddon => x !== null)
@@ -570,7 +641,9 @@ export function calculateClientPayPerQuote(
   let addonsInr = 0;
 
   for (const addon of config.addons) {
-    if (requestedAddonSet.has(addon.id)) {
+    if (addon.enabled === false) continue;
+    const addonKey = addon.id || addon.key || '';
+    if (addonKey && (requestedAddonSet.has(addon.id) || (addon.key && requestedAddonSet.has(addon.key)))) {
       const fee = Math.max(0, Math.round(addon.price_inr || 0));
       addonsInr += fee;
       selectedAddons.push({

@@ -52,10 +52,12 @@ import {
   ADDON_TYPE_OPTIONS,
   createDefaultPlanFormState,
   createZeroedAddonDraft,
+  deriveCoTermCyclesFromBasePlans,
   formatQuotaLabel,
   hydratePlanFormState,
   serializePlanFormState,
   type PlanFormState,
+  type PlanPriceTierDraft,
 } from '@/lib/subscriptions/plan-form-serializer';
 
 interface SubscriptionPlansBuilderProps {
@@ -248,6 +250,17 @@ export function SubscriptionPlansBuilder(
         }),
     [draftPlans]
   );
+
+  const basePricesMap = useMemo(() => {
+    const map: Record<string, PlanPriceTierDraft[]> = {};
+    for (const bp of basePlansForSimulator) {
+      const key = bp.id || bp.slug;
+      if (key) {
+        map[key] = bp.prices;
+      }
+    }
+    return map;
+  }, [basePlansForSimulator]);
 
   const activeBasePlans = useMemo(
     () =>
@@ -482,18 +495,25 @@ export function SubscriptionPlansBuilder(
     initial.is_addon = true;
     initial.plan_scope = 'addon_pack';
     initial.addon_type = 'storefront_slot';
-    initial.prices = [
-      {
-        localKey: `new-addon-${nextSeq}-30`,
-        duration_label: 'Co-Term (30d rate)',
-        duration_days: 30,
-        price_inr: 149,
-        compare_at_inr: null,
-        is_default: true,
-        is_active: true,
-        sort_order: 10,
-      },
-    ];
+    initial.inherit_base_audience = true;
+    const derivedCycles = deriveCoTermCyclesFromBasePlans(
+      initial.eligible_base_scope,
+      initial.eligible_base_plan_ids,
+      basePlansForSimulator,
+      basePricesMap
+    );
+    initial.prices = derivedCycles.map((cycle, idx) => ({
+      localKey: `new-addon-${nextSeq}-${cycle.duration_days}`,
+      duration_label: cycle.duration_label,
+      duration_days: cycle.duration_days,
+      price_inr: Math.max(0, Math.round((cycle.duration_days / 30) * 149)),
+      compare_at_inr: null,
+      is_default:
+        cycle.duration_days === 30 ||
+        (idx === 0 && !derivedCycles.some((c) => c.duration_days === 30)),
+      is_active: true,
+      sort_order: cycle.sort_order,
+    }));
     setEditingBaseState(null);
     setEditingAddonState(initial);
   };
@@ -552,7 +572,10 @@ export function SubscriptionPlansBuilder(
           is_addon: existingTarget ? existingTarget.is_addon : nextState.is_addon,
         };
 
-    const { planPayload, priceRows } = serializePlanFormState(enforcedState);
+    const { planPayload, priceRows } = serializePlanFormState(
+      enforcedState,
+      basePlansForSimulator
+    );
 
     setIsSaving(true);
     try {
@@ -591,9 +614,7 @@ export function SubscriptionPlansBuilder(
       const rateSummary =
         enforcedState.is_addon &&
         enforcedState.addon_duration_mode === 'co_term_with_base'
-          ? enforcedState.prorate_coterm
-            ? 'Co-Termed · Prorated'
-            : 'Co-Termed · Flat'
+          ? `${priceRows.length} co-term cycle${priceRows.length === 1 ? '' : 's'} · ${enforcedState.prorate_coterm ? 'Prorated' : 'Flat'}`
           : `${priceRows.length} duration slab${priceRows.length === 1 ? '' : 's'}`;
 
       toast.success(
@@ -885,20 +906,13 @@ export function SubscriptionPlansBuilder(
               <div className="font-mono text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
                 ₹{(primaryPrice?.price_inr ?? 0).toLocaleString('en-IN')}
                 <span className="font-sans text-[10.5px] font-medium text-[var(--ps-text-muted)]">
-                  {plan.is_addon &&
-                  plan.addon_duration_mode === 'co_term_with_base'
-                    ? plan.prorate_coterm
-                      ? '/30d'
-                      : '/cycle'
-                    : `/${primaryPrice?.duration_days ?? 30}d`}
+                  /{primaryPrice?.duration_days ?? 30}d
                 </span>
               </div>
               <div className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
                 {plan.is_addon &&
                 plan.addon_duration_mode === 'co_term_with_base'
-                  ? plan.prorate_coterm
-                    ? 'Co-Term · Prorated'
-                    : 'Co-Term · Flat'
+                  ? `${plan.prices.length} cycle${plan.prices.length === 1 ? '' : 's'} · ${plan.prorate_coterm ? 'Prorated' : 'Flat'}`
                   : `${plan.prices.length} duration${plan.prices.length === 1 ? '' : 's'}`}
               </div>
             </div>
@@ -1124,6 +1138,7 @@ export function SubscriptionPlansBuilder(
           initialState={editingAddonState}
           existingPlans={existingSlugRefs}
           basePlans={basePlansForSimulator}
+          basePricesMap={basePricesMap}
           allCategories={categories}
           saving={isSaving}
           onClose={() => setEditingAddonState(null)}

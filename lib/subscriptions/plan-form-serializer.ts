@@ -573,6 +573,7 @@ export interface PlanFormState {
   eligible_base_scope: EligibleBaseScope;
   eligible_base_plan_ids: string[];
   prorate_coterm: boolean;
+  inherit_base_audience: boolean;
 
   // Audience & Scope
   applicable_roles: string[];
@@ -812,6 +813,7 @@ export function createDefaultPlanFormState(
     eligible_base_scope: 'any_including_free',
     eligible_base_plan_ids: [],
     prorate_coterm: true,
+    inherit_base_audience: false,
 
     applicable_roles: ['owner', 'business_owner'],
     applicable_root_keys: ['*'],
@@ -899,6 +901,7 @@ export function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState 
     eligible_base_scope: 'any_including_free',
     eligible_base_plan_ids: [],
     prorate_coterm: true,
+    inherit_base_audience: true,
     trial_days: 0,
     auto_trial_on_approval: false,
     max_listings: { value: 0, unlimited: false },
@@ -1304,6 +1307,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       eligible_base_scope: 'any_including_free',
       eligible_base_plan_ids: [],
       prorate_coterm: true,
+      inherit_base_audience: true,
       applicable_roles: ['owner', 'business_owner'],
       applicable_root_keys: ['real_estate'],
       prices: [
@@ -1344,6 +1348,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       eligible_base_scope: 'any_including_free',
       eligible_base_plan_ids: [],
       prorate_coterm: true,
+      inherit_base_audience: true,
       applicable_roles: ['owner', 'business_owner'],
       applicable_root_keys: ['*'],
       prices: [
@@ -1379,6 +1384,7 @@ export function hydratePlanFormState(
   const feat = asRecord(plan.features);
   const lim = asRecord(plan.limits);
   const planMeta = asRecord(ent.plan_meta);
+  const addonMeta = asRecord(ent._addon_meta);
 
   const entStaffing = asRecord(ent.staffing);
   const entBulletins = asRecord(ent.bulletins);
@@ -1508,6 +1514,13 @@ export function hydratePlanFormState(
   const applicableSubcategories = asStringArray(plan.applicable_subcategories);
   const targetUserIds =
     targetScope === 'selected_users' ? asStringArray(plan.target_user_ids) : [];
+  const hasExplicitAudienceOverride =
+    targetScope === 'selected_users' || applicableCategoryIds.length > 0;
+  const inheritBaseAudience = isAddon
+    ? typeof addonMeta.inherit_base_audience === 'boolean'
+      ? addonMeta.inherit_base_audience
+      : !hasExplicitAudienceOverride
+    : false;
 
   // Default fallback baseline differs for Add-Ons (sparse deltas = 0/false) vs Base Plans
   const fallbackListings = isAddon ? 0 : isDefaultFree ? 1 : 2;
@@ -1766,6 +1779,7 @@ export function hydratePlanFormState(
     eligible_base_scope: eligibleBaseScope,
     eligible_base_plan_ids: eligibleBasePlanIds,
     prorate_coterm: prorateCoterm,
+    inherit_base_audience: inheritBaseAudience,
 
     applicable_roles: applicableRoles,
     applicable_root_keys: applicableRootKeys,
@@ -1849,7 +1863,8 @@ function isPositiveQuota(q: PlanQuotaField): boolean {
  * `features` + `limits` synchronized in lockstep.
  */
 export function serializePlanFormState(
-  state: PlanFormState
+  state: PlanFormState,
+  eligibleBasePlans?: PlanFormState[]
 ): SerializedPlanBundle {
   const cleanTitle = state.title.trim() || 'Subscription Plan';
   const cleanSlug = slugifyPlanTitle(state.slug || cleanTitle);
@@ -1940,28 +1955,7 @@ export function serializePlanFormState(
           sort_order: 10,
         },
       ]
-    : isAddon && addonDurationMode === 'co_term_with_base'
-      ? [
-          {
-            ...(defaultActiveRow.id ? { id: defaultActiveRow.id } : {}),
-            duration_label: 'Co-Term (30d rate)',
-            duration_days: 30,
-            price_inr: Math.max(
-              0,
-              Math.round(Number(defaultActiveRow.price_inr) || 0)
-            ),
-            compare_at_inr:
-              defaultActiveRow.compare_at_inr !== null &&
-              Number.isFinite(Number(defaultActiveRow.compare_at_inr)) &&
-              Number(defaultActiveRow.compare_at_inr) > 0
-                ? Math.round(Number(defaultActiveRow.compare_at_inr))
-                : null,
-            is_default: true,
-            is_active: true,
-            sort_order: 10,
-          },
-        ]
-      : rawPrices.map((row, idx) => {
+    : rawPrices.map((row, idx) => {
           const days = Math.max(1, Math.floor(Number(row.duration_days) || 30));
           const priceInr = Math.max(0, Math.round(Number(row.price_inr) || 0));
           const compareAt =
@@ -1991,33 +1985,75 @@ export function serializePlanFormState(
     ? 'monthly'
     : inferBillingCycle(primaryDurationDays, primaryPrice.duration_label);
 
-  // Audience & Scope Sync
+  // Audience & Scope Sync (auto-derived from eligible base plans when inherit_base_audience is active)
+  const inheritBaseAudience = isAddon ? Boolean(state.inherit_base_audience) : false;
+  const derivedInherited =
+    isAddon && inheritBaseAudience
+      ? deriveInheritedAddonAudience(
+          eligibleBaseScope,
+          eligibleBasePlanIds,
+          eligibleBasePlans ?? []
+        )
+      : null;
+
+  const effectiveTargetScope: 'public' | 'selected_users' = derivedInherited
+    ? derivedInherited.target_scope
+    : targetScope;
+  const effectiveTargetUserIds = derivedInherited
+    ? derivedInherited.target_user_ids
+    : isPrivate
+      ? Array.from(new Set(state.target_user_ids))
+      : [];
+  const effectiveIsPrivate = effectiveTargetScope === 'selected_users';
+  const effectiveIsPublicComparison = effectiveIsPrivate
+    ? false
+    : isPublicComparison;
+  const effectiveIsFeatured =
+    effectiveIsPrivate || !effectiveIsPublicComparison ? false : isFeatured;
+  const effectiveIsCustomPlan = effectiveIsPrivate ? true : isCustomPlan;
+  const effectivePlanScope = isAddon
+    ? 'addon_pack'
+    : effectiveIsPrivate
+      ? 'custom_plan'
+      : planScope;
+
+  const rawRolesSource = derivedInherited
+    ? derivedInherited.applicable_roles
+    : state.applicable_roles;
+  const rawRootsSource = derivedInherited
+    ? derivedInherited.applicable_root_keys
+    : state.applicable_root_keys;
+  const rawCatIdsSource = derivedInherited
+    ? derivedInherited.applicable_category_ids
+    : state.applicable_category_ids;
+  const rawCatsSource = derivedInherited
+    ? derivedInherited.applicable_categories
+    : state.applicable_categories;
+  const rawSubsSource = derivedInherited
+    ? derivedInherited.applicable_subcategories
+    : state.applicable_subcategories;
+
   const applicableRoles =
-    state.applicable_roles.length > 0
-      ? Array.from(new Set(state.applicable_roles))
-      : ['owner'];
+    rawRolesSource.length > 0
+      ? Array.from(new Set(rawRolesSource))
+      : ['owner', 'business_owner'];
   const isAllVerticals =
-    state.applicable_root_keys.length === 0 ||
-    state.applicable_root_keys.includes('*');
+    rawRootsSource.length === 0 || rawRootsSource.includes('*');
   const applicableRootKeys = isAllVerticals
     ? ['*']
-    : Array.from(new Set(state.applicable_root_keys));
+    : Array.from(new Set(rawRootsSource));
   const targetVerticals = isAllVerticals
     ? [...ALL_VERTICAL_KEYS]
     : applicableRootKeys.filter((k) => VALID_VERTICAL_KEY_SET.has(k));
-  const applicableCategoryIds = Array.from(
-    new Set(state.applicable_category_ids)
-  );
+  const applicableCategoryIds = Array.from(new Set(rawCatIdsSource));
   const applicableCategories =
-    state.applicable_categories.length > 0
-      ? Array.from(new Set(state.applicable_categories))
+    rawCatsSource.length > 0
+      ? Array.from(new Set(rawCatsSource))
       : isAllVerticals
         ? ['*']
         : applicableRootKeys;
   const applicableSubcategories =
-    state.applicable_subcategories.length > 0
-      ? Array.from(new Set(state.applicable_subcategories))
-      : ['*'];
+    rawSubsSource.length > 0 ? Array.from(new Set(rawSubsSource)) : ['*'];
 
   const trialDays =
     isDefaultFree || isAddon
@@ -2040,7 +2076,11 @@ export function serializePlanFormState(
   if (isAddon) {
     // ADD-ON DELTA MODE: Only serialize enabled features & positive/unlimited slot increments
     // Never write zeros or false for unrelated capabilities so base plan caps are never overwritten
-    entitlements = {};
+    entitlements = {
+      _addon_meta: {
+        inherit_base_audience: inheritBaseAudience,
+      },
+    };
     features = {};
     limits = {};
 
@@ -2384,11 +2424,11 @@ export function serializePlanFormState(
     eligible_base_scope: eligibleBaseScope,
     eligible_base_plan_ids: eligibleBasePlanIds,
     prorate_coterm: prorateCoterm,
-    is_custom_plan: isCustomPlan,
-    is_featured: isFeatured,
+    is_custom_plan: effectiveIsCustomPlan,
+    is_featured: effectiveIsFeatured,
     is_popular: Boolean(state.is_popular),
-    is_public_comparison: isPublicComparison,
-    plan_scope: planScope,
+    is_public_comparison: effectiveIsPublicComparison,
+    plan_scope: effectivePlanScope,
     sort_order: sortOrder,
     display_order: sortOrder,
     trial_days: trialDays,
@@ -2400,10 +2440,8 @@ export function serializePlanFormState(
     applicable_categories: applicableCategories,
     applicable_subcategories: applicableSubcategories,
     target_verticals: targetVerticals,
-    target_scope: targetScope,
-    target_user_ids: isPrivate
-      ? Array.from(new Set(state.target_user_ids))
-      : [],
+    target_scope: effectiveTargetScope,
+    target_user_ids: effectiveTargetUserIds,
     can_post_bulletin: Boolean(state.can_post_bulletin),
     monthly_bulletin_posts: topMonthlyBulletins,
     max_active_bulletins: topActiveBulletins,
@@ -2762,10 +2800,233 @@ export function computeStackedEntitlements(
   };
 }
 
+export interface DerivedInheritedAudience {
+  isDynamic: boolean;
+  applicable_roles: string[];
+  applicable_root_keys: string[];
+  applicable_category_ids: string[];
+  applicable_categories: string[];
+  applicable_subcategories: string[];
+  target_scope: 'public' | 'selected_users';
+  target_user_ids: string[];
+  matchedPlanNames: string[];
+  summaryLabel: string;
+}
+
+/**
+ * Derives effective add-on audience/scope from eligible Base Plans when
+ * `inherit_base_audience` is enabled.
+ */
+export function deriveInheritedAddonAudience(
+  eligibleScope: EligibleBaseScope,
+  eligiblePlanIds: string[],
+  basePlans: PlanFormState[]
+): DerivedInheritedAudience {
+  const activeBases = basePlans.filter((p) => !p.is_addon && !p.is_archived);
+  const selectedBases =
+    eligibleScope === 'specific_plans' && eligiblePlanIds.length > 0
+      ? activeBases.filter((p) => p.id && eligiblePlanIds.includes(p.id))
+      : [];
+
+  if (eligibleScope !== 'specific_plans' || selectedBases.length === 0) {
+    return {
+      isDynamic: true,
+      applicable_roles: ['owner', 'business_owner'],
+      applicable_root_keys: ['*'],
+      applicable_category_ids: [],
+      applicable_categories: ['*'],
+      applicable_subcategories: ['*'],
+      target_scope: 'public',
+      target_user_ids: [],
+      matchedPlanNames: [],
+      summaryLabel: "Inherits dynamically from customer's active Base Plan",
+    };
+  }
+
+  const rolesSet = new Set<string>();
+  const rootSet = new Set<string>();
+  const catIdSet = new Set<string>();
+  const catSet = new Set<string>();
+  const subSet = new Set<string>();
+  const vipUserSet = new Set<string>();
+  let anyAllVerticals = false;
+  let anyPublicPlan = false;
+
+  for (const bp of selectedBases) {
+    for (const r of bp.applicable_roles) {
+      if (r.trim()) rolesSet.add(r.trim());
+    }
+    const bpIsAll =
+      bp.applicable_root_keys.length === 0 ||
+      bp.applicable_root_keys.includes('*');
+    if (bpIsAll) {
+      anyAllVerticals = true;
+    } else {
+      for (const rk of bp.applicable_root_keys) {
+        if (rk.trim() && rk !== '*') rootSet.add(rk.trim());
+      }
+    }
+    for (const cid of bp.applicable_category_ids) {
+      if (cid.trim()) catIdSet.add(cid.trim());
+    }
+    for (const c of bp.applicable_categories) {
+      if (c.trim() && c !== '*') catSet.add(c.trim());
+    }
+    for (const s of bp.applicable_subcategories) {
+      if (s.trim() && s !== '*') subSet.add(s.trim());
+    }
+    if (bp.target_scope === 'selected_users') {
+      for (const uid of bp.target_user_ids) {
+        if (uid.trim()) vipUserSet.add(uid.trim());
+      }
+    } else {
+      anyPublicPlan = true;
+    }
+  }
+
+  const applicable_roles =
+    rolesSet.size > 0 ? Array.from(rolesSet) : ['owner', 'business_owner'];
+  const applicable_root_keys =
+    anyAllVerticals || rootSet.size === 0 ? ['*'] : Array.from(rootSet);
+  const isAllRoots = applicable_root_keys.includes('*');
+  const applicable_category_ids = isAllRoots ? [] : Array.from(catIdSet);
+  const applicable_categories = isAllRoots
+    ? ['*']
+    : catSet.size > 0
+      ? Array.from(catSet)
+      : applicable_root_keys;
+  const applicable_subcategories =
+    subSet.size > 0 ? Array.from(subSet) : ['*'];
+  const target_scope: 'public' | 'selected_users' =
+    !anyPublicPlan && vipUserSet.size > 0 ? 'selected_users' : 'public';
+  const target_user_ids =
+    target_scope === 'selected_users' ? Array.from(vipUserSet) : [];
+
+  const matchedPlanNames = selectedBases.map(
+    (bp) => bp.title.trim() || bp.slug || 'Base Plan'
+  );
+  const planNamesLabel =
+    matchedPlanNames.length === 1
+      ? matchedPlanNames[0]
+      : matchedPlanNames.length === 2
+        ? `${matchedPlanNames[0]} + ${matchedPlanNames[1]}`
+        : `${matchedPlanNames[0]} + ${matchedPlanNames.length - 1} more`;
+
+  const roleLabels =
+    applicable_roles.length === 2 &&
+    applicable_roles.includes('owner') &&
+    applicable_roles.includes('business_owner')
+      ? 'Owner'
+      : applicable_roles
+          .map((id) => PLAN_ROLE_OPTIONS.find((r) => r.id === id)?.label || id)
+          .join(', ');
+
+  const verticalLabels = isAllRoots
+    ? 'All Verticals'
+    : applicable_root_keys
+        .map((k) => PLAN_VERTICAL_OPTIONS.find((v) => v.key === k)?.label || k)
+        .join(', ');
+
+  const audienceLabel =
+    target_scope === 'selected_users'
+      ? `VIP (${target_user_ids.length})`
+      : 'Public';
+
+  return {
+    isDynamic: false,
+    applicable_roles,
+    applicable_root_keys,
+    applicable_category_ids,
+    applicable_categories,
+    applicable_subcategories,
+    target_scope,
+    target_user_ids,
+    matchedPlanNames,
+    summaryLabel: `Inherited from ${planNamesLabel}: ${roleLabels} · ${verticalLabels} · ${audienceLabel}`,
+  };
+}
+
+export interface CoTermCyclePreset {
+  duration_days: number;
+  duration_label: string;
+  sort_order: number;
+}
+
+/**
+ * Inspects active `subscription_plan_prices` slabs of the eligible Base Plan(s)
+ * and returns deduplicated, sorted billing cycle presets for Co-Term Add-On pricing.
+ */
+export function deriveCoTermCyclesFromBasePlans(
+  eligibleScope: EligibleBaseScope,
+  eligiblePlanIds: string[],
+  basePlans: PlanFormState[],
+  basePricesMap?: Record<string, PlanPriceTierDraft[]>
+): CoTermCyclePreset[] {
+  const nonAddonActive = basePlans.filter((p) => !p.is_addon && !p.is_archived);
+  let targetBases: PlanFormState[];
+
+  if (eligibleScope === 'specific_plans' && eligiblePlanIds.length > 0) {
+    targetBases = nonAddonActive.filter(
+      (p) => p.id && eligiblePlanIds.includes(p.id)
+    );
+  } else if (eligibleScope === 'paid_base_only') {
+    targetBases = nonAddonActive.filter((p) => !p.is_default_free);
+  } else {
+    const paid = nonAddonActive.filter((p) => !p.is_default_free);
+    targetBases = paid.length > 0 ? paid : nonAddonActive;
+  }
+
+  const cycleByDays = new Map<number, string>();
+
+  for (const bp of targetBases) {
+    const mapKey = bp.id || bp.slug;
+    const rawSlabs =
+      (mapKey && basePricesMap?.[mapKey]) || bp.prices || [];
+    for (const slab of rawSlabs) {
+      if (slab.is_active === false) continue;
+      if (bp.is_default_free && slab.price_inr === 0 && targetBases.some((x) => !x.is_default_free)) {
+        continue;
+      }
+      const days = Math.max(1, Math.floor(Number(slab.duration_days) || 0));
+      if (days <= 0) continue;
+      const candidateLabel =
+        slab.duration_label?.trim() &&
+        !/free forever/i.test(slab.duration_label)
+          ? slab.duration_label.trim()
+          : inferDurationLabel(days);
+      if (!cycleByDays.has(days)) {
+        cycleByDays.set(days, candidateLabel);
+      }
+    }
+  }
+
+  if (cycleByDays.size === 0) {
+    cycleByDays.set(30, 'Monthly');
+    cycleByDays.set(365, 'Annual');
+  }
+
+  return Array.from(cycleByDays.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([duration_days, duration_label], idx) => ({
+      duration_days,
+      duration_label,
+      sort_order: (idx + 1) * 10,
+    }));
+}
+
+export interface AddonCycleRateInput {
+  duration_label: string;
+  duration_days: number;
+  price_inr: number;
+}
+
 export interface CotermProrationInput {
-  addonPriceInr: number;
-  addonCycleDays: number;
+  addonCycleRates?: AddonCycleRateInput[];
+  baseCycleDays?: number;
+  addonPriceInr?: number;
+  addonCycleDays?: number;
   baseDaysRemaining: number;
+  stackQty?: number;
   prorateCoterm: boolean;
   minFloorInr?: number;
 }
@@ -2773,6 +3034,10 @@ export interface CotermProrationInput {
 export interface CotermProrationResult {
   payableInr: number;
   fullPriceInr: number;
+  unitCyclePriceInr: number;
+  matchedCycleLabel: string;
+  matchedCycleDays: number;
+  wasScaledFromFallback: boolean;
   rawProratedInr: number;
   savingsInr: number;
   effectiveDays: number;
@@ -2784,12 +3049,17 @@ export interface CotermProrationResult {
 
 /**
  * Computes co-term prorated charge for stacking an add-on onto an active base plan.
+ * Matches exact `duration_days === baseCycleDays` first; if absent, scales proportionally
+ * from the default/closest add-on rate, multiplies by `stackQty`, then prorates by remaining days.
  */
 export function computeCotermProration(
   input: CotermProrationInput
 ): CotermProrationResult {
-  const fullPriceInr = Math.max(0, Math.round(Number(input.addonPriceInr) || 0));
-  const cycleDays = Math.max(1, Math.floor(Number(input.addonCycleDays) || 30));
+  const stackQty = Math.max(1, Math.floor(Number(input.stackQty ?? 1) || 1));
+  const baseCycleDays = Math.max(
+    1,
+    Math.floor(Number(input.baseCycleDays ?? input.addonCycleDays ?? 30) || 30)
+  );
   const baseDaysRemaining = Math.max(
     0,
     Math.floor(Number(input.baseDaysRemaining) || 0)
@@ -2797,59 +3067,129 @@ export function computeCotermProration(
   const minFloorInr = Math.max(0, Math.round(Number(input.minFloorInr ?? 29)));
   const recommendCombinedRenewal = baseDaysRemaining < 5;
 
+  let unitCyclePriceInr = 0;
+  let matchedCycleLabel = inferDurationLabel(baseCycleDays);
+  let matchedCycleDays = baseCycleDays;
+  let wasScaledFromFallback = false;
+
+  const rates = Array.isArray(input.addonCycleRates)
+    ? input.addonCycleRates.filter((r) => r && r.duration_days > 0)
+    : [];
+
+  if (rates.length > 0) {
+    const exactMatch = rates.find((r) => r.duration_days === baseCycleDays);
+    if (exactMatch) {
+      unitCyclePriceInr = Math.max(
+        0,
+        Math.round(Number(exactMatch.price_inr) || 0)
+      );
+      matchedCycleLabel =
+        exactMatch.duration_label?.trim() || inferDurationLabel(baseCycleDays);
+      matchedCycleDays = exactMatch.duration_days;
+      wasScaledFromFallback = false;
+    } else {
+      const monthlyRate = rates.find((r) => r.duration_days === 30);
+      const closestRate = [...rates].sort(
+        (a, b) =>
+          Math.abs(a.duration_days - baseCycleDays) -
+          Math.abs(b.duration_days - baseCycleDays)
+      )[0];
+      const fallback = monthlyRate || closestRate || rates[0];
+      const fallbackDays = Math.max(1, Math.floor(fallback.duration_days || 30));
+      const fallbackPrice = Math.max(0, Number(fallback.price_inr) || 0);
+      unitCyclePriceInr = Math.max(
+        0,
+        Math.round((baseCycleDays / fallbackDays) * fallbackPrice)
+      );
+      matchedCycleLabel = `${inferDurationLabel(baseCycleDays)} (scaled from ${fallback.duration_label || `${fallbackDays}d`})`;
+      matchedCycleDays = baseCycleDays;
+      wasScaledFromFallback = true;
+    }
+  } else {
+    unitCyclePriceInr = Math.max(
+      0,
+      Math.round(Number(input.addonPriceInr) || 0)
+    );
+    matchedCycleDays = baseCycleDays;
+  }
+
+  const fullPriceInr = unitCyclePriceInr * stackQty;
+
   if (fullPriceInr === 0) {
     return {
       payableInr: 0,
       fullPriceInr: 0,
+      unitCyclePriceInr: 0,
+      matchedCycleLabel,
+      matchedCycleDays,
+      wasScaledFromFallback,
       rawProratedInr: 0,
       savingsInr: 0,
-      effectiveDays: baseDaysRemaining > 0 ? baseDaysRemaining : cycleDays,
+      effectiveDays: baseDaysRemaining > 0 ? baseDaysRemaining : baseCycleDays,
       isProrated: false,
       minFloorApplied: false,
       recommendCombinedRenewal,
-      breakdownText: '₹0 (Free add-on — aligns with your active plan cycle).',
+      breakdownText:
+        '₹0 (Free add-on — aligns with your active plan cycle).',
     };
   }
+
+  const qtyPrefix =
+    stackQty > 1
+      ? `${matchedCycleLabel} ₹${unitCyclePriceInr.toLocaleString('en-IN')} × ${stackQty} = ₹${fullPriceInr.toLocaleString('en-IN')}`
+      : `${matchedCycleLabel} ₹${fullPriceInr.toLocaleString('en-IN')}`;
 
   if (!input.prorateCoterm) {
     return {
       payableInr: fullPriceInr,
       fullPriceInr,
+      unitCyclePriceInr,
+      matchedCycleLabel,
+      matchedCycleDays,
+      wasScaledFromFallback,
       rawProratedInr: fullPriceInr,
       savingsInr: 0,
-      effectiveDays: baseDaysRemaining > 0 ? baseDaysRemaining : cycleDays,
+      effectiveDays: baseDaysRemaining > 0 ? baseDaysRemaining : baseCycleDays,
       isProrated: false,
       minFloorApplied: false,
       recommendCombinedRenewal,
       breakdownText: recommendCombinedRenewal
-        ? `₹${fullPriceInr.toLocaleString('en-IN')} flat co-term fee for ${baseDaysRemaining} day${baseDaysRemaining === 1 ? '' : 's'} remaining. Fewer than 5 days left — combined base + add-on renewal recommended.`
-        : `₹${fullPriceInr.toLocaleString('en-IN')} flat co-term fee synced to your ${baseDaysRemaining}-day remaining base cycle.`,
+        ? `${qtyPrefix} flat cycle fee (${baseDaysRemaining} day${baseDaysRemaining === 1 ? '' : 's'} left). Fewer than 5 days left — combined Base + Add-On renewal recommended.`
+        : `${qtyPrefix} flat cycle fee synced to your ${baseDaysRemaining}-day remaining base cycle.`,
     };
   }
 
-  const rawExact = (fullPriceInr / cycleDays) * baseDaysRemaining;
+  const rawExact = fullPriceInr * (baseDaysRemaining / baseCycleDays);
   const rawProratedInr = Math.max(0, Math.round(rawExact));
   const effectiveFloor = Math.min(fullPriceInr, minFloorInr);
-  const clamped = Math.min(fullPriceInr, Math.max(effectiveFloor, rawProratedInr));
-  const minFloorApplied = rawProratedInr < effectiveFloor && clamped === effectiveFloor;
+  const clamped = Math.min(
+    fullPriceInr,
+    Math.max(effectiveFloor, rawProratedInr)
+  );
+  const minFloorApplied =
+    rawProratedInr < effectiveFloor && clamped === effectiveFloor;
   const savingsInr = Math.max(0, fullPriceInr - clamped);
 
   let breakdownText: string;
   if (recommendCombinedRenewal) {
-    breakdownText = `₹${clamped.toLocaleString('en-IN')} prorated for ${baseDaysRemaining} day${baseDaysRemaining === 1 ? '' : 's'} remaining${minFloorApplied ? ` (₹${effectiveFloor} min checkout floor)` : ''}. Less than 5 days left on base plan — recommend renewing Base + Add-On together.`;
-  } else if (baseDaysRemaining >= cycleDays) {
-    breakdownText = `₹${clamped.toLocaleString('en-IN')} for ${cycleDays}-day cycle (capped at standard cycle price).`;
+    breakdownText = `${qtyPrefix} → ₹${clamped.toLocaleString('en-IN')} prorated for ${baseDaysRemaining}/${baseCycleDays}d left${minFloorApplied ? ` (₹${effectiveFloor} min checkout floor)` : ''}. Fewer than 5 days left on base plan — recommend renewing Base + Add-On together.`;
+  } else if (baseDaysRemaining >= baseCycleDays) {
+    breakdownText = `${qtyPrefix} for ${baseCycleDays}-day cycle (capped at standard cycle price).`;
   } else {
-    breakdownText = `₹${clamped.toLocaleString('en-IN')} prorated for ${baseDaysRemaining}/${cycleDays} remaining days${minFloorApplied ? ` (₹${effectiveFloor} minimum floor applied)` : savingsInr > 0 ? ` (save ₹${savingsInr.toLocaleString('en-IN')})` : ''}.`;
+    breakdownText = `${qtyPrefix} → ₹${clamped.toLocaleString('en-IN')} prorated for ${baseDaysRemaining}/${baseCycleDays}d remaining${minFloorApplied ? ` (₹${effectiveFloor} minimum floor applied)` : savingsInr > 0 ? ` (save ₹${savingsInr.toLocaleString('en-IN')})` : ''}.`;
   }
 
   return {
     payableInr: clamped,
     fullPriceInr,
+    unitCyclePriceInr,
+    matchedCycleLabel,
+    matchedCycleDays,
+    wasScaledFromFallback,
     rawProratedInr,
     savingsInr,
     effectiveDays: baseDaysRemaining,
-    isProrated: baseDaysRemaining < cycleDays,
+    isProrated: baseDaysRemaining < baseCycleDays,
     minFloorApplied,
     recommendCombinedRenewal,
     breakdownText,
