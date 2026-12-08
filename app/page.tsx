@@ -13,6 +13,11 @@ import LandingClient, {
   type LandingVehiclePreview,
 } from '@/components/home/LandingClient';
 import {
+  extractPlanDisplayPerks,
+  getPlanRoleVerticalBadge,
+  normalizeStandardDurationDays,
+} from '@/lib/subscriptions/plan-perks';
+import {
   FALLBACK_VEHICLE_TYPES,
   type DeliveryServiceMode,
   type VehicleTypeItem,
@@ -1312,45 +1317,40 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       // Non-blocking
     }
 
-    // v31b: Fetch Featured Public Comparison Subscription Plans for Homepage "Grow Your Business on DD oodle" showcase
+    // v40-G: Fetch Featured Public Comparison Base Plans for Homepage horizontal rail
     const featuredPlans: LandingFeaturedPlanPreview[] = [];
     try {
       let { data: planRows, error: planErr } = await serverSupabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, sort_order, entitlements'
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_popular, is_public_comparison, is_addon, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, max_real_estate_listings, applicable_roles, applicable_root_keys, sort_order, entitlements, features, limits, highlights'
         )
         .eq('is_active', true)
         .eq('is_featured', true)
         .eq('is_public_comparison', true)
         .eq('target_scope', 'public')
         .order('sort_order', { ascending: true })
-        .limit(4);
+        .limit(12);
 
-      if (
-        planErr &&
-        /(can_use_pos|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
-          planErr.message
-        )
-      ) {
+      if (planErr) {
         const fb = await serverSupabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, max_gallery_photos, max_360_views, sort_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, sort_order, entitlements'
           )
           .eq('is_active', true)
           .eq('is_featured', true)
           .eq('is_public_comparison', true)
           .eq('target_scope', 'public')
           .order('sort_order', { ascending: true })
-          .limit(4);
+          .limit(12);
         planRows = fb.data as typeof planRows;
         planErr = fb.error;
       }
 
       if (!planErr && Array.isArray(planRows)) {
         for (const r of planRows as Array<Record<string, unknown>>) {
-          if (r.is_archived === true) continue;
+          if (r.is_archived === true || r.is_addon === true) continue;
           const slug = String(r.slug || '');
           const name = String(r.name || r.title || '');
           const slugLower = slug.toLowerCase();
@@ -1364,6 +1364,8 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
           ) {
             continue;
           }
+          const isDefaultFree = Boolean(r.is_default_free);
+          const isPopular = !isDefaultFree && Boolean(r.is_popular);
           const ent =
             r.entitlements && typeof r.entitlements === 'object'
               ? (r.entitlements as Record<string, unknown>)
@@ -1407,6 +1409,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
                 (canAcceptBookings ? 3 : 0)
             )
           );
+          const displayPerks = extractPlanDisplayPerks(r);
+          const roleBadge = getPlanRoleVerticalBadge(r);
+          const rawDuration = Math.max(1, Number(r.duration_days || 30));
+
           featuredPlans.push({
             id: String(r.id || ''),
             slug,
@@ -1416,9 +1422,15 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
                 r.tagline ||
                 'Unified local storefront, inventory & bulletin plan.'
             ),
-            priceInr: Math.max(0, Number(r.price_inr || 0)),
-            durationDays: Math.max(1, Number(r.duration_days || 30)),
-            trialDays: Math.max(0, Number(r.trial_days || 0)),
+            priceInr: isDefaultFree ? 0 : Math.max(0, Number(r.price_inr || 0)),
+            durationDays: isDefaultFree
+              ? 30
+              : normalizeStandardDurationDays(rawDuration),
+            trialDays: isDefaultFree ? 0 : Math.max(0, Number(r.trial_days || 0)),
+            isDefaultFree,
+            isPopular,
+            roleBadge,
+            displayPerks,
             maxListings,
             maxMarketplaceItems: maxProducts,
             monthlyBulletinPosts: monthlyBulletins,
@@ -1439,12 +1451,12 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
                 ? r.can_use_pos
                 : typeof ent.can_use_pos === 'boolean'
                   ? ent.can_use_pos
-                  : !Boolean(r.is_default_free) && Number(r.price_inr || 0) > 0,
+                  : !isDefaultFree && Number(r.price_inr || 0) > 0,
           });
         }
       }
     } catch {
-      // Non-blocking if v31b columns are not migrated yet
+      // Non-blocking if subscription columns are unavailable
     }
 
     return {

@@ -43,6 +43,10 @@ import type {
   PlanCategoryOption,
 } from '@/components/workspaces/superadmin/BasePlanEditorModal';
 import {
+  MULTI_ROLE_PARTNER_HELPER,
+  formatCanonicalRoleLabels,
+} from '@/lib/auth/role-registry';
+import {
   ADDON_APPLIES_TO_OPTIONS,
   ADDON_DURATION_MODE_OPTIONS,
   ADDON_TYPE_OPTIONS,
@@ -124,9 +128,9 @@ const ADDON_PRICE_PRESETS: ReadonlyArray<{
   defaultPrice: number;
 }> = [
   { label: '7 Days', shortChip: '+ 7d', days: 7, defaultPrice: 49 },
-  { label: 'Monthly', shortChip: '+ Monthly', days: 30, defaultPrice: 149 },
-  { label: 'Quarterly', shortChip: '+ Quarterly', days: 90, defaultPrice: 399 },
-  { label: 'Annual', shortChip: '+ Annual', days: 365, defaultPrice: 1499 },
+  { label: 'Monthly', shortChip: '+ Monthly (30d)', days: 30, defaultPrice: 149 },
+  { label: 'Quarterly', shortChip: '+ Quarterly (90d)', days: 90, defaultPrice: 399 },
+  { label: 'Annual (360d)', shortChip: '+ Annual (360d)', days: 360, defaultPrice: 1499 },
 ];
 
 function getRemainingDaysPresetsForCycle(cycleDays: number): number[] {
@@ -1040,17 +1044,7 @@ export function AddonPackEditorModal({
     if (state.inherit_base_audience) {
       return derivedInheritedAudience.summaryLabel;
     }
-    const roleNames =
-      state.applicable_roles.length === 0 ||
-      (state.applicable_roles.length === 2 &&
-        state.applicable_roles.includes('owner') &&
-        state.applicable_roles.includes('business_owner'))
-        ? 'All Owners'
-        : state.applicable_roles
-            .map(
-              (id) => PLAN_ROLE_OPTIONS.find((r) => r.id === id)?.label || id
-            )
-            .join(', ');
+    const roleNames = formatCanonicalRoleLabels(state.applicable_roles, ', ');
     const verticalNames = isAllVerticals
       ? 'All Verticals'
       : state.applicable_root_keys
@@ -2600,13 +2594,10 @@ export function AddonPackEditorModal({
                               Roles:{' '}
                               {derivedInheritedAudience.isDynamic
                                 ? 'Matched from active Base Plan'
-                                : derivedInheritedAudience.applicable_roles
-                                    .map(
-                                      (id) =>
-                                        PLAN_ROLE_OPTIONS.find((r) => r.id === id)
-                                          ?.label || id
-                                    )
-                                    .join(', ')}
+                                : formatCanonicalRoleLabels(
+                                    derivedInheritedAudience.applicable_roles,
+                                    ', '
+                                  )}
                             </span>
                             <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
                               Verticals:{' '}
@@ -2651,8 +2642,11 @@ export function AddonPackEditorModal({
                           {/* Roles */}
                           <div className="space-y-1.5">
                             <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
-                              Applicable Roles
+                              Applicable Partner Roles
                             </span>
+                            <p className="text-[10.5px] text-[var(--ps-text-muted)]">
+                              {MULTI_ROLE_PARTNER_HELPER}
+                            </p>
                             <div className="flex flex-wrap gap-1.5">
                               {PLAN_ROLE_OPTIONS.map((r) => {
                                 const selected = state.applicable_roles.includes(
@@ -2663,7 +2657,7 @@ export function AddonPackEditorModal({
                                     key={r.id}
                                     type="button"
                                     onClick={() => toggleRole(r.id)}
-                                    className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold cursor-pointer ${
+                                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold cursor-pointer ${
                                       selected
                                         ? 'border-indigo-500 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
                                         : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'

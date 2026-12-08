@@ -123,8 +123,8 @@ export function ShopInventoryDefaultsCard() {
                 <p className="text-sm font-bold text-[var(--ps-text)] leading-tight">
                   Default Shop Limit
                 </p>
-                <p className="text-[10px] font-mono text-[var(--ps-text-muted)] truncate">
-                  shop_inventory_defaults
+                <p className="text-[10.5px] text-[var(--ps-text-muted)] truncate">
+                  Global fallback product limit
                 </p>
               </div>
             </div>
@@ -178,7 +178,7 @@ export function ShopInventoryDefaultsCard() {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         title="Edit Default Shop Publish Limit"
-        subtitle="Writes platform_settings.shop_inventory_defaults used by get_listing_product_publish_limit()."
+        subtitle="Sets the default number of active products a shop can publish when its plan does not specify a custom limit."
         isDirty={isDirty}
         isValid={!validationError}
         validationSummary={validationError ? [validationError] : []}
@@ -200,7 +200,7 @@ export function ShopInventoryDefaultsCard() {
               htmlFor="shop-default-publish-limit-input"
               className="mb-1.5 block text-xs font-semibold text-[var(--ps-text)]"
             >
-              Default 1× Publish Limit (L) *
+              Default Active Products per Shop *
             </label>
             <input
               id="shop-default-publish-limit-input"

@@ -13,6 +13,11 @@
  */
 
 import type { ListingVertical } from '@/lib/verticals/types';
+import {
+  SUBSCRIBABLE_PLAN_ROLES,
+  formatCanonicalRoleLabels,
+  normalizeSubscribablePlanRoles,
+} from '@/lib/auth/role-registry';
 
 export type AddonTypeKey =
   | 'storefront_slot'
@@ -201,13 +206,7 @@ export const ELIGIBLE_BASE_SCOPE_OPTIONS: ReadonlyArray<{
   },
 ] as const;
 
-export const PLAN_ROLE_OPTIONS = [
-  { id: 'owner', label: 'Owner' },
-  { id: 'business_owner', label: 'Business Owner' },
-  { id: 'driver', label: 'Driver / Fleet' },
-  { id: 'advertiser', label: 'Advertiser' },
-  { id: 'vehicle_owner', label: 'Vehicle Owner' },
-] as const;
+export const PLAN_ROLE_OPTIONS = SUBSCRIBABLE_PLAN_ROLES;
 
 export const PLAN_VERTICAL_OPTIONS: ReadonlyArray<{
   key: PlanRootVerticalKey;
@@ -815,7 +814,7 @@ export function createDefaultPlanFormState(
     prorate_coterm: true,
     inherit_base_audience: false,
 
-    applicable_roles: ['owner', 'business_owner'],
+    applicable_roles: ['owner'],
     applicable_root_keys: ['*'],
     applicable_category_ids: [],
     applicable_categories: ['*'],
@@ -836,8 +835,8 @@ export function createDefaultPlanFormState(
       },
       {
         localKey: `new-${seed}-annual`,
-        duration_label: 'Annual',
-        duration_days: 365,
+        duration_label: 'Annual (360d)',
+        duration_days: 360,
         price_inr: 2999,
         compare_at_inr: 3588,
         is_default: false,
@@ -1008,7 +1007,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       is_addon: false,
       plan_scope: 'shop_pro',
       is_popular: true,
-      applicable_roles: ['owner', 'business_owner'],
+      applicable_roles: ['owner'],
       applicable_root_keys: ['shop_catalogue'],
       prices: [
         {
@@ -1022,9 +1021,9 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
           sort_order: 10,
         },
         {
-          localKey: 'tpl-shop-pro-365',
-          duration_label: 'Annual',
-          duration_days: 365,
+          localKey: 'tpl-shop-pro-360',
+          duration_label: 'Annual (360d)',
+          duration_days: 360,
           price_inr: 3999,
           compare_at_inr: 4788,
           is_default: false,
@@ -1079,7 +1078,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       is_addon: false,
       plan_scope: 'restaurant_pro',
       is_popular: true,
-      applicable_roles: ['owner', 'business_owner'],
+      applicable_roles: ['owner'],
       applicable_root_keys: ['restaurant_food'],
       prices: [
         {
@@ -1093,9 +1092,9 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
           sort_order: 10,
         },
         {
-          localKey: 'tpl-cafe-pro-365',
-          duration_label: 'Annual',
-          duration_days: 365,
+          localKey: 'tpl-cafe-pro-360',
+          duration_label: 'Annual (360d)',
+          duration_days: 360,
           price_inr: 4499,
           compare_at_inr: 5388,
           is_default: false,
@@ -1149,7 +1148,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       info: 'Purpose-built for copy centres, photo labs, and digital print shops managing remote file uploads and counter billing.',
       is_addon: false,
       plan_scope: 'print_pro',
-      applicable_roles: ['owner', 'business_owner'],
+      applicable_roles: ['owner'],
       applicable_root_keys: ['print_digital'],
       prices: [
         {
@@ -1163,9 +1162,9 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
           sort_order: 10,
         },
         {
-          localKey: 'tpl-print-pro-365',
-          duration_label: 'Annual',
-          duration_days: 365,
+          localKey: 'tpl-print-pro-360',
+          duration_label: 'Annual (360d)',
+          duration_days: 360,
           price_inr: 3999,
           compare_at_inr: 4788,
           is_default: false,
@@ -1220,7 +1219,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       is_addon: false,
       plan_scope: 'real_estate_agent',
       is_popular: true,
-      applicable_roles: ['owner', 'business_owner'],
+      applicable_roles: ['owner'],
       applicable_root_keys: ['real_estate'],
       prices: [
         {
@@ -1244,9 +1243,9 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
           sort_order: 20,
         },
         {
-          localKey: 'tpl-agent-pro-365',
-          duration_label: 'Annual',
-          duration_days: 365,
+          localKey: 'tpl-agent-pro-360',
+          duration_label: 'Annual (360d)',
+          duration_days: 360,
           price_inr: 6999,
           compare_at_inr: 8388,
           is_default: false,
@@ -1308,7 +1307,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       eligible_base_plan_ids: [],
       prorate_coterm: true,
       inherit_base_audience: true,
-      applicable_roles: ['owner', 'business_owner'],
+      applicable_roles: ['owner'],
       applicable_root_keys: ['real_estate'],
       prices: [
         {
@@ -1349,7 +1348,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       eligible_base_plan_ids: [],
       prorate_coterm: true,
       inherit_base_audience: true,
-      applicable_roles: ['owner', 'business_owner'],
+      applicable_roles: ['owner'],
       applicable_root_keys: ['*'],
       prices: [
         {
@@ -1483,7 +1482,7 @@ export function hydratePlanFormState(
 
   // Audience & Scope
   const rawRoles = asStringArray(plan.applicable_roles);
-  const applicableRoles = rawRoles.length > 0 ? rawRoles : ['owner'];
+  const applicableRoles = normalizeSubscribablePlanRoles(rawRoles, true);
 
   const rawRootKeys = asStringArray(plan.applicable_root_keys);
   const rawTargetVerticals = asStringArray(
@@ -2033,10 +2032,7 @@ export function serializePlanFormState(
     ? derivedInherited.applicable_subcategories
     : state.applicable_subcategories;
 
-  const applicableRoles =
-    rawRolesSource.length > 0
-      ? Array.from(new Set(rawRolesSource))
-      : ['owner', 'business_owner'];
+  const applicableRoles = normalizeSubscribablePlanRoles(rawRolesSource, true);
   const isAllVerticals =
     rawRootsSource.length === 0 || rawRootsSource.includes('*');
   const applicableRootKeys = isAllVerticals
@@ -2831,7 +2827,7 @@ export function deriveInheritedAddonAudience(
   if (eligibleScope !== 'specific_plans' || selectedBases.length === 0) {
     return {
       isDynamic: true,
-      applicable_roles: ['owner', 'business_owner'],
+      applicable_roles: ['owner'],
       applicable_root_keys: ['*'],
       applicable_category_ids: [],
       applicable_categories: ['*'],
@@ -2884,8 +2880,10 @@ export function deriveInheritedAddonAudience(
     }
   }
 
-  const applicable_roles =
-    rolesSet.size > 0 ? Array.from(rolesSet) : ['owner', 'business_owner'];
+  const applicable_roles = normalizeSubscribablePlanRoles(
+    Array.from(rolesSet),
+    true
+  );
   const applicable_root_keys =
     anyAllVerticals || rootSet.size === 0 ? ['*'] : Array.from(rootSet);
   const isAllRoots = applicable_root_keys.includes('*');
@@ -2912,14 +2910,7 @@ export function deriveInheritedAddonAudience(
         ? `${matchedPlanNames[0]} + ${matchedPlanNames[1]}`
         : `${matchedPlanNames[0]} + ${matchedPlanNames.length - 1} more`;
 
-  const roleLabels =
-    applicable_roles.length === 2 &&
-    applicable_roles.includes('owner') &&
-    applicable_roles.includes('business_owner')
-      ? 'Owner'
-      : applicable_roles
-          .map((id) => PLAN_ROLE_OPTIONS.find((r) => r.id === id)?.label || id)
-          .join(', ');
+  const roleLabels = formatCanonicalRoleLabels(applicable_roles, ', ');
 
   const verticalLabels = isAllRoots
     ? 'All Verticals'
@@ -3002,7 +2993,7 @@ export function deriveCoTermCyclesFromBasePlans(
 
   if (cycleByDays.size === 0) {
     cycleByDays.set(30, 'Monthly');
-    cycleByDays.set(365, 'Annual');
+    cycleByDays.set(360, 'Annual (360d)');
   }
 
   return Array.from(cycleByDays.entries())

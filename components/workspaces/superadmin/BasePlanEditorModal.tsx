@@ -37,15 +37,20 @@ import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { toast } from '@/components/ui/ToastProvider';
 import { TargetUsersPicker } from '@/components/workspaces/superadmin/TargetUsersPicker';
 import {
-  ACCOUNT_WIDE_QUOTA_KEYS,
-  PER_LISTING_QUOTA_KEYS,
+  MULTI_ROLE_PARTNER_HELPER,
+} from '@/lib/auth/role-registry';
+import {
+  extractPlanDisplayPerks,
+  formatPerDayPrice,
+  formatStandardDurationSuffix,
+  getPlanRoleVerticalBadge,
+} from '@/lib/subscriptions/plan-perks';
+import {
   PLAN_QUICK_TEMPLATES,
   PLAN_ROLE_OPTIONS,
   PLAN_VERTICAL_OPTIONS,
   QUOTA_SCOPE_META,
   VERTICAL_CAPABILITY_MAP,
-  derivePlanHighlights,
-  formatQuotaLabel,
   slugifyPlanTitle,
   type PlanCapabilityFieldKey,
   type PlanFormState,
@@ -120,9 +125,9 @@ const PRICE_PRESETS: ReadonlyArray<{
   defaultPrice: number;
 }> = [
   { label: '7 Days', shortChip: '+ 7d', days: 7, defaultPrice: 99 },
-  { label: 'Monthly', shortChip: '+ Monthly', days: 30, defaultPrice: 299 },
-  { label: 'Quarterly', shortChip: '+ Quarterly', days: 90, defaultPrice: 799 },
-  { label: 'Annual', shortChip: '+ Annual', days: 365, defaultPrice: 2999 },
+  { label: 'Monthly', shortChip: '+ Monthly (30d)', days: 30, defaultPrice: 299 },
+  { label: 'Quarterly', shortChip: '+ Quarterly (90d)', days: 90, defaultPrice: 799 },
+  { label: 'Annual (360d)', shortChip: '+ Annual (360d)', days: 360, defaultPrice: 2999 },
 ];
 
 const TRIAL_PRESETS = [0, 7, 14, 30] as const;
@@ -270,13 +275,6 @@ function isCapabilityFieldActive(
     case 'auto_verify_bulletins':
       return state.auto_verify_bulletins;
   }
-}
-
-function getQuotaFieldValue(
-  state: PlanFormState,
-  key: PlanQuotaKey
-): PlanQuotaField {
-  return state[QUOTA_SCOPE_META[key].formField];
 }
 
 function ScopeBadge({ scope }: { scope: QuotaScopeKind }) {
@@ -813,7 +811,7 @@ export function BasePlanEditorModal({
         ? `Save Changes to "${cleanTitle}"?`
         : `Create Base Plan "${cleanTitle}"?`,
       description:
-        'Synchronizes subscription_plans (columns, entitlements, features & limits JSONB) and subscription_plan_prices atomically.',
+        'Saves this plan’s pricing slabs, quotas, and unlocked capabilities across the Homepage and Pricing page.',
       impactSummary: [
         `Type: ${state.is_default_free ? 'Protected Default Free Baseline' : 'Base Subscription Plan'}`,
         `Slug: ${cleanSlug} · Status: ${state.is_active ? 'Active' : 'Paused'}`,
@@ -846,8 +844,12 @@ export function BasePlanEditorModal({
     );
   }, [activePreviewPrices, previewPriceKey, state.prices]);
 
-  const previewHighlights = useMemo(
-    () => derivePlanHighlights(lockBasePlanState(state)),
+  const previewPerks = useMemo(
+    () => extractPlanDisplayPerks(lockBasePlanState(state)),
+    [state]
+  );
+  const previewRoleBadge = useMemo(
+    () => getPlanRoleVerticalBadge(lockBasePlanState(state)),
     [state]
   );
 
@@ -1515,9 +1517,12 @@ export function BasePlanEditorModal({
                         Applicable Partner Roles
                       </div>
                       <p className="text-[11px] text-[var(--ps-text-muted)]">
-                        Choose which account roles can see and subscribe to this Base Plan.
+                        Choose which partner roles can see and subscribe to this Base Plan.{' '}
+                        <span className="font-medium text-[var(--ps-text)]">
+                          {MULTI_ROLE_PARTNER_HELPER}
+                        </span>
                       </p>
-                      <div className="flex flex-wrap gap-1.5 pt-1">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
                         {PLAN_ROLE_OPTIONS.map((r) => {
                           const selected = state.applicable_roles.includes(r.id);
                           return (
@@ -1525,14 +1530,29 @@ export function BasePlanEditorModal({
                               key={r.id}
                               type="button"
                               onClick={() => toggleRole(r.id)}
-                              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                              className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
                                 selected
                                   ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                                   : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                               }`}
                             >
-                              {selected && <Check className="h-3 w-3" />}
-                              <span>{r.label}</span>
+                              <span
+                                className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                  selected
+                                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+                                }`}
+                              >
+                                {selected && <Check className="h-3 w-3" />}
+                              </span>
+                              <span className="min-w-0">
+                                <span className="block text-xs font-bold text-[var(--ps-text)]">
+                                  {r.label}
+                                </span>
+                                <span className="block text-[10.5px] text-[var(--ps-text-muted)]">
+                                  {r.description}
+                                </span>
+                              </span>
                             </button>
                           );
                         })}
@@ -1789,7 +1809,7 @@ export function BasePlanEditorModal({
                                 Multi-Duration Pricing Slabs
                               </div>
                               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                                Primary slab auto-syncs to subscription_plans.price_inr &amp; duration_days.
+                                Standardized cycles: 1 month = 30 days · 1 year = 360 days. Your Primary slab sets the default display price.
                               </p>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -2411,12 +2431,14 @@ export function BasePlanEditorModal({
                             <Eye className="h-3 w-3 text-[var(--ps-accent)]" />
                             <span>Live /pricing Card Preview</span>
                           </span>
-                          {state.is_popular && !isPrivateTarget && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] px-2 py-0.5 text-[9.5px] font-extrabold uppercase text-[var(--ps-accent-fg)]">
-                              <Star className="h-2.5 w-2.5 fill-current" />
-                              <span>Popular</span>
-                            </span>
-                          )}
+                          {state.is_popular &&
+                            !state.is_default_free &&
+                            !isPrivateTarget && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] px-2 py-0.5 text-[9.5px] font-extrabold uppercase text-[var(--ps-accent-fg)]">
+                                <Star className="h-2.5 w-2.5 fill-current" />
+                                <span>Popular</span>
+                              </span>
+                            )}
                         </div>
 
                         <div className="space-y-1">
@@ -2424,6 +2446,9 @@ export function BasePlanEditorModal({
                             <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
                               {state.title.trim() || 'Untitled Base Plan'}
                             </h3>
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--ps-text-muted)]">
+                              {previewRoleBadge}
+                            </span>
                             {state.is_default_free && (
                               <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300">
                                 Baseline Free
@@ -2467,99 +2492,72 @@ export function BasePlanEditorModal({
                           </div>
                         )}
 
-                        {/* Price Box */}
-                        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2.5">
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="font-mono text-2xl font-extrabold tabular-nums text-[var(--ps-text)]">
-                              ₹
+                        {/* Price Box with Standardized Per-Day Rate */}
+                        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2.5 space-y-1">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="font-mono text-2xl font-extrabold tabular-nums text-[var(--ps-text)]">
+                                {state.is_default_free
+                                  ? 'Free'
+                                  : `₹${(
+                                      resolvedPreviewPrice?.price_inr ?? 0
+                                    ).toLocaleString('en-IN')}`}
+                              </span>
+                              <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                                {state.is_default_free
+                                  ? 'Forever'
+                                  : `/ ${formatStandardDurationSuffix(
+                                      resolvedPreviewPrice?.duration_days ?? 30,
+                                      resolvedPreviewPrice?.duration_label
+                                    )}`}
+                              </span>
+                            </div>
+                            <span className="rounded-md bg-[var(--ps-accent)]/12 px-2 py-0.5 font-mono text-[11px] font-extrabold text-[var(--ps-accent)]">
                               {state.is_default_free
-                                ? 0
-                                : (
-                                    resolvedPreviewPrice?.price_inr ?? 0
-                                  ).toLocaleString('en-IN')}
-                            </span>
-                            <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                              {state.is_default_free
-                                ? '/ Forever'
-                                : `/ ${resolvedPreviewPrice?.duration_label || '30d'}`}
-                            </span>
-                            {!state.is_default_free &&
-                              resolvedPreviewPrice?.compare_at_inr &&
-                              resolvedPreviewPrice.compare_at_inr >
-                                resolvedPreviewPrice.price_inr && (
-                                <span className="ml-1 font-mono text-[11px] line-through text-[var(--ps-text-muted)]">
-                                  ₹
-                                  {resolvedPreviewPrice.compare_at_inr.toLocaleString(
-                                    'en-IN'
+                                ? '₹0 / day'
+                                : formatPerDayPrice(
+                                    resolvedPreviewPrice?.price_inr ?? 0,
+                                    resolvedPreviewPrice?.duration_days ?? 30,
+                                    resolvedPreviewPrice?.duration_label
                                   )}
-                                </span>
-                              )}
+                            </span>
                           </div>
+                          {!state.is_default_free &&
+                            resolvedPreviewPrice?.compare_at_inr &&
+                            resolvedPreviewPrice.compare_at_inr >
+                              resolvedPreviewPrice.price_inr && (
+                              <div className="font-mono text-[10.5px] line-through text-[var(--ps-text-muted)]">
+                                Was ₹
+                                {resolvedPreviewPrice.compare_at_inr.toLocaleString(
+                                  'en-IN'
+                                )}
+                              </div>
+                            )}
                         </div>
 
-                        {/* Grouped Account-Wide vs Per-Listing Quota Pills */}
-                        <div className="space-y-2">
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-1.5">
-                              <ScopeBadge scope="account_wide" />
-                              <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
-                                Quotas
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1">
-                              {ACCOUNT_WIDE_QUOTA_KEYS.map((key) => {
-                                const q = getQuotaFieldValue(state, key);
-                                if (!q.unlimited && q.value <= 0) return null;
-                                return (
-                                  <span
-                                    key={key}
-                                    className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]"
-                                  >
-                                    {formatQuotaLabel(q)}{' '}
-                                    {QUOTA_SCOPE_META[key].unit}
-                                  </span>
-                                );
-                              })}
-                            </div>
+                        {/* Enabled Perks & Quotas Only (Synced with Homepage & /pricing) */}
+                        <div className="space-y-1.5 pt-2 border-t border-[var(--ps-border)]/70">
+                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                            Included Perks &amp; Quotas ({previewPerks.length})
                           </div>
-
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-1.5">
-                              <ScopeBadge scope="per_listing" />
-                              <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
-                                Quotas
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1">
-                              {PER_LISTING_QUOTA_KEYS.map((key) => {
-                                const q = getQuotaFieldValue(state, key);
-                                if (!q.unlimited && q.value <= 0) return null;
-                                return (
-                                  <span
-                                    key={key}
-                                    className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]"
-                                  >
-                                    {formatQuotaLabel(q)}{' '}
-                                    {QUOTA_SCOPE_META[key].unit}
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          </div>
+                          {previewPerks.length === 0 ? (
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              Enable quotas or capabilities on the left to preview customer perks.
+                            </p>
+                          ) : (
+                            <ul className="space-y-1.5">
+                              {previewPerks.slice(0, 8).map((perk) => (
+                                <li
+                                  key={perk.key}
+                                  className="flex items-start gap-1.5 text-[11px] text-[var(--ps-text)]"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
+                                  <span>{perk.text}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                         </div>
-
-                        {/* Highlights */}
-                        <ul className="space-y-1 pt-2 border-t border-[var(--ps-border)]/70">
-                          {previewHighlights.slice(0, 6).map((item, idx) => (
-                            <li
-                              key={`${item}-${idx}`}
-                              className="flex items-start gap-1.5 text-[11px] text-[var(--ps-text)]"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                              <span>{item}</span>
-                            </li>
-                          ))}
-                        </ul>
                       </div>
                     </div>
                   </div>

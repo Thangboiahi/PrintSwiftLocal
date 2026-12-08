@@ -6,14 +6,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
-  CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Crown,
   Gift,
   Home,
-  Image as ImageIcon,
   Layers,
   Loader2,
   Megaphone,
@@ -28,9 +26,7 @@ import {
   Star,
   Store,
   Ticket,
-  Truck,
   Users,
-  Wallet,
 } from 'lucide-react';
 import { ScrollableTabRail } from '@/components/ui/ScrollableTabRail';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
@@ -42,9 +38,30 @@ import {
 } from '@/lib/monetization/pay-per';
 import {
   normalizePlanEntitlements,
-  SUBSCRIPTION_ROLE_OPTIONS,
   type PlanEntitlements,
 } from '@/lib/subscriptions/entitlements';
+import {
+  SUBSCRIBABLE_PLAN_ROLES,
+  normalizeSubscribablePlanRoles,
+  planMatchesSubscribableRole,
+} from '@/lib/auth/role-registry';
+import {
+  formatQuotaLabel,
+  type PlanFormState,
+} from '@/lib/subscriptions/plan-form-serializer';
+import {
+  DAYS_PER_MONTH,
+  DAYS_PER_QUARTER,
+  DAYS_PER_YEAR,
+  STANDARD_DURATION_NOTE,
+  computePerDayPrice,
+  computeSavingsVsMonthlyPerDay,
+  extractPlanDisplayPerks,
+  formatPerDayPrice,
+  getPlanRoleVerticalBadge,
+  resolvePlanFormStateForDisplay,
+  type PlanDisplayPerk,
+} from '@/lib/subscriptions/plan-perks';
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
@@ -82,6 +99,7 @@ export interface PublicComparisonPlan {
   duration_days: number;
   is_default_free: boolean;
   is_featured: boolean;
+  is_popular: boolean;
   is_public_comparison: boolean;
   is_addon: boolean;
   addon_type: string | null;
@@ -102,10 +120,14 @@ export interface PublicComparisonPlan {
   max_360_views: number;
   can_use_pos: boolean;
   applicable_roles: string[];
+  applicable_root_keys: string[];
   applicable_categories: string[];
   sort_order: number;
   entitlements: PlanEntitlements;
   prices: PublicPlanPriceTier[];
+  roleVerticalBadge: string;
+  displayPerks: PlanDisplayPerk[];
+  planState: PlanFormState;
 }
 
 export interface PricingComparisonClientProps {
@@ -268,6 +290,16 @@ export function normalizePublicComparisonPlans(
         is_active: true,
       };
 
+      const hydratedState = resolvePlanFormStateForDisplay(row);
+      const displayPerks = extractPlanDisplayPerks(hydratedState);
+      const roleVerticalBadge = getPlanRoleVerticalBadge(hydratedState);
+      const normalizedRoles = normalizeSubscribablePlanRoles(
+        Array.isArray(row.applicable_roles)
+          ? (row.applicable_roles as string[])
+          : ['owner'],
+        true
+      );
+
       return {
         id,
         slug: String(row.slug || ''),
@@ -278,10 +310,11 @@ export function normalizePublicComparisonPlans(
             row.tagline ||
             'All-in-one local business, marketplace & community bulletin plan.'
         ),
-        price_inr: Math.max(0, Number(row.price_inr || 0)),
+        price_inr: isDefaultFree ? 0 : Math.max(0, Number(row.price_inr || 0)),
         duration_days: Math.max(1, Number(row.duration_days || 30)),
         is_default_free: isDefaultFree,
         is_featured: Boolean(row.is_featured),
+        is_popular: !isDefaultFree && Boolean(row.is_popular),
         is_public_comparison: row.is_public_comparison !== false,
         is_addon: isAddon,
         addon_type: addonType,
@@ -292,7 +325,7 @@ export function normalizePublicComparisonPlans(
         prorate_coterm: prorateCoterm,
         max_real_estate_listings: maxRealEstateListings,
         target_scope: 'public',
-        trial_days: Math.max(0, Number(row.trial_days || 0)),
+        trial_days: isDefaultFree ? 0 : Math.max(0, Number(row.trial_days || 0)),
         monthly_bulletin_posts: bulletinQuota,
         can_post_bulletin: canPostBulletin,
         can_accept_bookings: canAcceptBookings,
@@ -306,9 +339,8 @@ export function normalizePublicComparisonPlans(
             : typeof ent.can_use_pos === 'boolean'
               ? ent.can_use_pos
               : !isDefaultFree && Number(row.price_inr || 0) > 0,
-        applicable_roles: Array.isArray(row.applicable_roles)
-          ? (row.applicable_roles as string[])
-          : ['owner'],
+        applicable_roles: normalizedRoles,
+        applicable_root_keys: hydratedState.applicable_root_keys,
         applicable_categories: Array.isArray(row.applicable_categories)
           ? (row.applicable_categories as string[])
           : ['*'],
@@ -335,6 +367,9 @@ export function normalizePublicComparisonPlans(
           },
         },
         prices: tierList.length > 0 ? tierList : [fallbackTier],
+        roleVerticalBadge,
+        displayPerks,
+        planState: hydratedState,
       };
     })
     .sort((a, b) => {
@@ -433,7 +468,8 @@ function resolvePriceForCycle(
   cycle: PricingBillingCycle
 ): {
   priceInr: number;
-  monthlyEquivalentInr: number;
+  perDayInr: number;
+  perDayLabel: string;
   durationLabel: string;
   durationDays: number;
   savingsPercent: number;
@@ -441,9 +477,10 @@ function resolvePriceForCycle(
   if (plan.is_default_free) {
     return {
       priceInr: 0,
-      monthlyEquivalentInr: 0,
-      durationLabel: 'Forever',
-      durationDays: 3650,
+      perDayInr: 0,
+      perDayLabel: '₹0 / day',
+      durationLabel: 'Free Forever',
+      durationDays: DAYS_PER_MONTH,
       savingsPercent: 0,
     };
   }
@@ -466,9 +503,10 @@ function resolvePriceForCycle(
   if (cycle === 'monthly') {
     return {
       priceInr: baseMonthlyPrice,
-      monthlyEquivalentInr: baseMonthlyPrice,
-      durationLabel: 'per month',
-      durationDays: 30,
+      perDayInr: computePerDayPrice(baseMonthlyPrice, DAYS_PER_MONTH, 'Monthly'),
+      perDayLabel: formatPerDayPrice(baseMonthlyPrice, DAYS_PER_MONTH, 'Monthly'),
+      durationLabel: '/ month (30d)',
+      durationDays: DAYS_PER_MONTH,
       savingsPercent: 0,
     };
   }
@@ -480,19 +518,22 @@ function resolvePriceForCycle(
         /quarter/i.test(p.duration_label) ||
         (p.duration_days >= 80 && p.duration_days <= 100)
     );
-    const full3Months = baseMonthlyPrice * 3;
     const priceInr = qTier
       ? qTier.price_inr
       : Math.round(baseMonthlyPrice * 3 * 0.9);
-    const savings =
-      full3Months > 0
-        ? Math.max(0, Math.round(((full3Months - priceInr) / full3Months) * 100))
-        : 0;
+    const savings = computeSavingsVsMonthlyPerDay(
+      priceInr,
+      DAYS_PER_QUARTER,
+      baseMonthlyPrice,
+      DAYS_PER_MONTH,
+      qTier?.duration_label || 'Quarterly'
+    );
     return {
       priceInr,
-      monthlyEquivalentInr: Math.round(priceInr / 3),
-      durationLabel: 'per quarter (90d)',
-      durationDays: 90,
+      perDayInr: computePerDayPrice(priceInr, DAYS_PER_QUARTER, 'Quarterly'),
+      perDayLabel: formatPerDayPrice(priceInr, DAYS_PER_QUARTER, 'Quarterly'),
+      durationLabel: '/ quarter (90d)',
+      durationDays: DAYS_PER_QUARTER,
       savingsPercent: savings,
     };
   }
@@ -503,22 +544,22 @@ function resolvePriceForCycle(
       /annual|year/i.test(p.duration_label) ||
       p.duration_days >= 350
   );
-  const full12Months = baseMonthlyPrice * 12;
   const priceInr = yTier
     ? yTier.price_inr
     : Math.round(baseMonthlyPrice * 12 * 0.8);
-  const savings =
-    full12Months > 0
-      ? Math.max(
-          0,
-          Math.round(((full12Months - priceInr) / full12Months) * 100)
-        )
-      : 0;
+  const savings = computeSavingsVsMonthlyPerDay(
+    priceInr,
+    DAYS_PER_YEAR,
+    baseMonthlyPrice,
+    DAYS_PER_MONTH,
+    yTier?.duration_label || 'Annual (360d)'
+  );
   return {
     priceInr,
-    monthlyEquivalentInr: Math.round(priceInr / 12),
-    durationLabel: 'per year (365d)',
-    durationDays: 365,
+    perDayInr: computePerDayPrice(priceInr, DAYS_PER_YEAR, 'Annual (360d)'),
+    perDayLabel: formatPerDayPrice(priceInr, DAYS_PER_YEAR, 'Annual (360d)'),
+    durationLabel: '/ year (360d)',
+    durationDays: DAYS_PER_YEAR,
     savingsPercent: savings,
   };
 }
@@ -611,7 +652,7 @@ export function PricingComparisonClient({
         supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, is_addon, addon_type, addon_duration_mode, addon_applies_to, max_stack_qty, eligible_base_scope, prorate_coterm, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_popular, is_public_comparison, is_addon, addon_type, addon_duration_mode, addon_applies_to, max_stack_qty, eligible_base_scope, prorate_coterm, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, max_real_estate_listings, applicable_roles, applicable_root_keys, applicable_categories, sort_order, display_order, entitlements, features, limits, highlights'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -773,8 +814,8 @@ export function PricingComparisonClient({
 
   const roleFilterTabs = useMemo(
     () => [
-      { id: 'all', label: 'All Unified Base Plans' },
-      ...SUBSCRIPTION_ROLE_OPTIONS.map((r) => ({
+      { id: 'all', label: 'All Plans' },
+      ...SUBSCRIBABLE_PLAN_ROLES.map((r) => ({
         id: r.id,
         label: r.label,
       })),
@@ -790,11 +831,12 @@ export function PricingComparisonClient({
 
   const filteredPlans = useMemo(() => {
     if (selectedRoleFilter === 'all') return basePlans;
-    return basePlans.filter(
-      (p) =>
-        p.is_default_free ||
-        p.applicable_roles.includes('*') ||
-        p.applicable_roles.includes(selectedRoleFilter)
+    return basePlans.filter((p) =>
+      planMatchesSubscribableRole(
+        p.applicable_roles,
+        selectedRoleFilter,
+        p.is_default_free
+      )
     );
   }, [basePlans, selectedRoleFilter]);
 
@@ -977,54 +1019,65 @@ export function PricingComparisonClient({
             </p>
           </div>
 
-          {/* Billing Cycle Toggle */}
-          <div
-            data-testid="pricing-billing-cycle-toggle"
-            className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1.5 self-start lg:self-auto"
-          >
-            {(
-              [
-                { id: 'monthly', label: 'Monthly', badge: null },
-                {
-                  id: 'quarterly',
-                  label: 'Quarterly',
-                  badge: `Save up to ${maxSavingsByCycle.quarterly}%`,
-                },
-                {
-                  id: 'yearly',
-                  label: 'Yearly',
-                  badge: `Save up to ${maxSavingsByCycle.yearly}%`,
-                },
-              ] as const
-            ).map((opt) => {
-              const active = billingCycle === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  data-testid={`pricing-cycle-${opt.id}`}
-                  onClick={() => setBillingCycle(opt.id)}
-                  className={`min-h-[44px] rounded-xl px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                      : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  {opt.badge && (
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                        active
-                          ? 'bg-black/20 text-[var(--ps-accent-fg)]'
-                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      }`}
-                    >
-                      {opt.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          {/* Billing Cycle Toggle + 30d/360d Standardized Note */}
+          <div className="flex flex-col items-start lg:items-end gap-1.5 self-start lg:self-auto">
+            <div
+              data-testid="pricing-billing-cycle-toggle"
+              className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1.5"
+            >
+              {(
+                [
+                  { id: 'monthly', label: 'Monthly (30d)', badge: null },
+                  {
+                    id: 'quarterly',
+                    label: 'Quarterly (90d)',
+                    badge:
+                      maxSavingsByCycle.quarterly > 0
+                        ? `Save up to ${maxSavingsByCycle.quarterly}%`
+                        : null,
+                  },
+                  {
+                    id: 'yearly',
+                    label: 'Annual (360d)',
+                    badge:
+                      maxSavingsByCycle.yearly > 0
+                        ? `Save up to ${maxSavingsByCycle.yearly}%`
+                        : null,
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = billingCycle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`pricing-cycle-${opt.id}`}
+                    onClick={() => setBillingCycle(opt.id)}
+                    className={`h-9 rounded-xl px-3.5 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {opt.badge && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                          active
+                            ? 'bg-black/20 text-[var(--ps-accent-fg)]'
+                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] font-medium text-[var(--ps-text-muted)]">
+              {STANDARD_DURATION_NOTE}
+            </p>
           </div>
         </div>
 
@@ -1086,18 +1139,13 @@ export function PricingComparisonClient({
         >
           {filteredPlans.map((plan) => {
             const cycleMeta = resolvePriceForCycle(plan, billingCycle);
-            const liveItems = plan.entitlements.max_marketplace_items;
-            const vaultItems =
-              liveItems === null ? null : Math.max(0, liveItems * 2);
-            const staffSeats = plan.entitlements.staffing.enabled
-              ? plan.entitlements.staffing.max_staff ??
-                plan.entitlements.staffing.limit ??
-                null
-              : 0;
             const isHighlightedFromUrl =
               Boolean(initialPlanSlug) &&
               plan.slug.toLowerCase() === initialPlanSlug?.toLowerCase();
+            const isPopularPaid = !plan.is_default_free && plan.is_popular;
             const isPlanExpanded = Boolean(expandedPlanIds[plan.id]);
+            const perks = plan.displayPerks || [];
+            const extraPerkCount = Math.max(0, perks.length - 5);
 
             return (
               <div
@@ -1106,12 +1154,12 @@ export function PricingComparisonClient({
                 className={`relative flex flex-col justify-between rounded-2xl border p-4 sm:p-6 transition-all ${
                   isHighlightedFromUrl
                     ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/25 shadow-md'
-                    : plan.is_featured
+                    : isPopularPaid
                       ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] shadow-md'
                       : 'border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xs'
                 }`}
               >
-                {plan.is_featured && (
+                {isPopularPaid && (
                   <div className="absolute -top-3 right-4 inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent-fg)] shadow-xs">
                     <Star className="h-3 w-3 fill-current" />
                     <span>Most Popular</span>
@@ -1119,236 +1167,103 @@ export function PricingComparisonClient({
                 )}
 
                 <div className="space-y-4">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-lg font-extrabold text-[var(--ps-text)]">
-                        {plan.title}
-                      </h2>
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                        {plan.roleVerticalBadge}
+                      </span>
                       {plan.is_default_free && (
                         <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300">
                           Baseline Free
                         </span>
                       )}
-                      {plan.trial_days > 0 && (
+                      {!plan.is_default_free && plan.trial_days > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
                           <Gift className="h-3 w-3" />
                           <span>{plan.trial_days}d Free Trial</span>
                         </span>
                       )}
                     </div>
+                    <h2 className="text-lg font-extrabold text-[var(--ps-text)]">
+                      {plan.title}
+                    </h2>
                     <p className="text-xs text-[var(--ps-text-muted)] line-clamp-2">
                       {plan.info}
                     </p>
                   </div>
 
-                  {/* Price Block */}
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="font-mono text-2xl sm:text-3xl font-extrabold tabular-nums text-[var(--ps-text)]">
-                          ₹{cycleMeta.priceInr.toLocaleString('en-IN')}
-                        </span>
-                        <span className="text-xs font-semibold text-[var(--ps-text-muted)]">
-                          {cycleMeta.durationLabel}
-                        </span>
-                      </div>
+                  {/* Price Block: Per-Day Cost as Primary Anchor + Cycle Total */}
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-1.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-mono text-2xl sm:text-3xl font-extrabold tabular-nums text-[var(--ps-text)]">
+                        {cycleMeta.perDayLabel}
+                      </span>
                       {cycleMeta.savingsPercent > 0 && (
                         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
-                          Save {cycleMeta.savingsPercent}%
+                          Save {cycleMeta.savingsPercent}% vs Monthly
                         </span>
                       )}
                     </div>
-                    {!plan.is_default_free && billingCycle !== 'monthly' && (
-                      <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-                        Equivalent to{' '}
-                        <strong className="text-[var(--ps-text)]">
-                          ₹{cycleMeta.monthlyEquivalentInr.toLocaleString('en-IN')}/mo
-                        </strong>{' '}
-                        billed {billingCycle}
-                      </p>
-                    )}
+                    <div className="flex items-center justify-between gap-2 text-xs text-[var(--ps-text-muted)]">
+                      <span>
+                        {plan.is_default_free ? (
+                          <strong className="font-semibold text-emerald-700 dark:text-emerald-300">
+                            Free Forever
+                          </strong>
+                        ) : (
+                          <>
+                            <strong className="font-mono font-bold text-[var(--ps-text)]">
+                              ₹{cycleMeta.priceInr.toLocaleString('en-IN')}
+                            </strong>{' '}
+                            {cycleMeta.durationLabel}
+                          </>
+                        )}
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Key Quota Highlights (Separate Permanent Storefronts vs Real Estate Slots) */}
-                  <ul className="space-y-2.5 text-xs text-[var(--ps-text)]">
-                    <li className="flex items-center gap-2">
-                      <Store className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        <strong>
-                          {plan.entitlements.max_listings === null
-                            ? 'Unlimited'
-                            : plan.entitlements.max_listings}
-                        </strong>{' '}
-                        Permanent Storefront
-                        {plan.entitlements.max_listings === 1 ? '' : 's'}
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Home className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        <strong>Real Estate Slots:</strong>{' '}
-                        {plan.is_default_free ||
-                        plan.max_real_estate_listings === 0 ? (
-                          <span className="font-semibold text-amber-700 dark:text-amber-300">
-                            Paid / Pay-Per Only
-                          </span>
-                        ) : plan.max_real_estate_listings === null ? (
-                          <strong>Unlimited Active Properties</strong>
-                        ) : (
-                          <strong>
-                            {plan.max_real_estate_listings} Active Propert
-                            {plan.max_real_estate_listings === 1 ? 'y' : 'ies'}
-                          </strong>
-                        )}
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Package className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        <strong>
-                          {liveItems === null ? 'Unlimited' : `${liveItems} Active`}
-                        </strong>{' '}
-                        {vaultItems === null
-                          ? 'Shop & Food Items'
-                          : `(+ ${vaultItems} saved drafts) Shop & Food Items`}{' '}
-                        <span className="text-[11px] text-[var(--ps-text-muted)]">
-                          per shop
-                        </span>
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Megaphone className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        {!plan.can_post_bulletin ? (
-                          <span>Pay-Per Bulletin Passes only</span>
-                        ) : (
-                          <>
-                            <strong>
-                              {plan.entitlements.bulletins.limit === null
-                                ? 'Unlimited'
-                                : plan.monthly_bulletin_posts}
-                            </strong>{' '}
-                            Community Bulletin Posts / month
-                          </>
-                        )}
-                      </span>
-                    </li>
-                    <li
-                      className={`${
-                        isPlanExpanded ? 'flex' : 'hidden md:flex'
-                      } items-center gap-2`}
-                    >
-                      <CalendarDays className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        {plan.can_accept_bookings ? (
-                          <>
-                            Up to{' '}
-                            <strong>{plan.max_bookable_resources || 1}</strong>{' '}
-                            Bookable Resources{' '}
-                            <span className="text-[11px] text-[var(--ps-text-muted)]">
-                              per listing
-                            </span>
-                            {plan.can_use_seat_builder
-                              ? ' + Visual Seat Builder'
-                              : ''}
-                          </>
-                        ) : (
-                          'Bookings Desk Upgrade Required'
-                        )}
-                      </span>
-                    </li>
-                    <li
-                      className={`${
-                        isPlanExpanded ? 'flex' : 'hidden md:flex'
-                      } items-center gap-2`}
-                    >
-                      <ImageIcon className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        Up to <strong>{plan.max_gallery_photos}</strong> Gallery Photos &amp;{' '}
-                        <strong>{plan.max_360_views}</strong> 360° Views{' '}
-                        <span className="text-[11px] text-[var(--ps-text-muted)]">
-                          per listing
-                        </span>
-                      </span>
-                    </li>
-                    <li
-                      className={`${
-                        isPlanExpanded ? 'flex' : 'hidden md:flex'
-                      } items-center gap-2`}
-                    >
-                      <Users className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        <strong>
-                          {staffSeats === null
-                            ? 'Unlimited'
-                            : staffSeats === 0
-                              ? '0 (Solo Owner)'
-                              : `${staffSeats} Staff Seat${staffSeats === 1 ? '' : 's'}`}
-                        </strong>{' '}
-                        with Role Permissions
-                      </span>
-                    </li>
-                    <li
-                      className={`${
-                        isPlanExpanded ? 'flex' : 'hidden md:flex'
-                      } items-center gap-2`}
-                    >
-                      <Wallet className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        {plan.entitlements.online_payment.enabled
-                          ? 'Protected Online UPI Checkout Enabled'
-                          : 'Walk-In / Direct Storefront Enquiries'}
-                      </span>
-                    </li>
-                    <li
-                      className={`${
-                        isPlanExpanded ? 'flex' : 'hidden md:flex'
-                      } items-center gap-2`}
-                    >
-                      <Truck className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        {plan.entitlements.pnd_dispatch.enabled
-                          ? '1-Click Pick N Drop Delivery Dispatch'
-                          : 'Self-Delivery / Customer Pickup'}
-                      </span>
-                    </li>
-                    <li
-                      className={`${
-                        isPlanExpanded ? 'flex' : 'hidden md:flex'
-                      } items-center gap-2`}
-                    >
-                      <Receipt className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                      <span>
-                        {plan.can_use_pos
-                          ? 'POS Billing Counter & 80mm Thermal Receipts'
-                          : 'POS Counter Requires Paid Plan or Add-On'}
-                      </span>
-                    </li>
-                  </ul>
+                  {/* Dynamic Enabled Perks & Quotas Only */}
+                  {perks.length > 0 && (
+                    <ul className="space-y-2 text-xs text-[var(--ps-text)]">
+                      {perks.map((perk, idx) => (
+                        <li
+                          key={perk.key}
+                          className={`${
+                            idx < 5 || isPlanExpanded ? 'flex' : 'hidden md:flex'
+                          } items-start gap-2`}
+                        >
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          <span className="leading-snug">{perk.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedPlanIds((prev) => ({
-                        ...prev,
-                        [plan.id]: !prev[plan.id],
-                      }))
-                    }
-                    aria-expanded={isPlanExpanded}
-                    data-testid={`pricing-card-toggle-features-${plan.slug}`}
-                    className="md:hidden min-h-[44px] w-full flex items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-                  >
-                    <span>
-                      {isPlanExpanded
-                        ? 'Hide extra features'
-                        : 'Show all 6 extra features'}
-                    </span>
-                    {isPlanExpanded ? (
-                      <ChevronUp className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
-                    )}
-                  </button>
+                  {extraPerkCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedPlanIds((prev) => ({
+                          ...prev,
+                          [plan.id]: !prev[plan.id],
+                        }))
+                      }
+                      aria-expanded={isPlanExpanded}
+                      data-testid={`pricing-card-toggle-features-${plan.slug}`}
+                      className="md:hidden h-9 w-full flex items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+                    >
+                      <span>
+                        {isPlanExpanded
+                          ? 'Hide extra features'
+                          : `Show ${extraPerkCount} more feature${extraPerkCount === 1 ? '' : 's'}`}
+                      </span>
+                      {isPlanExpanded ? (
+                        <ChevronUp className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
+                      )}
+                    </button>
+                  )}
                 </div>
 
                 <div className="pt-4 sm:pt-5 mt-4 sm:mt-5 border-t border-[var(--ps-border)]/70 space-y-2">
@@ -1360,7 +1275,7 @@ export function PricingComparisonClient({
                         disabled={startingTrialPlanId === plan.id}
                         onClick={() => void handleStartFreeTrial(plan)}
                         data-testid={`pricing-card-trial-${plan.slug}`}
-                        className="min-h-[44px] w-full rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-xs font-extrabold text-amber-800 dark:text-amber-200 hover:bg-amber-500/25 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        className="h-9 w-full rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 text-xs font-extrabold text-amber-800 dark:text-amber-200 hover:bg-amber-500/25 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                       >
                         {startingTrialPlanId === plan.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1376,8 +1291,8 @@ export function PricingComparisonClient({
                     disabled={checkingOutPlanId === plan.id}
                     onClick={() => void handleSubscribeCheckout(plan)}
                     data-testid={`pricing-card-cta-${plan.slug}`}
-                    className={`min-h-[44px] w-full rounded-xl px-4 py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-60 ${
-                      plan.is_featured || isHighlightedFromUrl
+                    className={`h-9 w-full rounded-xl px-4 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-60 ${
+                      isPopularPaid || isHighlightedFromUrl
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95'
                         : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]'
                     }`}
@@ -1415,299 +1330,539 @@ export function PricingComparisonClient({
       )}
 
       {/* Full Feature Comparison Matrix Table (Base Plans) */}
-      {!isLoading && filteredPlans.length > 0 && (
-        <section
-          data-testid="pricing-comparison-matrix"
-          className="rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden shadow-2xs"
-        >
-          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-[var(--ps-accent)]" />
-              <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
-                Side-by-Side Base Plan Comparison Matrix
-              </h2>
-            </div>
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
-              <span className="hidden md:inline text-xs text-[var(--ps-text-muted)]">
-                Separate Permanent Storefront vs. Real Estate Quotas, Active &amp; Saved Items, and Monthly Bulletins
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowMobileMatrix((prev) => !prev)}
-                aria-expanded={showMobileMatrix}
-                data-testid="pricing-matrix-mobile-toggle"
-                className="md:hidden min-h-[44px] w-full flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-              >
-                <span>
-                  {showMobileMatrix
-                    ? 'Hide Full Comparison Matrix'
-                    : 'Compare All Features Side-by-Side'}
-                </span>
-                {showMobileMatrix ? (
-                  <ChevronUp className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
-                )}
-              </button>
-            </div>
-          </div>
+      {!isLoading && filteredPlans.length > 0 && (() => {
+        const anyStorefronts = filteredPlans.some(
+          (p) => p.planState.max_listings.unlimited || p.planState.max_listings.value > 0
+        );
+        const anyRealEstate = filteredPlans.some(
+          (p) =>
+            p.planState.max_real_estate_listings.unlimited ||
+            p.planState.max_real_estate_listings.value > 0
+        );
+        const anyShopItems = filteredPlans.some(
+          (p) =>
+            p.planState.shop_basket_checkout &&
+            (p.planState.max_marketplace_items.unlimited ||
+              p.planState.max_marketplace_items.value > 0)
+        );
+        const anyMenuItems = filteredPlans.some(
+          (p) =>
+            p.planState.restaurant_menu_ordering &&
+            (p.planState.max_menu_items.unlimited || p.planState.max_menu_items.value > 0)
+        );
+        const anyBulletins = filteredPlans.some(
+          (p) =>
+            p.planState.can_post_bulletin &&
+            (p.planState.monthly_bulletin_posts.unlimited ||
+              p.planState.monthly_bulletin_posts.value > 0)
+        );
+        const anyBookings = filteredPlans.some(
+          (p) => p.planState.can_accept_bookings
+        );
+        const anyMedia = filteredPlans.some(
+          (p) =>
+            (p.planState.max_listings.unlimited ||
+              p.planState.max_listings.value > 0 ||
+              p.planState.max_real_estate_listings.unlimited ||
+              p.planState.max_real_estate_listings.value > 0) &&
+            (p.planState.max_gallery_photos.unlimited ||
+              p.planState.max_gallery_photos.value > 0 ||
+              p.planState.max_360_views.unlimited ||
+              p.planState.max_360_views.value > 0)
+        );
+        const anyStaff = filteredPlans.some(
+          (p) =>
+            p.planState.staffing_enabled &&
+            (p.planState.max_staff.unlimited || p.planState.max_staff.value > 0)
+        );
+        const anyOnlinePayment = filteredPlans.some(
+          (p) => p.planState.online_payment
+        );
+        const anyPnd = filteredPlans.some((p) => p.planState.pnd_dispatch);
+        const anyPos = filteredPlans.some((p) => p.planState.can_use_pos);
+        const anyPrint = filteredPlans.some((p) => p.planState.print_order);
+        const anyBoost = filteredPlans.some(
+          (p) =>
+            p.planState.featured_boost_enabled &&
+            (p.planState.active_boost_slots.unlimited ||
+              p.planState.active_boost_slots.value > 0)
+        );
+        const anyAutoVerify = filteredPlans.some(
+          (p) =>
+            p.planState.auto_verify_listings || p.planState.auto_verify_bulletins
+        );
 
-          <div
-            className={`overflow-x-auto ${
-              showMobileMatrix ? 'block' : 'hidden md:block'
-            }`}
+        return (
+          <section
+            data-testid="pricing-comparison-matrix"
+            className="rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden shadow-2xs"
           >
-            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60">
-                  <th className="py-3.5 px-4 font-extrabold text-[var(--ps-text)] w-56">
-                    Feature / Entitlement
-                  </th>
-                  {filteredPlans.map((plan) => {
-                    const cycleMeta = resolvePriceForCycle(plan, billingCycle);
-                    return (
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-[var(--ps-accent)]" />
+                <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
+                  Side-by-Side Plan Comparison Matrix
+                </h2>
+              </div>
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+                <span className="hidden md:inline text-xs text-[var(--ps-text-muted)]">
+                  {STANDARD_DURATION_NOTE}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowMobileMatrix((prev) => !prev)}
+                  aria-expanded={showMobileMatrix}
+                  data-testid="pricing-matrix-mobile-toggle"
+                  className="md:hidden h-9 w-full flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                >
+                  <span>
+                    {showMobileMatrix
+                      ? 'Hide Full Comparison Matrix'
+                      : 'Compare All Features Side-by-Side'}
+                  </span>
+                  {showMobileMatrix ? (
+                    <ChevronUp className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)]" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`overflow-x-auto ${
+                showMobileMatrix ? 'block' : 'hidden md:block'
+              }`}
+            >
+              <table className="w-full min-w-[680px] text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60">
+                    <th className="py-3.5 px-4 font-extrabold text-[var(--ps-text)] w-56">
+                      Feature / Quota
+                    </th>
+                    {filteredPlans.map((plan) => (
                       <th
                         key={plan.id}
                         className="py-3.5 px-4 font-extrabold text-[var(--ps-text)]"
                       >
                         <div className="flex items-center gap-1.5">
                           <span>{plan.title}</span>
-                          {plan.is_featured && (
+                          {!plan.is_default_free && plan.is_popular && (
                             <Star className="h-3.5 w-3.5 text-[var(--ps-accent)] fill-current" />
                           )}
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] font-bold text-[var(--ps-accent)]">
-                          ₹{cycleMeta.priceInr.toLocaleString('en-IN')}{' '}
-                          <span className="font-sans font-normal text-[var(--ps-text-muted)]">
-                            {cycleMeta.durationLabel}
-                          </span>
+                        <div className="mt-0.5 text-[10.5px] font-medium text-[var(--ps-text-muted)]">
+                          {plan.roleVerticalBadge}
                         </div>
                       </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--ps-border)]/70">
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    <div>Permanent Storefronts</div>
-                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                      Account-wide
-                    </div>
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4 font-mono font-bold">
-                      {p.entitlements.max_listings === null
-                        ? 'Unlimited'
-                        : p.entitlements.max_listings}
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--ps-border)]/70">
+                  {/* Row 1: Effective Cost per Day */}
+                  <tr className="bg-[var(--ps-accent)]/6">
+                    <td className="py-3 px-4 font-extrabold text-[var(--ps-text)]">
+                      <div>Effective Cost per Day</div>
+                      <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                        1 mo = 30d · 1 yr = 360d
+                      </div>
                     </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    <div>Real Estate Slots</div>
-                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                      Account-wide
-                    </div>
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4 font-mono font-bold">
-                      {p.is_default_free || p.max_real_estate_listings === 0 ? (
-                        <span className="font-sans text-amber-700 dark:text-amber-300">
-                          Paid / Pay-Per Only
-                        </span>
-                      ) : p.max_real_estate_listings === null ? (
-                        'Unlimited'
-                      ) : (
-                        `${p.max_real_estate_listings} Active Slots`
-                      )}
+                    {filteredPlans.map((p) => {
+                      const cycleMeta = resolvePriceForCycle(p, billingCycle);
+                      return (
+                        <td
+                          key={p.id}
+                          className="py-3 px-4 font-mono text-sm font-extrabold text-[var(--ps-accent)]"
+                        >
+                          {cycleMeta.perDayLabel}
+                        </td>
+                      );
+                    })}
+                  </tr>
+
+                  {/* Row 2: Billing Total */}
+                  <tr>
+                    <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                      <div>Billing Total</div>
+                      <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                        Selected billing cycle
+                      </div>
                     </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    <div>Shop &amp; Food Items (Active / Saved Drafts)</div>
-                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                      Per shop / listing
-                    </div>
-                  </td>
-                  {filteredPlans.map((p) => {
-                    const live = p.entitlements.max_marketplace_items;
-                    const savedDrafts = live === null ? null : live * 2;
-                    return (
-                      <td key={p.id} className="py-3 px-4 font-mono font-bold">
-                        {live === null
-                          ? 'Unlimited / shop'
-                          : `${live} Active / ${savedDrafts} Drafts`}
+                    {filteredPlans.map((p) => {
+                      const cycleMeta = resolvePriceForCycle(p, billingCycle);
+                      return (
+                        <td key={p.id} className="py-3 px-4">
+                          {p.is_default_free ? (
+                            <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                              Free Forever
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-bold text-[var(--ps-text)]">
+                                ₹{cycleMeta.priceInr.toLocaleString('en-IN')}
+                              </span>
+                              <span className="text-[11px] text-[var(--ps-text-muted)]">
+                                {cycleMeta.durationLabel}
+                              </span>
+                              {cycleMeta.savingsPercent > 0 && (
+                                <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  -{cycleMeta.savingsPercent}%
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+
+                  {anyStorefronts && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Permanent Storefronts</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Account-wide
+                        </div>
                       </td>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    <div>Monthly Community Bulletin Shares</div>
-                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                      Account-wide
-                    </div>
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4 font-mono font-bold">
-                      {!p.can_post_bulletin
-                        ? 'Pay-Per Only'
-                        : p.entitlements.bulletins.limit === null
-                          ? 'Unlimited / mo'
-                          : `${p.monthly_bulletin_posts} posts / mo`}
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    <div>Bookings &amp; Visual Seat Matrix</div>
-                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                      Per listing
-                    </div>
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4">
-                      {p.can_accept_bookings ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-4 w-4 shrink-0" />
-                          <span>
-                            {p.max_bookable_resources || 1} Resources / listing
-                            {p.can_use_seat_builder ? ' + Seat Map' : ''}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
-                          <Minus className="h-4 w-4" />
-                          <span>Upgrade Required</span>
-                        </span>
-                      )}
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    <div>Gallery Photos &amp; 360° Media Caps</div>
-                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                      Per listing
-                    </div>
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4 font-mono">
-                      {p.max_gallery_photos} photos · {p.max_360_views} 360° / listing
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    <div>Team &amp; Staff Seats</div>
-                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                      Account-wide
-                    </div>
-                  </td>
-                  {filteredPlans.map((p) => {
-                    const seats = p.entitlements.staffing.enabled
-                      ? p.entitlements.staffing.max_staff ??
-                        p.entitlements.staffing.limit ??
-                        null
-                      : 0;
-                    return (
-                      <td key={p.id} className="py-3 px-4 font-mono">
-                        {seats === null
-                          ? 'Unlimited'
-                          : seats === 0
-                            ? 'Solo Owner'
-                            : `${seats} Seats`}
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                          {p.planState.max_listings.unlimited ||
+                          p.planState.max_listings.value > 0
+                            ? formatQuotaLabel(p.planState.max_listings)
+                            : '—'}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyRealEstate && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Real Estate Property Slots</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Account-wide
+                        </div>
                       </td>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Protected Online UPI Checkout
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4">
-                      {p.entitlements.online_payment.enabled ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>Included</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
-                          <Minus className="h-4 w-4" />
-                          <span>Direct Enquiry</span>
-                        </span>
-                      )}
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    1-Click Pick N Drop Delivery Dispatch
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4">
-                      {p.entitlements.pnd_dispatch.enabled ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>Enabled</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
-                          <Minus className="h-4 w-4" />
-                          <span>Standard</span>
-                        </span>
-                      )}
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    POS Billing Counter &amp; Thermal Receipts
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4">
-                      {p.can_use_pos ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>Included</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
-                          <Minus className="h-4 w-4" />
-                          <span>Add-On or Paid Plan</span>
-                        </span>
-                      )}
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                    Verification Priority
-                  </td>
-                  {filteredPlans.map((p) => (
-                    <td key={p.id} className="py-3 px-4">
-                      {p.entitlements.auto_verify_listings ||
-                      p.entitlements.auto_verify_bulletins ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
-                          <ShieldCheck className="h-4 w-4" />
-                          <span>Priority Auto-Verified</span>
-                        </span>
-                      ) : (
-                        <span className="text-[var(--ps-text-muted)]">
-                          Standard Hub Moderation
-                        </span>
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                          {p.planState.max_real_estate_listings.unlimited ||
+                          p.planState.max_real_estate_listings.value > 0 ? (
+                            <span>
+                              {formatQuotaLabel(p.planState.max_real_estate_listings)}
+                              {p.planState.real_estate_poly ? ' + Polygons' : ''}
+                            </span>
+                          ) : (
+                            <span className="font-sans text-[var(--ps-text-muted)]">
+                              —
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyShopItems && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Shop Catalogue Items</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Per shop
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                          {p.planState.shop_basket_checkout &&
+                          (p.planState.max_marketplace_items.unlimited ||
+                            p.planState.max_marketplace_items.value > 0) ? (
+                            `${formatQuotaLabel(p.planState.max_marketplace_items)} / shop`
+                          ) : (
+                            <span className="font-sans text-[var(--ps-text-muted)]">
+                              —
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyMenuItems && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Restaurant Digital Menu</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Per restaurant
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                          {p.planState.restaurant_menu_ordering &&
+                          (p.planState.max_menu_items.unlimited ||
+                            p.planState.max_menu_items.value > 0) ? (
+                            `${formatQuotaLabel(p.planState.max_menu_items)} dishes`
+                          ) : (
+                            <span className="font-sans text-[var(--ps-text-muted)]">
+                              —
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyBulletins && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Monthly Community Bulletins</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Account-wide
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                          {p.planState.can_post_bulletin &&
+                          (p.planState.monthly_bulletin_posts.unlimited ||
+                            p.planState.monthly_bulletin_posts.value > 0) ? (
+                            `${formatQuotaLabel(p.planState.monthly_bulletin_posts)} / mo`
+                          ) : (
+                            <span className="font-sans text-[var(--ps-text-muted)]">
+                              Pay-Per Pass
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyBookings && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Online Bookings &amp; Seat Map</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Per listing
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4">
+                          {p.planState.can_accept_bookings ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="h-4 w-4 shrink-0" />
+                              <span>
+                                {formatQuotaLabel(p.planState.max_bookable_resources)}{' '}
+                                Units
+                                {p.planState.can_use_seat_builder ? ' + Seat Map' : ''}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                              <Minus className="h-4 w-4" />
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyMedia && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Gallery Photos &amp; 360° Views</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Per listing
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => {
+                        const hasListing =
+                          p.planState.max_listings.unlimited ||
+                          p.planState.max_listings.value > 0 ||
+                          p.planState.max_real_estate_listings.unlimited ||
+                          p.planState.max_real_estate_listings.value > 0;
+                        const views360 =
+                          p.planState.max_360_views.unlimited ||
+                          p.planState.max_360_views.value > 0;
+                        return (
+                          <td key={p.id} className="py-3 px-4 font-mono">
+                            {hasListing ? (
+                              <>
+                                {formatQuotaLabel(p.planState.max_gallery_photos)} photos
+                                {views360
+                                  ? ` · ${formatQuotaLabel(p.planState.max_360_views)} 360°`
+                                  : ''}
+                              </>
+                            ) : (
+                              <span className="font-sans text-[var(--ps-text-muted)]">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  )}
+
+                  {anyStaff && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Delegated Staff Seats</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Account-wide
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                          {p.planState.staffing_enabled &&
+                          (p.planState.max_staff.unlimited ||
+                            p.planState.max_staff.value > 0) ? (
+                            `${formatQuotaLabel(p.planState.max_staff)} Seats`
+                          ) : (
+                            <span className="font-sans text-[var(--ps-text-muted)]">
+                              —
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyOnlinePayment && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        Protected Online UPI Checkout
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4">
+                          {p.planState.online_payment ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="h-4 w-4" />
+                              <span>Included</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                              <Minus className="h-4 w-4" />
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyPnd && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        1-Tap Pick N Drop Dispatch
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4">
+                          {p.planState.pnd_dispatch ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="h-4 w-4" />
+                              <span>Included</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                              <Minus className="h-4 w-4" />
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyPos && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        Counter POS Desk &amp; Thermal Receipts
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4">
+                          {p.planState.can_use_pos ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="h-4 w-4" />
+                              <span>Included</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                              <Minus className="h-4 w-4" />
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyPrint && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        Online Print &amp; Digital Orders
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4">
+                          {p.planState.print_order ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="h-4 w-4" />
+                              <span>Included</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                              <Minus className="h-4 w-4" />
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyBoost && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Featured Spotlight Boosts</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Account-wide
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                          {p.planState.featured_boost_enabled &&
+                          (p.planState.active_boost_slots.unlimited ||
+                            p.planState.active_boost_slots.value > 0) ? (
+                            `${formatQuotaLabel(p.planState.active_boost_slots)} Slots`
+                          ) : (
+                            <span className="font-sans text-[var(--ps-text-muted)]">
+                              —
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+
+                  {anyAutoVerify && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        Priority Auto-Verification
+                      </td>
+                      {filteredPlans.map((p) => (
+                        <td key={p.id} className="py-3 px-4">
+                          {p.planState.auto_verify_listings ||
+                          p.planState.auto_verify_bulletins ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                              <ShieldCheck className="h-4 w-4" />
+                              <span>Auto-Verified</span>
+                            </span>
+                          ) : (
+                            <span className="text-[var(--ps-text-muted)]">
+                              Standard Review
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Dedicated Stackable Add-Ons Section */}
       <section

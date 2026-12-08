@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -13,6 +13,9 @@ import {
   Bike,
   Building2,
   Car,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Flame,
   KeyRound,
@@ -57,6 +60,11 @@ import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { ShareButton } from '@/components/ui/ShareButton';
 import type { FeaturedSlotSection } from '@/components/home/GetFeaturedModal';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
+import {
+  formatPerDayPrice,
+  formatStandardDurationSuffix,
+  type PlanDisplayPerk,
+} from '@/lib/subscriptions/plan-perks';
 
 const GetFeaturedModal = dynamic(
   () =>
@@ -156,6 +164,10 @@ export interface LandingFeaturedPlanPreview {
   priceInr: number;
   durationDays: number;
   trialDays: number;
+  isDefaultFree?: boolean;
+  isPopular?: boolean;
+  roleBadge?: string;
+  displayPerks?: PlanDisplayPerk[];
   maxListings: number | null;
   maxMarketplaceItems: number | null;
   monthlyBulletinPosts: number;
@@ -1078,6 +1090,16 @@ export default function LandingClient({
       .filter((n) => Number.isFinite(n) && n > 0);
     return paid.length > 0 ? Math.min(...paid) : 499;
   }, [liveSnapshot.featuredPlans]);
+
+  const plansRailRef = useRef<HTMLDivElement | null>(null);
+  const scrollPlansRail = useCallback((direction: 'left' | 'right') => {
+    const el = plansRailRef.current;
+    if (!el) return;
+    el.scrollBy({
+      left: direction === 'left' ? -340 : 340,
+      behavior: 'smooth',
+    });
+  }, []);
 
   const filteredVehicles = useMemo(() => {
     const matches = hubScopedVehicleTypes.filter((vehicle) =>
@@ -2585,13 +2607,13 @@ export default function LandingClient({
           </div>
         </motion.div>
 
-        {/* 6B. FEATURED BUSINESS PLANS STRIP (Desktop full grid; mobile uses compact bar above) */}
+        {/* 6B. FEATURED PLANS COMPARE RAIL (Single-row horizontal snap-scroll rail across all breakpoints) */}
         {Array.isArray(liveSnapshot.featuredPlans) && liveSnapshot.featuredPlans.length > 0 && (
           <motion.div
             initial={false}
             animate="visible"
             variants={CONTAINER_VARIANTS}
-            className="hidden md:block mt-8 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm"
+            className="mt-6 md:mt-8 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-2xs"
             data-testid="landing-featured-plans-strip"
           >
             <motion.div
@@ -2601,122 +2623,152 @@ export default function LandingClient({
               className="mb-4 flex flex-wrap items-end justify-between gap-3"
             >
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
-                  Business Plans
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-accent)]">
+                  Partner Plans
                 </p>
-                <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+                <h2 className="text-lg font-bold tracking-tight text-[var(--ps-text)] sm:text-xl">
                   Grow Your Business on DD oodle
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                  Every business plan bundles map listings, product catalogue capacity, and monthly Community Bulletin posts.
+                <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
+                  Transparent per-day value (1 month = 30 days · 1 year = 360 days). Compare only what each plan unlocks.
                 </p>
               </div>
-              <Link
-                href="/pricing"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-theme-primary/30 bg-theme-primary/10 px-3.5 py-2 text-xs font-bold text-theme-primary transition-colors hover:bg-theme-primary/20"
-              >
-                <span>Compare All Plans →</span>
-              </Link>
+              <div className="flex items-center gap-2">
+                {liveSnapshot.featuredPlans.length > 3 && (
+                  <div className="hidden md:inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => scrollPlansRail('left')}
+                      aria-label="Scroll featured plans left"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => scrollPlansRail('right')}
+                      aria-label="Scroll featured plans right"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+                <Link
+                  href="/pricing"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-3.5 text-xs font-bold text-[var(--ps-accent)] transition-colors hover:bg-[var(--ps-accent)]/18"
+                >
+                  <span>Compare All Plans →</span>
+                </Link>
+              </div>
             </motion.div>
 
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
-              {liveSnapshot.featuredPlans.map((plan) => (
-                <motion.div
-                  key={plan.id}
-                  initial={false}
-                  animate="visible"
-                  variants={ITEM_VARIANTS}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-4"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                          {plan.title}
-                        </h3>
-                        {plan.info && (
-                          <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-400">
-                            {plan.info}
-                          </p>
+            <div
+              ref={plansRailRef}
+              className="flex flex-nowrap overflow-x-auto snap-x snap-mandatory gap-3.5 pb-3 -mx-1 px-1"
+            >
+              {liveSnapshot.featuredPlans.map((plan) => {
+                const isFree = Boolean(plan.isDefaultFree || plan.priceInr === 0);
+                const showPopular = !isFree && Boolean(plan.isPopular);
+                const perDayLabel = isFree
+                  ? '₹0 / day'
+                  : formatPerDayPrice(plan.priceInr, plan.durationDays);
+                const durationSuffix = formatStandardDurationSuffix(
+                  plan.durationDays,
+                  null,
+                  isFree
+                );
+                const perks =
+                  Array.isArray(plan.displayPerks) && plan.displayPerks.length > 0
+                    ? plan.displayPerks.slice(0, 6)
+                    : [];
+
+                return (
+                  <motion.div
+                    key={plan.id}
+                    initial={false}
+                    animate="visible"
+                    variants={ITEM_VARIANTS}
+                    className={`flex w-[290px] sm:w-[310px] lg:w-[325px] shrink-0 snap-start flex-col justify-between rounded-xl border p-4 transition-colors ${
+                      showPopular
+                        ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-bg)] shadow-xs'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)]/80'
+                    }`}
+                  >
+                    <div>
+                      {/* Card Header */}
+                      <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                        {plan.roleBadge && (
+                          <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                            {plan.roleBadge}
+                          </span>
+                        )}
+                        {showPopular && (
+                          <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--ps-accent)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent-fg)]">
+                            <Star className="h-2.5 w-2.5 fill-current" />
+                            <span>Popular</span>
+                          </span>
+                        )}
+                        {!isFree && plan.trialDays > 0 && (
+                          <span className="rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            {plan.trialDays}d Trial
+                          </span>
                         )}
                       </div>
-                      {plan.trialDays > 0 && (
-                        <span className="shrink-0 rounded-md bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                          {plan.trialDays}d Trial
+
+                      <h3 className="text-sm font-extrabold text-[var(--ps-text)] leading-snug">
+                        {plan.title}
+                      </h3>
+                      {plan.info && (
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                          {plan.info}
+                        </p>
+                      )}
+
+                      {/* Price Block + Per-Day Comparison Pill */}
+                      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2">
+                        <div className="flex items-baseline gap-1">
+                          <span className="font-mono text-lg font-extrabold tabular-nums text-[var(--ps-text)]">
+                            {isFree ? 'Free' : `₹${plan.priceInr.toLocaleString('en-IN')}`}
+                          </span>
+                          <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
+                            {isFree ? 'Forever' : `/ ${durationSuffix}`}
+                          </span>
+                        </div>
+                        <span className="rounded-md bg-[var(--ps-accent)]/12 px-2 py-0.5 font-mono text-[11px] font-extrabold text-[var(--ps-accent)]">
+                          {perDayLabel}
                         </span>
+                      </div>
+
+                      {/* Dynamic Enabled Perks Only (max 6) */}
+                      {perks.length > 0 && (
+                        <ul className="mt-3 space-y-1.5 border-t border-[var(--ps-border)]/70 pt-2.5 text-[11.5px] text-[var(--ps-text)]">
+                          {perks.map((perk) => (
+                            <li key={perk.key} className="flex items-start gap-1.5">
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                              <span className="leading-snug">{perk.text}</span>
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </div>
 
-                    <div className="mt-3 flex items-baseline gap-1">
-                      <span className="text-xl font-extrabold text-slate-900 dark:text-white">
-                        {plan.priceInr === 0 ? 'Free' : `₹${plan.priceInr.toLocaleString('en-IN')}`}
-                      </span>
-                      {plan.priceInr > 0 && (
-                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          / {plan.durationDays} days
-                        </span>
-                      )}
+                    <div className="mt-4 pt-2">
+                      <Link
+                        href={`/pricing?plan=${encodeURIComponent(plan.slug)}`}
+                        className={`inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-opacity hover:opacity-92 ${
+                          showPopular
+                            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                            : 'border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]'
+                        }`}
+                      >
+                        <span>{isFree ? 'Get Started' : 'View Plan & Subscribe'}</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
                     </div>
-
-                    <ul className="mt-3 space-y-1.5 border-t border-slate-200/70 dark:border-slate-800 pt-2.5 text-[11px] text-slate-700 dark:text-slate-300">
-                      <li className="flex items-center justify-between">
-                        <span>Active Storefronts</span>
-                        <span className="font-bold">
-                          {plan.maxListings === null ? 'Unlimited' : plan.maxListings}
-                        </span>
-                      </li>
-                      <li className="flex items-center justify-between">
-                        <span>Catalogue / Menu Items</span>
-                        <span className="font-bold">
-                          {plan.maxMarketplaceItems === null ? 'Unlimited' : plan.maxMarketplaceItems}
-                        </span>
-                      </li>
-                      <li className="flex items-center justify-between">
-                        <span>Monthly Bulletin Posts</span>
-                        <span className="font-bold text-theme-primary">
-                          {plan.canPostBulletin === false
-                            ? 'Pay-Per Post'
-                            : `${plan.monthlyBulletinPosts}/mo`}
-                        </span>
-                      </li>
-                      <li className="flex items-center justify-between">
-                        <span>Photos &amp; 360° Views</span>
-                        <span className="font-bold">
-                          {plan.maxGalleryPhotos}{' '}
-                          {plan.maxGalleryPhotos === 1 ? 'photo' : 'photos'}
-                          {plan.max360Views > 0 ? ` · ${plan.max360Views} 360°` : ''}
-                        </span>
-                      </li>
-                      <li className="flex items-center justify-between">
-                        <span>Bookings &amp; Seat Map</span>
-                        <span className={`font-bold ${plan.canAcceptBookings ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
-                          {plan.canAcceptBookings
-                            ? plan.canUseSeatBuilder
-                              ? `Up to ${plan.maxBookableResources || 1} + Seat Map`
-                              : `Up to ${plan.maxBookableResources || 1} Units`
-                            : '—'}
-                        </span>
-                      </li>
-                      <li className="flex items-center justify-between">
-                        <span>POS Counter &amp; Receipts</span>
-                        <span className={`font-bold ${plan.canUsePos ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
-                          {plan.canUsePos ? 'Included' : '—'}
-                        </span>
-                      </li>
-                    </ul>
-                  </div>
-
-                  <div className="mt-4 pt-2">
-                    <Link
-                      href={`/pricing?plan=${encodeURIComponent(plan.slug)}`}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-theme-primary px-3 py-2 text-xs font-bold text-[hsl(var(--color-primary-foreground))] transition-opacity hover:opacity-90"
-                    >
-                      <span>{plan.priceInr === 0 ? 'Get Started' : 'View Plan & Subscribe'}</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  </div>
-                </motion.div>
-              ))}
+                  </motion.div>
+                );
+              })}
             </div>
           </motion.div>
         )}

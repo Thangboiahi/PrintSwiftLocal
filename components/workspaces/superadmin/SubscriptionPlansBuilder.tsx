@@ -43,6 +43,7 @@ import {
   useTouchSafeSensors,
 } from '@/components/ui/SortablePreview';
 import { ShopInventoryDefaultsCard } from '@/components/workspaces/superadmin/ShopInventoryDefaultsCard';
+import { formatCanonicalRoleLabels } from '@/lib/auth/role-registry';
 import {
   BasePlanEditorModal,
   type PlanCategoryOption,
@@ -1052,7 +1053,7 @@ export function SubscriptionPlansBuilder(
             />
           ) : (
             <span className="text-[10.5px] font-medium text-[var(--ps-text-muted)]">
-              Roles: {plan.applicable_roles.join(', ') || 'owner'}
+              Roles: {formatCanonicalRoleLabels(plan.applicable_roles)}
             </span>
           )}
 
