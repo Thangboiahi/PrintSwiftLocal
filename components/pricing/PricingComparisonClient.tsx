@@ -660,7 +660,7 @@ export function PricingComparisonClient({
         supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_popular, is_public_comparison, is_addon, plan_scope, addon_type, addon_duration_mode, addon_applies_to, max_stack_qty, eligible_base_scope, prorate_coterm, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, max_real_estate_listings, applicable_roles, applicable_root_keys, applicable_categories, sort_order, display_order, entitlements, features, limits, highlights'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_popular, is_public_comparison, is_addon, plan_scope, addon_type, addon_duration_mode, addon_applies_to, max_stack_qty, eligible_base_scope, prorate_coterm, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, allow_listing_youtube, max_youtube_videos_per_listing, can_use_pos, max_real_estate_listings, applicable_roles, applicable_root_keys, applicable_categories, sort_order, display_order, entitlements, features, limits, highlights'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -1432,6 +1432,9 @@ export function PricingComparisonClient({
               p.planState.max_360_views.unlimited ||
               p.planState.max_360_views.value > 0)
         );
+        const anyYoutube = filteredPlans.some(
+          (p) => p.planState.allow_listing_youtube
+        );
         const anyStaff = filteredPlans.some(
           (p) =>
             p.planState.staffing_enabled &&
@@ -1859,6 +1862,41 @@ export function PricingComparisonClient({
                               </>
                             ) : (
                               <span className="font-sans text-[var(--ps-text-muted)]">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  )}
+
+                  {anyYoutube && (
+                    <tr>
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>YouTube Video Embeds</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Listings + 1 demo video / product or dish
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => {
+                        const enabled = p.planState.allow_listing_youtube;
+                        const cap = p.planState.max_youtube_videos_per_listing;
+                        const label = !enabled
+                          ? null
+                          : cap.unlimited
+                            ? 'Included (Unlimited)'
+                            : cap.value > 0
+                              ? `Included (up to ${cap.value}/listing)`
+                              : 'Included';
+                        return (
+                          <td key={p.id} className="py-3 px-4 font-medium">
+                            {label ? (
+                              <span className="text-[var(--ps-text)]">
+                                {label}
+                              </span>
+                            ) : (
+                              <span className="text-[var(--ps-text-muted)]">
                                 —
                               </span>
                             )}

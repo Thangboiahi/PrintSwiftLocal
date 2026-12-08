@@ -18,6 +18,8 @@ export type SubscriptionFeatureKey =
   | 'verified_badge'
   | 'custom_logo_map_pin'
   | 'panorama_360_showcase'
+  | 'listing_youtube_embeds'
+  | 'product_youtube_embeds'
   | 'whatsapp_direct_cta'
   | 'pick_n_drop_merchant_dispatch'
   | 'analytics_insights'
@@ -59,6 +61,7 @@ export type SubscriptionLimitKey =
   | 'max_gallery_photos'
   | 'max_360_panoramas'
   | 'max_360_views'
+  | 'max_youtube_videos_per_listing'
   | 'max_featured_requests_per_month'
   | 'max_vehicle_listings'
   // Backwards-compatible legacy aliases
@@ -129,6 +132,22 @@ export const SUBSCRIPTION_FEATURE_CATALOG: readonly SubscriptionFeatureMeta[] =
       group: 'Core & Discovery',
       verticalGroup: 'Core & Discovery',
       description: 'Enables immersive 360° equirectangular room/venue walkthroughs on public detail pages.',
+      defaultValue: false,
+    },
+    {
+      key: 'listing_youtube_embeds',
+      label: 'YouTube Video Embeds (Listings)',
+      group: 'Core & Discovery',
+      verticalGroup: 'Core & Discovery',
+      description: 'Allows owners to embed click-to-play showcase YouTube videos directly on listing & property pages.',
+      defaultValue: false,
+    },
+    {
+      key: 'product_youtube_embeds',
+      label: 'YouTube Video Embeds (Products & Menu)',
+      group: 'Core & Discovery',
+      verticalGroup: 'Core & Discovery',
+      description: 'Allows attaching 1 demo YouTube video per shop product or restaurant menu dish.',
       defaultValue: false,
     },
     {
@@ -366,6 +385,13 @@ export const SUBSCRIPTION_LIMIT_CATALOG: readonly SubscriptionLimitMeta[] = [
     defaultValue: 0,
     unitLabel: 'panoramas',
     description: 'Optional equirectangular 2:1 360° walkthrough scenes per listing.',
+  },
+  {
+    key: 'max_youtube_videos_per_listing',
+    label: 'Max YouTube Videos per Listing',
+    defaultValue: 0,
+    unitLabel: 'videos',
+    description: 'Maximum showcase YouTube video embeds permitted per listing (-1 = Unlimited).',
   },
   {
     key: 'max_featured_requests_per_month',

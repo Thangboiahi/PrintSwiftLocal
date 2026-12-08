@@ -212,6 +212,14 @@ function isCapabilityFieldActive(
       );
     case 'max_360_views':
       return state.max_360_views.unlimited || state.max_360_views.value > 0;
+    case 'allow_listing_youtube':
+      return state.allow_listing_youtube;
+    case 'max_youtube_videos_per_listing':
+      return (
+        state.allow_listing_youtube &&
+        (state.max_youtube_videos_per_listing.unlimited ||
+          state.max_youtube_videos_per_listing.value > 0)
+      );
     case 'online_payment':
       return state.online_payment;
     case 'shop_basket_checkout':
@@ -2146,6 +2154,37 @@ export function BasePlanEditorModal({
                               }))
                             }
                           />
+                          <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/40 p-2.5">
+                            <PillSwitch
+                              label="YouTube Video Embeds (Listings & Products)"
+                              description="Lets owners embed showcase videos on listings (up to cap) and 1 demo video per shop product or menu dish."
+                              checked={state.allow_listing_youtube}
+                              onChange={(next) =>
+                                setState((prev) => ({
+                                  ...prev,
+                                  allow_listing_youtube: next,
+                                  max_youtube_videos_per_listing:
+                                    next &&
+                                    !prev.max_youtube_videos_per_listing.unlimited &&
+                                    prev.max_youtube_videos_per_listing.value <= 0
+                                      ? { value: 2, unlimited: false }
+                                      : prev.max_youtube_videos_per_listing,
+                                }))
+                              }
+                            />
+                            {state.allow_listing_youtube && (
+                              <QuotaCapRow
+                                quotaKey="max_youtube_videos_per_listing"
+                                quota={state.max_youtube_videos_per_listing}
+                                onChange={(q) =>
+                                  setState((prev) => ({
+                                    ...prev,
+                                    max_youtube_videos_per_listing: q,
+                                  }))
+                                }
+                              />
+                            )}
+                          </div>
                           <PillSwitch
                             label="Online UPI / Razorpay Payments"
                             description="Accept protected online payments & digital checkout"

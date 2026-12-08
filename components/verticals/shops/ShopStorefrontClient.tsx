@@ -21,6 +21,7 @@ import {
   Navigation,
   Package,
   Phone,
+  Play,
   Plus,
   Search,
   ShieldCheck,
@@ -28,7 +29,10 @@ import {
   Store,
   Truck,
   X,
+  Youtube,
 } from 'lucide-react';
+import { YouTubeFacadePlayer } from '@/components/media/YouTubeFacadePlayer';
+import { parseYouTubeVideoId } from '@/lib/media/youtube';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import { AvailableOffersPicker } from '@/components/payments/AvailableOffersPicker';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
@@ -75,6 +79,8 @@ export interface StorefrontProductItem {
   stock_quantity?: number | null;
   payment_refund_policy?: string | null;
   use_custom_refund_policy?: boolean | null;
+  /** Optional YouTube demo/unboxing video URL (only rendered when entitled). */
+  youtube_url?: string | null;
 }
 
 function formatStockLabel(prod: StorefrontProductItem): string {
@@ -133,6 +139,8 @@ export interface ShopStorefrontClientProps {
   listingRefundPolicy?: string | null;
   isTemporarilyClosed?: boolean;
   temporaryClosedLabel?: string | null;
+  /** Whether parent listing is entitled to display public YouTube product videos. */
+  canShowYouTube?: boolean;
   /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
   embedded?: boolean;
 }
@@ -155,6 +163,7 @@ export function ShopStorefrontClient({
   listingRefundPolicy = null,
   isTemporarilyClosed = false,
   temporaryClosedLabel = null,
+  canShowYouTube = false,
   embedded = false,
 }: ShopStorefrontClientProps) {
   const { user } = useAuth();
@@ -203,8 +212,16 @@ export function ShopStorefrontClient({
   // Basket: productId -> qty
   const [cart, setCart] = useState<Record<string, number>>({});
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  // v38d: Android back / swipe-back closes the checkout sheet (LIFO modal back stack).
-  useModalLock(Boolean(isCheckoutOpen), () => setIsCheckoutOpen(false));
+  const [activeVideoProduct, setActiveVideoProduct] =
+    useState<StorefrontProductItem | null>(null);
+  // v38d: Android back / swipe-back closes the active sheet (LIFO modal back stack).
+  useModalLock(Boolean(isCheckoutOpen || activeVideoProduct), () => {
+    if (activeVideoProduct) {
+      setActiveVideoProduct(null);
+      return;
+    }
+    setIsCheckoutOpen(false);
+  });
   const allowPickNDrop = Boolean(profile.allow_pick_n_drop && canDispatchPnd);
   const [handoverMode, setHandoverMode] = useState<ShopHandoverMode>(
     profile.allow_counter_pickup || !allowPickNDrop
@@ -366,15 +383,20 @@ export function ShopStorefrontClient({
     };
   }, [canOrderOnline]);
 
-  // v38d: Escape closes the checkout sheet (not while an order is being placed).
+  // v38d: Escape closes the checkout sheet or product video modal.
   useEffect(() => {
-    if (!isCheckoutOpen || typeof window === 'undefined') return;
+    if ((!isCheckoutOpen && !activeVideoProduct) || typeof window === 'undefined') return;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !isSubmitting) setIsCheckoutOpen(false);
+      if (ev.key !== 'Escape') return;
+      if (activeVideoProduct) {
+        setActiveVideoProduct(null);
+        return;
+      }
+      if (!isSubmitting) setIsCheckoutOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isCheckoutOpen, isSubmitting]);
+  }, [isCheckoutOpen, activeVideoProduct, isSubmitting]);
 
   const categoryTags = useMemo(() => {
     const set = new Set<string>();
@@ -837,6 +859,9 @@ export function ShopStorefrontClient({
               const unitText = prod.unit_label || prod.unit || 'Unit';
               const stockText = formatStockLabel(prod);
               const prodSaved = isSaved('product', prod.id);
+              const hasProductVideo = Boolean(
+                canShowYouTube && parseYouTubeVideoId(prod.youtube_url)
+              );
               return (
                 <li
                   key={prod.id}
@@ -878,6 +903,19 @@ export function ShopStorefrontClient({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
+                    {hasProductVideo && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveVideoProduct(prod)}
+                        aria-label={`Watch video for ${prod.title}`}
+                        title="Watch product video"
+                        data-testid={`video-shop-item-${prod.id}`}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 text-[11px] font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 transition-colors cursor-pointer"
+                      >
+                        <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                        <span className="hidden sm:inline">Video</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void toggleSave('product', prod.id)}
@@ -1379,6 +1417,54 @@ export function ShopStorefrontClient({
         }}
         onClose={() => setActiveIntent(null)}
       />
+
+      {/* Product Video Facade Modal (z-[96]) */}
+      {isHydrated &&
+        activeVideoProduct &&
+        activeVideoProduct.youtube_url &&
+        createPortal(
+          <div
+            onClick={() => setActiveVideoProduct(null)}
+            data-scroll-lock="true"
+            className="fixed inset-0 z-[96] flex items-end sm:items-center justify-center bg-slate-950/75 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Product video for ${activeVideoProduct.title}`}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Youtube className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                  <h3 className="truncate text-sm font-extrabold text-[var(--ps-text)]">
+                    {activeVideoProduct.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close product video"
+                  onClick={() => setActiveVideoProduct(null)}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <YouTubeFacadePlayer
+                url={activeVideoProduct.youtube_url}
+                title={activeVideoProduct.title}
+                compact
+              />
+              {activeVideoProduct.description && (
+                <p className="text-xs text-[var(--ps-text-muted)]">
+                  {activeVideoProduct.description}
+                </p>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Phase C-1: Single-Shop-Per-Checkout guard */}
       <ConfirmDialog

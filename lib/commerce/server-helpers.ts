@@ -392,6 +392,10 @@ export function normalizeMenuItemRow(
     is_spicy: Boolean(row.is_spicy),
     in_stock: row.in_stock !== false,
     image_url: row.image_url ? String(row.image_url) : null,
+    youtube_url:
+      typeof row.youtube_url === 'string' && row.youtube_url.trim()
+        ? row.youtube_url.trim()
+        : null,
     sort_order: Number(row.sort_order || 0),
   };
 }

@@ -59,6 +59,9 @@ import {
   type ListingInventoryUsage,
 } from '@/lib/marketplace/inventory';
 import { ItemRefundPolicyField } from '@/components/commerce/ItemRefundPolicyField';
+import { YouTubeUrlInputSection } from '@/components/media/YouTubeUrlInputSection';
+import { normalizeYouTubeUrl } from '@/lib/media/youtube';
+import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 
 interface MarketplaceProductRow {
   id: string;
@@ -80,6 +83,7 @@ interface MarketplaceProductRow {
   stock_quantity?: number;
   sku?: string | null;
   track_inventory?: boolean;
+  youtube_url?: string | null;
   payment_refund_policy?: string | null;
   use_custom_refund_policy?: boolean;
 }
@@ -189,6 +193,7 @@ export function MarketplaceCatalogueManager({
   const [isImportingCsv, setIsImportingCsv] = useState(false);
   const [inStock, setInStock] = useState(true);
   const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [youtubeUrl, setYoutubeUrl] = useState('');
   const stagedThumb = useStagedMedia({ preset: 'gallery', maxFiles: 1 });
   const [initialFormSnapshot, setInitialFormSnapshot] = useState<string>('');
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>(
@@ -231,6 +236,19 @@ export function MarketplaceCatalogueManager({
 
   const authUserId = authUser?.id || '';
   const effectiveOwnerId = entitlementOwnerId || authUserId;
+  const {
+    entitlements: catalogueEntitlements,
+    can: canCatalogueFeature,
+    loading: catalogueEntLoading,
+  } = useEffectiveEntitlements(effectiveOwnerId || null, listingId || null);
+  const productYoutubeEntitled = Boolean(
+    authUser?.role === 'super_admin' ||
+      catalogueEntitlements?.is_super_admin_bypass ||
+      canCatalogueFeature('product_youtube_embeds') ||
+      canCatalogueFeature('listing_youtube_embeds') ||
+      (catalogueEntitlements as unknown as Record<string, unknown> | null)
+        ?.allow_listing_youtube === true
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -361,6 +379,7 @@ export function MarketplaceCatalogueManager({
         description,
         inStock,
         thumbnailUrl,
+        youtubeUrl,
         sku,
         stockQuantity,
         trackInventory,
@@ -377,6 +396,7 @@ export function MarketplaceCatalogueManager({
       description,
       inStock,
       thumbnailUrl,
+      youtubeUrl,
       sku,
       stockQuantity,
       trackInventory,
@@ -451,6 +471,7 @@ export function MarketplaceCatalogueManager({
     setDescription('');
     setInStock(true);
     setThumbnailUrl('');
+    setYoutubeUrl('');
     stagedThumb.clearAll();
     setSku('');
     setStockQuantity('0');
@@ -471,6 +492,7 @@ export function MarketplaceCatalogueManager({
         description: '',
         inStock: true,
         thumbnailUrl: '',
+        youtubeUrl: '',
         sku: '',
         stockQuantity: '0',
         trackInventory: true,
@@ -491,6 +513,7 @@ export function MarketplaceCatalogueManager({
     const nextDesc = item.description || '';
     const nextStock = item.in_stock;
     const nextThumb = item.thumbnail_url || '';
+    const nextYoutube = item.youtube_url || '';
 
     setEditingProductId(item.id);
     setListingId(nextListingId);
@@ -502,6 +525,7 @@ export function MarketplaceCatalogueManager({
     setDescription(nextDesc);
     setInStock(nextStock);
     setThumbnailUrl(nextThumb);
+    setYoutubeUrl(nextYoutube);
     stagedThumb.clearAll();
     const nextSku = item.sku || '';
     const nextQty = String(item.stock_quantity ?? 0);
@@ -527,6 +551,7 @@ export function MarketplaceCatalogueManager({
         description: nextDesc,
         inStock: nextStock,
         thumbnailUrl: nextThumb,
+        youtubeUrl: nextYoutube,
         sku: nextSku,
         stockQuantity: nextQty,
         trackInventory: nextTrack,
@@ -727,6 +752,16 @@ export function MarketplaceCatalogueManager({
         }
       }
 
+      const rawProductYt = youtubeUrl.trim();
+      const normalizedProductYt = rawProductYt
+        ? normalizeYouTubeUrl(rawProductYt)
+        : null;
+      if (productYoutubeEntitled && rawProductYt && !normalizedProductYt) {
+        throw new Error(
+          'Enter a valid YouTube link for this product or clear the field.'
+        );
+      }
+
       if (editingProductId) {
         const updatePayload: Record<string, unknown> = {
           listing_id: listingId,
@@ -738,6 +773,7 @@ export function MarketplaceCatalogueManager({
           description: description.trim() || null,
           in_stock: trackInventory ? Number(stockQuantity) > 0 : inStock,
           thumbnail_url: finalThumbnailUrl,
+          ...(productYoutubeEntitled ? { youtube_url: normalizedProductYt } : {}),
           use_custom_refund_policy: useCustomRefundPolicy,
           payment_refund_policy: useCustomRefundPolicy
             ? paymentRefundPolicy.trim() || null
@@ -755,11 +791,12 @@ export function MarketplaceCatalogueManager({
           .eq('id', editingProductId).select(), 'Marketplace products');
         if (
           error &&
-          /category_id|payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
+          /category_id|youtube_url|payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
             error.message || ''
           )
         ) {
           delete updatePayload.category_id;
+          delete updatePayload.youtube_url;
           delete updatePayload.payment_refund_policy;
           delete updatePayload.use_custom_refund_policy;
           const retry = await guardWrite(supabase
@@ -804,6 +841,7 @@ export function MarketplaceCatalogueManager({
           description: description.trim() || null,
           in_stock: trackInventory ? Number(stockQuantity) > 0 : inStock,
           thumbnail_url: finalThumbnailUrl,
+          ...(productYoutubeEntitled ? { youtube_url: normalizedProductYt } : {}),
           is_active: withinQuota,
           use_custom_refund_policy: useCustomRefundPolicy,
           payment_refund_policy: useCustomRefundPolicy
@@ -823,11 +861,12 @@ export function MarketplaceCatalogueManager({
           .single();
         if (
           error &&
-          /category_id|payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
+          /category_id|youtube_url|payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
             error.message || ''
           )
         ) {
           delete insertPayload.category_id;
+          delete insertPayload.youtube_url;
           delete insertPayload.payment_refund_policy;
           delete insertPayload.use_custom_refund_policy;
           const retry = await supabase
@@ -1921,6 +1960,18 @@ export function MarketplaceCatalogueManager({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Fresh local stock, home delivery available"
                 className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <YouTubeUrlInputSection
+                mode="single"
+                label="Product Demo YouTube Video Link"
+                url={youtubeUrl}
+                onChange={setYoutubeUrl}
+                entitled={productYoutubeEntitled}
+                entitlementLoading={catalogueEntLoading}
+                disabled={isSaving}
               />
             </div>
 

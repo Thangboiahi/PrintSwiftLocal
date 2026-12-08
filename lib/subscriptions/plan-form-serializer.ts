@@ -61,6 +61,7 @@ export type PlanQuotaKey =
   | 'max_staff_members'
   | 'max_gallery_photos'
   | 'max_360_views'
+  | 'max_youtube_videos_per_listing'
   | 'max_marketplace_items'
   | 'max_menu_items'
   | 'max_bookable_resources';
@@ -71,6 +72,8 @@ export type PlanCapabilityFieldKey =
   | 'real_estate_poly'
   | 'max_gallery_photos'
   | 'max_360_views'
+  | 'allow_listing_youtube'
+  | 'max_youtube_videos_per_listing'
   | 'online_payment'
   | 'shop_basket_checkout'
   | 'max_marketplace_items'
@@ -242,6 +245,7 @@ export interface QuotaScopeMeta {
     | 'max_staff'
     | 'max_gallery_photos'
     | 'max_360_views'
+    | 'max_youtube_videos_per_listing'
     | 'max_marketplace_items'
     | 'max_menu_items'
     | 'max_bookable_resources';
@@ -333,6 +337,16 @@ export const QUOTA_SCOPE_META: Record<PlanQuotaKey, QuotaScopeMeta> = {
     helperText:
       'Maximum interactive equirectangular 360° panoramas per listing.',
   },
+  max_youtube_videos_per_listing: {
+    key: 'max_youtube_videos_per_listing',
+    formField: 'max_youtube_videos_per_listing',
+    label: 'YouTube Videos per Listing',
+    scope: 'per_listing',
+    scopeLabel: 'Per Listing',
+    unit: 'videos / listing',
+    helperText:
+      'Lets owners embed showcase videos on listings (up to cap) and 1 demo video per shop product or menu dish.',
+  },
   max_marketplace_items: {
     key: 'max_marketplace_items',
     formField: 'max_marketplace_items',
@@ -377,6 +391,7 @@ export const ACCOUNT_WIDE_QUOTA_KEYS: readonly PlanQuotaKey[] = [
 export const PER_LISTING_QUOTA_KEYS: readonly PlanQuotaKey[] = [
   'max_gallery_photos',
   'max_360_views',
+  'max_youtube_videos_per_listing',
   'max_marketplace_items',
   'max_menu_items',
   'max_bookable_resources',
@@ -386,6 +401,8 @@ export const UNIVERSAL_CORE_CAPABILITIES: readonly PlanCapabilityFieldKey[] = [
   'max_listings',
   'max_gallery_photos',
   'max_360_views',
+  'allow_listing_youtube',
+  'max_youtube_videos_per_listing',
   'online_payment',
   'staffing_enabled',
   'max_staff',
@@ -595,6 +612,8 @@ export interface PlanFormState {
   real_estate_poly: boolean;
   max_gallery_photos: PlanQuotaField;
   max_360_views: PlanQuotaField;
+  allow_listing_youtube: boolean;
+  max_youtube_videos_per_listing: PlanQuotaField;
 
   // Group 2 — Commerce & POS
   online_payment: boolean;
@@ -854,6 +873,8 @@ export function createDefaultPlanFormState(
     real_estate_poly: true,
     max_gallery_photos: { value: 8, unlimited: false },
     max_360_views: { value: 2, unlimited: false },
+    allow_listing_youtube: true,
+    max_youtube_videos_per_listing: { value: 2, unlimited: false },
 
     // Commerce & POS
     online_payment: true,
@@ -908,6 +929,8 @@ export function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState 
     real_estate_poly: false,
     max_gallery_photos: { value: 0, unlimited: false },
     max_360_views: { value: 0, unlimited: false },
+    allow_listing_youtube: false,
+    max_youtube_videos_per_listing: { value: 0, unlimited: false },
     online_payment: false,
     shop_basket_checkout: false,
     max_marketplace_items: { value: 0, unlimited: false },
@@ -1038,6 +1061,10 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       real_estate_poly: false,
       max_gallery_photos: { value: 12, unlimited: false },
       max_360_views: { value: 2, unlimited: false },
+      allow_listing_youtube: true,
+      max_youtube_videos_per_listing: { value: 2, unlimited: false },
+      allow_listing_youtube: true,
+      max_youtube_videos_per_listing: { value: 2, unlimited: false },
       online_payment: true,
       shop_basket_checkout: true,
       max_marketplace_items: { value: 250, unlimited: false },
@@ -1179,6 +1206,8 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       real_estate_poly: false,
       max_gallery_photos: { value: 10, unlimited: false },
       max_360_views: { value: 1, unlimited: false },
+      allow_listing_youtube: true,
+      max_youtube_videos_per_listing: { value: 2, unlimited: false },
       online_payment: true,
       shop_basket_checkout: true,
       max_marketplace_items: { value: 60, unlimited: false },
@@ -1260,6 +1289,8 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       real_estate_poly: true,
       max_gallery_photos: { value: 15, unlimited: false },
       max_360_views: { value: 4, unlimited: false },
+      allow_listing_youtube: true,
+      max_youtube_videos_per_listing: { value: 3, unlimited: false },
       online_payment: false,
       shop_basket_checkout: false,
       max_marketplace_items: { value: 0, unlimited: false },
@@ -1389,6 +1420,7 @@ export function hydratePlanFormState(
   const entBulletins = asRecord(ent.bulletins);
   const entBookings = asRecord(ent.bookings);
   const entPano = asRecord(ent.panorama_360);
+  const entYoutube = asRecord(ent.youtube_embeds);
   const entBoost = asRecord(ent.featured_boost);
 
   const id = plan.id ? String(plan.id) : null;
@@ -1569,6 +1601,30 @@ export function hydratePlanFormState(
       isAddon ? undefined : plan.max_360_views,
     ],
     fallback360
+  );
+  const maxYoutubeVideosPerListing = parseQuotaFromSources(
+    [
+      ent.max_youtube_videos_per_listing,
+      entYoutube.max_per_listing,
+      lim.max_youtube_videos_per_listing,
+      isAddon ? undefined : plan.max_youtube_videos_per_listing,
+    ],
+    0
+  );
+  const allowListingYoutube = readBoolFlag(
+    isAddon
+      ? [
+          ent.allow_listing_youtube,
+          entYoutube.enabled,
+          feat.listing_youtube_embeds,
+        ]
+      : [
+          plan.allow_listing_youtube,
+          ent.allow_listing_youtube,
+          entYoutube.enabled,
+          feat.listing_youtube_embeds,
+        ],
+    maxYoutubeVideosPerListing.unlimited || maxYoutubeVideosPerListing.value > 0
   );
 
   // Commerce & POS
@@ -1805,6 +1861,8 @@ export function hydratePlanFormState(
     real_estate_poly: realEstatePoly,
     max_gallery_photos: maxGalleryPhotos,
     max_360_views: max360Views,
+    allow_listing_youtube: allowListingYoutube,
+    max_youtube_videos_per_listing: maxYoutubeVideosPerListing,
 
     online_payment: onlinePayment,
     shop_basket_checkout: shopBasketCheckout,
@@ -2116,6 +2174,28 @@ export function serializePlanFormState(
       limits.max_360_views = quotaToLimit(state.max_360_views);
       limits.max_360_panoramas = quotaToLimit(state.max_360_views);
     }
+    if (
+      state.allow_listing_youtube ||
+      isPositiveQuota(state.max_youtube_videos_per_listing)
+    ) {
+      const ytCap = isPositiveQuota(state.max_youtube_videos_per_listing)
+        ? quotaToEnt(state.max_youtube_videos_per_listing)
+        : null;
+      entitlements.allow_listing_youtube = true;
+      if (isPositiveQuota(state.max_youtube_videos_per_listing)) {
+        entitlements.max_youtube_videos_per_listing = ytCap;
+        limits.max_youtube_videos_per_listing = quotaToLimit(
+          state.max_youtube_videos_per_listing
+        );
+      }
+      entitlements.youtube_embeds = {
+        enabled: true,
+        max_per_listing: ytCap,
+        allow_on_products: true,
+      };
+      features.listing_youtube_embeds = true;
+      features.product_youtube_embeds = true;
+    }
 
     if (state.online_payment) {
       entitlements.online_payment = { enabled: true, limit: null };
@@ -2273,6 +2353,13 @@ export function serializePlanFormState(
     const panoEnabled = isPositiveQuota(state.max_360_views);
     const panoEntQuota = panoEnabled ? quotaToEnt(state.max_360_views) : 0;
     const panoLimQuota = panoEnabled ? quotaToLimit(state.max_360_views) : 0;
+    const ytEnabled = Boolean(state.allow_listing_youtube);
+    const ytEntQuota = ytEnabled
+      ? quotaToEnt(state.max_youtube_videos_per_listing)
+      : 0;
+    const ytLimQuota = ytEnabled
+      ? quotaToLimit(state.max_youtube_videos_per_listing)
+      : 0;
     const boostEntQuota = state.featured_boost_enabled
       ? quotaToEnt(state.active_boost_slots)
       : 0;
@@ -2289,6 +2376,13 @@ export function serializePlanFormState(
       max_menu_items: quotaToEnt(state.max_menu_items),
       max_gallery_photos: quotaToEnt(state.max_gallery_photos),
       max_360_views: panoEntQuota,
+      allow_listing_youtube: ytEnabled,
+      max_youtube_videos_per_listing: ytEntQuota,
+      youtube_embeds: {
+        enabled: ytEnabled,
+        max_per_listing: ytEntQuota,
+        allow_on_products: ytEnabled,
+      },
       can_use_pos: Boolean(state.can_use_pos),
       pos_counter: { enabled: Boolean(state.can_use_pos) },
       online_payment: { enabled: Boolean(state.online_payment), limit: null },
@@ -2350,6 +2444,8 @@ export function serializePlanFormState(
       bulletin_posting: Boolean(state.can_post_bulletin),
       panorama_360: panoEnabled,
       panorama_360_showcase: panoEnabled,
+      listing_youtube_embeds: ytEnabled,
+      product_youtube_embeds: ytEnabled,
       featured_boost: Boolean(state.featured_boost_enabled),
       featured_map_pin: Boolean(state.featured_boost_enabled),
       featured_slot_requests: Boolean(state.featured_boost_enabled),
@@ -2374,6 +2470,7 @@ export function serializePlanFormState(
       max_gallery_photos: quotaToLimit(state.max_gallery_photos),
       max_360_views: panoLimQuota,
       max_360_panoramas: panoLimQuota,
+      max_youtube_videos_per_listing: ytLimQuota,
       active_boost_slots: boostLimQuota,
       max_featured_requests_per_month: boostLimQuota,
     };
@@ -2398,6 +2495,13 @@ export function serializePlanFormState(
     ? quotaToNonNegativeColumn(state.max_gallery_photos, 50)
     : Math.max(1, quotaToNonNegativeColumn(state.max_gallery_photos, 50));
   const top360Views = quotaToNonNegativeColumn(state.max_360_views, 20);
+  const topAllowListingYoutube = Boolean(
+    state.allow_listing_youtube ||
+      (isAddon && isPositiveQuota(state.max_youtube_videos_per_listing))
+  );
+  const topMaxYoutubeVideosPerListing = topAllowListingYoutube
+    ? quotaToLimit(state.max_youtube_videos_per_listing)
+    : 0;
 
   const planPayload: Record<string, unknown> = {
     slug: cleanSlug,
@@ -2447,6 +2551,8 @@ export function serializePlanFormState(
       Math.min(10, Math.floor(Number(state.max_images_per_post) || 0))
     ),
     allow_youtube: Boolean(state.allow_youtube),
+    allow_listing_youtube: topAllowListingYoutube,
+    max_youtube_videos_per_listing: topMaxYoutubeVideosPerListing,
     max_gallery_photos: topGalleryPhotos,
     max_360_views: top360Views,
     can_accept_bookings: Boolean(state.can_accept_bookings),
@@ -2533,6 +2639,11 @@ export function computeStackedEntitlements(
     addonState.max_360_views,
     safeQty
   );
+  const max_youtube_videos_per_listing = addQuotaFields(
+    basePlanState.max_youtube_videos_per_listing,
+    addonState.max_youtube_videos_per_listing,
+    safeQty
+  );
   const max_marketplace_items = addQuotaFields(
     basePlanState.max_marketplace_items,
     addonState.max_marketplace_items,
@@ -2606,6 +2717,10 @@ export function computeStackedEntitlements(
     basePlanState.can_post_bulletin ||
     addonState.can_post_bulletin ||
     isPositiveQuota(addonState.monthly_bulletin_posts);
+  const allow_listing_youtube =
+    basePlanState.allow_listing_youtube ||
+    addonState.allow_listing_youtube ||
+    isPositiveQuota(addonState.max_youtube_videos_per_listing);
   const allow_youtube = basePlanState.allow_youtube || addonState.allow_youtube;
   const featured_boost_enabled =
     basePlanState.featured_boost_enabled ||
@@ -2623,6 +2738,8 @@ export function computeStackedEntitlements(
     real_estate_poly,
     max_gallery_photos,
     max_360_views,
+    allow_listing_youtube,
+    max_youtube_videos_per_listing,
     online_payment,
     shop_basket_checkout,
     max_marketplace_items,
@@ -2731,6 +2848,12 @@ export function computeStackedEntitlements(
     max_360_views
   );
   pushQuotaDiff(
+    'max_youtube_videos_per_listing',
+    basePlanState.max_youtube_videos_per_listing,
+    addonState.max_youtube_videos_per_listing,
+    max_youtube_videos_per_listing
+  );
+  pushQuotaDiff(
     'max_marketplace_items',
     basePlanState.max_marketplace_items,
     addonState.max_marketplace_items,
@@ -2787,6 +2910,7 @@ export function computeStackedEntitlements(
   pushFeatureDiff('featured_boost_enabled', 'Featured Spotlight Boost', basePlanState.featured_boost_enabled, addonState.featured_boost_enabled);
   pushFeatureDiff('auto_verify_listings', 'Auto-Verify Listings', basePlanState.auto_verify_listings, addonState.auto_verify_listings);
   pushFeatureDiff('auto_verify_bulletins', 'Auto-Verify Bulletins', basePlanState.auto_verify_bulletins, addonState.auto_verify_bulletins);
+  pushFeatureDiff('allow_listing_youtube', 'YouTube Video Embeds (Listings & Products)', basePlanState.allow_listing_youtube, addonState.allow_listing_youtube);
 
   return {
     effective,
@@ -3289,6 +3413,19 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
     lines.push(
       `${prefix}${formatQuotaLabel(state.max_360_views)} 360° Virtual Tour Views`
     );
+  }
+  if (state.allow_listing_youtube) {
+    if (state.max_youtube_videos_per_listing.unlimited) {
+      lines.push(
+        `${prefix}Unlimited YouTube Videos / listing + Item Videos`
+      );
+    } else if (state.max_youtube_videos_per_listing.value > 0) {
+      lines.push(
+        `${state.is_addon ? '+' : 'Up to '}${formatQuotaLabel(state.max_youtube_videos_per_listing)} YouTube Videos / listing + Item Videos`
+      );
+    } else {
+      lines.push('YouTube Video Embeds (Listings & Item Videos)');
+    }
   }
   if (state.featured_boost_enabled && isPositiveQuota(state.active_boost_slots)) {
     lines.push(

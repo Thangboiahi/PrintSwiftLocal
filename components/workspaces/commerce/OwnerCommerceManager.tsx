@@ -51,6 +51,8 @@ import {
   uploadQuickImageFile,
 } from '@/components/workspaces/shared/QuickImageUploadField';
 import { ItemRefundPolicyField } from '@/components/commerce/ItemRefundPolicyField';
+import { YouTubeUrlInputSection } from '@/components/media/YouTubeUrlInputSection';
+import { normalizeYouTubeUrl } from '@/lib/media/youtube';
 import { useAuth } from '@/lib/store';
 import type {
   ListingRestaurantProfile,
@@ -120,6 +122,7 @@ interface MarketplaceStockRow {
   supports_pick_n_drop?: boolean | null;
   in_stock: boolean;
   is_active: boolean;
+  youtube_url?: string | null;
   payment_refund_policy?: string | null;
   use_custom_refund_policy?: boolean | null;
 }
@@ -138,6 +141,7 @@ interface ShopProductDraft {
   supports_pick_n_drop: boolean;
   in_stock: boolean;
   thumbnail_url: string;
+  youtube_url: string;
   use_custom_refund_policy: boolean;
   payment_refund_policy: string;
 }
@@ -155,6 +159,7 @@ const EMPTY_SHOP_PRODUCT_DRAFT: ShopProductDraft = {
   supports_pick_n_drop: true,
   in_stock: true,
   thumbnail_url: '',
+  youtube_url: '',
   use_custom_refund_policy: false,
   payment_refund_policy: '',
 };
@@ -220,6 +225,7 @@ interface DishDraft {
   prep_time_mins: string;
   portion_note: string;
   image_url: string;
+  youtube_url: string;
   is_bestseller: boolean;
   is_spicy: boolean;
   in_stock: boolean;
@@ -240,6 +246,7 @@ const EMPTY_DISH_DRAFT: DishDraft = {
   prep_time_mins: '15',
   portion_note: '',
   image_url: '',
+  youtube_url: '',
   is_bestseller: false,
   is_spicy: false,
   in_stock: true,
@@ -494,9 +501,26 @@ export function OwnerCommerceManager({
   const [previewTarget, setPreviewTarget] =
     useState<ConsolePreviewTarget | null>(null);
 
-  const { entitlements } = useEffectiveEntitlements(
-    user?.id,
+  const selectedListingOwnerId = useMemo(() => {
+    const raw = listings.find((l) => l.id === selectedListing?.id);
+    return raw?.ownerId || user?.id || null;
+  }, [listings, selectedListing?.id, user?.id]);
+
+  const {
+    entitlements,
+    can: canFeature,
+    loading: entitlementsLoading,
+  } = useEffectiveEntitlements(
+    selectedListingOwnerId,
     selectedListing?.id || null
+  );
+  const itemYoutubeEntitled = Boolean(
+    user?.role === 'super_admin' ||
+      entitlements?.is_super_admin_bypass ||
+      canFeature('product_youtube_embeds') ||
+      canFeature('listing_youtube_embeds') ||
+      (entitlements as unknown as Record<string, unknown> | null)
+        ?.allow_listing_youtube === true
   );
   const maxMenuItemsLimit = getLimit(entitlements, 'max_menu_items');
   const maxCatalogueItemsLimit = getLimit(entitlements, 'max_catalogue_items');
@@ -1157,11 +1181,20 @@ export function OwnerCommerceManager({
         variants: dishDraft.variants.filter((v) => v.label.trim()),
         addons: dishDraft.addons.filter((a) => a.label.trim()),
       };
+      const rawDishYt = dishDraft.youtube_url.trim();
+      const normalizedDishYt = rawDishYt ? normalizeYouTubeUrl(rawDishYt) : null;
+      if (itemYoutubeEntitled && rawDishYt && !normalizedDishYt) {
+        setStatus('error', 'Enter a valid YouTube link for this dish or clear the field.');
+        setIsSavingDish(false);
+        return;
+      }
+
       const extendedPayload = {
         ...basePayload,
         spice_level: dishDraft.spice_level || 'mild',
         prep_time_mins: Math.max(1, Number(dishDraft.prep_time_mins) || 15),
         portion_note: dishDraft.portion_note.trim() || null,
+        ...(itemYoutubeEntitled ? { youtube_url: normalizedDishYt } : {}),
         use_custom_refund_policy: dishDraft.use_custom_refund_policy,
         payment_refund_policy: dishDraft.use_custom_refund_policy
           ? dishDraft.payment_refund_policy.trim() || null
@@ -1410,6 +1443,14 @@ export function OwnerCommerceManager({
         in_stock: productDraft.in_stock,
         is_active: true,
       };
+      const rawProdYt = productDraft.youtube_url.trim();
+      const normalizedProdYt = rawProdYt ? normalizeYouTubeUrl(rawProdYt) : null;
+      if (itemYoutubeEntitled && rawProdYt && !normalizedProdYt) {
+        setStatus('error', 'Enter a valid YouTube link for this product or clear the field.');
+        setIsSavingProduct(false);
+        return;
+      }
+
       const extendedPayload = {
         ...basePayload,
         stock_count:
@@ -1418,6 +1459,7 @@ export function OwnerCommerceManager({
             : null,
         sku_variant_note: productDraft.sku_variant_note.trim() || null,
         supports_pick_n_drop: productDraft.supports_pick_n_drop,
+        ...(itemYoutubeEntitled ? { youtube_url: normalizedProdYt } : {}),
         use_custom_refund_policy: productDraft.use_custom_refund_policy,
         payment_refund_policy: productDraft.use_custom_refund_policy
           ? productDraft.payment_refund_policy.trim() || null
@@ -2534,6 +2576,7 @@ export function OwnerCommerceManager({
                                       ),
                                       portion_note: itemAny.portion_note || '',
                                       image_url: item.image_url || '',
+                                      youtube_url: item.youtube_url || '',
                                       is_bestseller: item.is_bestseller,
                                       is_spicy: item.is_spicy,
                                       in_stock: item.in_stock,
@@ -3523,6 +3566,7 @@ export function OwnerCommerceManager({
                                           in_stock: prod.in_stock !== false,
                                           thumbnail_url:
                                             prod.thumbnail_url || '',
+                                          youtube_url: prod.youtube_url || '',
                                           use_custom_refund_policy: Boolean(
                                             prod.use_custom_refund_policy
                                           ),
@@ -4229,6 +4273,18 @@ export function OwnerCommerceManager({
                 ))}
               </div>
 
+              <YouTubeUrlInputSection
+                mode="single"
+                label="Dish Demo YouTube Video Link"
+                url={dishDraft.youtube_url}
+                onChange={(nextUrl) =>
+                  setDishDraft((p) => ({ ...p, youtube_url: nextUrl }))
+                }
+                entitled={itemYoutubeEntitled}
+                entitlementLoading={entitlementsLoading}
+                disabled={isSavingDish}
+              />
+
               <ItemRefundPolicyField
                 useCustomPolicy={dishDraft.use_custom_refund_policy}
                 onUseCustomPolicyChange={(next) =>
@@ -4535,6 +4591,18 @@ export function OwnerCommerceManager({
                   <span>Supports Pick N Drop Delivery</span>
                 </label>
               </div>
+
+              <YouTubeUrlInputSection
+                mode="single"
+                label="Product Demo YouTube Video Link"
+                url={productDraft.youtube_url}
+                onChange={(nextUrl) =>
+                  setProductDraft((p) => ({ ...p, youtube_url: nextUrl }))
+                }
+                entitled={itemYoutubeEntitled}
+                entitlementLoading={entitlementsLoading}
+                disabled={isSavingProduct}
+              />
 
               <ItemRefundPolicyField
                 useCustomPolicy={productDraft.use_custom_refund_policy}

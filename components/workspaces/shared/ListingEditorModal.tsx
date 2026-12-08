@@ -116,6 +116,8 @@ import {
   type ListingMediaDraft,
   type StagedPanorama360View,
 } from './ListingMediaEditor';
+import { YouTubeUrlInputSection } from '@/components/media/YouTubeUrlInputSection';
+import { extractValidYouTubeUrls } from '@/lib/media/youtube';
 import { ListingVerticalFieldsSection } from './ListingVerticalFieldsSection';
 import {
   buildVerticalSummary,
@@ -493,6 +495,54 @@ export function ListingEditorModal({
     isSuperAdmin ||
     v15bEntitlements.is_super_admin_bypass ||
     hasV15bFeature('online_payment');
+
+  const hasActiveListingPaidPass = Boolean(
+    initialListing?.paid_until &&
+      Number.isFinite(Date.parse(initialListing.paid_until)) &&
+      Date.parse(initialListing.paid_until) > Date.now()
+  );
+  const ownerYoutubeEntitled = Boolean(
+    isSuperAdmin ||
+      isPrivilegedOfficialRole ||
+      v15bEntitlements.is_super_admin_bypass ||
+      v15bEntitlements.allow_listing_youtube ||
+      ownerCaps.allowListingYoutube ||
+      can('listing_youtube_embeds') ||
+      hasActiveListingPaidPass
+  );
+  const maxYoutubeVideosQuota = useMemo<number | null>(() => {
+    if (
+      isSuperAdmin ||
+      isPrivilegedOfficialRole ||
+      v15bEntitlements.is_super_admin_bypass
+    ) {
+      return null;
+    }
+    if (!ownerYoutubeEntitled) return 0;
+    if (v15bEntitlements.max_youtube_videos_per_listing === null) return null;
+    if (ownerCaps.maxYoutubeVideosPerListing === null) return null;
+    const effLim = limit('max_youtube_videos_per_listing');
+    if (effLim < 0) return null;
+    const candidate = Math.max(
+      Number(v15bEntitlements.max_youtube_videos_per_listing || 0),
+      Number(ownerCaps.maxYoutubeVideosPerListing || 0),
+      effLim
+    );
+    if (candidate > 0) return candidate;
+    return hasActiveListingPaidPass ? 3 : 2;
+  }, [
+    isSuperAdmin,
+    isPrivilegedOfficialRole,
+    v15bEntitlements.is_super_admin_bypass,
+    v15bEntitlements.max_youtube_videos_per_listing,
+    ownerCaps.maxYoutubeVideosPerListing,
+    ownerYoutubeEntitled,
+    hasActiveListingPaidPass,
+    limit,
+  ]);
+  const [youtubeUrls, setYoutubeUrls] = useState<string[]>(() =>
+    extractValidYouTubeUrls(initialListing?.youtube_urls)
+  );
 
   // v31a: Plan-backed storage-saving caps (Free=4/0, Starter=8/2, Pro=12/5, Admin=15/8)
   const [missingPopoverOpen, setMissingPopoverOpen] = useState(false);
@@ -1058,6 +1108,7 @@ export function ListingEditorModal({
           panoramas360: existingPanos,
         };
       });
+      setYoutubeUrls(extractValidYouTubeUrls(initialListing?.youtube_urls));
 
       const baseBundle = createInitialVerticalBundle(initialListing);
       setBundle(baseBundle);
@@ -2317,6 +2368,14 @@ export function ListingEditorModal({
         // v21a (P0-07): `listings.thumbnail_url` does not exist — cover_image/logo_url are canonical.
         gallery_images: finalGalleryUrls,
         panoramas_360: finalPanoramas360,
+        ...(ownerYoutubeEntitled
+          ? {
+              youtube_urls: extractValidYouTubeUrls(
+                youtubeUrls,
+                maxYoutubeVideosQuota
+              ),
+            }
+          : {}),
         business_details: resolvedBusinessJson,
         real_estate_details: nextRealEstateWithPano,
         service_details: resolvedServiceDetailsJson,
@@ -2351,6 +2410,7 @@ export function ListingEditorModal({
           throw new Error(updateErr.message || 'Failed updating listing details.');
         }
         delete baseUpdatePayload.panoramas_360;
+        delete baseUpdatePayload.youtube_urls;
         delete baseUpdatePayload.payment_mode;
         delete baseUpdatePayload.root_key;
         delete baseUpdatePayload.daywise_hours;
@@ -3800,6 +3860,19 @@ export function ListingEditorModal({
                 planName={ownerPlanTierLabel}
                 showPanoramaSection={true}
                 listingTitle={cleanPreviewTitle}
+              />
+
+              <YouTubeUrlInputSection
+                mode="multi"
+                urls={youtubeUrls}
+                onChange={(nextUrls) => {
+                  setYoutubeUrls(nextUrls);
+                  markDirty();
+                }}
+                maxVideos={maxYoutubeVideosQuota}
+                entitled={ownerYoutubeEntitled}
+                entitlementLoading={ownerCaps.isLoading}
+                disabled={isSaving}
               />
 
               {/* Compact Visitor Preview: Primary CTA + Secondary Hybrid Capability Badges */}

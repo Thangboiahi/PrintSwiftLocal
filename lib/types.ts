@@ -277,6 +277,7 @@ export interface Listing {
   contactEmail: string;
   coverImage: string;
   galleryImages: string[];
+  youtube_urls?: string[] | null;
   rating: number;
   reviewCount: number;
   viewsCount: number;

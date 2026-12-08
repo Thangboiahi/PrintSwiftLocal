@@ -190,6 +190,7 @@ export interface RestaurantMenuItem {
   is_spicy: boolean;
   in_stock: boolean;
   image_url: string | null;
+  youtube_url?: string | null;
   sort_order: number;
   payment_refund_policy?: string | null;
   use_custom_refund_policy?: boolean | null;

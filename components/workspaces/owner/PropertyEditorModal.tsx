@@ -34,6 +34,8 @@ import {
   uploadStagedListingMedia,
   type ListingMediaDraft,
 } from '@/components/workspaces/shared/ListingMediaEditor';
+import { YouTubeUrlInputSection } from '@/components/media/YouTubeUrlInputSection';
+import { extractValidYouTubeUrls } from '@/lib/media/youtube';
 import {
   buildVerticalSummary,
   createInitialVerticalBundle,
@@ -208,9 +210,46 @@ export function PropertyEditorModal({
 }: PropertyEditorModalProps) {
   const { user } = useAuth();
   const { config } = useAppConfig();
-  const { entitlements: effectiveEnt } = useEffectiveEntitlements(
+  const {
+    entitlements: effectiveEnt,
+    can: canFeature,
+    limit: getFeatureLimit,
+    loading: entLoading,
+  } = useEffectiveEntitlements(
+    initialListing?.ownerId || user?.id || null,
     initialListing?.id ?? null
   );
+  const [youtubeUrls, setYoutubeUrls] = useState<string[]>(() =>
+    extractValidYouTubeUrls(initialListing?.youtube_urls)
+  );
+  const hasActivePropertyPaidPass = Boolean(
+    initialListing?.paid_until &&
+      Number.isFinite(Date.parse(initialListing.paid_until)) &&
+      Date.parse(initialListing.paid_until) > Date.now()
+  );
+  const isPropertyAdminBypass = Boolean(
+    user?.role === 'super_admin' || effectiveEnt?.is_super_admin_bypass
+  );
+  const propertyYoutubeEntitled = Boolean(
+    isPropertyAdminBypass ||
+      canFeature('listing_youtube_embeds') ||
+      (effectiveEnt as unknown as Record<string, unknown> | null)
+        ?.allow_listing_youtube === true ||
+      hasActivePropertyPaidPass
+  );
+  const maxPropertyYoutubeVideos = useMemo<number | null>(() => {
+    if (isPropertyAdminBypass) return null;
+    if (!propertyYoutubeEntitled) return 0;
+    const rawLim = getFeatureLimit('max_youtube_videos_per_listing');
+    if (rawLim < 0) return null;
+    if (rawLim > 0) return rawLim;
+    return hasActivePropertyPaidPass ? 3 : 2;
+  }, [
+    isPropertyAdminBypass,
+    propertyYoutubeEntitled,
+    hasActivePropertyPaidPass,
+    getFeatureLimit,
+  ]);
 
   const [activeStep, setActiveStep] = useState<PropertyWizardStep>('deal_specs');
   const [isDirty, setIsDirty] = useState(false);
@@ -417,6 +456,7 @@ export function PropertyEditorModal({
             }))
           : [],
       });
+      setYoutubeUrls(extractValidYouTubeUrls(initialListing.youtube_urls));
 
       const initialBundle = createInitialVerticalBundle(initialListing);
       void hydrateVerticalProfileFromSupabase(
@@ -467,6 +507,7 @@ export function PropertyEditorModal({
       });
     } else {
       setDealChoice('sale');
+      setYoutubeUrls([]);
       setPropertyType('plot_land');
       setPriceOnRequest(false);
       setPriceInrText('1500000');
@@ -816,21 +857,45 @@ export function PropertyEditorModal({
         initialListing?.coverImage ||
         null;
 
-      await guardWrite(
+      const mediaUpdatePayload: Record<string, unknown> = {
+        cover_image: finalCover,
+        thumbnail_url: finalCover,
+        gallery_images: uploadedMedia.galleryImages,
+        panoramas_360: uploadedMedia.panoramas360,
+        ...(propertyYoutubeEntitled
+          ? {
+              youtube_urls: extractValidYouTubeUrls(
+                youtubeUrls,
+                maxPropertyYoutubeVideos
+              ),
+            }
+          : {}),
+        vertical_summary: verticalSummary,
+        updated_at: new Date().toISOString(),
+      };
+
+      const mediaUpdateRes = await guardWrite(
         supabase
           .from('listings')
-          .update({
-            cover_image: finalCover,
-            thumbnail_url: finalCover,
-            gallery_images: uploadedMedia.galleryImages,
-            panoramas_360: uploadedMedia.panoramas360,
-            vertical_summary: verticalSummary,
-            updated_at: new Date().toISOString(),
-          })
+          .update(mediaUpdatePayload)
           .eq('id', savedId)
           .select(),
         'Property media & summary'
       );
+      if (
+        mediaUpdateRes.error &&
+        /youtube_urls/i.test(mediaUpdateRes.error.message || '')
+      ) {
+        delete mediaUpdatePayload.youtube_urls;
+        await guardWrite(
+          supabase
+            .from('listings')
+            .update(mediaUpdatePayload)
+            .eq('id', savedId)
+            .select(),
+          'Property media & summary'
+        );
+      }
 
       const profileErr = await saveVerticalProfileToSupabase({
         supabase,
@@ -1928,6 +1993,20 @@ export function PropertyEditorModal({
                   showPanoramaSection={true}
                   listingTitle={title}
                 />
+                <div className="mt-4">
+                  <YouTubeUrlInputSection
+                    mode="multi"
+                    urls={youtubeUrls}
+                    onChange={(nextUrls) => {
+                      setYoutubeUrls(nextUrls);
+                      setIsDirty(true);
+                    }}
+                    maxVideos={maxPropertyYoutubeVideos}
+                    entitled={propertyYoutubeEntitled}
+                    entitlementLoading={entLoading}
+                    disabled={isSubmitting || isSavingDraft}
+                  />
+                </div>
               </div>
 
               {/* PAID-ONLY PUBLISH GATE (Strictly 0 Free Real Estate Slots) */}

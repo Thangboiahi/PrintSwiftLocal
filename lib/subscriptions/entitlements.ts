@@ -61,6 +61,8 @@ export interface SubscriptionPlanRecord extends SubscriptionPlanAddonRules {
   max_monthly_posts?: number | null;
   max_images_per_post?: number | null;
   allow_youtube?: boolean | null;
+  allow_listing_youtube?: boolean | null;
+  max_youtube_videos_per_listing?: number | null;
   max_gallery_photos?: number | null;
   max_360_views?: number | null;
   can_accept_bookings?: boolean | null;
@@ -123,6 +125,10 @@ export interface PlanEntitlements {
   max_gallery_photos: number | null;
   /** v31a: Storage-saving per-listing 360° panorama views cap (`null` = unlimited) */
   max_360_views: number | null;
+  /** v40-I: YouTube showcase embeds on listings & demo video per product/dish */
+  allow_listing_youtube: boolean;
+  /** v40-I: Max YouTube videos per listing (`null` = unlimited, `0` = disabled) */
+  max_youtube_videos_per_listing: number | null;
   pnd_dispatch: FeatureToggleLimit;
   online_payment: FeatureToggleLimit;
   print_order: FeatureToggleLimit;
@@ -146,6 +152,8 @@ export type PlanEntitlementsOverride = Partial<{
   max_marketplace_items: number | null;
   max_gallery_photos: number | null;
   max_360_views: number | null;
+  allow_listing_youtube: boolean;
+  max_youtube_videos_per_listing: number | null;
   pnd_dispatch: Partial<FeatureToggleLimit>;
   online_payment: Partial<FeatureToggleLimit>;
   print_order: Partial<FeatureToggleLimit>;
@@ -303,6 +311,8 @@ export const FREE_BASELINE_ENTITLEMENTS: PlanEntitlements = {
   max_marketplace_items: 5,
   max_gallery_photos: 4,
   max_360_views: 0,
+  allow_listing_youtube: false,
+  max_youtube_videos_per_listing: 0,
   pnd_dispatch: { enabled: false, limit: 0 },
   online_payment: { enabled: false, limit: null },
   print_order: { enabled: false, limit: 0 },
@@ -447,6 +457,62 @@ export function normalizePlanEntitlements(
             src.panorama_360 !== null
           ? parseFeatureToggleLimit(src.panorama_360, fallback.panorama_360).limit
           : fallback.max_360_views,
+    allow_listing_youtube: (() => {
+      if (typeof src.allow_listing_youtube === 'boolean') {
+        return src.allow_listing_youtube;
+      }
+      if (
+        src.youtube_embeds &&
+        typeof src.youtube_embeds === 'object' &&
+        !Array.isArray(src.youtube_embeds) &&
+        typeof (src.youtube_embeds as Record<string, unknown>).enabled === 'boolean'
+      ) {
+        return Boolean((src.youtube_embeds as Record<string, unknown>).enabled);
+      }
+      if (
+        src.features &&
+        typeof src.features === 'object' &&
+        !Array.isArray(src.features) &&
+        typeof (src.features as Record<string, unknown>).listing_youtube_embeds ===
+          'boolean'
+      ) {
+        return Boolean(
+          (src.features as Record<string, unknown>).listing_youtube_embeds
+        );
+      }
+      return fallback.allow_listing_youtube;
+    })(),
+    max_youtube_videos_per_listing: (() => {
+      if ('max_youtube_videos_per_listing' in src) {
+        return parseNullableLimit(
+          src.max_youtube_videos_per_listing,
+          fallback.max_youtube_videos_per_listing
+        );
+      }
+      if (
+        src.youtube_embeds &&
+        typeof src.youtube_embeds === 'object' &&
+        !Array.isArray(src.youtube_embeds) &&
+        'max_per_listing' in (src.youtube_embeds as Record<string, unknown>)
+      ) {
+        return parseNullableLimit(
+          (src.youtube_embeds as Record<string, unknown>).max_per_listing,
+          fallback.max_youtube_videos_per_listing
+        );
+      }
+      if (
+        src.limits &&
+        typeof src.limits === 'object' &&
+        !Array.isArray(src.limits) &&
+        'max_youtube_videos_per_listing' in (src.limits as Record<string, unknown>)
+      ) {
+        return parseNullableLimit(
+          (src.limits as Record<string, unknown>).max_youtube_videos_per_listing,
+          fallback.max_youtube_videos_per_listing
+        );
+      }
+      return fallback.max_youtube_videos_per_listing;
+    })(),
     pnd_dispatch: parseFeatureToggleLimit(
       src.pnd_dispatch,
       fallback.pnd_dispatch
@@ -528,6 +594,15 @@ export function mergeEntitlements(
     next.max_360_views = parseNullableLimit(
       ov.max_360_views,
       normalizedBase.max_360_views
+    );
+  }
+  if (typeof ov.allow_listing_youtube === 'boolean') {
+    next.allow_listing_youtube = ov.allow_listing_youtube;
+  }
+  if ('max_youtube_videos_per_listing' in ov) {
+    next.max_youtube_videos_per_listing = parseNullableLimit(
+      ov.max_youtube_videos_per_listing,
+      normalizedBase.max_youtube_videos_per_listing
     );
   }
   if (typeof ov.auto_verify_listings === 'boolean') {
@@ -748,6 +823,9 @@ export interface OwnerCapabilitiesSnapshot {
   maxBookableResources: number | null;
   maxGalleryPhotos: number;
   max360Views: number;
+  allowListingYoutube: boolean;
+  /** `null` = Unlimited, `0` = disabled */
+  maxYoutubeVideosPerListing: number | null;
 }
 
 export const DEFAULT_LOCKED_OWNER_CAPABILITIES: OwnerCapabilitiesSnapshot = {
@@ -763,6 +841,8 @@ export const DEFAULT_LOCKED_OWNER_CAPABILITIES: OwnerCapabilitiesSnapshot = {
   maxBookableResources: 0,
   maxGalleryPhotos: 4,
   max360Views: 0,
+  allowListingYoutube: false,
+  maxYoutubeVideosPerListing: 0,
 };
 
 export async function resolveOwnerCapabilities(params: {
@@ -786,6 +866,8 @@ export async function resolveOwnerCapabilities(params: {
       maxBookableResources: null,
       maxGalleryPhotos: 15,
       max360Views: 8,
+      allowListingYoutube: true,
+      maxYoutubeVideosPerListing: null,
     };
   }
 
@@ -816,7 +898,7 @@ export async function resolveOwnerCapabilities(params: {
   try {
     const nowIso = new Date().toISOString();
     const colsFull =
-      'id, name, is_default_free, is_addon, addon_type, price_inr, can_use_pos, can_post_bulletin, monthly_bulletin_posts, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, entitlements';
+      'id, name, is_default_free, is_addon, addon_type, price_inr, can_use_pos, can_post_bulletin, monthly_bulletin_posts, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, allow_listing_youtube, max_youtube_videos_per_listing, entitlements';
     const colsFallback =
       'id, name, is_default_free, price_inr, monthly_bulletin_posts, max_gallery_photos, max_360_views, entitlements';
 
@@ -833,7 +915,7 @@ export async function resolveOwnerCapabilities(params: {
     let subRes = await querySubs(colsFull);
     if (
       subRes.error &&
-      /(can_use_pos|is_addon|addon_type|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources|entitlement_overrides)/i.test(
+      /(can_use_pos|is_addon|addon_type|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources|allow_listing_youtube|max_youtube_videos_per_listing|entitlement_overrides)/i.test(
         subRes.error.message
       )
     ) {
@@ -879,7 +961,7 @@ export async function resolveOwnerCapabilities(params: {
         .maybeSingle();
       if (
         freeRes.error &&
-        /(can_use_pos|is_addon|addon_type|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources)/i.test(
+        /(can_use_pos|is_addon|addon_type|can_post_bulletin|can_accept_bookings|can_use_seat_builder|max_bookable_resources|allow_listing_youtube|max_youtube_videos_per_listing)/i.test(
           freeRes.error.message
         )
       ) {
@@ -1018,6 +1100,80 @@ export async function resolveOwnerCapabilities(params: {
         ? `${basePlanTitle} + ${addonPlanObjs.length} Add-On${addonPlanObjs.length > 1 ? 's' : ''}`
         : basePlanTitle;
 
+    const entYoutube =
+      ent.youtube_embeds && typeof ent.youtube_embeds === 'object'
+        ? (ent.youtube_embeds as Record<string, unknown>)
+        : {};
+    const ovYoutube =
+      typeof activeOvFeatures.allow_listing_youtube === 'boolean'
+        ? activeOvFeatures.allow_listing_youtube
+        : typeof activeOvFeatures.listing_youtube_embeds === 'boolean'
+          ? activeOvFeatures.listing_youtube_embeds
+          : null;
+
+    const baseAllowYoutube =
+      typeof basePlanObj.allow_listing_youtube === 'boolean'
+        ? basePlanObj.allow_listing_youtube
+        : typeof ent.allow_listing_youtube === 'boolean'
+          ? ent.allow_listing_youtube
+          : Boolean(entYoutube.enabled);
+
+    const parseRawYtLimit = (val: unknown): number | null => {
+      if (val === null) return null;
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        return val < 0 ? null : Math.floor(val);
+      }
+      return 0;
+    };
+
+    let resolvedYtCap: number | null =
+      basePlanObj.max_youtube_videos_per_listing !== undefined
+        ? parseRawYtLimit(basePlanObj.max_youtube_videos_per_listing)
+        : ent.max_youtube_videos_per_listing !== undefined
+          ? parseRawYtLimit(ent.max_youtube_videos_per_listing)
+          : entYoutube.max_per_listing !== undefined
+            ? parseRawYtLimit(entYoutube.max_per_listing)
+            : baseAllowYoutube
+              ? 1
+              : 0;
+
+    let addonUnlocksYoutube = false;
+    for (const ap of addonPlanObjs) {
+      const apEnt =
+        ap.entitlements && typeof ap.entitlements === 'object'
+          ? (ap.entitlements as Record<string, unknown>)
+          : {};
+      const apYt =
+        apEnt.youtube_embeds && typeof apEnt.youtube_embeds === 'object'
+          ? (apEnt.youtube_embeds as Record<string, unknown>)
+          : {};
+      if (
+        ap.allow_listing_youtube === true ||
+        apEnt.allow_listing_youtube === true ||
+        apYt.enabled === true
+      ) {
+        addonUnlocksYoutube = true;
+      }
+      const rawAddonCap =
+        ap.max_youtube_videos_per_listing ??
+        apEnt.max_youtube_videos_per_listing ??
+        apYt.max_per_listing;
+      if (rawAddonCap !== undefined) {
+        const parsedDelta = parseRawYtLimit(rawAddonCap);
+        if (parsedDelta === null) {
+          resolvedYtCap = null;
+          addonUnlocksYoutube = true;
+        } else if (parsedDelta > 0) {
+          resolvedYtCap =
+            resolvedYtCap === null ? null : resolvedYtCap + parsedDelta;
+          addonUnlocksYoutube = true;
+        }
+      }
+    }
+
+    const allowListingYoutube =
+      ovYoutube !== null ? ovYoutube : baseAllowYoutube || addonUnlocksYoutube;
+
     return {
       isLoading: false,
       planName,
@@ -1037,6 +1193,8 @@ export async function resolveOwnerCapabilities(params: {
         0,
         Number(basePlanObj.max_360_views ?? ent.max_360_views ?? 0)
       ),
+      allowListingYoutube,
+      maxYoutubeVideosPerListing: allowListingYoutube ? resolvedYtCap : 0,
     };
   } catch {
     return DEFAULT_LOCKED_OWNER_CAPABILITIES;
@@ -1063,6 +1221,8 @@ export function useOwnerCapabilities(
           maxBookableResources: null,
           maxGalleryPhotos: 15,
           max360Views: 8,
+          allowListingYoutube: true,
+          maxYoutubeVideosPerListing: null,
         }
       : {
           ...DEFAULT_LOCKED_OWNER_CAPABILITIES,

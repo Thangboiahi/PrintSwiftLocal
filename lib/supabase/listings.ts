@@ -82,6 +82,7 @@ export interface SupabaseListingRow {
   lng?: number | null;
   cover_image?: string;
   gallery_images?: string[] | null;
+  youtube_urls?: string[] | null;
   real_estate_details?: Listing['realEstateDetails'] | null;
   business_details?: Listing['businessDetails'] | null;
   service_details?: Listing['serviceDetails'] | null;
@@ -272,6 +273,9 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
           .map((img) => resolveRemoteMediaUrl(img))
           .filter(Boolean)
       : [],
+    youtube_urls: Array.isArray(row.youtube_urls)
+      ? row.youtube_urls.map((u) => String(u).trim()).filter(Boolean)
+      : [],
     ownerId: row.owner_id || '',
     ownerName: joinedProfile?.fullName || row.owner_name || 'Verified Owner',
     ownerAvatarUrl:
@@ -384,6 +388,9 @@ function mapListingToRow(
     gallery_images: (listing.galleryImages || [])
       .map((img) => resolveRemoteMediaUrl(img))
       .filter(Boolean),
+    ...(listing.youtube_urls !== undefined
+      ? { youtube_urls: listing.youtube_urls ?? [] }
+      : {}),
     real_estate_details: listing.realEstateDetails ?? null,
     business_details: listing.businessDetails ?? null,
     service_details: listing.serviceDetails ?? null,
@@ -747,6 +754,8 @@ export async function updateListing(
     updatePayload.cover_image = updates.coverImage;
   if (updates.galleryImages !== undefined)
     updatePayload.gallery_images = updates.galleryImages;
+  if (updates.youtube_urls !== undefined)
+    updatePayload.youtube_urls = updates.youtube_urls ?? [];
   if (updates.realEstateDetails !== undefined)
     updatePayload.real_estate_details = updates.realEstateDetails;
   if (updates.businessDetails !== undefined)

@@ -525,6 +525,33 @@ export function extractPlanDisplayPerks(
     });
   }
 
+  if (
+    state.allow_listing_youtube ||
+    (state.is_addon && isPositiveQuotaField(state.max_youtube_videos_per_listing))
+  ) {
+    const isUnlimitedYt = state.max_youtube_videos_per_listing.unlimited;
+    const hasCountYt = state.max_youtube_videos_per_listing.value > 0;
+    const ytVal = formatQuotaLabel(state.max_youtube_videos_per_listing);
+    const ytText = isUnlimitedYt
+      ? `${prefix}Unlimited YouTube Videos / listing + Item Videos`
+      : hasCountYt
+        ? `${state.is_addon ? `+${ytVal}` : `Up to ${ytVal}`} YouTube Videos / listing + Item Videos`
+        : 'YouTube Video Embeds (Listings & Items)';
+
+    perks.push({
+      key: 'youtube_embeds',
+      label: 'YouTube Video Embeds',
+      valueLabel: isUnlimitedYt
+        ? `${prefix}Unlimited`
+        : hasCountYt
+          ? `${prefix}${ytVal} / listing`
+          : 'Included',
+      scope: 'per_listing',
+      category: 'media',
+      text: ytText,
+    });
+  }
+
   if (state.featured_boost_enabled && isPositiveQuotaField(state.active_boost_slots)) {
     const val = formatQuotaLabel(state.active_boost_slots);
     const plural =

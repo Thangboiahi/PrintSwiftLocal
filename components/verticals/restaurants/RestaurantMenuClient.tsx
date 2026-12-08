@@ -30,6 +30,7 @@ import {
   Minus,
   Navigation,
   Phone,
+  Play,
   Plus,
   Search,
   ShieldCheck,
@@ -37,7 +38,10 @@ import {
   Truck,
   UtensilsCrossed,
   X,
+  Youtube,
 } from 'lucide-react';
+import { YouTubeFacadePlayer } from '@/components/media/YouTubeFacadePlayer';
+import { parseYouTubeVideoId } from '@/lib/media/youtube';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import { AvailableOffersPicker } from '@/components/payments/AvailableOffersPicker';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
@@ -121,6 +125,8 @@ export interface RestaurantMenuClientProps {
   temporaryClosedLabel?: string | null;
   /** UniversalActionHost entry view: 'reserve' auto-opens the table reservation modal. */
   initialView?: 'menu' | 'reserve' | null;
+  /** Whether parent listing is entitled to display public YouTube dish videos. */
+  canShowYouTube?: boolean;
   /** Compact embedded mode inside Explore drawer, Fullscreen HUD, or UniversalActionModal. */
   embedded?: boolean;
 }
@@ -156,6 +162,7 @@ export function RestaurantMenuClient({
   isTemporarilyClosed = false,
   temporaryClosedLabel = null,
   initialView = null,
+  canShowYouTube = false,
   embedded = false,
 }: RestaurantMenuClientProps) {
   const { user, fullName, phone: authPhone } = useAuth();
@@ -248,8 +255,34 @@ export function RestaurantMenuClient({
   const isHydrated = useHydrated();
   // Table Reservation Modal (z-[105])
   const [isTableModalOpen, setIsTableModalOpen] = useState(false);
+  const [activeVideoDish, setActiveVideoDish] =
+    useState<RestaurantMenuItem | null>(null);
 
-  useModalLock(Boolean(customizingItem || isCheckoutOpen || isTableModalOpen));
+  useModalLock(
+    Boolean(
+      customizingItem || isCheckoutOpen || isTableModalOpen || activeVideoDish
+    ),
+    () => {
+      if (activeVideoDish) {
+        setActiveVideoDish(null);
+      } else if (customizingItem) {
+        setCustomizingItem(null);
+      } else if (isTableModalOpen) {
+        setIsTableModalOpen(false);
+      } else if (isCheckoutOpen && !isSubmitting) {
+        setIsCheckoutOpen(false);
+      }
+    }
+  );
+
+  useEffect(() => {
+    if (!activeVideoDish || typeof window === 'undefined') return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setActiveVideoDish(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeVideoDish]);
   const [partySize, setPartySize] = useState(2);
   const [reservedFor, setReservedFor] = useState('');
   const [guestName, setGuestName] = useState(fullName || '');
@@ -1159,16 +1192,31 @@ export function RestaurantMenuClient({
                     {item.description}
                   </p>
                 )}
-                <p className="font-mono text-xs font-extrabold text-orange-700 dark:text-orange-300">
-                  {formatPriceOrRequest(item.base_price_inr, {
-                    onRequestLabel: item.variants.length > 0 ? 'See options' : undefined,
-                  })}
-                  {item.variants.length > 0 && (
-                    <span className="ml-1 font-sans text-[10px] font-normal text-[var(--ps-text-muted)]">
-                      · Customizable
-                    </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-mono text-xs font-extrabold text-orange-700 dark:text-orange-300">
+                    {formatPriceOrRequest(item.base_price_inr, {
+                      onRequestLabel: item.variants.length > 0 ? 'See options' : undefined,
+                    })}
+                    {item.variants.length > 0 && (
+                      <span className="ml-1 font-sans text-[10px] font-normal text-[var(--ps-text-muted)]">
+                        · Customizable
+                      </span>
+                    )}
+                  </p>
+                  {canShowYouTube && parseYouTubeVideoId(item.youtube_url) && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveVideoDish(item)}
+                      aria-label={`Watch video for ${item.name}`}
+                      title="Watch dish video"
+                      data-testid={`video-menu-item-${item.id}`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 text-[11px] font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 transition-colors cursor-pointer"
+                    >
+                      <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                      <span>Video</span>
+                    </button>
                   )}
-                </p>
+                </div>
               </div>
 
               {canOrderOnline && (
@@ -1276,6 +1324,15 @@ export function RestaurantMenuClient({
                   <X className="h-4 w-4" />
                 </button>
               </div>
+
+              {canShowYouTube &&
+                parseYouTubeVideoId(customizingItem.youtube_url) && (
+                  <YouTubeFacadePlayer
+                    url={customizingItem.youtube_url}
+                    title={customizingItem.name}
+                    compact
+                  />
+                )}
 
               {customizingItem.variants.length > 0 && (
                 <div className="space-y-1.5">
@@ -1846,6 +1903,54 @@ export function RestaurantMenuClient({
         }}
         onClose={() => setActiveIntent(null)}
       />
+
+      {/* Dish Video Facade Modal (z-[96]) */}
+      {isHydrated &&
+        activeVideoDish &&
+        activeVideoDish.youtube_url &&
+        createPortal(
+          <div
+            onClick={() => setActiveVideoDish(null)}
+            data-scroll-lock="true"
+            className="fixed inset-0 z-[96] flex items-end sm:items-center justify-center bg-slate-950/75 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Dish video for ${activeVideoDish.name}`}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Youtube className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                  <h3 className="truncate text-sm font-extrabold text-[var(--ps-text)]">
+                    {activeVideoDish.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close dish video"
+                  onClick={() => setActiveVideoDish(null)}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <YouTubeFacadePlayer
+                url={activeVideoDish.youtube_url}
+                title={activeVideoDish.name}
+                compact
+              />
+              {activeVideoDish.description && (
+                <p className="text-xs text-[var(--ps-text-muted)]">
+                  {activeVideoDish.description}
+                </p>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Phase C-1: Single-Shop-Per-Checkout guard */}
       <ConfirmDialog

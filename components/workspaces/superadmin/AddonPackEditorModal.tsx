@@ -156,6 +156,11 @@ function getBasePlanCapabilityChips(basePlan: PlanFormState): string[] {
   if (basePlan.max_360_views.unlimited || basePlan.max_360_views.value > 0) {
     chips.push(`360° Views: ${formatQuotaLabel(basePlan.max_360_views)}`);
   }
+  if (basePlan.allow_listing_youtube) {
+    chips.push(
+      `YouTube: ${formatQuotaLabel(basePlan.max_youtube_videos_per_listing)}/listing`
+    );
+  }
   if (basePlan.can_use_pos) chips.push('Counter POS');
   if (basePlan.online_payment) chips.push('Online UPI');
   if (basePlan.shop_basket_checkout) {
@@ -199,6 +204,7 @@ const NUMERIC_DELTA_FIELDS: ReadonlyArray<{
     | 'max_bookable_resources'
     | 'max_gallery_photos'
     | 'max_360_views'
+    | 'max_youtube_videos_per_listing'
     | 'monthly_bulletin_posts'
     | 'active_boost_slots';
   singular: string;
@@ -228,6 +234,11 @@ const NUMERIC_DELTA_FIELDS: ReadonlyArray<{
     plural: 'gallery photos',
   },
   { key: 'max_360_views', singular: '360° view', plural: '360° views' },
+  {
+    key: 'max_youtube_videos_per_listing',
+    singular: 'YouTube video',
+    plural: 'YouTube videos',
+  },
   {
     key: 'monthly_bulletin_posts',
     singular: 'monthly bulletin',
@@ -358,6 +369,8 @@ type ExtraComboFieldKey =
   | 'active_boost_slots'
   | 'max_gallery_photos'
   | 'max_360_views'
+  | 'allow_listing_youtube'
+  | 'max_youtube_videos_per_listing'
   | 'can_accept_bookings'
   | 'max_bookable_resources'
   | 'online_payment'
@@ -389,6 +402,8 @@ const ALL_COMBO_DELTA_KEYS: readonly ExtraComboFieldKey[] = [
   'active_boost_slots',
   'max_gallery_photos',
   'max_360_views',
+  'allow_listing_youtube',
+  'max_youtube_videos_per_listing',
   'can_accept_bookings',
   'max_bookable_resources',
   'online_payment',
@@ -442,6 +457,13 @@ function isDeltaKeyActive(
       );
     case 'max_360_views':
       return state.max_360_views.unlimited || state.max_360_views.value > 0;
+    case 'allow_listing_youtube':
+      return state.allow_listing_youtube;
+    case 'max_youtube_videos_per_listing':
+      return (
+        state.max_youtube_videos_per_listing.unlimited ||
+        state.max_youtube_videos_per_listing.value > 0
+      );
     case 'can_accept_bookings':
       return state.can_accept_bookings;
     case 'max_bookable_resources':
@@ -504,6 +526,8 @@ function createFallbackFreeTierBaseline(): PlanFormState {
     real_estate_poly: false,
     max_gallery_photos: { value: 4, unlimited: false },
     max_360_views: { value: 0, unlimited: false },
+    allow_listing_youtube: false,
+    max_youtube_videos_per_listing: { value: 0, unlimited: false },
     online_payment: false,
     shop_basket_checkout: false,
     max_marketplace_items: { value: 5, unlimited: false },
@@ -1769,6 +1793,46 @@ export function AddonPackEditorModal({
             quota={state.max_360_views}
             onChange={(q) =>
               setState((prev) => ({ ...prev, max_360_views: q }))
+            }
+          />
+        );
+      case 'allow_listing_youtube':
+        return (
+          <PillSwitch
+            key={key}
+            label="Unlock YouTube Video Embeds (Listings & Products)"
+            description="Unlocks showcase videos on listings & 1 demo video per shop product or dish"
+            badge="Per Listing"
+            checked={state.allow_listing_youtube}
+            onChange={(next) =>
+              setState((prev) => ({
+                ...prev,
+                allow_listing_youtube: next,
+                max_youtube_videos_per_listing:
+                  next &&
+                  !prev.max_youtube_videos_per_listing.unlimited &&
+                  prev.max_youtube_videos_per_listing.value <= 0
+                    ? { value: 2, unlimited: false }
+                    : prev.max_youtube_videos_per_listing,
+              }))
+            }
+          />
+        );
+      case 'max_youtube_videos_per_listing':
+        return (
+          <AddonDeltaQuotaRow
+            key={key}
+            quotaKey="max_youtube_videos_per_listing"
+            quota={state.max_youtube_videos_per_listing}
+            onChange={(q) =>
+              setState((prev) => ({
+                ...prev,
+                max_youtube_videos_per_listing: q,
+                allow_listing_youtube:
+                  q.unlimited || q.value > 0
+                    ? true
+                    : prev.allow_listing_youtube,
+              }))
             }
           />
         );
