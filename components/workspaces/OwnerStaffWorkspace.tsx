@@ -39,7 +39,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, useAuth } from '@/lib/store';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import { isUuid } from '@/lib/payments/types';
 import {
@@ -275,7 +275,7 @@ export default function OwnerStaffWorkspace({
   initialListingId,
 }: OwnerStaffWorkspaceProps) {
   const { confirm: confirmDialogAction, dialog: confirmDialogNode } =
-    useConfirmDialog();
+    useConfirmDialogState();
   const {
     currentUser,
     listings,
@@ -2058,7 +2058,7 @@ export default function OwnerStaffWorkspace({
           void handleCreateNewListingViaSupabase();
         }}
         data-testid="create-new-listing-btn"
-        className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
+        className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
       >
         <Plus className="h-3.5 w-3.5 shrink-0" />
         <span>
@@ -2078,7 +2078,7 @@ export default function OwnerStaffWorkspace({
   ) : undefined;
 
   return (
-    <div className="w-full max-w-7xl mx-auto min-w-0 overflow-x-clip py-2">
+    <div className="w-full max-w-7xl mx-auto min-w-0 overflow-x-clip px-3 sm:px-5 py-3">
       {/* Staff Plan Expired / Paused Graceful Notice */}
       {isStaffMode && isStaffDelegationPlanExpired && activeStaffAssignment && (
         <div

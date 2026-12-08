@@ -54,11 +54,37 @@ import {
 } from '@/lib/auth';
 import { clearLegacySupabaseLocalStorage } from '@/lib/supabase/client';
 
+function isChunkLoadError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = String((err as { name?: unknown }).name || '');
+  const msg = String((err as { message?: unknown }).message || '');
+  return (
+    name === 'ChunkLoadError' ||
+    /ChunkLoadError|Loading chunk .* failed|Failed to fetch dynamically imported module/i.test(
+      msg
+    )
+  );
+}
+
+async function loadWithChunkRetry<T>(loader: () => Promise<T>): Promise<T> {
+  try {
+    return await loader();
+  } catch (firstError) {
+    if (!isChunkLoadError(firstError)) {
+      throw firstError;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    return loader();
+  }
+}
+
 const DiscoveryWorkspace = dynamic(
   () =>
-    import('@/components/discovery/DiscoveryWorkspace').then((m) => ({
-      default: m.DiscoveryWorkspace,
-    })),
+    loadWithChunkRetry(() =>
+      import('@/components/discovery/DiscoveryWorkspace').then((m) => ({
+        default: m.DiscoveryWorkspace,
+      }))
+    ),
   {
     ssr: false,
     loading: () => (
@@ -71,41 +97,51 @@ const DiscoveryWorkspace = dynamic(
 
 const AuthModal = dynamic(
   () =>
-    import('@/components/auth/AuthModal').then((m) => ({
-      default: m.AuthModal,
-    })),
+    loadWithChunkRetry(() =>
+      import('@/components/auth/AuthModal').then((m) => ({
+        default: m.AuthModal,
+      }))
+    ),
   { ssr: false }
 );
 
 const ThemeSettingsModal = dynamic(
   () =>
-    import('@/components/shared/ThemeSettingsModal').then((m) => ({
-      default: m.ThemeSettingsModal,
-    })),
+    loadWithChunkRetry(() =>
+      import('@/components/shared/ThemeSettingsModal').then((m) => ({
+        default: m.ThemeSettingsModal,
+      }))
+    ),
   { ssr: false }
 );
 
 const HubWelcomeModal = dynamic(
   () =>
-    import('@/components/hub/HubWelcomeModal').then((m) => ({
-      default: m.HubWelcomeModal,
-    })),
+    loadWithChunkRetry(() =>
+      import('@/components/hub/HubWelcomeModal').then((m) => ({
+        default: m.HubWelcomeModal,
+      }))
+    ),
   { ssr: false }
 );
 
 const InteractiveTutorialOverlay = dynamic(
   () =>
-    import('@/components/tutorials/InteractiveTutorialOverlay').then((m) => ({
-      default: m.InteractiveTutorialOverlay,
-    })),
+    loadWithChunkRetry(() =>
+      import('@/components/tutorials/InteractiveTutorialOverlay').then((m) => ({
+        default: m.InteractiveTutorialOverlay,
+      }))
+    ),
   { ssr: false }
 );
 
 const AssistantWidget = dynamic(
   () =>
-    import('@/components/shared/AssistantWidget').then((m) => ({
-      default: m.AssistantWidget,
-    })),
+    loadWithChunkRetry(() =>
+      import('@/components/shared/AssistantWidget').then((m) => ({
+        default: m.AssistantWidget,
+      }))
+    ),
   { ssr: false }
 );
 
@@ -831,12 +867,14 @@ function AppShellInner({
         </div>
       )}
 
-      <ThemeSettingsModal
-        open={isThemeModalOpen}
-        onClose={() => setIsThemeModalOpen(false)}
-      />
+      {isThemeModalOpen && (
+        <ThemeSettingsModal
+          open={isThemeModalOpen}
+          onClose={() => setIsThemeModalOpen(false)}
+        />
+      )}
 
-      {!isStandaloneAuthPage && (
+      {!isStandaloneAuthPage && isAuthModalOpen && (
         <AuthModal
           open={isAuthModalOpen}
           onClose={() => setIsAuthModalOpen(false)}

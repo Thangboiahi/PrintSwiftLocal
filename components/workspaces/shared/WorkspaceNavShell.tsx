@@ -205,7 +205,7 @@ export function WorkspaceNavShell({
       data-console-drawer={!collapsed ? 'true' : 'false'}
       aria-label={navTitle}
       className={`${visibilityClass} sticky top-[calc(var(--header-visible-height,0px)+0.75rem)] h-[calc(100dvh-var(--header-visible-height,0px)-1.5rem)] max-h-[calc(100dvh-var(--header-visible-height,0px)-1.5rem)] z-[40] flex-col shrink-0 self-start overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs transition-[width,top] duration-200 ${
-        collapsed ? 'w-16' : 'w-64'
+        collapsed ? 'w-16' : 'w-60 xl:w-64'
       }`}
     >
       {/* Sticky Top Collapse / Expand Header (Never scrolls out of view) */}
@@ -555,7 +555,7 @@ export function WorkspaceNavShell({
       </div>
 
       {/* MAIN LAYOUT: Tablet/Desktop Independently Scrollable Sidebar + Content Pane */}
-      <div className="flex w-full min-w-0 items-start gap-5">
+      <div className="flex w-full min-w-0 max-w-full items-start gap-4 xl:gap-5">
         {/* TABLET (md .. <lg): Independently scrollable rail, defaults to collapsed w-16 (64px) */}
         {renderSidebar({
           collapsed: !isTabletExpanded,
@@ -564,7 +564,7 @@ export function WorkspaceNavShell({
           testId: `${testIdPrefix}-tablet-sidebar`,
         })}
 
-        {/* DESKTOP (lg+): Independently scrollable rail, defaults to expanded w-64 */}
+        {/* DESKTOP (lg+): Independently scrollable rail, defaults to expanded w-60 xl:w-64 */}
         {renderSidebar({
           collapsed: isDesktopCollapsed,
           onToggleCollapse: () => setIsDesktopCollapsed((prev) => !prev),
@@ -573,7 +573,7 @@ export function WorkspaceNavShell({
         })}
 
         {/* Active Workspace Pane */}
-        <div className="min-w-0 flex-1 max-w-full">{children}</div>
+        <div className="min-w-0 flex-1 max-w-full overflow-x-hidden">{children}</div>
       </div>
     </div>
   );

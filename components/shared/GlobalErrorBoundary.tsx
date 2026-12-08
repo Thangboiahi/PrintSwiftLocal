@@ -3,6 +3,20 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, Compass, Home, RotateCcw } from 'lucide-react';
 
+const CHUNK_RELOAD_GUARD_KEY = 'ps_chunk_error_last_reload_ms';
+
+function isChunkLoadError(error: Error | null | undefined): boolean {
+  if (!error) return false;
+  const name = String(error.name || '');
+  const message = String(error.message || '');
+  return (
+    name === 'ChunkLoadError' ||
+    /ChunkLoadError|Loading chunk .* failed|Failed to fetch dynamically imported module/i.test(
+      message
+    )
+  );
+}
+
 export interface GlobalErrorBoundaryProps {
   children: ReactNode;
   contextLabel?: string;
@@ -11,6 +25,7 @@ export interface GlobalErrorBoundaryProps {
 export interface GlobalErrorBoundaryState {
   hasError: boolean;
   errorMessage: string | null;
+  isChunkError: boolean;
 }
 
 export class GlobalErrorBoundary extends Component<
@@ -22,37 +37,57 @@ export class GlobalErrorBoundary extends Component<
     this.state = {
       hasError: false,
       errorMessage: null,
+      isChunkError: false,
     };
   }
 
   static getDerivedStateFromError(error: Error): GlobalErrorBoundaryState {
+    const chunkErr = isChunkLoadError(error);
     return {
       hasError: true,
-      errorMessage:
-        error?.message || 'An unexpected application error occurred.',
+      isChunkError: chunkErr,
+      errorMessage: chunkErr
+        ? 'A fresh update was deployed while this tab was open. Reload to load the latest files.'
+        : error?.message || 'An unexpected application error occurred.',
     };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
+    if (isChunkLoadError(error) && typeof window !== 'undefined') {
+      try {
+        const lastReloadRaw = window.sessionStorage.getItem(
+          CHUNK_RELOAD_GUARD_KEY
+        );
+        const lastReloadMs = lastReloadRaw ? Number(lastReloadRaw) : 0;
+        const now = Date.now();
+        if (!Number.isFinite(lastReloadMs) || now - lastReloadMs > 15_000) {
+          window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(now));
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // Ignore sessionStorage restrictions and fall through to fallback UI
+      }
+    }
     console.error('[GlobalErrorBoundary] Uncaught error:', error, errorInfo);
   }
 
   handleRetry = (): void => {
-    this.setState({ hasError: false, errorMessage: null });
+    this.setState({ hasError: false, errorMessage: null, isChunkError: false });
     if (typeof window !== 'undefined') {
       window.location.reload();
     }
   };
 
   handleGoHome = (): void => {
-    this.setState({ hasError: false, errorMessage: null });
+    this.setState({ hasError: false, errorMessage: null, isChunkError: false });
     if (typeof window !== 'undefined') {
       window.location.assign('/');
     }
   };
 
   handleGoExplore = (): void => {
-    this.setState({ hasError: false, errorMessage: null });
+    this.setState({ hasError: false, errorMessage: null, isChunkError: false });
     if (typeof window !== 'undefined') {
       window.location.assign('/explore');
     }
@@ -72,9 +107,11 @@ export class GlobalErrorBoundary extends Component<
               <AlertTriangle className="h-6 w-6" aria-hidden="true" />
             </div>
             <h1 className="text-lg font-bold tracking-tight text-[var(--ps-text)]">
-              {this.props.contextLabel
-                ? `${this.props.contextLabel} hit a snag`
-                : 'Something went wrong'}
+              {this.state.isChunkError
+                ? 'Refreshing app assets'
+                : this.props.contextLabel
+                  ? `${this.props.contextLabel} hit a snag`
+                  : 'Something went wrong'}
             </h1>
             <p className="mt-2 text-xs leading-relaxed text-[var(--ps-text-muted)]">
               {this.state.errorMessage ||

@@ -58,8 +58,13 @@ import {
   computeSavingsVsMonthlyPerDay,
   extractPlanDisplayPerks,
   formatPerDayPrice,
+  formatPeriodCycleSuffix,
   getPlanRoleVerticalBadge,
+  isStrictActiveAddonPlan,
+  isStrictPublicBasePlan,
+  normalizeStandardDurationDays,
   resolvePlanFormStateForDisplay,
+  sortPlansCanonical,
   type PlanDisplayPerk,
 } from '@/lib/subscriptions/plan-perks';
 import { useAuth } from '@/lib/auth';
@@ -97,11 +102,14 @@ export interface PublicComparisonPlan {
   info: string;
   price_inr: number;
   duration_days: number;
+  is_active: boolean;
+  is_archived: boolean;
   is_default_free: boolean;
   is_featured: boolean;
   is_popular: boolean;
   is_public_comparison: boolean;
   is_addon: boolean;
+  plan_scope?: string | null;
   addon_type: string | null;
   addon_duration_mode?: 'co_term_with_base' | 'independent_fixed' | 'user_choice';
   addon_applies_to?: 'account' | 'single_listing';
@@ -123,6 +131,7 @@ export interface PublicComparisonPlan {
   applicable_root_keys: string[];
   applicable_categories: string[];
   sort_order: number;
+  display_order?: number;
   entitlements: PlanEntitlements;
   prices: PublicPlanPriceTier[];
   roleVerticalBadge: string;
@@ -177,15 +186,19 @@ export function normalizePublicComparisonPlans(
 
   return rawPlans
     .filter((row) => {
-      if (row.is_active === false || row.is_archived === true) return false;
+      if (row.is_active !== true || row.is_archived === true) return false;
       const scope = String(row.target_scope || 'public');
       if (scope !== 'public') return false;
-      const isAddon = Boolean(row.is_addon);
-      if (!isAddon && row.is_public_comparison === false) return false;
       const slug = String(row.slug || '');
       const name = String(row.name || row.title || '');
       if (isRetiredStandaloneBulletinPlan(slug, name)) return false;
-      return true;
+
+      const strictBase = isStrictPublicBasePlan(row);
+      const strictAddon = isStrictActiveAddonPlan(row);
+      if (strictBase) {
+        return row.is_public_comparison !== false;
+      }
+      return strictAddon;
     })
     .map((row) => {
       const id = String(row.id || '');
@@ -195,7 +208,13 @@ export function normalizePublicComparisonPlans(
           ? (row.entitlements as Record<string, unknown>)
           : {};
       const isDefaultFree = Boolean(row.is_default_free);
-      const isAddon = Boolean(row.is_addon);
+      const isAddon = isStrictActiveAddonPlan(row);
+      const planScope =
+        typeof row.plan_scope === 'string' && row.plan_scope.trim()
+          ? row.plan_scope.trim()
+          : isAddon
+            ? 'addon_pack'
+            : 'base_plan';
       const addonType =
         typeof row.addon_type === 'string' && row.addon_type.trim()
           ? row.addon_type.trim()
@@ -300,6 +319,13 @@ export function normalizePublicComparisonPlans(
         true
       );
 
+      const sortedTierList = [...tierList].sort(
+        (a, b) =>
+          normalizeStandardDurationDays(a.duration_days, a.duration_label) -
+          normalizeStandardDurationDays(b.duration_days, b.duration_label)
+      );
+      const resolvedSortOrder = Number(row.sort_order ?? row.display_order ?? 999);
+
       return {
         id,
         slug: String(row.slug || ''),
@@ -312,11 +338,14 @@ export function normalizePublicComparisonPlans(
         ),
         price_inr: isDefaultFree ? 0 : Math.max(0, Number(row.price_inr || 0)),
         duration_days: Math.max(1, Number(row.duration_days || 30)),
+        is_active: row.is_active !== false,
+        is_archived: Boolean(row.is_archived),
         is_default_free: isDefaultFree,
         is_featured: Boolean(row.is_featured),
         is_popular: !isDefaultFree && Boolean(row.is_popular),
         is_public_comparison: row.is_public_comparison !== false,
         is_addon: isAddon,
+        plan_scope: planScope,
         addon_type: addonType,
         addon_duration_mode: addonDurationMode,
         addon_applies_to: addonAppliesTo,
@@ -344,7 +373,8 @@ export function normalizePublicComparisonPlans(
         applicable_categories: Array.isArray(row.applicable_categories)
           ? (row.applicable_categories as string[])
           : ['*'],
-        sort_order: Number(row.sort_order ?? row.display_order ?? 100),
+        sort_order: Number.isFinite(resolvedSortOrder) ? resolvedSortOrder : 999,
+        display_order: Number(row.display_order ?? resolvedSortOrder),
         entitlements: {
           ...ent,
           max_gallery_photos: galleryCap,
@@ -366,201 +396,167 @@ export function normalizePublicComparisonPlans(
                 : bulletinQuota,
           },
         },
-        prices: tierList.length > 0 ? tierList : [fallbackTier],
+        prices: sortedTierList.length > 0 ? sortedTierList : [fallbackTier],
         roleVerticalBadge,
         displayPerks,
         planState: hydratedState,
       };
     })
-    .sort((a, b) => {
-      if (a.is_default_free !== b.is_default_free) {
-        return a.is_default_free ? -1 : 1;
-      }
-      if (a.sort_order !== b.sort_order) {
-        return a.sort_order - b.sort_order;
-      }
-      return a.price_inr - b.price_inr;
-    });
+    .sort(sortPlansCanonical);
 }
 
-const SEEDED_FALLBACK_ADDONS: Array<{
-  slug: string;
-  title: string;
-  addon_type: string;
-  alt_types: string[];
-  price_inr: number;
-  duration_days: number;
-  info: string;
-  badge: string;
-  addon_duration_mode: 'co_term_with_base' | 'independent_fixed' | 'user_choice';
-  eligible_base_scope: 'any_including_free' | 'paid_base_only' | 'specific_plans';
-  max_stack_qty: number;
-}> = [
-  {
-    slug: 'addon-extra-storefront',
-    title: '+1 Extra Business Storefront',
-    addon_type: 'storefront_slot',
-    alt_types: ['extra_storefront'],
-    price_inr: 199,
-    duration_days: 30,
-    info: 'Add 1 extra active permanent business storefront slot on top of any plan.',
-    badge: '+1 Storefront Slot',
-    addon_duration_mode: 'co_term_with_base',
-    eligible_base_scope: 'any_including_free',
-    max_stack_qty: 5,
-  },
-  {
-    slug: 'addon-counter-pos',
-    title: 'Counter POS Desk',
-    addon_type: 'pos_desk',
-    alt_types: ['counter_pos'],
-    price_inr: 149,
-    duration_days: 30,
-    info: 'Unlock Counter POS billing & 80mm thermal receipts on any storefront.',
-    badge: 'POS Billing & Receipts',
-    addon_duration_mode: 'co_term_with_base',
-    eligible_base_scope: 'any_including_free',
-    max_stack_qty: 1,
-  },
-  {
-    slug: 'addon-extra-staff-3',
-    title: '+3 Extra Staff Seats',
-    addon_type: 'staff_seats',
-    alt_types: ['extra_staff'],
-    price_inr: 149,
-    duration_days: 30,
-    info: 'Add 3 delegated staff member seats with role-based permissions.',
-    badge: '+3 Team Seats',
-    addon_duration_mode: 'co_term_with_base',
-    eligible_base_scope: 'any_including_free',
-    max_stack_qty: 5,
-  },
-  {
-    slug: 'addon-print-suite',
-    title: 'Online Print Ordering',
-    addon_type: 'print_ordering',
-    alt_types: ['print_suite'],
-    price_inr: 149,
-    duration_days: 30,
-    info: 'Enable online document & custom print ordering for your business.',
-    badge: 'Print & Digital Suite',
-    addon_duration_mode: 'co_term_with_base',
-    eligible_base_scope: 'any_including_free',
-    max_stack_qty: 1,
-  },
-  {
-    slug: 'addon-property-pack-5',
-    title: 'Property Pack (+5 Real Estate Slots)',
-    addon_type: 'property_pack',
-    alt_types: ['real_estate_pack'],
-    price_inr: 499,
-    duration_days: 30,
-    info: 'Unlock 5 active Real Estate property slots (reusable when sold or rented).',
-    badge: '+5 Property Slots',
-    addon_duration_mode: 'co_term_with_base',
-    eligible_base_scope: 'any_including_free',
-    max_stack_qty: 5,
-  },
-];
+function inferBillingCycleFromDays(days: number): PricingBillingCycle {
+  if (days >= 350) return 'yearly';
+  if (days >= 80 && days <= 100) return 'quarterly';
+  return 'monthly';
+}
 
-function resolvePriceForCycle(
-  plan: PublicComparisonPlan,
-  cycle: PricingBillingCycle
-): {
+function getActivePlanSlabs(plan: PublicComparisonPlan): PublicPlanPriceTier[] {
+  if (plan.is_default_free) return [];
+  const active = (plan.prices || []).filter(
+    (p) => p.is_active !== false && Number(p.price_inr) > 0 && Number(p.duration_days) > 0
+  );
+  return [...active].sort(
+    (a, b) =>
+      normalizeStandardDurationDays(a.duration_days, a.duration_label) -
+      normalizeStandardDurationDays(b.duration_days, b.duration_label)
+  );
+}
+
+function findMonthlyBaselinePrice(plan: PublicComparisonPlan): number {
+  const slabs = getActivePlanSlabs(plan);
+  const monthlySlab = slabs.find(
+    (p) =>
+      p.billing_cycle === 'monthly' ||
+      /month/i.test(p.duration_label) ||
+      normalizeStandardDurationDays(p.duration_days, p.duration_label) ===
+        DAYS_PER_MONTH
+  );
+  if (monthlySlab) return monthlySlab.price_inr;
+  if (normalizeStandardDurationDays(plan.duration_days) === DAYS_PER_MONTH) {
+    return Math.max(0, Number(plan.price_inr || 0));
+  }
+  return 0;
+}
+
+interface ResolvedCyclePriceMeta {
   priceInr: number;
   perDayInr: number;
   perDayLabel: string;
   durationLabel: string;
+  shortPeriodTag: string;
   durationDays: number;
   savingsPercent: number;
-} {
+  matchedSlabId: string | null;
+  effectiveCycle: PricingBillingCycle;
+}
+
+function resolvePriceForSlab(
+  plan: PublicComparisonPlan,
+  slab: PublicPlanPriceTier
+): ResolvedCyclePriceMeta {
+  const days = normalizeStandardDurationDays(slab.duration_days, slab.duration_label);
+  const monthlyBaseline = findMonthlyBaselinePrice(plan);
+  const savings =
+    monthlyBaseline > 0 && days > DAYS_PER_MONTH
+      ? computeSavingsVsMonthlyPerDay(
+          slab.price_inr,
+          days,
+          monthlyBaseline,
+          DAYS_PER_MONTH,
+          slab.duration_label
+        )
+      : 0;
+  return {
+    priceInr: slab.price_inr,
+    perDayInr: computePerDayPrice(slab.price_inr, days, slab.duration_label),
+    perDayLabel: formatPerDayPrice(slab.price_inr, days, slab.duration_label),
+    durationLabel: formatPeriodCycleSuffix(days, slab.duration_label, false),
+    shortPeriodTag: `${days}d`,
+    durationDays: days,
+    savingsPercent: savings,
+    matchedSlabId: slab.id,
+    effectiveCycle: inferBillingCycleFromDays(days),
+  };
+}
+
+function resolvePriceForCycle(
+  plan: PublicComparisonPlan,
+  cycle: PricingBillingCycle,
+  overrideSlabId?: string | null
+): ResolvedCyclePriceMeta {
   if (plan.is_default_free) {
     return {
       priceInr: 0,
       perDayInr: 0,
       perDayLabel: '₹0 / day',
-      durationLabel: 'Free Forever',
+      durationLabel: 'Forever',
+      shortPeriodTag: 'Free',
       durationDays: DAYS_PER_MONTH,
       savingsPercent: 0,
+      matchedSlabId: null,
+      effectiveCycle: 'monthly',
     };
   }
 
-  const monthlyTier =
-    plan.prices.find(
-      (p) =>
-        p.billing_cycle === 'monthly' ||
-        /month/i.test(p.duration_label) ||
-        (p.duration_days >= 25 && p.duration_days <= 35)
-    ) ||
-    plan.prices.find((p) => p.is_default) ||
-    plan.prices[0];
+  const slabs = getActivePlanSlabs(plan);
 
-  const baseMonthlyPrice = Math.max(
-    0,
-    Number(monthlyTier?.price_inr ?? plan.price_inr ?? 0)
-  );
-
-  if (cycle === 'monthly') {
-    return {
-      priceInr: baseMonthlyPrice,
-      perDayInr: computePerDayPrice(baseMonthlyPrice, DAYS_PER_MONTH, 'Monthly'),
-      perDayLabel: formatPerDayPrice(baseMonthlyPrice, DAYS_PER_MONTH, 'Monthly'),
-      durationLabel: '/ month (30d)',
-      durationDays: DAYS_PER_MONTH,
-      savingsPercent: 0,
-    };
+  if (overrideSlabId) {
+    const exactOverride = slabs.find((s) => s.id === overrideSlabId);
+    if (exactOverride) {
+      return resolvePriceForSlab(plan, exactOverride);
+    }
   }
 
-  if (cycle === 'quarterly') {
-    const qTier = plan.prices.find(
-      (p) =>
-        p.billing_cycle === 'quarterly' ||
-        /quarter/i.test(p.duration_label) ||
-        (p.duration_days >= 80 && p.duration_days <= 100)
-    );
-    const priceInr = qTier
-      ? qTier.price_inr
-      : Math.round(baseMonthlyPrice * 3 * 0.9);
-    const savings = computeSavingsVsMonthlyPerDay(
-      priceInr,
-      DAYS_PER_QUARTER,
-      baseMonthlyPrice,
-      DAYS_PER_MONTH,
-      qTier?.duration_label || 'Quarterly'
-    );
-    return {
-      priceInr,
-      perDayInr: computePerDayPrice(priceInr, DAYS_PER_QUARTER, 'Quarterly'),
-      perDayLabel: formatPerDayPrice(priceInr, DAYS_PER_QUARTER, 'Quarterly'),
-      durationLabel: '/ quarter (90d)',
-      durationDays: DAYS_PER_QUARTER,
-      savingsPercent: savings,
-    };
+  const targetDays =
+    cycle === 'yearly'
+      ? DAYS_PER_YEAR
+      : cycle === 'quarterly'
+        ? DAYS_PER_QUARTER
+        : DAYS_PER_MONTH;
+
+  const exactMatch = slabs.find((p) => {
+    const d = normalizeStandardDurationDays(p.duration_days, p.duration_label);
+    if (cycle === 'monthly') {
+      return p.billing_cycle === 'monthly' || d === DAYS_PER_MONTH;
+    }
+    if (cycle === 'quarterly') {
+      return p.billing_cycle === 'quarterly' || d === DAYS_PER_QUARTER;
+    }
+    return p.billing_cycle === 'yearly' || d >= 350;
+  });
+
+  if (exactMatch) {
+    return resolvePriceForSlab(plan, exactMatch);
   }
 
-  const yTier = plan.prices.find(
-    (p) =>
-      p.billing_cycle === 'yearly' ||
-      /annual|year/i.test(p.duration_label) ||
-      p.duration_days >= 350
-  );
-  const priceInr = yTier
-    ? yTier.price_inr
-    : Math.round(baseMonthlyPrice * 12 * 0.8);
-  const savings = computeSavingsVsMonthlyPerDay(
-    priceInr,
-    DAYS_PER_YEAR,
-    baseMonthlyPrice,
-    DAYS_PER_MONTH,
-    yTier?.duration_label || 'Annual (360d)'
-  );
+  // Graceful fallback to closest active configured slab (or default slab) if this plan lacks the chosen cycle
+  if (slabs.length > 0) {
+    const closest = [...slabs].sort((a, b) => {
+      const distA = Math.abs(
+        normalizeStandardDurationDays(a.duration_days, a.duration_label) - targetDays
+      );
+      const distB = Math.abs(
+        normalizeStandardDurationDays(b.duration_days, b.duration_label) - targetDays
+      );
+      if (distA !== distB) return distA - distB;
+      return a.is_default ? -1 : b.is_default ? 1 : 0;
+    })[0];
+    return resolvePriceForSlab(plan, closest);
+  }
+
+  const fallbackDays = normalizeStandardDurationDays(plan.duration_days || DAYS_PER_MONTH);
+  const fallbackPrice = Math.max(0, Number(plan.price_inr || 0));
   return {
-    priceInr,
-    perDayInr: computePerDayPrice(priceInr, DAYS_PER_YEAR, 'Annual (360d)'),
-    perDayLabel: formatPerDayPrice(priceInr, DAYS_PER_YEAR, 'Annual (360d)'),
-    durationLabel: '/ year (360d)',
-    durationDays: DAYS_PER_YEAR,
-    savingsPercent: savings,
+    priceInr: fallbackPrice,
+    perDayInr: computePerDayPrice(fallbackPrice, fallbackDays),
+    perDayLabel: formatPerDayPrice(fallbackPrice, fallbackDays),
+    durationLabel: formatPeriodCycleSuffix(fallbackDays, null, false),
+    shortPeriodTag: `${fallbackDays}d`,
+    durationDays: fallbackDays,
+    savingsPercent: 0,
+    matchedSlabId: null,
+    effectiveCycle: inferBillingCycleFromDays(fallbackDays),
   };
 }
 
@@ -579,6 +575,12 @@ export function PricingComparisonClient({
   const [isLoading, setIsLoading] = useState(initialPlans.length === 0);
   const [billingCycle, setBillingCycle] =
     useState<PricingBillingCycle>(initialBillingCycle || 'monthly');
+  const [cardSlabOverrides, setCardSlabOverrides] = useState<
+    Record<string, string>
+  >({});
+  const [comparisonPeriod, setComparisonPeriod] = useState<
+    PricingBillingCycle | 'all'
+  >(initialBillingCycle || 'monthly');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
   const [isTrialEligible, setIsTrialEligible] = useState<boolean>(false);
   const [startingTrialPlanId, setStartingTrialPlanId] = useState<string | null>(
@@ -602,6 +604,12 @@ export function PricingComparisonClient({
     Record<string, boolean>
   >({});
   const [showMobileMatrix, setShowMobileMatrix] = useState(false);
+
+  const handleGlobalBillingCycleChange = (nextCycle: PricingBillingCycle) => {
+    setBillingCycle(nextCycle);
+    setCardSlabOverrides({});
+    setComparisonPeriod(nextCycle);
+  };
 
   const canOpenOwnerPlansDesk =
     role === 'owner' || role === 'admin' || role === 'super_admin';
@@ -652,7 +660,7 @@ export function PricingComparisonClient({
         supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_popular, is_public_comparison, is_addon, addon_type, addon_duration_mode, addon_applies_to, max_stack_qty, eligible_base_scope, prorate_coterm, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, max_real_estate_listings, applicable_roles, applicable_root_keys, applicable_categories, sort_order, display_order, entitlements, features, limits, highlights'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_popular, is_public_comparison, is_addon, plan_scope, addon_type, addon_duration_mode, addon_applies_to, max_stack_qty, eligible_base_scope, prorate_coterm, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, max_real_estate_listings, applicable_roles, applicable_root_keys, applicable_categories, sort_order, display_order, entitlements, features, limits, highlights'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -668,7 +676,7 @@ export function PricingComparisonClient({
         const fallbackRes = await supabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, target_scope, trial_days, max_monthly_posts, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_addon, plan_scope, target_scope, trial_days, max_monthly_posts, can_use_pos, applicable_roles, applicable_categories, sort_order, display_order, entitlements'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true });
@@ -734,10 +742,16 @@ export function PricingComparisonClient({
     }
   };
 
-  const handleSubscribeCheckout = async (plan: PublicComparisonPlan) => {
+  const handleSubscribeCheckout = async (
+    plan: PublicComparisonPlan,
+    overrideSlabId?: string | null
+  ) => {
+    const cycleMeta = resolvePriceForCycle(plan, billingCycle, overrideSlabId);
+    const checkoutCycle = cycleMeta.effectiveCycle;
+
     if (!user) {
       router.push(
-        `/login?next=${encodeURIComponent(`/pricing?plan=${plan.slug}&cycle=${billingCycle}`)}`
+        `/login?next=${encodeURIComponent(`/pricing?plan=${plan.slug}&cycle=${checkoutCycle}`)}`
       );
       return;
     }
@@ -750,7 +764,6 @@ export function PricingComparisonClient({
       return;
     }
 
-    const cycleMeta = resolvePriceForCycle(plan, billingCycle);
     setCheckingOutPlanId(plan.id);
     try {
       const {
@@ -770,7 +783,7 @@ export function PricingComparisonClient({
         body: JSON.stringify({
           purpose: 'bulletin_subscription',
           planId: plan.id,
-          billingCycle,
+          billingCycle: checkoutCycle,
         }),
       });
 
@@ -788,7 +801,7 @@ export function PricingComparisonClient({
       }
 
       setPaymentModalMeta({
-        title: `${plan.title} (${billingCycle})`,
+        title: `${plan.title} (${cycleMeta.shortPeriodTag})`,
         subtitle: `₹${cycleMeta.priceInr.toLocaleString('en-IN')} · ${cycleMeta.durationDays} days`,
         upiId: json.upi_id,
         upiPayeeName: json.upi_payee_name,
@@ -823,9 +836,12 @@ export function PricingComparisonClient({
     []
   );
 
-  // Main comparison grid focuses strictly on Base Plans (is_addon !== true)
+  // Strictly isolated Base Plans (never leaks Add-Ons or archived plans)
   const basePlans = useMemo(
-    () => plans.filter((p) => !p.is_addon),
+    () =>
+      plans
+        .filter((p) => isStrictPublicBasePlan(p) && p.is_public_comparison !== false)
+        .sort(sortPlansCanonical),
     [plans]
   );
 
@@ -840,94 +856,74 @@ export function PricingComparisonClient({
     );
   }, [basePlans, selectedRoleFilter]);
 
-  // Stackable Add-Ons (live DB is_addon = true plans merged with canonical seeded add-ons)
+  // Strictly isolated live active Stackable Add-Ons (hidden completely if 0 active exist)
   const stackableAddons = useMemo(() => {
-    const liveAddons = plans.filter((p) => p.is_addon);
-    const liveBySlug = new Map(
-      liveAddons.map((a) => [a.slug.toLowerCase(), a])
-    );
-    const liveByType = new Map(
-      liveAddons
-        .filter((a) => Boolean(a.addon_type))
-        .map((a) => [String(a.addon_type).toLowerCase(), a])
-    );
+    const ADDON_BADGE_MAP: Record<string, string> = {
+      storefront_slot: '+Storefront Slot',
+      extra_storefront: '+Storefront Slot',
+      pos_desk: 'POS Billing & Receipts',
+      counter_pos: 'POS Billing & Receipts',
+      staff_seats: 'Team Seats',
+      extra_staff: 'Team Seats',
+      print_ordering: 'Print & Digital Suite',
+      print_suite: 'Print & Digital Suite',
+      property_pack: 'Property Slots',
+      real_estate_pack: 'Property Slots',
+      catalogue_items: 'Catalogue Items',
+      boost: 'Spotlight Boost',
+    };
 
-    const merged: Array<{
-      id: string;
-      slug: string;
-      title: string;
-      addon_type: string;
-      price_inr: number;
-      duration_days: number;
-      info: string;
-      badge: string;
-      addon_duration_mode: 'co_term_with_base' | 'independent_fixed' | 'user_choice';
-      addon_applies_to: 'account' | 'single_listing';
-      eligible_base_scope: 'any_including_free' | 'paid_base_only' | 'specific_plans';
-      max_stack_qty: number;
-      livePlan: PublicComparisonPlan | null;
-    }> = [];
-
-    const usedLiveIds = new Set<string>();
-    for (const seed of SEEDED_FALLBACK_ADDONS) {
-      const matched =
-        liveBySlug.get(seed.slug.toLowerCase()) ||
-        liveByType.get(seed.addon_type.toLowerCase()) ||
-        seed.alt_types.map((t) => liveByType.get(t)).find(Boolean) ||
-        null;
-      if (matched) usedLiveIds.add(matched.id);
-      merged.push({
-        id: matched?.id || seed.slug,
-        slug: matched?.slug || seed.slug,
-        title: matched?.title || seed.title,
-        addon_type: matched?.addon_type || seed.addon_type,
-        price_inr: matched?.price_inr ?? seed.price_inr,
-        duration_days: matched?.duration_days ?? seed.duration_days,
-        info: matched?.info || seed.info,
-        badge: seed.badge,
-        addon_duration_mode:
-          matched?.addon_duration_mode ?? seed.addon_duration_mode,
-        addon_applies_to: matched?.addon_applies_to ?? 'account',
-        eligible_base_scope:
-          matched?.eligible_base_scope ?? seed.eligible_base_scope,
-        max_stack_qty: matched?.max_stack_qty ?? seed.max_stack_qty,
-        livePlan: matched,
+    return plans
+      .filter((p) => isStrictActiveAddonPlan(p))
+      .sort(sortPlansCanonical)
+      .map((liveAddon) => {
+        const normType = String(liveAddon.addon_type || 'custom').toLowerCase();
+        return {
+          id: liveAddon.id,
+          slug: liveAddon.slug,
+          title: liveAddon.title,
+          addon_type: liveAddon.addon_type || 'custom',
+          price_inr: liveAddon.price_inr,
+          duration_days: normalizeStandardDurationDays(liveAddon.duration_days),
+          info: liveAddon.info,
+          badge: ADDON_BADGE_MAP[normType] || 'Stackable Add-On',
+          addon_duration_mode:
+            liveAddon.addon_duration_mode ?? 'co_term_with_base',
+          addon_applies_to: liveAddon.addon_applies_to ?? 'account',
+          eligible_base_scope:
+            liveAddon.eligible_base_scope ?? 'any_including_free',
+          max_stack_qty: liveAddon.max_stack_qty ?? 1,
+          livePlan: liveAddon,
+        };
       });
-    }
-
-    for (const extraLive of liveAddons) {
-      if (usedLiveIds.has(extraLive.id)) continue;
-      merged.push({
-        id: extraLive.id,
-        slug: extraLive.slug,
-        title: extraLive.title,
-        addon_type: extraLive.addon_type || 'custom',
-        price_inr: extraLive.price_inr,
-        duration_days: extraLive.duration_days,
-        info: extraLive.info,
-        badge: 'Stackable Add-On',
-        addon_duration_mode:
-          extraLive.addon_duration_mode ?? 'co_term_with_base',
-        addon_applies_to: extraLive.addon_applies_to ?? 'account',
-        eligible_base_scope:
-          extraLive.eligible_base_scope ?? 'any_including_free',
-        max_stack_qty: extraLive.max_stack_qty ?? 1,
-        livePlan: extraLive,
-      });
-    }
-
-    return merged;
   }, [plans]);
 
+  // Dynamically compute real max savings % across actual configured active slabs
   const maxSavingsByCycle = useMemo(() => {
-    let maxQuarterly = 10;
-    let maxYearly = 20;
+    let maxQuarterly = 0;
+    let maxYearly = 0;
     for (const p of basePlans) {
       if (p.is_default_free) continue;
-      const q = resolvePriceForCycle(p, 'quarterly');
-      const y = resolvePriceForCycle(p, 'yearly');
-      if (q.savingsPercent > maxQuarterly) maxQuarterly = q.savingsPercent;
-      if (y.savingsPercent > maxYearly) maxYearly = y.savingsPercent;
+      const slabs = getActivePlanSlabs(p);
+      const qSlab = slabs.find(
+        (s) =>
+          s.billing_cycle === 'quarterly' ||
+          normalizeStandardDurationDays(s.duration_days, s.duration_label) ===
+            DAYS_PER_QUARTER
+      );
+      if (qSlab) {
+        const q = resolvePriceForSlab(p, qSlab);
+        if (q.savingsPercent > maxQuarterly) maxQuarterly = q.savingsPercent;
+      }
+      const ySlab = slabs.find(
+        (s) =>
+          s.billing_cycle === 'yearly' ||
+          normalizeStandardDurationDays(s.duration_days, s.duration_label) >= 350
+      );
+      if (ySlab) {
+        const y = resolvePriceForSlab(p, ySlab);
+        if (y.savingsPercent > maxYearly) maxYearly = y.savingsPercent;
+      }
     }
     return { quarterly: maxQuarterly, yearly: maxYearly };
   }, [basePlans]);
@@ -944,14 +940,25 @@ export function PricingComparisonClient({
       return prices.length > 0 ? Math.min(...prices) : cfg.min_cap_inr;
     };
 
+    const reUniqueDays = Array.from(
+      new Set([
+        ...rentCfg.duration_slabs.map((s) => s.days).filter((d) => d > 0),
+        ...saleCfg.duration_slabs.map((s) => s.days).filter((d) => d > 0),
+      ])
+    ).sort((a, b) => a - b);
+
+    const reDetail =
+      reUniqueDays.length > 0
+        ? `Single-property visibility passes (${reUniqueDays.join(', ')} days) — pay only when you publish, or unlock reusable slots via Paid Plans & Property Add-Ons.`
+        : 'Single-property visibility passes — pay only when you publish, or unlock reusable slots via Paid Plans & Property Add-Ons.';
+
     return [
       {
         id: 'real_estate',
         title: 'Real Estate (Sale / Rent)',
         icon: Home,
         startingLabel: `From ₹${minSlabPrice(rentCfg)} (Rent) · ₹${minSlabPrice(saleCfg)} (Sale)`,
-        detail:
-          'Single-property Pay-Per passes for 15, 30, 60, or 90 days — or unlock reusable slots via Paid Plans & Property Pack Add-On.',
+        detail: reDetail,
         slabs: [
           ...rentCfg.duration_slabs.slice(0, 2).map((s) => `Rent ${s.days}d: ₹${s.price_inr}`),
           ...saleCfg.duration_slabs.slice(0, 2).map((s) => `Sale ${s.days}d: ₹${s.price_inr}`),
@@ -999,7 +1006,11 @@ export function PricingComparisonClient({
           <div className="space-y-2 max-w-2xl">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-3 py-1 text-xs font-extrabold text-[var(--ps-accent)]">
               <Crown className="h-3.5 w-3.5" />
-              <span>Base Plans + Stackable Add-Ons + Pay-Per Passes</span>
+              <span>
+                {stackableAddons.length > 0
+                  ? 'Base Plans + Stackable Add-Ons + Pay-Per Passes'
+                  : 'Base Plans + Pay-Per Passes'}
+              </span>
             </span>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--ps-text)]">
               Simple, Transparent Pricing for Local Growth
@@ -1008,22 +1019,29 @@ export function PricingComparisonClient({
               Every plan powers your permanent business storefronts, dedicated{' '}
               <strong>Real Estate slots</strong>,{' '}
               <strong>Shop &amp; Food</strong> catalogues (active items plus extra saved drafts), and monthly{' '}
-              <strong>Community Bulletin</strong> posts — or stack modular{' '}
-              <a
-                href="#addons"
-                className="font-bold text-[var(--ps-accent)] underline underline-offset-2"
-              >
-                Add-Ons
-              </a>{' '}
-              on top of any tier.
+              <strong>Community Bulletin</strong> posts
+              {stackableAddons.length > 0 ? (
+                <>
+                  {' '}— or stack modular{' '}
+                  <a
+                    href="#addons"
+                    className="font-bold text-[var(--ps-accent)] underline underline-offset-2"
+                  >
+                    Add-Ons
+                  </a>{' '}
+                  on top of any tier.
+                </>
+              ) : (
+                '.'
+              )}
             </p>
           </div>
 
-          {/* Billing Cycle Toggle + 30d/360d Standardized Note */}
-          <div className="flex flex-col items-start lg:items-end gap-1.5 self-start lg:self-auto">
+          {/* Single-Row Compact Billing Cycle Toggle + 30d/360d Standardized Note */}
+          <div className="flex flex-col items-start lg:items-end gap-1.5 self-start lg:self-auto max-w-full">
             <div
               data-testid="pricing-billing-cycle-toggle"
-              className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1.5"
+              className="inline-flex flex-nowrap items-center gap-1 max-w-full overflow-x-auto no-scrollbar rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
             >
               {(
                 [
@@ -1033,7 +1051,7 @@ export function PricingComparisonClient({
                     label: 'Quarterly (90d)',
                     badge:
                       maxSavingsByCycle.quarterly > 0
-                        ? `Save up to ${maxSavingsByCycle.quarterly}%`
+                        ? `-${maxSavingsByCycle.quarterly}%`
                         : null,
                   },
                   {
@@ -1041,7 +1059,7 @@ export function PricingComparisonClient({
                     label: 'Annual (360d)',
                     badge:
                       maxSavingsByCycle.yearly > 0
-                        ? `Save up to ${maxSavingsByCycle.yearly}%`
+                        ? `-${maxSavingsByCycle.yearly}%`
                         : null,
                   },
                 ] as const
@@ -1052,8 +1070,8 @@ export function PricingComparisonClient({
                     key={opt.id}
                     type="button"
                     data-testid={`pricing-cycle-${opt.id}`}
-                    onClick={() => setBillingCycle(opt.id)}
-                    className={`h-9 rounded-xl px-3.5 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    onClick={() => handleGlobalBillingCycleChange(opt.id)}
+                    className={`h-9 shrink-0 whitespace-nowrap rounded-xl px-2.5 sm:px-3 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                       active
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1062,7 +1080,7 @@ export function PricingComparisonClient({
                     <span>{opt.label}</span>
                     {opt.badge && (
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
                           active
                             ? 'bg-black/20 text-[var(--ps-accent-fg)]'
                             : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
@@ -1138,7 +1156,9 @@ export function PricingComparisonClient({
           className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
         >
           {filteredPlans.map((plan) => {
-            const cycleMeta = resolvePriceForCycle(plan, billingCycle);
+            const activeSlabs = getActivePlanSlabs(plan);
+            const cardOverrideId = cardSlabOverrides[plan.id] || null;
+            const cycleMeta = resolvePriceForCycle(plan, billingCycle, cardOverrideId);
             const isHighlightedFromUrl =
               Boolean(initialPlanSlug) &&
               plan.slug.toLowerCase() === initialPlanSlug?.toLowerCase();
@@ -1192,34 +1212,74 @@ export function PricingComparisonClient({
                     </p>
                   </div>
 
-                  {/* Price Block: Per-Day Cost as Primary Anchor + Cycle Total */}
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-1.5">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="font-mono text-2xl sm:text-3xl font-extrabold tabular-nums text-[var(--ps-text)]">
-                        {cycleMeta.perDayLabel}
-                      </span>
-                      {cycleMeta.savingsPercent > 0 && (
-                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
-                          Save {cycleMeta.savingsPercent}% vs Monthly
+                  {/* Price Block: Period Total Primary Headline + Per-Day Secondary Sub-line + Per-Card Period Selector */}
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-baseline gap-1.5">
+                        <span className="font-mono text-2xl sm:text-3xl font-extrabold tabular-nums tracking-tight text-[var(--ps-text)]">
+                          {plan.is_default_free
+                            ? 'Free'
+                            : `₹${cycleMeta.priceInr.toLocaleString('en-IN')}`}
                         </span>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between gap-2 text-xs text-[var(--ps-text-muted)]">
-                      <span>
-                        {plan.is_default_free ? (
-                          <strong className="font-semibold text-emerald-700 dark:text-emerald-300">
-                            Free Forever
-                          </strong>
-                        ) : (
-                          <>
-                            <strong className="font-mono font-bold text-[var(--ps-text)]">
-                              ₹{cycleMeta.priceInr.toLocaleString('en-IN')}
-                            </strong>{' '}
-                            {cycleMeta.durationLabel}
-                          </>
+                        <span className="text-xs font-medium text-[var(--ps-text-muted)]">
+                          {cycleMeta.durationLabel}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-[var(--ps-accent)]">
+                          {cycleMeta.perDayLabel}
+                        </span>
+                        {cycleMeta.savingsPercent > 0 && (
+                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                            -{cycleMeta.savingsPercent}%
+                          </span>
                         )}
-                      </span>
+                      </div>
                     </div>
+
+                    {!plan.is_default_free && activeSlabs.length >= 2 && (
+                      <div
+                        role="group"
+                        aria-label={`${plan.title} billing periods`}
+                        data-testid={`pricing-card-period-switcher-${plan.slug}`}
+                        className="flex flex-wrap items-center gap-1 pt-2 border-t border-[var(--ps-border)]/70"
+                      >
+                        {activeSlabs.map((slab) => {
+                          const slabMeta = resolvePriceForSlab(plan, slab);
+                          const isSelected = cycleMeta.matchedSlabId === slab.id;
+                          return (
+                            <button
+                              key={slab.id}
+                              type="button"
+                              onClick={() =>
+                                setCardSlabOverrides((prev) => ({
+                                  ...prev,
+                                  [plan.id]: slab.id,
+                                }))
+                              }
+                              className={`h-7 rounded-lg px-2 text-[10.5px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                              }`}
+                            >
+                              <span>{slabMeta.shortPeriodTag}</span>
+                              {slabMeta.savingsPercent > 0 && (
+                                <span
+                                  className={`text-[9.5px] font-extrabold ${
+                                    isSelected
+                                      ? 'opacity-90'
+                                      : 'text-emerald-700 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  -{slabMeta.savingsPercent}%
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   {/* Dynamic Enabled Perks & Quotas Only */}
@@ -1289,7 +1349,9 @@ export function PricingComparisonClient({
                   <button
                     type="button"
                     disabled={checkingOutPlanId === plan.id}
-                    onClick={() => void handleSubscribeCheckout(plan)}
+                    onClick={() =>
+                      void handleSubscribeCheckout(plan, cycleMeta.matchedSlabId)
+                    }
                     data-testid={`pricing-card-cta-${plan.slug}`}
                     className={`h-9 w-full rounded-xl px-4 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-60 ${
                       isPopularPaid || isHighlightedFromUrl
@@ -1316,7 +1378,7 @@ export function PricingComparisonClient({
                     <Link
                       href={`/workspace/owner?tab=plans_trials&plan=${encodeURIComponent(
                         plan.slug
-                      )}&cycle=${encodeURIComponent(billingCycle)}`}
+                      )}&cycle=${encodeURIComponent(cycleMeta.effectiveCycle)}`}
                       className="block text-center text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)]"
                     >
                       Manage quotas in Owner Desk →
@@ -1397,17 +1459,50 @@ export function PricingComparisonClient({
             data-testid="pricing-comparison-matrix"
             className="rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden shadow-2xs"
           >
-            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Layers className="h-4 w-4 text-[var(--ps-accent)]" />
-                <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
-                  Side-by-Side Plan Comparison Matrix
-                </h2>
-              </div>
-              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
-                <span className="hidden md:inline text-xs text-[var(--ps-text-muted)]">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--ps-border)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-[var(--ps-accent)]" />
+                  <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
+                    Side-by-Side Plan Comparison
+                  </h2>
+                </div>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
                   {STANDARD_DURATION_NOTE}
-                </span>
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto">
+                <div
+                  role="group"
+                  aria-label="Comparison billing period"
+                  data-testid="pricing-comparison-period-switcher"
+                  className="inline-flex flex-nowrap items-center gap-1 max-w-full overflow-x-auto no-scrollbar rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
+                >
+                  {(
+                    [
+                      { id: 'monthly', label: 'Monthly (30d)' },
+                      { id: 'quarterly', label: 'Quarterly (90d)' },
+                      { id: 'yearly', label: 'Annual (360d)' },
+                      { id: 'all', label: 'All Periods' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = comparisonPeriod === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setComparisonPeriod(opt.id)}
+                        className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                            : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowMobileMatrix((prev) => !prev)}
@@ -1459,58 +1554,132 @@ export function PricingComparisonClient({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--ps-border)]/70">
-                  {/* Row 1: Effective Cost per Day */}
+                  {/* Row 1: Period Price */}
                   <tr className="bg-[var(--ps-accent)]/6">
-                    <td className="py-3 px-4 font-extrabold text-[var(--ps-text)]">
-                      <div>Effective Cost per Day</div>
+                    <td className="py-3 px-4 font-extrabold text-[var(--ps-text)] align-top">
+                      <div>Period Price</div>
                       <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                        1 mo = 30d · 1 yr = 360d
+                        {comparisonPeriod === 'all'
+                          ? 'All configured billing slabs'
+                          : 'Selected billing cycle'}
                       </div>
                     </td>
                     {filteredPlans.map((p) => {
-                      const cycleMeta = resolvePriceForCycle(p, billingCycle);
+                      if (p.is_default_free) {
+                        return (
+                          <td key={p.id} className="py-3 px-4 align-top">
+                            <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                              Free Forever
+                            </span>
+                          </td>
+                        );
+                      }
+
+                      if (comparisonPeriod === 'all') {
+                        const slabs = getActivePlanSlabs(p);
+                        return (
+                          <td key={p.id} className="py-3 px-4 align-top">
+                            <div className="space-y-1">
+                              {slabs.map((slab) => {
+                                const meta = resolvePriceForSlab(p, slab);
+                                return (
+                                  <div
+                                    key={slab.id}
+                                    className="flex flex-wrap items-center gap-1.5"
+                                  >
+                                    <span className="font-mono font-extrabold text-[var(--ps-text)]">
+                                      ₹{meta.priceInr.toLocaleString('en-IN')}
+                                    </span>
+                                    <span className="text-[11px] text-[var(--ps-text-muted)]">
+                                      / {meta.shortPeriodTag}
+                                    </span>
+                                    {meta.savingsPercent > 0 && (
+                                      <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                                        -{meta.savingsPercent}%
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+                        );
+                      }
+
+                      const cycleMeta = resolvePriceForCycle(p, comparisonPeriod);
                       return (
-                        <td
-                          key={p.id}
-                          className="py-3 px-4 font-mono text-sm font-extrabold text-[var(--ps-accent)]"
-                        >
-                          {cycleMeta.perDayLabel}
+                        <td key={p.id} className="py-3 px-4 align-top">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-sm font-extrabold text-[var(--ps-text)]">
+                              ₹{cycleMeta.priceInr.toLocaleString('en-IN')}
+                            </span>
+                            <span className="text-[11px] text-[var(--ps-text-muted)]">
+                              / {cycleMeta.shortPeriodTag}
+                            </span>
+                            {cycleMeta.savingsPercent > 0 && (
+                              <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                                -{cycleMeta.savingsPercent}%
+                              </span>
+                            )}
+                          </div>
                         </td>
                       );
                     })}
                   </tr>
 
-                  {/* Row 2: Billing Total */}
+                  {/* Row 2: Effective Per-Day Cost */}
                   <tr>
-                    <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                      <div>Billing Total</div>
+                    <td className="py-3 px-4 font-bold text-[var(--ps-text)] align-top">
+                      <div>Effective Per-Day Cost</div>
                       <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                        Selected billing cycle
+                        1 mo = 30d · 1 yr = 360d
                       </div>
                     </td>
                     {filteredPlans.map((p) => {
-                      const cycleMeta = resolvePriceForCycle(p, billingCycle);
-                      return (
-                        <td key={p.id} className="py-3 px-4">
-                          {p.is_default_free ? (
-                            <span className="font-bold text-emerald-700 dark:text-emerald-300">
-                              Free Forever
-                            </span>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono font-bold text-[var(--ps-text)]">
-                                ₹{cycleMeta.priceInr.toLocaleString('en-IN')}
-                              </span>
-                              <span className="text-[11px] text-[var(--ps-text-muted)]">
-                                {cycleMeta.durationLabel}
-                              </span>
-                              {cycleMeta.savingsPercent > 0 && (
-                                <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                                  -{cycleMeta.savingsPercent}%
-                                </span>
-                              )}
+                      if (p.is_default_free) {
+                        return (
+                          <td
+                            key={p.id}
+                            className="py-3 px-4 font-mono font-bold text-[var(--ps-accent)] align-top"
+                          >
+                            ₹0 / day
+                          </td>
+                        );
+                      }
+
+                      if (comparisonPeriod === 'all') {
+                        const slabs = getActivePlanSlabs(p);
+                        return (
+                          <td key={p.id} className="py-3 px-4 align-top">
+                            <div className="space-y-1">
+                              {slabs.map((slab) => {
+                                const meta = resolvePriceForSlab(p, slab);
+                                return (
+                                  <div
+                                    key={slab.id}
+                                    className="flex items-center gap-1.5"
+                                  >
+                                    <span className="font-mono font-bold text-[var(--ps-accent)]">
+                                      {meta.perDayLabel}
+                                    </span>
+                                    <span className="text-[10.5px] text-[var(--ps-text-muted)]">
+                                      ({meta.shortPeriodTag})
+                                    </span>
+                                  </div>
+                                );
+                              })}
                             </div>
-                          )}
+                          </td>
+                        );
+                      }
+
+                      const cycleMeta = resolvePriceForCycle(p, comparisonPeriod);
+                      return (
+                        <td
+                          key={p.id}
+                          className="py-3 px-4 font-mono font-bold text-[var(--ps-accent)] align-top"
+                        >
+                          {cycleMeta.perDayLabel}
                         </td>
                       );
                     })}
@@ -1864,16 +2033,17 @@ export function PricingComparisonClient({
         );
       })()}
 
-      {/* Dedicated Stackable Add-Ons Section */}
-      <section
-        id="addons"
-        data-testid="pricing-stackable-addons-section"
-        className={`rounded-3xl border p-5 sm:p-7 space-y-5 shadow-2xs transition-all ${
-          initialFocusAddons
-            ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/20'
-            : 'border-[var(--ps-border)] bg-[var(--ps-surface)]'
-        }`}
-      >
+      {/* Dedicated Stackable Add-Ons Section (strictly hidden if 0 active add-ons exist) */}
+      {stackableAddons.length > 0 && (
+        <section
+          id="addons"
+          data-testid="pricing-stackable-addons-section"
+          className={`rounded-3xl border p-5 sm:p-7 space-y-5 shadow-2xs transition-all ${
+            initialFocusAddons
+              ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/20'
+              : 'border-[var(--ps-border)] bg-[var(--ps-surface)]'
+          }`}
+        >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[var(--ps-border)] pb-4">
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2.5 py-0.5 text-[11px] font-extrabold text-[var(--ps-accent)]">
@@ -2006,6 +2176,7 @@ export function PricingComparisonClient({
           })}
         </div>
       </section>
+      )}
 
       {/* Pay-Per Publish Rates Summary Card (Live from pay_per_pricing_configs) */}
       <section

@@ -88,6 +88,28 @@ function isRetiredStandaloneBulletinPlan(slug: string, name: string): boolean {
   );
 }
 
+function getPlanPrimaryPriceInr(plan: PlanFormState): number {
+  const primary =
+    plan.prices.find((p) => p.is_default && p.is_active) ||
+    plan.prices.find((p) => p.is_default) ||
+    plan.prices[0];
+  return Number(primary?.price_inr ?? 0) || 0;
+}
+
+function isAddonBuilderPlan(plan: PlanFormState): boolean {
+  return Boolean(plan.is_addon || plan.plan_scope === 'addon_pack');
+}
+
+function sortBuilderPlansCanonical(a: PlanFormState, b: PlanFormState): number {
+  if (a.is_default_free !== b.is_default_free) {
+    return a.is_default_free ? -1 : 1;
+  }
+  const aSort = a.is_default_free ? 0 : Number.isFinite(Number(a.sort_order)) ? Number(a.sort_order) : 999;
+  const bSort = b.is_default_free ? 0 : Number.isFinite(Number(b.sort_order)) ? Number(b.sort_order) : 999;
+  if (aSort !== bSort) return aSort - bSort;
+  return getPlanPrimaryPriceInr(a) - getPlanPrimaryPriceInr(b);
+}
+
 function PlansBuilderSkeleton() {
   return (
     <div
@@ -193,22 +215,24 @@ export function SubscriptionPlansBuilder(
         ? (plansRes.data as Array<Record<string, unknown>>)
         : [];
 
-      const hydratedPlans = rawPlans.map((row) => {
-        const pid = String(row.id || '');
-        const hydrated = hydratePlanFormState(row, pricesByPlan.get(pid) ?? []);
-        if (
-          !hydrated.is_default_free &&
-          isRetiredStandaloneBulletinPlan(hydrated.slug, hydrated.title)
-        ) {
-          return {
-            ...hydrated,
-            is_active: false,
-            is_archived: true,
-            is_public_comparison: false,
-          };
-        }
-        return hydrated;
-      });
+      const hydratedPlans = rawPlans
+        .map((row) => {
+          const pid = String(row.id || '');
+          const hydrated = hydratePlanFormState(row, pricesByPlan.get(pid) ?? []);
+          if (
+            !hydrated.is_default_free &&
+            isRetiredStandaloneBulletinPlan(hydrated.slug, hydrated.title)
+          ) {
+            return {
+              ...hydrated,
+              is_active: false,
+              is_archived: true,
+              is_public_comparison: false,
+            };
+          }
+          return hydrated;
+        })
+        .sort(sortBuilderPlansCanonical);
 
       setDbPlans(hydratedPlans);
       setDraftPlans(hydratedPlans);
@@ -242,13 +266,8 @@ export function SubscriptionPlansBuilder(
   const basePlansForSimulator = useMemo(
     () =>
       draftPlans
-        .filter((p) => !p.is_addon && !p.is_archived)
-        .sort((a, b) => {
-          if (a.is_default_free !== b.is_default_free) {
-            return a.is_default_free ? -1 : 1;
-          }
-          return a.sort_order - b.sort_order;
-        }),
+        .filter((p) => !isAddonBuilderPlan(p) && !p.is_archived)
+        .sort(sortBuilderPlansCanonical),
     [draftPlans]
   );
 
@@ -266,32 +285,32 @@ export function SubscriptionPlansBuilder(
   const activeBasePlans = useMemo(
     () =>
       draftPlans
-        .filter((p) => !p.is_default_free && !p.is_addon && !p.is_archived)
-        .sort((a, b) => a.sort_order - b.sort_order),
+        .filter((p) => !p.is_default_free && !isAddonBuilderPlan(p) && !p.is_archived)
+        .sort(sortBuilderPlansCanonical),
     [draftPlans]
   );
 
   const archivedBasePlans = useMemo(
     () =>
       draftPlans
-        .filter((p) => !p.is_default_free && !p.is_addon && p.is_archived)
-        .sort((a, b) => a.sort_order - b.sort_order),
+        .filter((p) => !p.is_default_free && !isAddonBuilderPlan(p) && p.is_archived)
+        .sort(sortBuilderPlansCanonical),
     [draftPlans]
   );
 
   const activeAddonPlans = useMemo(
     () =>
       draftPlans
-        .filter((p) => !p.is_default_free && p.is_addon && !p.is_archived)
-        .sort((a, b) => a.sort_order - b.sort_order),
+        .filter((p) => !p.is_default_free && isAddonBuilderPlan(p) && !p.is_archived)
+        .sort(sortBuilderPlansCanonical),
     [draftPlans]
   );
 
   const archivedAddonPlans = useMemo(
     () =>
       draftPlans
-        .filter((p) => !p.is_default_free && p.is_addon && p.is_archived)
-        .sort((a, b) => a.sort_order - b.sort_order),
+        .filter((p) => !p.is_default_free && isAddonBuilderPlan(p) && p.is_archived)
+        .sort(sortBuilderPlansCanonical),
     [draftPlans]
   );
 
@@ -379,24 +398,54 @@ export function SubscriptionPlansBuilder(
 
   const pendingOrderDiff = useMemo(() => {
     const dbMap = new Map(dbPlans.map((p) => [p.id, p]));
-    const changed: Array<{ id: string; sort_order: number }> = [];
-    for (const plan of draftPlans) {
-      if (!plan.id || plan.is_default_free || plan.is_archived) continue;
+    let baseChangedCount = 0;
+    let addonChangedCount = 0;
+
+    for (const plan of activeBasePlans) {
+      if (!plan.id) continue;
       const orig = dbMap.get(plan.id);
       if (orig && orig.sort_order !== plan.sort_order) {
-        changed.push({ id: plan.id, sort_order: plan.sort_order });
+        baseChangedCount += 1;
       }
     }
+    for (const plan of activeAddonPlans) {
+      if (!plan.id) continue;
+      const orig = dbMap.get(plan.id);
+      if (orig && orig.sort_order !== plan.sort_order) {
+        addonChangedCount += 1;
+      }
+    }
+
+    // Build complete sequential orders for every modified pool so ties never snap back
+    const orders: Array<{ id: string; sort_order: number }> = [];
+    if (baseChangedCount > 0) {
+      activeBasePlans.forEach((plan, idx) => {
+        if (!plan.id || plan.is_default_free) return;
+        orders.push({ id: plan.id, sort_order: (idx + 1) * 10 });
+      });
+    }
+    if (addonChangedCount > 0) {
+      activeAddonPlans.forEach((plan, idx) => {
+        if (!plan.id || plan.is_default_free) return;
+        orders.push({ id: plan.id, sort_order: 100 + idx * 10 });
+      });
+    }
+
+    const totalChanged = baseChangedCount + addonChangedCount;
     return {
-      changed,
-      count: changed.length,
-      hasChanges: changed.length > 0,
+      orders,
+      count: totalChanged,
+      hasChanges: totalChanged > 0 && orders.length > 0,
     };
-  }, [dbPlans, draftPlans]);
+  }, [dbPlans, activeBasePlans, activeAddonPlans]);
 
   const applyReorderedPool = (reordered: PlanFormState[]) => {
     const byId = new Map(reordered.map((p) => [p.id, p]));
-    setDraftPlans((prev) => prev.map((p) => (p.id ? byId.get(p.id) ?? p : p)));
+    setDraftPlans((prev) =>
+      prev
+        .map((p) => (p.id ? byId.get(p.id) ?? p : p))
+        .sort(sortBuilderPlansCanonical)
+    );
   };
 
   const handlePlanDragEnd = (event: DragEndEvent) => {
@@ -405,9 +454,11 @@ export function SubscriptionPlansBuilder(
     const oldIdx = activeOrderPool.findIndex((p) => p.id === active.id);
     const newIdx = activeOrderPool.findIndex((p) => p.id === over.id);
     if (oldIdx < 0 || newIdx < 0) return;
-    const baseOffset = primaryTab === 'addons' ? 100 : 0;
     const reordered = arrayMove(activeOrderPool, oldIdx, newIdx).map(
-      (p, idx) => ({ ...p, sort_order: baseOffset + (idx + 1) * 10 })
+      (p, idx) => ({
+        ...p,
+        sort_order: primaryTab === 'addons' ? 100 + idx * 10 : (idx + 1) * 10,
+      })
     );
     applyReorderedPool(reordered);
   };
@@ -416,22 +467,22 @@ export function SubscriptionPlansBuilder(
     const idx = activeOrderPool.findIndex((p) => p.id === planId);
     const nextIdx = idx + delta;
     if (idx < 0 || nextIdx < 0 || nextIdx >= activeOrderPool.length) return;
-    const baseOffset = primaryTab === 'addons' ? 100 : 0;
     const reordered = arrayMove(activeOrderPool, idx, nextIdx).map((p, i) => ({
       ...p,
-      sort_order: baseOffset + (i + 1) * 10,
+      sort_order: primaryTab === 'addons' ? 100 + i * 10 : (i + 1) * 10,
     }));
     applyReorderedPool(reordered);
   };
 
   const handleSavePlanOrder = async () => {
     if (!pendingOrderDiff.hasChanges) return;
+    const orders = pendingOrderDiff.orders;
     const ok = await confirm({
-      title: 'Save Subscription Plan Sequence?',
+      title: 'Save Subscription Plan Order?',
       description:
-        'Persists the new sort_order on public.subscription_plans so public pricing cards appear in this exact order.',
+        'Saves this exact display sequence so the Homepage and Pricing comparison page show plans in the new order.',
       impactSummary: [
-        `${pendingOrderDiff.count} plan order position${pendingOrderDiff.count === 1 ? '' : 's'} updated`,
+        `${pendingOrderDiff.count} plan position${pendingOrderDiff.count === 1 ? '' : 's'} will be updated`,
       ],
       confirmLabel: 'Save Order',
       variant: 'info',
@@ -440,25 +491,57 @@ export function SubscriptionPlansBuilder(
 
     setSavingOrder(true);
     try {
-      const results = await Promise.all(
-        pendingOrderDiff.changed.map((row) =>
-          supabase.rpc('superadmin_manage_subscription_plan', {
-            p_action: 'reorder',
-            p_plan_id: row.id,
-            p_payload: {
-              sort_order: row.sort_order,
-              display_order: row.sort_order,
-            },
-          })
-        )
+      const { data, error } = await supabase.rpc(
+        'superadmin_manage_subscription_plan',
+        {
+          p_action: 'reorder',
+          p_plan_id: null,
+          p_payload: {
+            orders,
+            items: orders,
+          },
+        }
       );
-      const firstErr = results.find((r) => r.error)?.error;
-      if (firstErr) {
-        throw new Error(firstErr.message || 'Failed to reorder plans.');
+
+      if (error) {
+        throw new Error(error.message || 'Failed to save plan display order.');
       }
 
+      const rpcPayload =
+        data && typeof data === 'object'
+          ? (data as { ok?: boolean; updated_count?: number; error?: string })
+          : null;
+      if (rpcPayload && rpcPayload.ok === false) {
+        throw new Error(
+          rpcPayload.error || 'Could not persist the new plan display order.'
+        );
+      }
+      if (
+        rpcPayload &&
+        typeof rpcPayload.updated_count === 'number' &&
+        rpcPayload.updated_count === 0
+      ) {
+        throw new Error(
+          'No plans were updated on the server. Please refresh and try again.'
+        );
+      }
+
+      // Immediately commit new sequential sort orders to local state before re-fetching
+      const orderById = new Map(orders.map((o) => [o.id, o.sort_order]));
+      const applyCommittedOrder = (list: PlanFormState[]) =>
+        list
+          .map((p) => {
+            if (!p.id || p.is_default_free) return p;
+            const nextSort = orderById.get(p.id);
+            return nextSort !== undefined ? { ...p, sort_order: nextSort } : p;
+          })
+          .sort(sortBuilderPlansCanonical);
+
+      setDbPlans((prev) => applyCommittedOrder(prev));
+      setDraftPlans((prev) => applyCommittedOrder(prev));
+
       toast.success(
-        `Saved display order for ${pendingOrderDiff.count} subscription plan${pendingOrderDiff.count === 1 ? '' : 's'}.`
+        `Saved display order for ${orders.length} subscription plan${orders.length === 1 ? '' : 's'}.`
       );
       await loadData();
     } catch (err) {

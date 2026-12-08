@@ -129,6 +129,120 @@ export function formatStandardDurationSuffix(
   return `${days} days`;
 }
 
+/**
+ * Formats a concise period cycle label matching the 30d/90d/360d standard
+ * (e.g. "/ month (30d)", "/ quarter (90d)", "/ year (360d)", or "/ 180 days").
+ */
+export function formatPeriodCycleSuffix(
+  durationDays: number,
+  durationLabel?: string | null,
+  isDefaultFree = false
+): string {
+  if (isDefaultFree) return 'Forever';
+  const days = normalizeStandardDurationDays(durationDays, durationLabel);
+  if (days === DAYS_PER_MONTH) return '/ month (30d)';
+  if (days === DAYS_PER_QUARTER) return '/ quarter (90d)';
+  if (days === DAYS_PER_HALF_YEAR) return '/ 6 months (180d)';
+  if (days === DAYS_PER_YEAR) return '/ year (360d)';
+  return `/ ${days}d`;
+}
+
+export interface PlanIsolationCandidate {
+  is_active?: boolean | null;
+  is_archived?: boolean | null;
+  is_addon?: boolean | null;
+  is_default_free?: boolean | null;
+  plan_scope?: string | null;
+  slug?: string | null;
+  title?: string | null;
+  name?: string | null;
+  sort_order?: number | null;
+  display_order?: number | null;
+  price_inr?: number | null;
+}
+
+/**
+ * Strictly identifies an active, non-archived, non-add-on public Base Plan.
+ * Guarantees stackable add-ons (even legacy/malformed rows missing `is_addon`)
+ * can NEVER leak into Base Plans grids, Comparison matrices, or the Homepage strip.
+ */
+export function isStrictPublicBasePlan(
+  plan: PlanIsolationCandidate | Record<string, unknown> | null | undefined
+): boolean {
+  if (!plan || typeof plan !== 'object') return false;
+  const p = plan as PlanIsolationCandidate;
+  if (p.is_active !== true) return false;
+  if (p.is_archived === true) return false;
+  if (p.is_addon === true) return false;
+
+  const scope = String(p.plan_scope || '').trim().toLowerCase();
+  if (scope === 'addon_pack') return false;
+
+  const slug = String(p.slug || '').trim().toLowerCase();
+  if (slug.startsWith('addon_') || slug.startsWith('addon-')) return false;
+
+  const title = String(p.title || p.name || '').trim();
+  if (title.startsWith('+')) return false;
+
+  return true;
+}
+
+/**
+ * Strictly identifies an active, non-archived Stackable Add-On Pack.
+ */
+export function isStrictActiveAddonPlan(
+  plan: PlanIsolationCandidate | Record<string, unknown> | null | undefined
+): boolean {
+  if (!plan || typeof plan !== 'object') return false;
+  const p = plan as PlanIsolationCandidate;
+  if (p.is_active !== true) return false;
+  if (p.is_archived === true) return false;
+  if (p.is_default_free === true) return false;
+
+  const scope = String(p.plan_scope || '').trim().toLowerCase();
+  const slug = String(p.slug || '').trim().toLowerCase();
+  return (
+    p.is_addon === true ||
+    scope === 'addon_pack' ||
+    slug.startsWith('addon_') ||
+    slug.startsWith('addon-')
+  );
+}
+
+/**
+ * Resolves a plan's canonical numeric sort order (`sort_order`, falling back to `display_order`, then `999`).
+ */
+export function resolveCanonicalPlanSortOrder(
+  plan: PlanIsolationCandidate | Record<string, unknown>
+): number {
+  const p = plan as PlanIsolationCandidate;
+  if (p.is_default_free === true) return 0;
+  const raw = p.sort_order ?? p.display_order;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : 999;
+}
+
+/**
+ * Canonical comparator across Admin Builder, `/pricing`, and Homepage:
+ * `is_default_free DESC` -> `Number(sort_order ?? display_order ?? 999) ASC` -> `price_inr ASC`.
+ */
+export function sortPlansCanonical(
+  a: PlanIsolationCandidate | Record<string, unknown>,
+  b: PlanIsolationCandidate | Record<string, unknown>
+): number {
+  const aFree = Boolean((a as PlanIsolationCandidate).is_default_free);
+  const bFree = Boolean((b as PlanIsolationCandidate).is_default_free);
+  if (aFree !== bFree) return aFree ? -1 : 1;
+
+  const aSort = resolveCanonicalPlanSortOrder(a);
+  const bSort = resolveCanonicalPlanSortOrder(b);
+  if (aSort !== bSort) return aSort - bSort;
+
+  const aPrice = Number((a as PlanIsolationCandidate).price_inr ?? 0) || 0;
+  const bPrice = Number((b as PlanIsolationCandidate).price_inr ?? 0) || 0;
+  return aPrice - bPrice;
+}
+
 export type PlanPerkCategory =
   | 'storefronts'
   | 'real_estate'

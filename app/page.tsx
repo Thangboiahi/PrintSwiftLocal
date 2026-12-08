@@ -15,7 +15,9 @@ import LandingClient, {
 import {
   extractPlanDisplayPerks,
   getPlanRoleVerticalBadge,
+  isStrictPublicBasePlan,
   normalizeStandardDurationDays,
+  sortPlansCanonical,
 } from '@/lib/subscriptions/plan-perks';
 import {
   FALLBACK_VEHICLE_TYPES,
@@ -1317,53 +1319,109 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
       // Non-blocking
     }
 
-    // v40-G: Fetch Featured Public Comparison Base Plans for Homepage horizontal rail
+    // v40-H: Fetch Featured Public Comparison Base Plans (strictly isolated from Add-Ons) + active duration slabs
     const featuredPlans: LandingFeaturedPlanPreview[] = [];
     try {
       let { data: planRows, error: planErr } = await serverSupabase
         .from('subscription_plans')
         .select(
-          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_popular, is_public_comparison, is_addon, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, max_real_estate_listings, applicable_roles, applicable_root_keys, sort_order, entitlements, features, limits, highlights'
+          'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_popular, is_public_comparison, is_addon, plan_scope, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, max_real_estate_listings, applicable_roles, applicable_root_keys, sort_order, display_order, entitlements, features, limits, highlights'
         )
         .eq('is_active', true)
         .eq('is_featured', true)
         .eq('is_public_comparison', true)
         .eq('target_scope', 'public')
         .order('sort_order', { ascending: true })
-        .limit(12);
+        .limit(16);
 
       if (planErr) {
         const fb = await serverSupabase
           .from('subscription_plans')
           .select(
-            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, sort_order, entitlements'
+            'id, slug, name, title, info, tagline, price_inr, duration_days, is_active, is_default_free, is_archived, is_featured, is_public_comparison, is_addon, plan_scope, target_scope, trial_days, monthly_bulletin_posts, max_monthly_posts, can_post_bulletin, can_accept_bookings, can_use_seat_builder, max_bookable_resources, max_gallery_photos, max_360_views, can_use_pos, applicable_roles, sort_order, display_order, entitlements'
           )
           .eq('is_active', true)
           .eq('is_featured', true)
           .eq('is_public_comparison', true)
           .eq('target_scope', 'public')
           .order('sort_order', { ascending: true })
-          .limit(12);
+          .limit(16);
         planRows = fb.data as typeof planRows;
         planErr = fb.error;
       }
 
       if (!planErr && Array.isArray(planRows)) {
-        for (const r of planRows as Array<Record<string, unknown>>) {
-          if (r.is_archived === true || r.is_addon === true) continue;
-          const slug = String(r.slug || '');
-          const name = String(r.name || r.title || '');
-          const slugLower = slug.toLowerCase();
-          const nameLower = name.toLowerCase();
-          if (
-            slugLower.startsWith('bulletin-') ||
-            slugLower.startsWith('bulletin_') ||
-            slugLower === 'bulletin' ||
-            nameLower.includes('bulletin subscription') ||
-            nameLower.includes('bulletin-only')
-          ) {
-            continue;
+        const strictBaseRows = (planRows as Array<Record<string, unknown>>)
+          .filter((r) => {
+            if (!isStrictPublicBasePlan(r)) return false;
+            if (r.is_featured !== true) return false;
+            if (r.is_public_comparison === false) return false;
+            const slugLower = String(r.slug || '').toLowerCase();
+            const nameLower = String(r.name || r.title || '').toLowerCase();
+            if (
+              slugLower.startsWith('bulletin-') ||
+              slugLower.startsWith('bulletin_') ||
+              slugLower === 'bulletin' ||
+              nameLower.includes('bulletin subscription') ||
+              nameLower.includes('bulletin-only')
+            ) {
+              return false;
+            }
+            return true;
+          })
+          .sort(sortPlansCanonical);
+
+        const planIds = strictBaseRows
+          .map((r) => String(r.id || ''))
+          .filter(Boolean);
+        const pricesByPlan = new Map<
+          string,
+          Array<{
+            id: string;
+            billing_cycle?: string | null;
+            duration_label: string;
+            duration_days: number;
+            price_inr: number;
+            is_default: boolean;
+          }>
+        >();
+
+        if (planIds.length > 0) {
+          const { data: priceRows } = await serverSupabase
+            .from('subscription_plan_prices')
+            .select(
+              'id, plan_id, billing_cycle, duration_label, duration_days, price_inr, is_default, is_active, sort_order'
+            )
+            .in('plan_id', planIds)
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true })
+            .order('duration_days', { ascending: true });
+
+          if (Array.isArray(priceRows)) {
+            for (const pr of priceRows as Array<Record<string, unknown>>) {
+              const pid = String(pr.plan_id || '');
+              if (!pid) continue;
+              const list = pricesByPlan.get(pid) ?? [];
+              list.push({
+                id: String(pr.id || `${pid}-${list.length}`),
+                billing_cycle:
+                  typeof pr.billing_cycle === 'string' ? pr.billing_cycle : null,
+                duration_label: String(pr.duration_label || 'Monthly'),
+                duration_days: normalizeStandardDurationDays(
+                  Number(pr.duration_days || 30),
+                  typeof pr.duration_label === 'string' ? pr.duration_label : null
+                ),
+                price_inr: Math.max(0, Number(pr.price_inr || 0)),
+                is_default: Boolean(pr.is_default),
+              });
+              pricesByPlan.set(pid, list);
+            }
           }
+        }
+
+        for (const r of strictBaseRows) {
+          const id = String(r.id || '');
+          const slug = String(r.slug || '');
           const isDefaultFree = Boolean(r.is_default_free);
           const isPopular = !isDefaultFree && Boolean(r.is_popular);
           const ent =
@@ -1412,9 +1470,10 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
           const displayPerks = extractPlanDisplayPerks(r);
           const roleBadge = getPlanRoleVerticalBadge(r);
           const rawDuration = Math.max(1, Number(r.duration_days || 30));
+          const planSlabs = isDefaultFree ? [] : pricesByPlan.get(id) ?? [];
 
           featuredPlans.push({
-            id: String(r.id || ''),
+            id,
             slug,
             title: String(r.title || r.name || 'Business Plan'),
             info: String(
@@ -1429,6 +1488,12 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
             trialDays: isDefaultFree ? 0 : Math.max(0, Number(r.trial_days || 0)),
             isDefaultFree,
             isPopular,
+            isActive: true,
+            isArchived: false,
+            isAddon: false,
+            planScope: typeof r.plan_scope === 'string' ? r.plan_scope : null,
+            sortOrder: Number(r.sort_order ?? r.display_order ?? 999),
+            prices: planSlabs,
             roleBadge,
             displayPerks,
             maxListings,

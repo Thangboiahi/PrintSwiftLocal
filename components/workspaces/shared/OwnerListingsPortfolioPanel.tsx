@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -19,6 +20,9 @@ import {
   Layers,
   MapPin,
   Megaphone,
+  MoreHorizontal,
+  PauseCircle,
+  PlayCircle,
   Plus,
   QrCode,
   RefreshCw,
@@ -293,6 +297,16 @@ export function OwnerListingsPortfolioPanel({
   const [qrPosterTarget, setQrPosterTarget] = useState<Listing | null>(null);
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(0);
+  const [openActionMenu, setOpenActionMenu] = useState<{
+    listing: Listing;
+    breadcrumb: string;
+    isProperty: boolean;
+    canEdit: boolean;
+    canResubmit: boolean;
+    top: number;
+    left: number;
+  } | null>(null);
+  const actionMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -300,6 +314,38 @@ export function OwnerListingsPortfolioPanel({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [listings.length]);
+
+  useEffect(() => {
+    if (!openActionMenu) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (actionMenuRef.current && target && actionMenuRef.current.contains(target)) {
+        return;
+      }
+      if (target?.closest('[data-portfolio-more-trigger="true"]')) {
+        return;
+      }
+      setOpenActionMenu(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenActionMenu(null);
+      }
+    };
+    const handleViewportChange = () => {
+      setOpenActionMenu(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [openActionMenu]);
 
   const categoryIdsSignature = useMemo(
     () =>
@@ -749,6 +795,75 @@ export function OwnerListingsPortfolioPanel({
     }
   };
 
+  const handleToggleListingPause = async (listing: Listing) => {
+    const nextClosed = !Boolean(listing.is_temporarily_closed);
+    setBusyListingId(listing.id);
+    try {
+      if (isSupabaseConfigured() && isUuid(listing.id)) {
+        const { error } = await supabase
+          .from('listings')
+          .update({
+            is_temporarily_closed: nextClosed,
+            temporary_closed_reason: nextClosed ? 'Temporarily paused by owner' : null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', listing.id);
+        if (error) throw new Error(error.message);
+      }
+      onNotice?.({
+        type: 'success',
+        text: nextClosed
+          ? `"${listing.title}" is now temporarily paused.`
+          : `"${listing.title}" is now open and accepting customers.`,
+      });
+      await onRefresh?.();
+    } catch (err) {
+      onNotice?.({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to update temporary pause status.',
+      });
+    } finally {
+      setBusyListingId(null);
+    }
+  };
+
+  const handleOpenRowActionMenu = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    payload: {
+      listing: Listing;
+      breadcrumb: string;
+      isProperty: boolean;
+      canEdit: boolean;
+      canResubmit: boolean;
+    }
+  ) => {
+    if (openActionMenu?.listing.id === payload.listing.id) {
+      setOpenActionMenu(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 220;
+    const estimatedHeight = 310;
+    const left = Math.max(
+      12,
+      Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth)
+    );
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top =
+      spaceBelow < estimatedHeight
+        ? Math.max(12, rect.top - estimatedHeight - 6)
+        : rect.bottom + 6;
+
+    setOpenActionMenu({
+      ...payload,
+      top,
+      left,
+    });
+  };
+
   return (
     <section
       data-testid="owner-listings-portfolio-panel"
@@ -776,7 +891,7 @@ export function OwnerListingsPortfolioPanel({
                 type="button"
                 onClick={() => void onRefresh()}
                 aria-label="Refresh listings"
-                className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
               >
                 <RefreshCw className="h-4 w-4" />
               </button>
@@ -785,7 +900,7 @@ export function OwnerListingsPortfolioPanel({
               <button
                 type="button"
                 onClick={onOpenImport}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
                 <span>Import XLSX/CSV</span>
@@ -797,9 +912,9 @@ export function OwnerListingsPortfolioPanel({
                   type="button"
                   onClick={onCreateNew}
                   data-testid="portfolio-create-listing-btn"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 cursor-pointer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 cursor-pointer"
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-3.5 w-3.5" />
                   <span>+ Add Business / Place</span>
                 </button>
                 <button
@@ -812,9 +927,9 @@ export function OwnerListingsPortfolioPanel({
                     }
                   }}
                   data-testid="portfolio-post-property-btn"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-4 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
                 >
-                  <Home className="h-4 w-4" />
+                  <Home className="h-3.5 w-3.5" />
                   <span>+ Post Property</span>
                 </button>
               </>
@@ -986,7 +1101,7 @@ export function OwnerListingsPortfolioPanel({
                 <button
                   type="button"
                   onClick={onCreateNew}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
                   <span>+ Add Business / Place</span>
@@ -997,27 +1112,27 @@ export function OwnerListingsPortfolioPanel({
         </div>
       ) : (
         <>
-          {/* DESKTOP (lg+): Clean Multi-Column Table */}
-          <div className="hidden lg:block overflow-x-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-xs">
-            <table className="w-full text-left border-collapse">
+          {/* DESKTOP (lg+): Clean Proportionally Balanced Multi-Column Table */}
+          <div className="hidden lg:block w-full max-w-full overflow-x-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-xs">
+            <table className="w-full min-w-[740px] table-fixed text-left border-collapse">
               <thead>
                 <tr className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)]/60 text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  <th className="px-4 py-3">
+                  <th className="w-[32%] px-3.5 py-2.5">
                     {portfolioTab === 'properties'
                       ? 'Property & Deal Type'
                       : 'Business & Taxonomy'}
                   </th>
-                  <th className="px-4 py-3">
+                  <th className="w-[21%] px-3.5 py-2.5">
                     {portfolioTab === 'properties'
-                      ? 'Slot & Availability Status'
-                      : 'Verification & Rails'}
+                      ? 'Slot & Availability'
+                      : 'Status & Rails'}
                   </th>
-                  <th className="px-4 py-3">
+                  <th className="w-[25%] max-w-[220px] px-3.5 py-2.5">
                     {portfolioTab === 'properties'
-                      ? '30-Day Freshness & Completeness'
-                      : 'Quota / Completeness'}
+                      ? 'Freshness & Completeness'
+                      : 'Completeness'}
                   </th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="w-[22%] px-3.5 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--ps-border)] text-xs">
@@ -1056,33 +1171,47 @@ export function OwnerListingsPortfolioPanel({
                       data-testid={`portfolio-row-${listing.id}`}
                       className="hover:bg-[var(--ps-surface-alt)]/50 transition-colors"
                     >
-                      <td className="px-4 py-3.5 align-top max-w-[320px]">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-sm text-[var(--ps-text)] truncate">
+                      <td className="px-3.5 py-3 align-top min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            title={listing.title}
+                            className="font-bold text-sm text-[var(--ps-text)] truncate"
+                          >
                             {listing.title}
                           </span>
                           {!isProperty && listing.is_primary_free_listing && (
                             <span className="inline-flex shrink-0 items-center rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                              Primary Free Slot
+                              Free Slot
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-[var(--ps-text-muted)] truncate">
+                        <div
+                          title={listing.locality}
+                          className="mt-0.5 text-[11px] text-[var(--ps-text-muted)] truncate"
+                        >
                           {listing.locality}
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
-                            {breadcrumb}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span
+                            title={breadcrumb}
+                            className="inline-flex max-w-full items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text-muted)] truncate"
+                          >
+                            <span className="truncate">{breadcrumb}</span>
                           </span>
+                          {listing.is_temporarily_closed && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                              Paused
+                            </span>
+                          )}
                           {isSuggestedLeafPending && (
                             <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                              <Clock className="h-3 w-3" />
-                              Pending Superadmin Review
+                              <Clock className="h-3 w-3 shrink-0" />
+                              Pending Review
                             </span>
                           )}
                         </div>
                         {listing.changeRequestNote && (
-                          <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                          <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300 line-clamp-2">
                             Note: {listing.changeRequestNote}
                           </p>
                         )}
@@ -1329,126 +1458,69 @@ export function OwnerListingsPortfolioPanel({
                         )}
                       </td>
 
-                      <td className="px-4 py-3.5 align-top text-right">
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
-                          {!isProperty &&
-                            !isStaffMode &&
-                            onOpenFeatureSwitchboard && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                data-testid={`portfolio-features-btn-${listing.id}`}
-                                onClick={() => onOpenFeatureSwitchboard(listing)}
-                                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
-                              >
-                                <Layers className="h-3.5 w-3.5" />
-                                <span>Features</span>
-                              </button>
-                            )}
+                      <td className="px-3.5 py-3 align-top text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           {canEdit && (
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => onEditListing(listing)}
-                              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                             >
-                              <Edit3 className="h-3.5 w-3.5" />
+                              <Edit3 className="h-3.5 w-3.5 shrink-0" />
                               <span>Edit</span>
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handlePostListingToBulletin(listing, breadcrumb)
-                            }
-                            title="Post to Community Bulletin"
-                            aria-label={`Post ${listing.title} to Community Bulletin`}
-                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-2.5 text-xs font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
-                          >
-                            <Megaphone className="h-3.5 w-3.5" />
-                            <span>Bulletin</span>
-                          </button>
                           {!isProperty &&
-                            (listing.status === 'published' ||
-                              (listing.status as string) === 'approved') && (
-                              <button
-                                type="button"
-                                onClick={() => setQrPosterTarget(listing)}
-                                data-testid={`owner-counter-qr-btn-${listing.id}`}
-                                title="Download / Print Counter QR Poster"
-                                aria-label={`Download or Print Counter QR Poster for ${listing.title}`}
-                                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                              >
-                                <QrCode className="h-3.5 w-3.5" />
-                                <span>Counter QR</span>
-                              </button>
-                            )}
-                          <button
-                            type="button"
-                            onClick={() => onPreviewListing(listing)}
-                            title="Preview Public Page"
-                            aria-label={`Preview ${listing.title}`}
-                            className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`owner-locate-on-map-${listing.id}`}
-                            onClick={() => onLocateOnMap(listing.id)}
-                            title="Locate on Discovery Map"
-                            aria-label={`Locate ${listing.title} on Map`}
-                            className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-                          >
-                            <MapPin className="h-3.5 w-3.5" />
-                          </button>
-                          {canResubmit && canEdit && (
+                          !isStaffMode &&
+                          onOpenFeatureSwitchboard ? (
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleConfirmResubmit(listing)}
-                              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 text-xs font-semibold text-sky-700 dark:text-sky-300 cursor-pointer"
+                              data-testid={`portfolio-features-btn-${listing.id}`}
+                              onClick={() => onOpenFeatureSwitchboard(listing)}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
                             >
-                              <Send className="h-3.5 w-3.5" />
-                              <span>Resubmit</span>
+                              <Layers className="h-3.5 w-3.5 shrink-0" />
+                              <span>Features</span>
                             </button>
-                          )}
-                          {!isStaffMode && onDuplicateListing && (
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => onDuplicateListing(listing)}
-                              title="Duplicate as Draft"
-                              aria-label={`Duplicate ${listing.title}`}
-                              className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                              disabled={isBusy}
+                              onClick={() => onPreviewListing(listing)}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                             >
-                              <Copy className="h-3.5 w-3.5" />
+                              <Eye className="h-3.5 w-3.5 shrink-0" />
+                              <span>View</span>
                             </button>
                           )}
-                          {!isStaffMode && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleConfirmArchive(listing)}
-                                title="Archive or Unpublish Listing"
-                                aria-label={`Archive ${listing.title}`}
-                                className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
-                              >
-                                <Archive className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                data-testid={`owner-delete-listing-${listing.id}`}
-                                onClick={() => void handleConfirmDelete(listing)}
-                                title="Delete Listing Permanently"
-                                aria-label={`Delete ${listing.title}`}
-                                className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-portfolio-more-trigger="true"
+                            data-testid={`owner-more-actions-btn-${listing.id}`}
+                            aria-haspopup="menu"
+                            aria-expanded={openActionMenu?.listing.id === listing.id}
+                            aria-label={`More actions for ${listing.title}`}
+                            title="More actions"
+                            onClick={(event) =>
+                              handleOpenRowActionMenu(event, {
+                                listing,
+                                breadcrumb,
+                                isProperty,
+                                canEdit,
+                                canResubmit,
+                              })
+                            }
+                            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                              openActionMenu?.listing.id === listing.id
+                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)]'
+                            }`}
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1864,6 +1936,178 @@ export function OwnerListingsPortfolioPanel({
           }}
         />
       )}
+
+      {/* Portaled Row Overflow Menu (Never clipped by overflow-x-auto) */}
+      {openActionMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={actionMenuRef}
+            role="menu"
+            aria-label={`More actions for ${openActionMenu.listing.title}`}
+            data-testid={`owner-more-actions-menu-${openActionMenu.listing.id}`}
+            style={{
+              position: 'fixed',
+              top: openActionMenu.top,
+              left: openActionMenu.left,
+              width: 220,
+            }}
+            className="z-[1100] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1.5 shadow-2xl text-[var(--ps-text)]"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const { listing, breadcrumb } = openActionMenu;
+                setOpenActionMenu(null);
+                handlePostListingToBulletin(listing, breadcrumb);
+              }}
+              className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <Megaphone className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+              <span>Share to Bulletin</span>
+            </button>
+
+            {!openActionMenu.isProperty &&
+              (openActionMenu.listing.status === 'published' ||
+                (openActionMenu.listing.status as string) === 'approved') && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid={`owner-counter-qr-btn-${openActionMenu.listing.id}`}
+                  onClick={() => {
+                    const target = openActionMenu.listing;
+                    setOpenActionMenu(null);
+                    setQrPosterTarget(target);
+                  }}
+                  className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer"
+                >
+                  <QrCode className="h-3.5 w-3.5 shrink-0" />
+                  <span>Counter QR Poster</span>
+                </button>
+              )}
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = openActionMenu.listing;
+                setOpenActionMenu(null);
+                onPreviewListing(target);
+              }}
+              className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <Eye className="h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)]" />
+              <span>View Public Page</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={`owner-locate-on-map-${openActionMenu.listing.id}`}
+              onClick={() => {
+                const targetId = openActionMenu.listing.id;
+                setOpenActionMenu(null);
+                onLocateOnMap(targetId);
+              }}
+              className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)]" />
+              <span>Locate on Map</span>
+            </button>
+
+            {openActionMenu.canResubmit && openActionMenu.canEdit && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = openActionMenu.listing;
+                  setOpenActionMenu(null);
+                  void handleConfirmResubmit(target);
+                }}
+                className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5 shrink-0" />
+                <span>Resubmit for Review</span>
+              </button>
+            )}
+
+            {!isStaffMode && onDuplicateListing && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = openActionMenu.listing;
+                  setOpenActionMenu(null);
+                  onDuplicateListing(target);
+                }}
+                className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)]" />
+                <span>Duplicate as Draft</span>
+              </button>
+            )}
+
+            {!isStaffMode && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = openActionMenu.listing;
+                    setOpenActionMenu(null);
+                    void handleToggleListingPause(target);
+                  }}
+                  className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  {openActionMenu.listing.is_temporarily_closed ? (
+                    <>
+                      <PlayCircle className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span>Reopen Listing</span>
+                    </>
+                  ) : (
+                    <>
+                      <PauseCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>Pause Temporarily</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="my-1 border-t border-[var(--ps-border)]" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = openActionMenu.listing;
+                    setOpenActionMenu(null);
+                    void handleConfirmArchive(target);
+                  }}
+                  className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
+                >
+                  <Archive className="h-3.5 w-3.5 shrink-0" />
+                  <span>Archive Listing</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid={`owner-delete-listing-${openActionMenu.listing.id}`}
+                  onClick={() => {
+                    const target = openActionMenu.listing;
+                    setOpenActionMenu(null);
+                    void handleConfirmDelete(target);
+                  }}
+                  className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>Delete Permanently</span>
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        )}
 
       <CounterQrPosterModal
         open={Boolean(qrPosterTarget)}

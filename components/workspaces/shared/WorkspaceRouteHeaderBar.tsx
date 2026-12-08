@@ -206,7 +206,7 @@ export function WorkspaceRouteHeaderBar({
     <div
       data-testid="workspace-hat-shell"
       data-active-hat={activeHat}
-      className="sticky top-[var(--header-visible-height,56px)] z-[40] border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md transition-[top] duration-300 ease-out"
+      className="sticky top-[var(--header-visible-height,56px)] z-[40] w-full max-w-full border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md transition-[top] duration-300 ease-out"
     >
       <div className="mx-auto w-full max-w-7xl min-w-0 px-3 sm:px-5 py-2 flex items-center justify-between gap-2">
         {/* MOBILE / TABLET (< lg): Compact Single Dropdown Workspace Switcher */}
@@ -334,7 +334,7 @@ export function WorkspaceRouteHeaderBar({
           aria-label="Operational workspace hats"
           data-testid="workspace-hat-switcher-bar"
           data-tour="workspace-hat-switcher"
-          className="hidden lg:flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0"
+          className="hidden lg:flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar"
         >
           {orderedHats.map((hatKey) => {
             const meta = HAT_META[hatKey];

@@ -61,8 +61,13 @@ import { ShareButton } from '@/components/ui/ShareButton';
 import type { FeaturedSlotSection } from '@/components/home/GetFeaturedModal';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import {
+  DAYS_PER_MONTH,
+  computeSavingsVsMonthlyPerDay,
   formatPerDayPrice,
-  formatStandardDurationSuffix,
+  formatPeriodCycleSuffix,
+  isStrictPublicBasePlan,
+  normalizeStandardDurationDays,
+  sortPlansCanonical,
   type PlanDisplayPerk,
 } from '@/lib/subscriptions/plan-perks';
 
@@ -156,6 +161,15 @@ export interface LandingBulletinPreview {
   linkedUrl?: string | null;
 }
 
+export interface LandingFeaturedPlanPriceSlab {
+  id: string;
+  billing_cycle?: string | null;
+  duration_label: string;
+  duration_days: number;
+  price_inr: number;
+  is_default?: boolean;
+}
+
 export interface LandingFeaturedPlanPreview {
   id: string;
   slug: string;
@@ -166,6 +180,12 @@ export interface LandingFeaturedPlanPreview {
   trialDays: number;
   isDefaultFree?: boolean;
   isPopular?: boolean;
+  isActive?: boolean;
+  isArchived?: boolean;
+  isAddon?: boolean;
+  planScope?: string | null;
+  sortOrder?: number;
+  prices?: LandingFeaturedPlanPriceSlab[];
   roleBadge?: string;
   displayPerks?: PlanDisplayPerk[];
   maxListings: number | null;
@@ -1084,12 +1104,48 @@ export default function LandingClient({
     liveSnapshot.featuredRealEstate,
   ]);
 
+  const strictFeaturedPlans = useMemo(() => {
+    const raw = Array.isArray(liveSnapshot.featuredPlans)
+      ? liveSnapshot.featuredPlans
+      : [];
+    return raw
+      .filter((p) =>
+        isStrictPublicBasePlan({
+          is_active: p.isActive !== false,
+          is_archived: Boolean(p.isArchived),
+          is_addon: Boolean(p.isAddon),
+          is_default_free: Boolean(p.isDefaultFree),
+          plan_scope: p.planScope ?? null,
+          slug: p.slug,
+          title: p.title,
+        })
+      )
+      .sort((a, b) =>
+        sortPlansCanonical(
+          {
+            is_default_free: Boolean(a.isDefaultFree),
+            sort_order: a.sortOrder ?? 999,
+            price_inr: a.priceInr,
+          },
+          {
+            is_default_free: Boolean(b.isDefaultFree),
+            sort_order: b.sortOrder ?? 999,
+            price_inr: b.priceInr,
+          }
+        )
+      );
+  }, [liveSnapshot.featuredPlans]);
+
+  const [selectedPlanSlabById, setSelectedPlanSlabById] = useState<
+    Record<string, string>
+  >({});
+
   const lowestPaidPlanPrice = useMemo(() => {
-    const paid = (liveSnapshot.featuredPlans || [])
+    const paid = strictFeaturedPlans
       .map((p) => p.priceInr)
       .filter((n) => Number.isFinite(n) && n > 0);
     return paid.length > 0 ? Math.min(...paid) : 499;
-  }, [liveSnapshot.featuredPlans]);
+  }, [strictFeaturedPlans]);
 
   const plansRailRef = useRef<HTMLDivElement | null>(null);
   const scrollPlansRail = useCallback((direction: 'left' | 'right') => {
@@ -2608,7 +2664,7 @@ export default function LandingClient({
         </motion.div>
 
         {/* 6B. FEATURED PLANS COMPARE RAIL (Single-row horizontal snap-scroll rail across all breakpoints) */}
-        {Array.isArray(liveSnapshot.featuredPlans) && liveSnapshot.featuredPlans.length > 0 && (
+        {strictFeaturedPlans.length > 0 && (
           <motion.div
             initial={false}
             animate="visible"
@@ -2630,11 +2686,11 @@ export default function LandingClient({
                   Grow Your Business on DD oodle
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-                  Transparent per-day value (1 month = 30 days · 1 year = 360 days). Compare only what each plan unlocks.
+                  Compare transparent period totals &amp; per-day value (1 month = 30 days · 1 year = 360 days).
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                {liveSnapshot.featuredPlans.length > 3 && (
+                {strictFeaturedPlans.length > 3 && (
                   <div className="hidden md:inline-flex items-center gap-1">
                     <button
                       type="button"
@@ -2667,17 +2723,85 @@ export default function LandingClient({
               ref={plansRailRef}
               className="flex flex-nowrap overflow-x-auto snap-x snap-mandatory gap-3.5 pb-3 -mx-1 px-1"
             >
-              {liveSnapshot.featuredPlans.map((plan) => {
+              {strictFeaturedPlans.map((plan) => {
                 const isFree = Boolean(plan.isDefaultFree || plan.priceInr === 0);
                 const showPopular = !isFree && Boolean(plan.isPopular);
-                const perDayLabel = isFree
-                  ? '₹0 / day'
-                  : formatPerDayPrice(plan.priceInr, plan.durationDays);
-                const durationSuffix = formatStandardDurationSuffix(
-                  plan.durationDays,
-                  null,
+                const activeSlabs = !isFree && Array.isArray(plan.prices)
+                  ? plan.prices
+                      .filter((s) => Number(s.price_inr) > 0 && Number(s.duration_days) > 0)
+                      .sort(
+                        (a, b) =>
+                          normalizeStandardDurationDays(a.duration_days, a.duration_label) -
+                          normalizeStandardDurationDays(b.duration_days, b.duration_label)
+                      )
+                  : [];
+
+                const monthlyBaselineSlab =
+                  activeSlabs.find(
+                    (s) =>
+                      s.billing_cycle === 'monthly' ||
+                      normalizeStandardDurationDays(s.duration_days, s.duration_label) ===
+                        DAYS_PER_MONTH
+                  ) ?? null;
+                const monthlyBaselinePrice = monthlyBaselineSlab
+                  ? monthlyBaselineSlab.price_inr
+                  : plan.durationDays === DAYS_PER_MONTH
+                    ? plan.priceInr
+                    : 0;
+
+                const selectedSlabId = selectedPlanSlabById[plan.id];
+                const activeSlab =
+                  activeSlabs.find((s) => s.id === selectedSlabId) ??
+                  activeSlabs.find((s) => s.is_default) ??
+                  monthlyBaselineSlab ??
+                  activeSlabs[0] ??
+                  null;
+
+                const activePriceInr = isFree
+                  ? 0
+                  : activeSlab
+                    ? activeSlab.price_inr
+                    : plan.priceInr;
+                const activeDurationDays = isFree
+                  ? DAYS_PER_MONTH
+                  : activeSlab
+                    ? normalizeStandardDurationDays(
+                        activeSlab.duration_days,
+                        activeSlab.duration_label
+                      )
+                    : normalizeStandardDurationDays(plan.durationDays);
+                const periodSuffix = formatPeriodCycleSuffix(
+                  activeDurationDays,
+                  activeSlab?.duration_label,
                   isFree
                 );
+                const perDayLabel = isFree
+                  ? '₹0 / day'
+                  : formatPerDayPrice(
+                      activePriceInr,
+                      activeDurationDays,
+                      activeSlab?.duration_label
+                    );
+                const activeSavings =
+                  !isFree &&
+                  monthlyBaselinePrice > 0 &&
+                  activeDurationDays > DAYS_PER_MONTH
+                    ? computeSavingsVsMonthlyPerDay(
+                        activePriceInr,
+                        activeDurationDays,
+                        monthlyBaselinePrice,
+                        DAYS_PER_MONTH,
+                        activeSlab?.duration_label
+                      )
+                    : 0;
+
+                const cycleQueryParam =
+                  activeDurationDays >= 350
+                    ? 'yearly'
+                    : activeDurationDays >= 80 && activeDurationDays <= 100
+                      ? 'quarterly'
+                      : 'monthly';
+
                 const perks =
                   Array.isArray(plan.displayPerks) && plan.displayPerks.length > 0
                     ? plan.displayPerks.slice(0, 6)
@@ -2725,19 +2849,86 @@ export default function LandingClient({
                         </p>
                       )}
 
-                      {/* Price Block + Per-Day Comparison Pill */}
-                      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2">
-                        <div className="flex items-baseline gap-1">
-                          <span className="font-mono text-lg font-extrabold tabular-nums text-[var(--ps-text)]">
-                            {isFree ? 'Free' : `₹${plan.priceInr.toLocaleString('en-IN')}`}
-                          </span>
-                          <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
-                            {isFree ? 'Forever' : `/ ${durationSuffix}`}
-                          </span>
+                      {/* Price Block: Period Total Primary Headline + Per-Day Secondary Sub-line + Per-Card Period Pills */}
+                      <div className="mt-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 space-y-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-baseline gap-1.5">
+                            <span className="font-mono text-2xl font-extrabold tabular-nums tracking-tight text-[var(--ps-text)]">
+                              {isFree
+                                ? 'Free'
+                                : `₹${activePriceInr.toLocaleString('en-IN')}`}
+                            </span>
+                            <span className="text-xs font-medium text-[var(--ps-text-muted)]">
+                              {periodSuffix}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs font-bold text-[var(--ps-accent)]">
+                              {perDayLabel}
+                            </span>
+                            {activeSavings > 0 && (
+                              <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                                -{activeSavings}%
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <span className="rounded-md bg-[var(--ps-accent)]/12 px-2 py-0.5 font-mono text-[11px] font-extrabold text-[var(--ps-accent)]">
-                          {perDayLabel}
-                        </span>
+
+                        {!isFree && activeSlabs.length >= 2 && (
+                          <div
+                            role="group"
+                            aria-label={`${plan.title} billing periods`}
+                            className="flex flex-wrap items-center gap-1 pt-1 border-t border-[var(--ps-border)]/70"
+                          >
+                            {activeSlabs.map((slab) => {
+                              const days = normalizeStandardDurationDays(
+                                slab.duration_days,
+                                slab.duration_label
+                              );
+                              const isSelected = activeSlab?.id === slab.id;
+                              const slabSave =
+                                monthlyBaselinePrice > 0 && days > DAYS_PER_MONTH
+                                  ? computeSavingsVsMonthlyPerDay(
+                                      slab.price_inr,
+                                      days,
+                                      monthlyBaselinePrice,
+                                      DAYS_PER_MONTH,
+                                      slab.duration_label
+                                    )
+                                  : 0;
+                              return (
+                                <button
+                                  key={slab.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedPlanSlabById((prev) => ({
+                                      ...prev,
+                                      [plan.id]: slab.id,
+                                    }))
+                                  }
+                                  className={`h-7 rounded-lg px-2 text-[10.5px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                  }`}
+                                >
+                                  <span>{days}d</span>
+                                  {slabSave > 0 && (
+                                    <span
+                                      className={`text-[9.5px] font-extrabold ${
+                                        isSelected
+                                          ? 'opacity-90'
+                                          : 'text-emerald-700 dark:text-emerald-300'
+                                      }`}
+                                    >
+                                      -{slabSave}%
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
 
                       {/* Dynamic Enabled Perks Only (max 6) */}
@@ -2755,7 +2946,11 @@ export default function LandingClient({
 
                     <div className="mt-4 pt-2">
                       <Link
-                        href={`/pricing?plan=${encodeURIComponent(plan.slug)}`}
+                        href={
+                          isFree
+                            ? `/pricing?plan=${encodeURIComponent(plan.slug)}`
+                            : `/pricing?plan=${encodeURIComponent(plan.slug)}&cycle=${cycleQueryParam}`
+                        }
                         className={`inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-opacity hover:opacity-92 ${
                           showPopular
                             ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'

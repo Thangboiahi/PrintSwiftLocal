@@ -34,18 +34,19 @@ export function CompletenessIndicator({
       : 'bg-rose-500';
 
   if (compact) {
+    const missingSummary = flags.join(' • ');
     return (
-      <div className={`space-y-1.5 min-w-[140px] ${className}`}>
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="font-mono font-bold text-[var(--ps-text)]">
+      <div className={`w-full max-w-[210px] min-w-0 space-y-1 ${className}`}>
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-mono font-bold text-[var(--ps-text)] tabular-nums">
             {adjustedScore}%
           </span>
           {adjustedScore === 100 ? (
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-400">
-              <CheckCircle2 className="w-3 h-3" /> Complete
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-3 h-3 shrink-0" /> Complete
             </span>
           ) : (
-            <span className="text-[10px] text-[var(--ps-text-muted)]">
+            <span className="inline-flex items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
               {flags.length} missing
             </span>
           )}
@@ -57,8 +58,11 @@ export function CompletenessIndicator({
           />
         </div>
         {flags.length > 0 && (
-          <div className="text-[10px] text-amber-400/90 truncate">
-            {flags.join(' • ')}
+          <div
+            title={missingSummary}
+            className="text-[10.5px] font-medium text-amber-700 dark:text-amber-300 truncate"
+          >
+            {missingSummary}
           </div>
         )}
       </div>
