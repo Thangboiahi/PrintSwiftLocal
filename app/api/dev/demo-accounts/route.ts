@@ -1,110 +1,19 @@
 import { NextResponse } from 'next/server';
 import { normalizeOperationsConfig } from '@/lib/config/types';
+import {
+  V40_DEMO_PERSONAS,
+  resolveSimPassword,
+  type DemoPersonaRecord,
+} from '@/lib/dev/demo-seed-engine';
 import { createServerSupabaseReadClient } from '@/lib/pick-n-drop/fare';
 
 export const dynamic = 'force-dynamic';
 
-export interface DemoPersonaRecord {
-  id: string;
-  roleBadge: string;
-  name: string;
-  email: string;
-  group: string;
-  summary: string;
-}
+export type { DemoPersonaRecord };
 
-// Verified seeded @sim.ddoodle.in pilot accounts (docs/reports/v37_sim_manifest.json).
+// Canonical 21 seeded `@sim.ddoodle.in` pilot accounts (docs/reports/v40_sim_manifest.json).
 // Never includes personal admin or super_admin accounts.
-const DEMO_PERSONAS: DemoPersonaRecord[] = [
-  {
-    id: 'customer',
-    roleBadge: 'Customer',
-    name: 'Lamka Customer',
-    email: 'customer.lamka@sim.ddoodle.in',
-    group: 'Public',
-    summary: 'Browse directory, shop, food, print, bookings & Pick N Drop',
-  },
-  {
-    id: 'owner_shop',
-    roleBadge: 'Shop Owner',
-    name: 'Dorcas Mart',
-    email: 'owner.shoppro@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Retail storefront, inventory, Counter POS & orders',
-  },
-  {
-    id: 'owner_cafe',
-    roleBadge: 'Café Owner',
-    name: 'Zion Café',
-    email: 'owner.cafe@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Food menu, kitchen orders & table bookings',
-  },
-  {
-    id: 'owner_print',
-    roleBadge: 'Print Shop Owner',
-    name: 'Lamka QuickPrint',
-    email: 'owner.print@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Document print queue, custom quotes & pickup handovers',
-  },
-  {
-    id: 'owner_turf',
-    roleBadge: 'Turf / Venue Owner',
-    name: 'Elim Arena',
-    email: 'owner.turf@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Hourly slot calendar, advance deposits & check-in verification',
-  },
-  {
-    id: 'owner_bus',
-    roleBadge: 'Travel Operator',
-    name: 'Lamka Express',
-    email: 'owner.bus@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Inter-city routes, seat layouts & boarding verification',
-  },
-  {
-    id: 'agent_re',
-    roleBadge: 'Real Estate Agent',
-    name: 'Bible Hill Estates',
-    email: 'agent.realestate@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Plot boundaries, 360° views & property visit requests',
-  },
-  {
-    id: 'owner_free',
-    roleBadge: 'Free Tier Owner',
-    name: 'Ngaihte General Stores',
-    email: 'owner.free@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Default Free Tier merchant account for upgrade testing',
-  },
-  {
-    id: 'staff_shop',
-    roleBadge: 'Delegated Staff',
-    name: 'Dorcas Counter Staff',
-    email: 'staff.shop@sim.ddoodle.in',
-    group: 'Staff & Logistics',
-    summary: 'Counter operator with delegated storefront permissions',
-  },
-  {
-    id: 'driver_pnd',
-    roleBadge: 'Pick N Drop Driver',
-    name: 'Lamka Delivery Rider',
-    email: 'driver.pnd@sim.ddoodle.in',
-    group: 'Staff & Logistics',
-    summary: 'Verified two-wheeler driver for parcel & ride dispatch',
-  },
-  {
-    id: 'mediator',
-    roleBadge: 'Dispatch Mediator',
-    name: 'Lamka Hub Mediator',
-    email: 'mediator.lamka@sim.ddoodle.in',
-    group: 'Staff & Logistics',
-    summary: 'Hub dispatch coordinator & manual payment verification desk',
-  },
-];
+const DEMO_PERSONAS: DemoPersonaRecord[] = V40_DEMO_PERSONAS;
 
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, max-age=0',
@@ -196,7 +105,7 @@ export async function GET() {
     }
   }
 
-  const simPassword = process.env.SIM_PASSWORD || 'LamkaSim#2026!';
+  const simPassword = resolveSimPassword();
 
   return NextResponse.json(
     {

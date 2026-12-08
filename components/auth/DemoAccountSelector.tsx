@@ -85,12 +85,18 @@ export function DemoAccountSelector({
 
   const selectOptions = useMemo<CustomSelectOption[]>(
     () =>
-      accounts.map((acc) => ({
-        value: acc.email,
-        label: `${acc.roleBadge} — ${acc.name}`,
-        triggerLabel: `${acc.roleBadge} — ${acc.name}`,
-        description: `${acc.email} · ${acc.summary}`,
-      })),
+      accounts.map((acc) => {
+        const displayLabel = acc.name
+          ? `${acc.roleBadge} — ${acc.name}`
+          : acc.roleBadge;
+        return {
+          value: acc.email,
+          label: displayLabel,
+          triggerLabel: displayLabel,
+          description: `${acc.email} · ${acc.summary}`,
+          group: acc.group,
+        };
+      }),
     [accounts]
   );
 
@@ -110,7 +116,7 @@ export function DemoAccountSelector({
             aria-hidden="true"
           />
           <span className="truncate text-xs font-bold text-[var(--ps-text)]">
-            Demo Mode · Quick-Fill
+            Demo Mode · Quick-Fill ({accounts.length})
           </span>
         </span>
         <span className="shrink-0 rounded-md border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-200">
@@ -131,7 +137,7 @@ export function DemoAccountSelector({
           });
           toast.info('Credentials filled — tap Sign In');
         }}
-        label="Choose a test account"
+        label={`Choose a test account (${accounts.length} personas)`}
         hideLabel
         placeholder="Choose a test account to fill email & password…"
         testId="demo-persona-select"

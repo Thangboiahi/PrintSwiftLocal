@@ -14,6 +14,8 @@ export interface CustomSelectOption {
   /** Optional concise label rendered inside the closed trigger button */
   triggerLabel?: string;
   description?: string;
+  /** Optional section header label rendered above contiguous options in the same group */
+  group?: string;
 }
 
 export interface CustomSelectModalProps {
@@ -187,50 +189,62 @@ export function CustomSelectModal({
                 aria-label={label || placeholder}
                 className="p-3 space-y-1.5 overflow-y-auto overscroll-contain flex-1"
               >
-                {options.map((opt) => {
+                {options.map((opt, idx) => {
                   const isSelected = opt.value === value;
+                  const prevGroup = idx > 0 ? options[idx - 1]?.group : undefined;
+                  const showGroupHeader = Boolean(opt.group && opt.group !== prevGroup);
                   return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      data-testid={`custom-select-option-${opt.value}`}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSelectOption(opt.value);
-                      }}
-                      className={`w-full min-h-[44px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        isSelected
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] font-bold'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] font-medium'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        {/* Radio indicator circle */}
-                        <span
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                            isSelected
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                              : 'border-[var(--ps-border)] bg-transparent'
+                    <React.Fragment key={opt.value}>
+                      {showGroupHeader && (
+                        <div
+                          className={`px-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] ${
+                            idx === 0 ? 'pt-0.5' : 'pt-3'
                           }`}
                         >
-                          {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs sm:text-sm truncate">
-                            {opt.label}
-                          </div>
-                          {opt.description && (
-                            <div className="text-[11px] text-[var(--ps-text-muted)] truncate mt-0.5 font-normal">
-                              {opt.description}
-                            </div>
-                          )}
+                          {opt.group}
                         </div>
-                      </div>
-                    </button>
+                      )}
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        data-testid={`custom-select-option-${opt.value}`}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectOption(opt.value);
+                        }}
+                        className={`w-full min-h-[44px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          isSelected
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] font-bold'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] font-medium'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          {/* Radio indicator circle */}
+                          <span
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                              isSelected
+                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                : 'border-[var(--ps-border)] bg-transparent'
+                            }`}
+                          >
+                            {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs sm:text-sm truncate">
+                              {opt.label}
+                            </div>
+                            {opt.description && (
+                              <div className="text-[11px] text-[var(--ps-text-muted)] truncate mt-0.5 font-normal">
+                                {opt.description}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    </React.Fragment>
                   );
                 })}
               </div>
