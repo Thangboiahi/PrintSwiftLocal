@@ -464,7 +464,7 @@ function SavedHubContent() {
           ? supabase
               .from('bulletins')
               .select(
-                'id, title, category, content_plain, image_urls, created_at, expires_at, paid_until, status, author_id, linked_listing_id, profiles:author_id(full_name), listings:linked_listing_id(title)'
+                'id, title, category, content_json, excerpt, image_urls, created_at, expires_at, paid_until, status, author_id, linked_listing_id, profiles:author_id(full_name), listings:linked_listing_id(title)'
               )
               .in('id', uuidBulletinIds)
           : Promise.resolve({ data: [], error: null }),
@@ -761,11 +761,20 @@ function SavedHubContent() {
             : [];
           const thumb = imgList[0] ? resolveRemoteMediaUrl(imgList[0]) : null;
 
+          const rawJson = r.content_json;
+          const jsonText =
+            rawJson &&
+            typeof rawJson === 'object' &&
+            'text' in rawJson &&
+            typeof (rawJson as { text?: unknown }).text === 'string'
+              ? (rawJson as { text: string }).text
+              : '';
+
           mappedBuls.push({
             id: String(r.id || ''),
             title: String(r.title || 'Community Bulletin'),
             category: String(r.category || 'announcement'),
-            excerpt: String(r.content_plain || '').slice(0, 180),
+            excerpt: String(jsonText || r.excerpt || '').slice(0, 180),
             createdAt: String(r.created_at || new Date().toISOString()),
             expiresAt: expIso,
             authorId: String(r.author_id || ''),

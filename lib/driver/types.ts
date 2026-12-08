@@ -1,4 +1,8 @@
 export type DriverNavSectionId =
+  | 'active_trip'
+  | 'available_jobs'
+  | 'earnings_ratings'
+  | 'vehicle_kyc'
   | 'overview'
   | 'job_board'
   | 'handovers'
@@ -14,10 +18,10 @@ export type CanonicalFleetSlug =
 
 export const DRIVER_FLEET_LABELS: Record<CanonicalFleetSlug, string> = {
   cycle_rickshaw: 'Cycle Rickshaw',
-  two_wheeler: '2-Wheeler',
-  e_rickshaw: 'Auto / E-Rickshaw',
-  mini_van: 'Mini Van / Car',
-  pickup_truck: 'Pickup Truck',
+  two_wheeler: 'Scooty',
+  e_rickshaw: 'Auto',
+  mini_van: 'Mini Van',
+  pickup_truck: 'Bolero',
 };
 
 export function normalizeDriverFleetSlug(
@@ -31,7 +35,7 @@ export function normalizeDriverFleetSlug(
     return 'mini_van';
   }
   if (key === 'cycle_rickshaw') return 'cycle_rickshaw';
-  if (key === 'pickup_truck' || key === 'pickup' || key === 'truck') {
+  if (key === 'pickup_truck' || key === 'pickup' || key === 'truck' || key === 'bolero') {
     return 'pickup_truck';
   }
   return 'two_wheeler';
@@ -58,17 +62,32 @@ export interface DriverProfileRow {
   rating_count?: number | null;
 }
 
+export interface DriverRatingRow {
+  id: string;
+  delivery_order_id: string;
+  driver_id: string | null;
+  rating: number;
+  tags: string[];
+  note: string | null;
+  created_at: string;
+}
+
 export interface DriverActiveOrderRow {
   id: string;
   order_code: string;
   service_mode: 'parcel' | 'passenger' | 'gas' | string;
   trip_type: 'one_way' | 'two_way' | string;
   pickup_address: string;
+  pickup_landmark?: string | null;
   dropoff_address: string;
+  dropoff_landmark?: string | null;
   pickup_lat: number | null;
   pickup_lng: number | null;
   dropoff_lat: number | null;
   dropoff_lng: number | null;
+  recipient_name?: string | null;
+  recipient_phone?: string | null;
+  sender_phone?: string | null;
   distance_km: number;
   quoted_fare_inr: number;
   status: string;
@@ -78,6 +97,7 @@ export interface DriverActiveOrderRow {
   pod_purge_at: string | null;
   pod_required: boolean | null;
   notes: string | null;
+  instructions?: string | null;
   created_at: string;
   updated_at: string;
 }

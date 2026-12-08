@@ -32,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
@@ -221,7 +221,7 @@ export function OwnerBookingManager({
   const isHydrated = useHydrated();
   const { setStatus } = useAppStatus();
   const { user } = useAuth();
-  const { confirm, dialog: confirmDialog } = useConfirmDialog();
+  const { confirm, dialog: confirmDialog } = useConfirmDialogState();
 
   const [selectedListingId, setSelectedListingId] = useState<string>(
     activeListingId || listings[0]?.id || ''
@@ -937,7 +937,7 @@ export function OwnerBookingManager({
               ? 'Confirm No-Show'
               : 'Release Slot',
         cancelLabel: 'Cancel',
-        variant: action === 'mark_no_show' ? 'danger' : 'default',
+        variant: action === 'mark_no_show' ? 'danger' : 'info',
       });
       if (!ok) return;
     }
@@ -1705,7 +1705,7 @@ export function OwnerBookingManager({
                       },
                       {
                         id: 'settlements',
-                        label: 'Escrow Settlements',
+                        label: 'Protected UPI Settlements',
                         icon: Wallet,
                       },
                     ]) as ReadonlyArray<ScrollableTabItem<BookingSubTab>>
@@ -1754,7 +1754,7 @@ export function OwnerBookingManager({
                 </h3>
                 <p className="text-xs text-[var(--ps-text-muted)]">
                   Activate instant online slot/room checkout, Check-In OTP
-                  escrow, and walk-in sync. Existing bookings remain visible
+                  Protected UPI, and walk-in sync. Existing bookings remain visible
                   below.
                 </p>
               </div>

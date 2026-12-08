@@ -1392,7 +1392,7 @@ export default function OwnerStaffWorkspace({
                       const accepted = await confirmDialogAction({
                         title: `Delete "${row.title}"?`,
                         description:
-                          'This will permanently remove the listing from Supabase and cannot be undone.',
+                          'This will permanently remove the listing and cannot be undone.',
                         confirmLabel: 'Delete Permanently',
                         cancelLabel: 'Cancel',
                         variant: 'danger',
@@ -1445,8 +1445,6 @@ export default function OwnerStaffWorkspace({
         p.description.toLowerCase().includes(q)
     );
   }, [selectedCatalogueBusiness, catalogueSearch]);
-
-
 
   useEffect(() => {
     if (!isStaffMode || !authUser?.id || !isSupabaseConfigured()) return;
@@ -1556,6 +1554,38 @@ export default function OwnerStaffWorkspace({
   );
 
   const [planAutoVerifyEnabled, setPlanAutoVerifyEnabled] = useState(false);
+  const [launchChecklistDismissed, setLaunchChecklistDismissed] =
+    useState(false);
+  const [listingsSubView, setListingsSubView] = useState<
+    'businesses' | 'vehicles'
+  >('businesses');
+  const [reviewsSubView, setReviewsSubView] = useState<'reviews' | 'enquiries'>(
+    'reviews'
+  );
+  const [hasDriverHat, setHasDriverHat] = useState<boolean>(
+    String(syncedAuthRole || '').toLowerCase() === 'driver' ||
+      String(currentUser.roleType || '').toLowerCase() === 'driver'
+  );
+
+  useEffect(() => {
+    if (!authUser?.id || !isSupabaseConfigured()) return;
+    let active = true;
+    void supabase
+      .from('driver_profiles')
+      .select('id, status')
+      .eq('user_id', authUser.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active) return;
+        if (data && data.id) {
+          setHasDriverHat(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser?.id]);
+
   const activePlanIdsKey = (entitlements?.active_plan_ids || []).join(',');
 
   useEffect(() => {
@@ -1568,7 +1598,6 @@ export default function OwnerStaffWorkspace({
       }
       void supabase
         .from('subscription_plans')
-        // v21a (P0-20): `auto_verify_listings` lives in the `entitlements` JSONB (no table column)
         .select('id, entitlements')
         .in('id', planIds)
         .then(({ data }) => {
@@ -1596,7 +1625,20 @@ export default function OwnerStaffWorkspace({
     canUseFeature('shop_basket_checkout') ||
     canUseFeature('restaurant_menu_ordering') ||
     canUseFeature('restaurant_table_booking');
+  const hasAnyRealEstateProperties = useMemo(
+    () =>
+      accessibleListings.some(
+        (l) =>
+          l.category === 'real_estate' ||
+          l.listing_vertical === 'real_estate' ||
+          l.root_key === 'real_estate'
+      ),
+    [accessibleListings]
+  );
+  const entRecord = (entitlements ?? {}) as unknown as Record<string, unknown>;
   const canRealEstate =
+    Number(entRecord.max_real_estate_listings ?? 0) > 0 ||
+    hasAnyRealEstateProperties ||
     canUseFeature('real_estate_verified_boost') ||
     canUseFeature('real_estate_site_visit_queue') ||
     canUseFeature('real_estate_polygon_overlay');
@@ -1609,16 +1651,20 @@ export default function OwnerStaffWorkspace({
     canUseFeature('pick_n_drop_merchant_dispatch') ||
     canUseFeature('pick_n_drop_dispatch');
   const canBulletins = canUseFeature('bulletin_posting');
+  const canPosCounter =
+    Boolean(entRecord.can_use_pos || entRecord.allow_pos) ||
+    canUseFeature('counter_qr_posters');
+  const maxStaffMembersLimit = Number(
+    entRecord.max_staff_members ??
+      entitlements?.limits?.max_staff_members ??
+      0
+  );
 
   // Strict scope check for Delegated Staff:
-  // Owners always see their operational tabs (locked capabilities render <OwnerCapabilityLockCard />).
-  // Staff see only tabs permitted by their active delegation's `vertical_scopes` and parent lifecycle.
   const staffAllowsScope = useCallback(
     (scopeKey: string): boolean => {
       if (!isStaffMode) return true;
       if (isStaffParentArchived) return false;
-      // v21a (P0-18): no (or still-loading) assignment → show nothing instead of empty,
-      // RLS-blocked desks
       if (!activeStaffAssignment) {
         return false;
       }
@@ -1635,12 +1681,18 @@ export default function OwnerStaffWorkspace({
 
   const handleNavigateFromOverview = useCallback((sectionKey: string) => {
     if (sectionKey === 'listings_portfolio') setActiveTab('listings');
-    else if (sectionKey === 'marketplace_catalogue') setActiveTab('marketplace');
+    else if (sectionKey === 'real_estate_desk') setActiveTab('real_estate');
+    else if (sectionKey === 'marketplace_catalogue') setActiveTab('shop_kitchen');
     else if (sectionKey === 'team_staff') setActiveTab('staff');
     else if (sectionKey === 'plans_bulletins') setActiveTab('bulletins');
     else if (sectionKey === 'plans_subscription') setActiveTab('plans_trials');
-    else if (sectionKey === 'reviews' || sectionKey === 'customer_reviews') setActiveTab('reviews');
-    else if (sectionKey === 'enquiries') setActiveTab('enquiries');
+    else if (sectionKey === 'reviews' || sectionKey === 'customer_reviews') {
+      setReviewsSubView('reviews');
+      setActiveTab('reviews');
+    } else if (sectionKey === 'enquiries') {
+      setReviewsSubView('enquiries');
+      setActiveTab('enquiries');
+    }
   }, []);
 
   const liveOwnerBadges = useLiveNavBadges({
@@ -1692,19 +1744,19 @@ export default function OwnerStaffWorkspace({
     [isStaffMode, accessibleListings, hasStaffPermission, staffAllowsScope]
   );
 
-  // 7 Canonical Nested Groups for WorkspaceNavShell
+  // 4 Clean Grouped Navigation Sections (Adapting Dynamically to Effective Entitlements)
   const navGroups = useMemo<WorkspaceNavGroup[]>(
     () => [
       {
         id: 'group_overview',
-        label: isStaffMode ? 'Overview & Scope' : 'Overview & Plan',
+        label: 'Overview',
         shortLabel: 'Overview',
         icon: Layers,
         items: [
           {
             id: 'overview',
-            label: isStaffMode ? 'Staff Overview' : 'Overview & Quotas',
-            shortLabel: 'Overview',
+            label: 'Overview & Plan',
+            shortLabel: 'Overview & Plan',
             icon: Layers,
             badge:
               kpis.needsAttention.length > 0
@@ -1712,23 +1764,31 @@ export default function OwnerStaffWorkspace({
                 : undefined,
           },
           {
-            id: 'analytics',
-            label: 'Performance Analytics',
-            shortLabel: 'Analytics',
-            icon: BarChart3,
+            id: 'reviews',
+            label: 'Reviews & Enquiries',
+            shortLabel: 'Reviews & Enquiries',
+            icon: MessageSquare,
+            hidden:
+              isStaffMode &&
+              !staffHasCanReplyEnquiries &&
+              !staffHasCanReplyReviews,
+            badge:
+              unrepliedReviewsCount + kpis.openEnquiries > 0
+                ? unrepliedReviewsCount + kpis.openEnquiries
+                : undefined,
           },
         ],
       },
       {
         id: 'group_listings',
-        label: 'My Listings & Real Estate',
-        shortLabel: 'Listings',
+        label: 'Listings & Media',
+        shortLabel: 'Listings & Media',
         icon: Building2,
         items: [
           {
             id: 'listings',
-            label: isStaffMode ? 'Assigned Listings' : 'All Listings',
-            shortLabel: 'Listings',
+            label: 'My Businesses & Vehicles',
+            shortLabel: 'Businesses & Vehicles',
             icon: Building2,
             badge:
               actionRequiredListingsCount > 0
@@ -1737,60 +1797,29 @@ export default function OwnerStaffWorkspace({
           },
           {
             id: 'real_estate',
-            label: isStaffMode ? 'Site Visits Desk' : 'Real Estate & Visits',
-            shortLabel: 'Real Estate',
+            label: canRealEstate
+              ? 'Real Estate & Visits'
+              : 'Real Estate & Visits 🔒',
+            shortLabel: canRealEstate ? 'Real Estate' : 'Real Estate 🔒',
             icon: Home,
-            hidden: !staffAllowsScope('property_visits'),
-          },
-          {
-            id: 'vehicles',
-            label: 'Vehicles & Schedule',
-            shortLabel: 'Vehicles',
-            icon: Car,
-            hidden: isStaffMode,
+            hidden: isStaffMode && !staffAllowsScope('property_visits'),
           },
         ],
       },
       {
-        id: 'group_marketplace',
-        label: 'Marketplace Catalogue',
-        shortLabel: 'Marketplace',
+        id: 'group_vertical_desks',
+        label: 'Vertical Desks',
+        shortLabel: 'Vertical Desks',
         icon: ShoppingBag,
         items: [
           {
-            id: 'marketplace',
-            label: isStaffMode
-              ? 'Marketplace Stock'
-              : 'Live Shop Marketplace',
-            shortLabel: 'Marketplace',
-            icon: ShoppingBag,
-          },
-          {
-            id: 'catalogues',
-            label: 'Product Catalogues',
-            shortLabel: 'Catalogues',
-            icon: Package,
-          },
-        ],
-      },
-      {
-        id: 'group_orders',
-        label: 'Orders & Bookings',
-        shortLabel: 'Orders',
-        icon: Calendar,
-        items: [
-          {
-            id: 'pos_counter',
-            label: 'POS Counter',
-            shortLabel: 'POS',
-            icon: Receipt,
-          },
-          {
             id: 'shop_kitchen',
-            label: isStaffMode ? 'Shop & Kitchen Queue' : 'Shop & Kitchen Desk',
-            shortLabel: 'Shop & Kitchen',
+            label: canShopKitchen
+              ? 'Shop & Food Orders'
+              : 'Shop & Food Orders 🔒',
+            shortLabel: canShopKitchen ? 'Shop & Food' : 'Shop & Food 🔒',
             icon: ShoppingBag,
-            hidden: !staffAllowsScope('kitchen_shop_stock'),
+            hidden: isStaffMode && !staffAllowsScope('kitchen_shop_stock'),
             badge:
               liveOwnerBadges.ownerOrders > 0
                 ? liveOwnerBadges.ownerOrders
@@ -1798,12 +1827,12 @@ export default function OwnerStaffWorkspace({
           },
           {
             id: 'bookings_stays',
-            label: isStaffMode
-              ? 'Bookings & Walk-Ins'
-              : 'Bookings & Stays Desk',
-            shortLabel: 'Bookings',
+            label: canBookingsStays
+              ? 'Bookings, Stays & Bus'
+              : 'Bookings, Stays & Bus 🔒',
+            shortLabel: canBookingsStays ? 'Bookings & Bus' : 'Bookings & Bus 🔒',
             icon: Calendar,
-            hidden: !staffAllowsScope('booking_checkin'),
+            hidden: isStaffMode && !staffAllowsScope('booking_checkin'),
             badge:
               liveOwnerBadges.ownerBookings > 0
                 ? liveOwnerBadges.ownerBookings
@@ -1811,89 +1840,55 @@ export default function OwnerStaffWorkspace({
           },
           {
             id: 'print_digital',
-            label: isStaffMode ? 'Print Queue' : 'Print & Digital Suite',
-            shortLabel: 'Print Suite',
+            label: canPrintDigital ? 'Print & Digital' : 'Print & Digital 🔒',
+            shortLabel: canPrintDigital ? 'Print & Digital' : 'Print & Digital 🔒',
             icon: Printer,
-            hidden: !staffAllowsScope('print_queue'),
+            hidden: isStaffMode && !staffAllowsScope('print_queue'),
             badge:
               liveOwnerBadges.ownerPrint > 0
                 ? liveOwnerBadges.ownerPrint
                 : undefined,
           },
           {
-            id: 'pick_n_drop',
-            label: 'Pick N Drop Dispatch',
-            shortLabel: 'Pick N Drop',
-            icon: Truck,
+            id: 'bulletins',
+            label: canBulletins ? 'Bulletins' : 'Bulletins 🔒',
+            shortLabel: canBulletins ? 'Bulletins' : 'Bulletins 🔒',
+            icon: Megaphone,
             hidden: isStaffMode,
           },
-        ],
-      },
-      {
-        id: 'group_enquiries',
-        label: 'Enquiries & Reviews',
-        shortLabel: 'Enquiries',
-        icon: Inbox,
-        hidden:
-          isStaffMode &&
-          !staffHasCanReplyEnquiries &&
-          !staffHasCanReplyReviews,
-        items: [
           {
-            id: 'enquiries',
-            label: 'Enquiry Inbox',
-            shortLabel: 'Enquiries',
-            icon: Inbox,
-            hidden: isStaffMode && !staffHasCanReplyEnquiries,
-            badge: kpis.openEnquiries > 0 ? kpis.openEnquiries : undefined,
-          },
-          {
-            id: 'reviews',
-            label: 'Customer Reviews',
-            shortLabel: 'Reviews',
-            icon: MessageSquare,
-            hidden: isStaffMode && !staffHasCanReplyReviews,
-            badge:
-              unrepliedReviewsCount > 0 ? unrepliedReviewsCount : undefined,
+            id: 'pos_counter',
+            label: canPosCounter
+              ? 'Counter POS (Included)'
+              : 'Counter POS 🔒 Add-On / Upgrade',
+            shortLabel: canPosCounter ? 'Counter POS' : 'Counter POS 🔒',
+            icon: Receipt,
           },
         ],
       },
       {
-        id: 'group_team',
-        label: 'Team & Staff',
-        shortLabel: 'Team & Staff',
+        id: 'group_team_payouts',
+        label: 'Team & Payouts',
+        shortLabel: 'Team & Payouts',
         icon: Users,
         hidden: isStaffMode,
         items: [
           {
             id: 'staff',
-            label: 'Staff & Delegation',
-            shortLabel: 'Staff Team',
+            label:
+              maxStaffMembersLimit > 0
+                ? 'Staff & Team'
+                : 'Staff & Team 🔒',
+            shortLabel: 'Staff & Team',
             icon: Users,
             hidden: isStaffMode,
           },
-        ],
-      },
-      {
-        id: 'group_plans',
-        label: 'Plans, Trials & Pay-Per',
-        shortLabel: 'Plans & Pay-Per',
-        icon: Crown,
-        hidden: isStaffMode,
-        items: [
           {
             id: 'plans_trials',
-            label: 'Plans, Trials & Renewals',
-            shortLabel: 'Plans & Trials',
+            label: 'Payments, UPI & Plan',
+            shortLabel: 'Payments & Plan',
             icon: Crown,
             hidden: isStaffMode,
-          },
-          {
-            id: 'bulletins',
-            label: 'Bulletins & Pass Quota',
-            shortLabel: 'Bulletins',
-            icon: Megaphone,
-            hidden: isStaffMode || !canBulletins,
           },
         ],
       },
@@ -1910,7 +1905,13 @@ export default function OwnerStaffWorkspace({
       staffAllowsScope,
       staffHasCanReplyReviews,
       staffHasCanReplyEnquiries,
+      canRealEstate,
+      canShopKitchen,
+      canBookingsStays,
+      canPrintDigital,
       canBulletins,
+      canPosCounter,
+      maxStaffMembersLimit,
     ]
   );
 
@@ -2077,8 +2078,17 @@ export default function OwnerStaffWorkspace({
     </div>
   ) : undefined;
 
+  const normalizedActiveNavId =
+    activeTab === 'enquiries'
+      ? 'reviews'
+      : activeTab === 'vehicles'
+        ? 'listings'
+        : activeTab === 'marketplace' || activeTab === 'catalogues'
+          ? 'shop_kitchen'
+          : activeTab;
+
   return (
-    <div className="w-full max-w-7xl mx-auto min-w-0 overflow-x-clip px-3 sm:px-5 py-3">
+    <div className="w-full max-w-full overflow-x-hidden px-3 sm:px-5 py-3">
       {/* Staff Plan Expired / Paused Graceful Notice */}
       {isStaffMode && isStaffDelegationPlanExpired && activeStaffAssignment && (
         <div
@@ -2111,19 +2121,104 @@ export default function OwnerStaffWorkspace({
         </div>
       )}
 
-      {/* RENOVATED v31a DIRECT-TO-CONTROLS WORKSPACE NAVIGATION SHELL */}
+      {/* RENOVATED v40 OVERFLOW-SAFE WORKSPACE NAVIGATION SHELL */}
       <WorkspaceNavShell
         groups={navGroups}
-        activeId={activeTab}
+        activeId={normalizedActiveNavId}
         onSelect={(nextId) => setActiveTab(nextId as OwnerTab)}
-        navTitle={isStaffMode ? 'Staff Desk Navigation' : 'Owner Workspace'}
+        navTitle={isStaffMode ? 'Staff Desk' : 'My Business'}
         contextSwitcherSlot={sidebarContextSlot}
         headerSlot={ownerHeaderActionSlot}
         testIdPrefix={isStaffMode ? 'staff-workspace-nav' : 'owner-workspace-nav'}
       >
       {/* TAB 1: OVERVIEW & PLAN */}
       {activeTab === 'overview' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
+          {/* Compact Dismissible 4-Step Owner Launch Checklist (When 0 Published Listings) */}
+          {!isStaffMode &&
+            kpis.published === 0 &&
+            !launchChecklistDismissed && (
+              <div
+                data-testid="owner-launch-checklist-card"
+                className="rounded-2xl border border-[var(--ps-accent)]/35 bg-[var(--ps-surface)] p-4 space-y-3 shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)]/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent)]">
+                        <Sparkles className="h-3 w-3" />
+                        <span>Owner Launch Checklist</span>
+                      </span>
+                      <h3 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
+                        4 Quick Steps to Launch Your First Business
+                      </h3>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                      Complete these steps to make your storefront discoverable across the local hub map and vertical feeds.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLaunchChecklistDismissed(true)}
+                    className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => handleStartNewListing('business')}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+                  >
+                    <div className="font-extrabold text-[var(--ps-accent)]">
+                      1. Create Storefront
+                    </div>
+                    <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+                      Add your business name, category, and contact phone.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('listings')}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+                  >
+                    <div className="font-extrabold text-[var(--ps-text)]">
+                      2. Pin Map &amp; Media
+                    </div>
+                    <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+                      Drop your exact GPS pin, photos, 360° view, or YouTube video.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('shop_kitchen')}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+                  >
+                    <div className="font-extrabold text-[var(--ps-text)]">
+                      3. Enable Vertical Desks
+                    </div>
+                    <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+                      Add shop items, menu dishes, booking slots, or print rates.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('plans_trials')}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+                  >
+                    <div className="font-extrabold text-[var(--ps-text)]">
+                      4. Publish &amp; Go Live
+                    </div>
+                    <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+                      Submit for verification or activate instant auto-verify on paid plans.
+                    </p>
+                  </button>
+                </div>
+              </div>
+            )}
+
           <OwnerOverviewAndPlanPanel
             targetOwnerId={entitlementOwnerId}
             activeListingId={entitlementListingId}
@@ -2303,8 +2398,8 @@ export default function OwnerStaffWorkspace({
               )}
             </div>
 
-            {/* Recent Notifications & Live Activity Feed */}
-            <div className="space-y-6">
+            {/* Recent Notifications, Live Activity Feed & Subtle Cross-Track Driver Card */}
+            <div className="space-y-5">
               <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5">
                 <h2 className="mb-3 text-base font-bold text-[var(--ps-text)]">
                   Recent Workspace Notifications
@@ -2345,46 +2440,135 @@ export default function OwnerStaffWorkspace({
                   timestamp: n.createdAt,
                 }))}
               />
+
+              {/* Subtle Cross-Track Driver Card (Hidden if user already holds the driver hat) */}
+              {!isStaffMode && !hasDriverHat && (
+                <div
+                  data-testid="owner-cross-track-driver-card"
+                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
+                      <Truck className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[var(--ps-text)] truncate">
+                        Want to drive Pick N Drop too?
+                      </div>
+                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                        Apply for the Driver hat with your vehicle &amp; license.
+                      </p>
+                    </div>
+                  </div>
+                  <a
+                    href="/onboarding?track=driver"
+                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)]"
+                  >
+                    Apply →
+                  </a>
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: LISTINGS PORTFOLIO (v18b Renovated) */}
-      {activeTab === 'listings' && (
-        <OwnerListingsPortfolioPanel
-          listings={accessibleListings}
-          isLoading={isLoadingRemoteListings && accessibleListings.length === 0}
-          isStaffMode={isStaffMode}
-          hasAutoVerifyPlan={hasAutoVerifyPlan}
-          canEditListing={(listingId) =>
-            !isStaffMode || hasStaffPermission(listingId, 'edit_details')
-          }
-          onCreateNew={() => handleStartNewListing('business')}
-          onPostProperty={() => handleStartNewListing('real_estate')}
-          onOpenFeatureSwitchboard={(listing) => setSwitchboardListing(listing)}
-          onEditListing={handleOpenEditListing}
-          onPreviewListing={(listing) => setPreviewListing(listing)}
-          onLocateOnMap={onOpenListingOnMap}
-          onDuplicateListing={
-            !isStaffMode
-              ? (listing) => {
-                  const copy = duplicateListing(listing.id);
-                  if (copy) {
-                    setStatusBanner({
-                      type: 'info',
-                      text: `Created draft duplicate "${copy.title}".`,
-                    });
-                  }
-                }
-              : undefined
-          }
-          onArchiveListing={handleArchiveListingViaSupabase}
-          onResubmitListing={handleResubmitListingViaSupabase}
-          onDeleteListing={handleDeleteListingViaSupabase}
-          onRefresh={loadRemoteListingsNow}
-          onNotice={setStatusBanner}
-        />
+      {/* TAB 2: MY BUSINESSES & VEHICLES (WITH SUB-SWITCHER) */}
+      {(activeTab === 'listings' || activeTab === 'vehicles') && (
+        <div className="space-y-4">
+          {!isStaffMode && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setListingsSubView('businesses');
+                    setActiveTab('listings');
+                  }}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                    listingsSubView === 'businesses' && activeTab !== 'vehicles'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                  }`}
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>Businesses &amp; Storefronts</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setListingsSubView('vehicles');
+                    setActiveTab('listings');
+                  }}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                    listingsSubView === 'vehicles' || activeTab === 'vehicles'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                  }`}
+                >
+                  <Car className="h-3.5 w-3.5" />
+                  <span>Vehicles &amp; Fleet Schedule</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isStaffMode &&
+          (listingsSubView === 'vehicles' || activeTab === 'vehicles') ? (
+            <VehicleFleetCalendarManager
+              viewMode="both"
+              onNotice={(n) =>
+                setStatusBanner({
+                  type:
+                    n.type === 'error'
+                      ? 'error'
+                      : n.type === 'info'
+                        ? 'info'
+                        : 'success',
+                  text: n.text,
+                })
+              }
+            />
+          ) : (
+            <OwnerListingsPortfolioPanel
+              listings={accessibleListings}
+              isLoading={
+                isLoadingRemoteListings && accessibleListings.length === 0
+              }
+              isStaffMode={isStaffMode}
+              hasAutoVerifyPlan={hasAutoVerifyPlan}
+              canEditListing={(listingId) =>
+                !isStaffMode || hasStaffPermission(listingId, 'edit_details')
+              }
+              onCreateNew={() => handleStartNewListing('business')}
+              onPostProperty={() => handleStartNewListing('real_estate')}
+              onOpenFeatureSwitchboard={(listing) =>
+                setSwitchboardListing(listing)
+              }
+              onEditListing={handleOpenEditListing}
+              onPreviewListing={(listing) => setPreviewListing(listing)}
+              onLocateOnMap={onOpenListingOnMap}
+              onDuplicateListing={
+                !isStaffMode
+                  ? (listing) => {
+                      const copy = duplicateListing(listing.id);
+                      if (copy) {
+                        setStatusBanner({
+                          type: 'info',
+                          text: `Created draft duplicate "${copy.title}".`,
+                        });
+                      }
+                    }
+                  : undefined
+              }
+              onArchiveListing={handleArchiveListingViaSupabase}
+              onResubmitListing={handleResubmitListingViaSupabase}
+              onDeleteListing={handleDeleteListingViaSupabase}
+              onRefresh={loadRemoteListingsNow}
+              onNotice={setStatusBanner}
+            />
+          )}
+        </div>
       )}
 
       {/* TAB 3: BUSINESS PRODUCT CATALOGUES */}
@@ -2765,33 +2949,60 @@ export default function OwnerStaffWorkspace({
         </div>
       )}
 
-      {/* TAB 4: ENQUIRY CENTRE (v18b Renovated) */}
-      {activeTab === 'enquiries' && (
-        <OwnerEnquiriesAndReviewsPanel
-          view="enquiries"
-          listings={accessibleListings}
-          fallbackEnquiries={ownerEnquiries}
-          fallbackReviews={ownerReviews}
-          isStaffMode={isStaffMode}
-          canReplyEnquiry={(listingId) =>
-            !isStaffMode || hasStaffPermission(listingId, 'reply_enquiries')
-          }
-          onReplyLocalEnquiry={handleReplyAndUpdateEnquiry}
-          onReplyLocalReview={replyToReview}
-          onReportLocalReview={reportReview}
-          onNotice={setStatusBanner}
-        />
-      )}
+      {/* TAB 4 & 5: REVIEWS & ENQUIRIES (UNIFIED WITH SUB-SWITCHER) */}
+      {(activeTab === 'reviews' || activeTab === 'enquiries') && (
+        <div
+          data-testid="owner-reviews-panel-container"
+          className="space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewsSubView('reviews');
+                  setActiveTab('reviews');
+                }}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                  activeTab === 'reviews' && reviewsSubView === 'reviews'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>Customer Reviews ({ownerReviews.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewsSubView('enquiries');
+                  setActiveTab('enquiries');
+                }}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                  activeTab === 'enquiries' || reviewsSubView === 'enquiries'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                }`}
+              >
+                <Inbox className="h-3.5 w-3.5" />
+                <span>Enquiry Inbox ({ownerEnquiries.length})</span>
+              </button>
+            </div>
+          </div>
 
-      {/* TAB 5: REVIEWS & REPLIES (v18b Renovated) */}
-      {activeTab === 'reviews' && (
-        <div data-testid="owner-reviews-panel-container">
           <OwnerEnquiriesAndReviewsPanel
-            view="reviews"
+            view={
+              activeTab === 'enquiries' || reviewsSubView === 'enquiries'
+                ? 'enquiries'
+                : 'reviews'
+            }
             listings={accessibleListings}
             fallbackEnquiries={ownerEnquiries}
             fallbackReviews={ownerReviews}
             isStaffMode={isStaffMode}
+            canReplyEnquiry={(listingId) =>
+              !isStaffMode || hasStaffPermission(listingId, 'reply_enquiries')
+            }
             canReplyReview={(listingId) =>
               !isStaffMode ||
               hasStaffPermission(listingId, 'can_reply_reviews') ||
@@ -2928,198 +3139,20 @@ export default function OwnerStaffWorkspace({
           })()}
         </div>
       )}
-      {Boolean(false) && activeTab === 'staff' && !isStaffMode && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5">
-            <h2 className="text-base font-bold text-[var(--ps-text)]">
-              Delegate Access to Staff / Agent
-            </h2>
-            <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-              Assign specific listings and granular permissions to a staff member or real-estate agent.
-            </p>
 
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-[var(--ps-text-muted)]">
-                  Staff / Agent Full Name
-                </label>
-                <input
-                  type="text"
-                  value={newStaffName}
-                  onChange={(e) => setNewStaffName(e.target.value)}
-                  placeholder="e.g., Thangminlien Zou"
-                  className="mt-1 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[var(--ps-text-muted)]">
-                  Staff Email
-                </label>
-                <input
-                  type="email"
-                  value={newStaffEmail}
-                  onChange={(e) => setNewStaffEmail(e.target.value)}
-                  placeholder="staff@ddoodle.in"
-                  className="mt-1 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[var(--ps-text-muted)]">
-                  Assign Listings ({selectedDelegationListings.length} selected)
-                </label>
-                <div className="mt-1 max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2">
-                  {accessibleListings.map((l) => (
-                    <label
-                      key={l.id}
-                      className="flex items-center gap-2 text-xs text-[var(--ps-text)]"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedDelegationListings.includes(l.id)}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedDelegationListings([
-                              ...selectedDelegationListings,
-                              l.id,
-                            ]);
-                          } else {
-                            setSelectedDelegationListings(
-                              selectedDelegationListings.filter(
-                                (id) => id !== l.id
-                              )
-                            );
-                          }
-                        }}
-                      />
-                      <span className="truncate">{l.title}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[var(--ps-text-muted)]">
-                  Granular Permissions
-                </label>
-                <div className="mt-1 space-y-1">
-                  {ALL_STAFF_PERMISSIONS.map((perm) => (
-                    <label
-                      key={perm.id}
-                      className="flex items-center gap-2 text-xs text-[var(--ps-text)]"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedPermissions.includes(perm.id)}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedPermissions([
-                              ...selectedPermissions,
-                              perm.id,
-                            ]);
-                          } else {
-                            setSelectedPermissions(
-                              selectedPermissions.filter((p) => p !== perm.id)
-                            );
-                          }
-                        }}
-                      />
-                      <span>{perm.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newStaffName.trim()) return;
-                  saveStaffDelegation({
-                    id: `del-${Date.now()}`,
-                    ownerId: currentUser.id,
-                    staffUserId: 'staff-1',
-                    staffName: newStaffName.trim(),
-                    staffEmail:
-                      newStaffEmail.trim() || 'staff@ddoodle.in',
-                    assignedListingIds:
-                      selectedDelegationListings.length > 0
-                        ? selectedDelegationListings
-                        : accessibleListings.slice(0, 2).map((l) => l.id),
-                    permissions: selectedPermissions,
-                    assignedAt: new Date().toISOString().slice(0, 10),
-                    status: 'active',
-                  });
-                  setNewStaffName('');
-                  setNewStaffEmail('');
-                  setStatusBanner({
-                    type: 'success',
-                    text: 'Staff delegation saved.',
-                  });
-                }}
-                className="w-full rounded-lg bg-[var(--ps-accent)] py-2 text-xs font-semibold text-[var(--ps-accent-fg)]"
-              >
-                Save Staff Delegation
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-3 lg:col-span-2">
-            {staffDelegations.map((del) => (
-              <div
-                key={del.id}
-                className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5"
-              >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                        {del.staffName}
-                      </h3>
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                          del.status === 'active'
-                            ? 'bg-emerald-500/10 text-emerald-600'
-                            : 'bg-rose-500/10 text-rose-600'
-                        }`}
-                      >
-                        {del.status}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--ps-text-muted)]">
-                      {del.staffEmail} • Assigned{' '}
-                      {del.assignedListingIds.length} listings
-                    </p>
-                  </div>
-                  {del.status === 'active' && (
-                    <button
-                      type="button"
-                      onClick={() => revokeStaffDelegation(del.id)}
-                      className="rounded border border-rose-500/30 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-500/10"
-                    >
-                      Revoke Access
-                    </button>
-                  )}
-                </div>
-
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {del.permissions.map((perm) => (
-                    <span
-                      key={perm}
-                      className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[11px] font-medium text-[var(--ps-text-muted)]"
-                    >
-                      {perm.replace(/_/g, ' ')}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* TAB: REAL ESTATE DESK (OWNER FULL / STAFF SITE VISITS ONLY) */}
-      {activeTab === 'real_estate' &&
-        (canRealEstate ? (
+      {/* TAB: REAL ESTATE DESK (NEVER STRAND IN-FLIGHT ITEMS OR PAY-PER PROPERTIES) */}
+      {activeTab === 'real_estate' && (
+        <div className="space-y-4">
+          {!canRealEstate && (
+            <OwnerCapabilityLockCard
+              title="Real Estate Plan Slots Locked — Upgrade Plan, Add-On, or Use Pay-Per Pass"
+              entitlementLabel="Real Estate Property Slots / Site Visit Queue"
+              description="Existing properties and scheduled site visits remain accessible below. Upgrade your Base Plan, stack a +5 Property Slots Add-On, or launch a single-property Pay-Per pass anytime."
+              isStaffMode={isStaffMode}
+              onUpgradePlan={() => setActiveTab('plans_trials')}
+              testId="lock-card-real-estate"
+            />
+          )}
           <OwnerRealEstateManager
             isStaffMode={isStaffMode}
             listings={accessibleListings.map((l) => ({
@@ -3130,16 +3163,8 @@ export default function OwnerStaffWorkspace({
               listing_vertical: l.listing_vertical ?? null,
             }))}
           />
-        ) : (
-          <OwnerCapabilityLockCard
-            title="Real Estate Site Visits & Property Desk Locked"
-            entitlementLabel="Real Estate Site Visit Queue / Verified Boost"
-            description="Manage scheduled property site visits, land polygon boundaries, and buyer visit calendars once enabled on the Business Owner's subscription plan."
-            isStaffMode={isStaffMode}
-            onUpgradePlan={() => setActiveTab('plans_trials')}
-            testId="lock-card-real-estate"
-          />
-        ))}
+        </div>
+      )}
 
       {/* TAB: POS COUNTER (OWNER & DELEGATED STAFF) */}
       {activeTab === 'pos_counter' && (
@@ -3176,9 +3201,19 @@ export default function OwnerStaffWorkspace({
         />
       )}
 
-      {/* TAB: SHOP & KITCHEN DESK (OWNER FULL / STAFF LIVE QUEUE & STOCK ONLY) */}
-      {activeTab === 'shop_kitchen' &&
-        (canShopKitchen ? (
+      {/* TAB: SHOP & KITCHEN DESK (ALWAYS DISPLAY EXISTING IN-FLIGHT ORDERS) */}
+      {(activeTab === 'shop_kitchen' || activeTab === 'marketplace') && (
+        <div className="space-y-4">
+          {!canShopKitchen && (
+            <OwnerCapabilityLockCard
+              title="Shop & Food Orders Desk Locked — Existing Orders Accessible"
+              entitlementLabel="Shop Basket Checkout / Restaurant Menu Ordering"
+              description="Any existing in-flight customer orders remain visible below so customers are never stranded. Upgrade your plan or stack an Add-On at /pricing to accept new online orders."
+              isStaffMode={isStaffMode}
+              onUpgradePlan={() => setActiveTab('plans_trials')}
+              testId="lock-card-shop-kitchen"
+            />
+          )}
           <OwnerCommerceManager
             isStaffMode={isStaffMode}
             listings={accessibleListings.map((l) => ({
@@ -3189,20 +3224,22 @@ export default function OwnerStaffWorkspace({
               listing_vertical: l.listing_vertical ?? null,
             }))}
           />
-        ) : (
-          <OwnerCapabilityLockCard
-            title="Shop & Kitchen Orders Desk Locked"
-            entitlementLabel="Shop Basket Checkout / Restaurant Menu Ordering"
-            description="Accept incoming shop baskets, kitchen KOT orders, and live stock controls once the Business Owner activates a plan with online ordering."
-            isStaffMode={isStaffMode}
-            onUpgradePlan={() => setActiveTab('plans_trials')}
-            testId="lock-card-shop-kitchen"
-          />
-        ))}
+        </div>
+      )}
 
-      {/* TAB: BOOKINGS & STAYS DESK (OWNER FULL / STAFF LIVE DESK ONLY) */}
-      {activeTab === 'bookings_stays' &&
-        (canBookingsStays ? (
+      {/* TAB: BOOKINGS, STAYS & BUS DESK (ALWAYS DISPLAY EXISTING IN-FLIGHT BOOKINGS) */}
+      {activeTab === 'bookings_stays' && (
+        <div className="space-y-4">
+          {!canBookingsStays && (
+            <OwnerCapabilityLockCard
+              title="Bookings, Stays & Bus Desk Locked — Existing Bookings Accessible"
+              entitlementLabel="Booking Slots / Hotel Multi-Room / Bus Seat Matrix"
+              description="Existing in-flight reservations and check-ins remain accessible below. Upgrade your plan or stack an Add-On at /pricing to unlock new online slot and stay bookings."
+              isStaffMode={isStaffMode}
+              onUpgradePlan={() => setActiveTab('plans_trials')}
+              testId="lock-card-bookings-stays"
+            />
+          )}
           <OwnerBookingManager
             isStaffMode={isStaffMode}
             listings={accessibleListings.map((l) => ({
@@ -3214,20 +3251,22 @@ export default function OwnerStaffWorkspace({
             }))}
             onNotice={setStatusBanner}
           />
-        ) : (
-          <OwnerCapabilityLockCard
-            title="Bookings & Stays Desk Locked"
-            entitlementLabel="Booking Slots / Hotel Multi-Room"
-            description="Accept online slot reservations, room check-ins, and walk-in blocks once Bookings & Stays is enabled on the Business Owner's plan."
-            isStaffMode={isStaffMode}
-            onUpgradePlan={() => setActiveTab('plans_trials')}
-            testId="lock-card-bookings-stays"
-          />
-        ))}
+        </div>
+      )}
 
-      {/* TAB: PRINT & DIGITAL SUITE (OWNER FULL / STAFF QUEUE ONLY) */}
-      {activeTab === 'print_digital' &&
-        (canPrintDigital ? (
+      {/* TAB: PRINT & DIGITAL SUITE (ALWAYS DISPLAY EXISTING IN-FLIGHT PRINT JOBS) */}
+      {activeTab === 'print_digital' && (
+        <div className="space-y-4">
+          {!canPrintDigital && (
+            <OwnerCapabilityLockCard
+              title="Print & Digital Orders Desk Locked — Existing Jobs Accessible"
+              entitlementLabel="Print Online Orders / Custom Digital Suite"
+              description="Existing in-flight print orders and handover OTPs remain accessible below. Upgrade your plan at /pricing to receive new online document print orders."
+              isStaffMode={isStaffMode}
+              onUpgradePlan={() => setActiveTab('plans_trials')}
+              testId="lock-card-print-digital"
+            />
+          )}
           <OwnerPrintManager
             mode={isStaffMode ? 'staff' : 'owner'}
             isStaffMode={isStaffMode}
@@ -3241,49 +3280,30 @@ export default function OwnerStaffWorkspace({
             }))}
             onNotice={setStatusBanner}
           />
-        ) : (
-          <OwnerCapabilityLockCard
-            title="Print & Digital Orders Suite Locked"
-            entitlementLabel="Print Online Orders / Custom Digital Suite"
-            description="Receive document print orders, rate-card pricing, and print-shop dispatch controls once enabled on the Business Owner's subscription."
-            isStaffMode={isStaffMode}
-            onUpgradePlan={() => setActiveTab('plans_trials')}
-            testId="lock-card-print-digital"
-          />
-        ))}
-
-      {/* TAB: LIVE MARKETPLACE CATALOGUE / STAFF STOCK */}
-      {activeTab === 'marketplace' && (
-        <MarketplaceCatalogueManager
-          mode={isStaffMode ? 'staff' : 'owner'}
-          listings={accessibleListings}
-          entitlementOwnerId={entitlementOwnerId}
-          onNotice={setStatusBanner}
-        />
+        </div>
       )}
 
       {/* TAB: OWNER BULLETINS & QUOTA / STAFF SHOP BULLETINS */}
       {activeTab === 'bulletins' && (
-        <OwnerBulletinsPanel
-          mode={isStaffMode ? 'staff' : 'owner'}
-          listings={accessibleListings}
-        />
+        <div className="space-y-4">
+          {!canBulletins && (
+            <OwnerCapabilityLockCard
+              title="Plan Bulletin Quota Locked — Pay-Per Bulletin Pass Available"
+              entitlementLabel="Monthly Bulletin Quota"
+              description="Publish community bulletins using a single-post Pay-Per pass below, or upgrade your subscription plan for recurring monthly bulletin allowances."
+              isStaffMode={isStaffMode}
+              onUpgradePlan={() => setActiveTab('plans_trials')}
+              testId="lock-card-bulletins"
+            />
+          )}
+          <OwnerBulletinsPanel
+            mode={isStaffMode ? 'staff' : 'owner'}
+            listings={accessibleListings}
+          />
+        </div>
       )}
 
-      {/* TAB: VEHICLES & SCHEDULE CALENDAR (OWNER FLEET) */}
-      {activeTab === 'vehicles' && !isStaffMode && (
-        <VehicleFleetCalendarManager
-          viewMode="both"
-          onNotice={(n) =>
-            setStatusBanner({
-              type: n.type === 'error' ? 'error' : n.type === 'info' ? 'info' : 'success',
-              text: n.text,
-            })
-          }
-        />
-      )}
-
-      {/* TAB: PLANS, TRIALS & PAY-PER MONETIZATION (OWNER ONLY) */}
+      {/* TAB: PAYMENTS, UPI & PLAN MONETIZATION (OWNER ONLY) */}
       {activeTab === 'plans_trials' && !isStaffMode && (
         <OwnerOverviewAndPlanPanel
           targetOwnerId={entitlementOwnerId}
@@ -3301,24 +3321,22 @@ export default function OwnerStaffWorkspace({
           onNavigateToSection={handleNavigateFromOverview}
           onNotice={setStatusBanner}
         >
-          {canBulletins && (
-            <div className="pt-2">
-              <OwnerBulletinsPanel
-                mode="owner"
-                listings={accessibleListings}
-              />
-            </div>
-          )}
+          <div className="pt-2">
+            <OwnerBulletinsPanel
+              mode="owner"
+              listings={accessibleListings}
+            />
+          </div>
         </OwnerOverviewAndPlanPanel>
       )}
 
-      {/* TAB 8: PICK N DROP ESCROW, DISPATCH & FLEET CONSOLE */}
+      {/* TAB 8: PICK N DROP DISPATCH & FLEET CONSOLE */}
       {activeTab === 'pick_n_drop' &&
         !isStaffMode &&
         (canPndDispatch ? (
           <MediatorDeskRedirectCard
             title="Pick N Drop dispatch runs on the Mediator Desk"
-            description="Book deliveries from the Pick N Drop page; escrow, driver dispatch and handover verification are handled by the hub's Dispatch Mediator team."
+            description="Book deliveries from the Pick N Drop page; Protected UPI settlement, driver dispatch and handover verification are handled by the hub's Dispatch Mediator team."
             href="/explore?mode=pick_n_drop"
             ctaLabel="Book a Pick N Drop delivery"
           />
@@ -3326,7 +3344,7 @@ export default function OwnerStaffWorkspace({
           <OwnerCapabilityLockCard
             title="Pick N Drop Merchant Dispatch Locked"
             entitlementLabel="Pick N Drop Merchant Dispatch"
-            description="Request verified local riders and track escrow dispatch orders once Pick N Drop Dispatch is enabled on your subscription plan."
+            description="Request verified local riders and track Protected UPI dispatch orders once Pick N Drop Dispatch is enabled on your subscription plan."
             isStaffMode={false}
             onUpgradePlan={() => setActiveTab('plans_trials')}
             testId="lock-card-pick-n-drop"
@@ -3356,7 +3374,7 @@ export default function OwnerStaffWorkspace({
           }
           setStatusBanner({
             type: 'success',
-            text: `Business listing saved (${savedStatus.replace(/_/g, ' ')}) and synced to Supabase.`,
+            text: `Business listing saved (${savedStatus.replace(/_/g, ' ')}) and synced to your workspace.`,
           });
         }}
       />
@@ -3390,7 +3408,7 @@ export default function OwnerStaffWorkspace({
           }
           setStatusBanner({
             type: 'success',
-            text: `Property saved (${savedStatus.replace(/_/g, ' ')}) and synced to Supabase.`,
+            text: `Property saved (${savedStatus.replace(/_/g, ' ')}) and synced to your workspace.`,
           });
         }}
       />

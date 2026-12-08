@@ -179,6 +179,11 @@ interface OperationalHatsSummary {
   }>;
   driver_profile: Record<string, unknown> | null;
   managed_hubs: Array<{ hub_id?: string }>;
+  has_approved_advertiser_app?: boolean;
+  has_approved_business_app?: boolean;
+  has_active_advertiser_sub?: boolean;
+  has_active_owner_sub?: boolean;
+  authored_bulletins_count?: number;
 }
 
 const DESKTOP_PUBLIC_NAV_ITEMS: Array<{
@@ -777,17 +782,119 @@ export function Header({
         return;
       }
       try {
-        const { data, error } = await supabase.rpc(
-          'get_user_operational_hats',
-          { p_user_id: activeUserId }
-        );
-        if (!active || error || !data || typeof data !== 'object') {
-          return;
+        const nowIso = new Date().toISOString();
+        const [hatsRes, appsRes, subsRes, bulRes] = await Promise.allSettled([
+          supabase.rpc('get_user_operational_hats', {
+            p_user_id: activeUserId,
+          }),
+          supabase
+            .from('partner_applications')
+            .select('application_type')
+            .eq('applicant_id', activeUserId)
+            .eq('status', 'approved'),
+          supabase
+            .from('user_subscriptions')
+            .select(
+              'id, subscription_plans(applicable_roles, can_post_bulletin, monthly_bulletin_posts, is_default_free)'
+            )
+            .eq('user_id', activeUserId)
+            .in('status', ['active', 'trialing'])
+            .or(`expires_at.is.null,expires_at.gt.${nowIso}`),
+          supabase
+            .from('bulletins')
+            .select('id', { count: 'exact', head: true })
+            .eq('author_id', activeUserId),
+        ]);
+        if (!active) return;
+
+        const raw =
+          hatsRes.status === 'fulfilled' &&
+          !hatsRes.value.error &&
+          hatsRes.value.data &&
+          typeof hatsRes.value.data === 'object'
+            ? (hatsRes.value.data as Record<string, unknown>)
+            : {};
+
+        let hasApprovedAdvertiserApp = false;
+        let hasApprovedBusinessApp = false;
+        if (
+          appsRes.status === 'fulfilled' &&
+          Array.isArray(appsRes.value.data)
+        ) {
+          for (const a of appsRes.value.data as Array<{
+            application_type?: string | null;
+          }>) {
+            const t = String(a.application_type || '').toLowerCase();
+            if (t === 'advertiser' || t === 'bulletin_advertiser') {
+              hasApprovedAdvertiserApp = true;
+            }
+            if (t === 'business' || t === 'business_owner') {
+              hasApprovedBusinessApp = true;
+            }
+          }
         }
-        const raw = data as Record<string, unknown>;
+
+        let hasActiveAdvertiserSub = false;
+        let hasActiveOwnerSub = false;
+        if (
+          subsRes.status === 'fulfilled' &&
+          Array.isArray(subsRes.value.data)
+        ) {
+          for (const s of subsRes.value.data as Array<{
+            subscription_plans?:
+              | {
+                  applicable_roles?: unknown;
+                  can_post_bulletin?: boolean | null;
+                  monthly_bulletin_posts?: number | null;
+                  is_default_free?: boolean | null;
+                }
+              | Array<{
+                  applicable_roles?: unknown;
+                  can_post_bulletin?: boolean | null;
+                  monthly_bulletin_posts?: number | null;
+                  is_default_free?: boolean | null;
+                }>
+              | null;
+          }>) {
+            const plan = Array.isArray(s.subscription_plans)
+              ? s.subscription_plans[0]
+              : s.subscription_plans;
+            if (!plan || plan.is_default_free === true) continue;
+            const rawRoles = Array.isArray(plan.applicable_roles)
+              ? plan.applicable_roles.map((r) => String(r || '').toLowerCase())
+              : [];
+            if (
+              rawRoles.includes('advertiser') ||
+              rawRoles.includes('bulletin_advertiser')
+            ) {
+              hasActiveAdvertiserSub = true;
+            }
+            if (
+              rawRoles.includes('owner') ||
+              rawRoles.includes('business_owner')
+            ) {
+              hasActiveOwnerSub = true;
+            }
+            if (rawRoles.length === 0) {
+              if (
+                plan.can_post_bulletin === true &&
+                Number(plan.monthly_bulletin_posts ?? 0) > 0
+              ) {
+                hasActiveAdvertiserSub = true;
+              }
+              hasActiveOwnerSub = true;
+            }
+          }
+        }
+
+        const authoredBulletinsCount =
+          bulRes.status === 'fulfilled' ? Number(bulRes.value.count ?? 0) : 0;
+
         hatsCacheUserRef.current = cacheKey;
         setOperationalHats({
-          platform_role: String(raw.platform_role || effectiveRole || 'visitor'),
+          platform_role: String(
+            raw.platform_role || effectiveRole || 'visitor'
+          ),
           owned_listings_count: Number(raw.owned_listings_count ?? 0),
           owned_vehicles_count: Number(raw.owned_vehicles_count ?? 0),
           active_staff_assignments: Array.isArray(raw.active_staff_assignments)
@@ -800,6 +907,11 @@ export function Header({
           managed_hubs: Array.isArray(raw.managed_hubs)
             ? (raw.managed_hubs as OperationalHatsSummary['managed_hubs'])
             : [],
+          has_approved_advertiser_app: hasApprovedAdvertiserApp,
+          has_approved_business_app: hasApprovedBusinessApp,
+          has_active_advertiser_sub: hasActiveAdvertiserSub,
+          has_active_owner_sub: hasActiveOwnerSub,
+          authored_bulletins_count: authoredBulletinsCount,
         });
       } catch {
         // Non-blocking fallback to effectiveRole
@@ -826,8 +938,16 @@ export function Header({
   const staffAssignmentsCount =
     operationalHats?.active_staff_assignments?.length ?? 0;
 
+  const hasMasterControlHat =
+    isAuthenticated &&
+    (operationalHats?.platform_role === 'super_admin' || canAccessAdmin);
   const hasOwnerHat =
-    isAuthenticated && (ownerBusinessCount > 0 || effectiveRole === 'owner');
+    isAuthenticated &&
+    (ownerBusinessCount > 0 ||
+      effectiveRole === 'owner' ||
+      Boolean(operationalHats?.has_approved_business_app) ||
+      Boolean(operationalHats?.has_active_owner_sub) ||
+      hasMasterControlHat);
   const hasStaffHat =
     isAuthenticated && (staffAssignmentsCount > 0 || effectiveRole === 'staff');
   const hasDriverHat =
@@ -837,14 +957,13 @@ export function Header({
     isAuthenticated &&
     ((operationalHats?.managed_hubs?.length ?? 0) > 0 ||
       effectiveRole === 'hub_manager');
-  const hasMasterControlHat =
-    isAuthenticated &&
-    (operationalHats?.platform_role === 'super_admin' || canAccessAdmin);
   const hasAdvertiserHat =
     isAuthenticated &&
     (operationalHats?.platform_role === 'advertiser' ||
       effectiveRole === 'advertiser' ||
-      hasOwnerHat ||
+      Boolean(operationalHats?.has_approved_advertiser_app) ||
+      Boolean(operationalHats?.has_active_advertiser_sub) ||
+      (operationalHats?.authored_bulletins_count ?? 0) > 0 ||
       hasMasterControlHat);
   const hasMediatorHat =
     isAuthenticated &&

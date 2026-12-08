@@ -5,33 +5,36 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Bike,
   CheckCircle2,
-  ClipboardList,
   Clock,
-  CreditCard,
-  IndianRupee,
+  FileText,
+  LayoutDashboard,
+  Lock,
   RefreshCw,
-  Scale,
   ShieldAlert,
   ShieldCheck,
   Truck,
+  UserCheck,
+  Wallet,
 } from 'lucide-react';
 import {
-  WorkspaceNavShell,
-  type WorkspaceNavGroup,
-} from '@/components/workspaces/shared/WorkspaceNavShell';
-import { MediatorVerificationQueue } from '@/components/workspaces/mediator/MediatorVerificationQueue';
+  CustomSelectModal,
+  type CustomSelectOption,
+} from '@/components/ui/CustomSelectModal';
+import { MediatorVerificationQueue } from './MediatorVerificationQueue';
 import {
   MediatorEscrowPayoutsPanel,
   MediatorLiveDispatchPanel,
-} from '@/components/workspaces/mediator/MediatorDispatchAndEscrow';
-import { MediatorAuditHistory } from '@/components/workspaces/mediator/MediatorAuditHistory';
-import { setAppStatus } from '@/lib/hooks/useAppStatus';
-import { useAuth } from '@/lib/store';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+  type EscrowResolutionAction,
+} from './MediatorDispatchAndEscrow';
+import { MediatorAuditHistory } from './MediatorAuditHistory';
 import {
   computeUpiSlaStatus,
   formatFleetClassLabel,
+  mapDuplicateUtrError,
+  normalizeFleetClassSlug,
+  type FleetClassSlug,
   type MediatorAuditLogRow,
   type MediatorDispatchItem,
   type MediatorDriverOption,
@@ -42,13 +45,105 @@ import {
   type MediatorSectionId,
   type MediatorVehicleType,
 } from '@/lib/mediator/types';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { useAuth } from '@/lib/store';
+import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
-export interface MediatorWorkspaceProps {
-  onOpenListingOnMap?: (listingId?: string) => void;
+interface RawDeliveryOrderRow {
+  id: string;
+  order_code: string;
+  customer_id: string | null;
+  vehicle_type_id: string | null;
+  driver_id: string | null;
+  service_mode: string;
+  trip_type: string;
+  pickup_address: string;
+  dropoff_address: string;
+  recipient_name: string | null;
+  recipient_phone: string | null;
+  quoted_fare_inr: number;
+  status: string;
+  payment_utr_ref: string | null;
+  payment_proof_path: string | null;
+  payment_submitted_at: string | null;
+  payment_verified_at: string | null;
+  pod_storage_path: string | null;
+  pod_uploaded_at: string | null;
+  pod_purge_at: string | null;
+  payout_released_at: string | null;
+  dispute_reason: string | null;
+  cancellation_reason: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
-const DEFAULT_OTP_MILESTONE: MediatorOtpMilestone = {
+interface RawDeliveryTransactionRow {
+  id: string;
+  order_id: string;
+  amount_inr: number;
+  driver_payout_inr: number;
+  utr_ref: string | null;
+  proof_path: string | null;
+  status: string;
+  updated_at: string;
+}
+
+interface RawVehicleBookingRow {
+  id: string;
+  booking_code: string;
+  vehicle_listing_id: string;
+  customer_id: string | null;
+  assigned_driver_id: string | null;
+  booking_mode: string;
+  pickup_location: string;
+  dropoff_location: string | null;
+  total_fare_inr: number;
+  advance_amount_inr: number;
+  status: string;
+  escrow_status: string;
+  payment_utr_ref: string | null;
+  payment_proof_path: string | null;
+  pod_storage_path: string | null;
+  pod_uploaded_at: string | null;
+  pod_purge_at: string | null;
+  payout_released_at: string | null;
+  dispute_reason: string | null;
+  cancellation_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RawPaymentIntentRow {
+  id: string;
+  purpose: string;
+  target_id: string | null;
+  amount_inr: number;
+  utr_ref: string | null;
+  proof_path: string | null;
+  status: string;
+  submitted_at: string | null;
+  created_at: string;
+}
+
+interface RawProfileRow {
+  id: string;
+  full_name: string | null;
+  phone: string | null;
+}
+
+interface RawVehicleListingRow {
+  id: string;
+  title: string;
+  vehicle_type: string;
+}
+
+interface RawHubRow {
+  id: string;
+  name: string;
+}
+
+const DEFAULT_MILESTONE: MediatorOtpMilestone = {
   pickup_verified: false,
   pickup_verified_at: null,
   dropoff_verified: false,
@@ -60,469 +155,307 @@ const DEFAULT_OTP_MILESTONE: MediatorOtpMilestone = {
   is_locked: false,
 };
 
-interface RawDeliveryOrder {
-  id: string;
-  order_code: string;
-  customer_id: string;
-  driver_id: string | null;
-  vehicle_type_id: string;
-  trip_type: 'one_way' | 'two_way';
-  service_mode?: string | null;
-  pickup_address: string;
-  dropoff_address: string;
-  sender_phone: string;
-  recipient_name: string;
-  quoted_fare_inr: number | string;
-  status: string;
-  dispute_reason?: string | null;
-  pod_storage_path?: string | null;
-  pod_uploaded_at?: string | null;
-  pod_purge_at?: string | null;
-  payment_verified_at?: string | null;
-  payout_released_at?: string | null;
-  created_at: string;
-  updated_at: string;
+const FLEET_PULSE_TIERS: Array<{ slug: FleetClassSlug; label: string }> = [
+  { slug: 'cycle_rickshaw', label: 'Cycle Rickshaw' },
+  { slug: 'two_wheeler', label: 'Scooty' },
+  { slug: 'e_rickshaw', label: 'Auto' },
+  { slug: 'mini_van', label: 'Mini Van' },
+  { slug: 'pickup_truck', label: 'Bolero' },
+];
+
+export interface MediatorWorkspaceProps {
+  onOpenListingOnMap?: (listingId?: string) => void;
 }
 
-interface RawDeliveryTx {
-  id: string;
-  order_id: string;
-  tx_type: string;
-  status?: string | null;
-  amount_inr: number | string;
-  upi_utr_ref: string | null;
-  payment_proof_path: string | null;
-  created_at: string;
-}
-
-interface RawVehicleBooking {
-  id: string;
-  booking_code: string;
-  vehicle_listing_id: string;
-  customer_id: string;
-  payment_intent_id: string | null;
-  assigned_driver_id?: string | null;
-  pickup_location: string;
-  dropoff_location: string | null;
-  total_fare_inr: number | string;
-  advance_amount_inr: number | string;
-  status: string;
-  escrow_status?: string | null;
-  dispute_reason?: string | null;
-  pod_storage_path?: string | null;
-  pod_uploaded_at?: string | null;
-  pod_purge_at?: string | null;
-  payment_verified_at?: string | null;
-  payout_released_at?: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-interface RawVehicleListing {
-  id: string;
-  title: string;
-  vehicle_type_id: string;
-  driver_id: string | null;
-}
-
-interface RawPaymentIntent {
-  id: string;
-  intent_code: string;
-  user_id: string;
-  purpose: string;
-  reference_id: string;
-  amount_inr: number | string;
-  upi_utr_ref: string | null;
-  payment_proof_path: string | null;
-  status: string;
-  created_at: string;
-  updated_at: string;
-}
-
-interface RawProfileSnippet {
-  id: string;
-  full_name: string | null;
-  phone: string | null;
-  email: string | null;
-}
-
-export function MediatorWorkspace({
-  onOpenListingOnMap: _onOpenListingOnMap,
-}: MediatorWorkspaceProps) {
-  void _onOpenListingOnMap;
+export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
   const { user: authUser } = useAuth();
-  const authUserId = authUser?.id || null;
-
   const [activeSection, setActiveSection] =
     useState<MediatorSectionId>('overview');
-  const [nowMs, setNowMs] = useState<number>(0);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+
+  const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const setNotice = useToastNotice();
 
   const [paymentQueue, setPaymentQueue] = useState<MediatorPaymentQueueItem[]>(
     []
   );
-  const [dispatchQueue, setDispatchQueue] = useState<MediatorDispatchItem[]>(
+  const [dispatchItems, setDispatchItems] = useState<MediatorDispatchItem[]>(
     []
   );
-  const [escrowQueue, setEscrowQueue] = useState<MediatorEscrowItem[]>([]);
-  // v21a (P0-26): funded Pick N Drop jobs still unclaimed after 15 minutes
-  const [slaBreaches, setSlaBreaches] = useState<
-    Array<{ id: string; order_code: string; minutes_waiting: number }>
-  >([]);
+  const [escrowItems, setEscrowItems] = useState<MediatorEscrowItem[]>([]);
   const [drivers, setDrivers] = useState<MediatorDriverOption[]>([]);
+  const [vehicleTypes, setVehicleTypes] = useState<MediatorVehicleType[]>([]);
   const [auditLogs, setAuditLogs] = useState<MediatorAuditLogRow[]>([]);
 
-  // Live 1-second clock tick for 10-minute UPI SLA timers (SSR-safe)
-  useEffect(() => {
-    const initTimer = window.setTimeout(() => {
-      setNowMs(Date.now());
-    }, 0);
-    const interval = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => {
-      window.clearTimeout(initTimer);
-      window.clearInterval(interval);
-    };
-  }, []);
-
-  const loadMediatorData = useCallback(async () => {
+  const loadWorkspaceData = useCallback(async () => {
     if (!isSupabaseConfigured()) {
-      setIsLoading(false);
+      setLoading(false);
       return;
     }
 
-    setIsLoading(true);
+    setLoading(true);
     try {
+      // Zero-Trust Rule: Mediator queries read completion milestones solely via SECURITY DEFINER RPCs
       const [
         ordersRes,
         txRes,
         vBookingsRes,
-        vListingsRes,
         intentsRes,
-        vTypesRes,
         driversRes,
+        vTypesRes,
+        vListingsRes,
+        hubsRes,
         auditRes,
       ] = await Promise.all([
-        Promise.resolve(
-          supabase
-            .from('delivery_orders')
-            .select(
-              'id, order_code, customer_id, driver_id, vehicle_type_id, trip_type, service_mode, pickup_address, dropoff_address, sender_phone, recipient_name, quoted_fare_inr, status, dispute_reason, pod_storage_path, pod_uploaded_at, pod_purge_at, payment_verified_at, payout_released_at, created_at, updated_at'
-            )
-            .order('created_at', { ascending: false })
-            .limit(120)
-        ).catch(() => ({ data: [], error: null })),
-        Promise.resolve(
-          supabase
-            .from('delivery_transactions')
-            .select(
-              'id, order_id, tx_type, status, amount_inr, upi_utr_ref, payment_proof_path, created_at'
-            )
-            .in('tx_type', ['upi_payment', 'driver_payout'])
-            .order('created_at', { ascending: false })
-            .limit(250)
-        ).catch(() => ({ data: [], error: null })),
-        Promise.resolve(
-          supabase
-            .from('vehicle_bookings')
-            .select(
-              'id, booking_code, vehicle_listing_id, customer_id, payment_intent_id, assigned_driver_id, pickup_location, dropoff_location, total_fare_inr, advance_amount_inr, status, escrow_status, dispute_reason, pod_storage_path, pod_uploaded_at, pod_purge_at, payment_verified_at, payout_released_at, created_at, updated_at'
-            )
-            .order('created_at', { ascending: false })
-            .limit(120)
-        ).catch(() => ({ data: [], error: null })),
-        Promise.resolve(
-          supabase
-            .from('vehicle_listings')
-            .select('id, title, vehicle_type_id, driver_id')
-            .limit(200)
-        ).catch(() => ({ data: [], error: null })),
-        Promise.resolve(
-          supabase
-            .from('payment_intents')
-            .select(
-              'id, intent_code, user_id, purpose, reference_id, amount_inr, upi_utr_ref, payment_proof_path, status, created_at, updated_at'
-            )
-            .in('purpose', ['pick_n_drop', 'vehicle_booking'])
-            .order('created_at', { ascending: false })
-            .limit(200)
-        ).catch(() => ({ data: [], error: null })),
-        Promise.resolve(
-          supabase.from('vehicle_types').select('id, slug, name')
-        ).catch(() => ({ data: [], error: null })),
-        Promise.resolve(
-          supabase
-            .from('drivers')
-            .select(
-              'id, profile_id, full_name, phone, vehicle_type, vehicle_reg_no, kyc_verified, kyc_status, is_online, is_active, hub_id'
-            )
-            .order('is_online', { ascending: false })
-            .order('full_name', { ascending: true })
-        ).catch(() => ({ data: [], error: null })),
-        Promise.resolve(
-          supabase
-            .from('audit_logs')
-            .select(
-              'id, actor_id, actor_name, actor_role, workspace, action, target_table, target_id, target_name, details, metadata, created_at'
-            )
-            .eq('workspace', 'mediator')
-            .order('created_at', { ascending: false })
-            .limit(100)
-        ).catch(() => ({ data: [], error: null })),
+        supabase
+          .from('delivery_orders')
+          .select(
+            'id, order_code, customer_id, vehicle_type_id, driver_id, service_mode, trip_type, pickup_address, dropoff_address, recipient_name, recipient_phone, quoted_fare_inr, status, payment_utr_ref, payment_proof_path, payment_submitted_at, payment_verified_at, pod_storage_path, pod_uploaded_at, pod_purge_at, payout_released_at, dispute_reason, cancellation_reason, created_at, updated_at'
+          )
+          .order('created_at', { ascending: false })
+          .limit(120),
+        supabase
+          .from('delivery_transactions')
+          .select(
+            'id, order_id, amount_inr, driver_payout_inr, utr_ref, proof_path, status, updated_at'
+          )
+          .order('updated_at', { ascending: false })
+          .limit(120),
+        supabase
+          .from('vehicle_bookings')
+          .select(
+            'id, booking_code, vehicle_listing_id, customer_id, assigned_driver_id, booking_mode, pickup_location, dropoff_location, total_fare_inr, advance_amount_inr, status, escrow_status, payment_utr_ref, payment_proof_path, pod_storage_path, pod_uploaded_at, pod_purge_at, payout_released_at, dispute_reason, cancellation_reason, created_at, updated_at'
+          )
+          .order('created_at', { ascending: false })
+          .limit(120),
+        supabase
+          .from('payment_intents')
+          .select(
+            'id, purpose, target_id, amount_inr, utr_ref, proof_path, status, submitted_at, created_at'
+          )
+          .in('purpose', ['pick_n_drop', 'vehicle_booking'])
+          .order('created_at', { ascending: false })
+          .limit(150),
+        supabase
+          .from('drivers')
+          .select(
+            'id, profile_id, full_name, phone, vehicle_type, vehicle_reg_no, kyc_verified, kyc_status, is_online, is_active, hub_id, avg_rating, rating_count'
+          )
+          .order('full_name', { ascending: true }),
+        supabase
+          .from('vehicle_types')
+          .select('id, slug, name')
+          .eq('is_active', true)
+          .order('base_fare_inr', { ascending: true }),
+        supabase
+          .from('vehicle_listings')
+          .select('id, title, vehicle_type')
+          .limit(120),
+        supabase.from('service_hubs').select('id, name'),
+        supabase
+          .from('audit_logs')
+          .select(
+            'id, actor_id, actor_name, actor_role, workspace, action, target_table, target_id, target_name, details, metadata, created_at'
+          )
+          .or('workspace.eq.mediator,action.ilike.mediator_%')
+          .order('created_at', { ascending: false })
+          .limit(80),
       ]);
 
-      const rawOrders = (ordersRes.data || []) as RawDeliveryOrder[];
-      const rawTxs = (txRes.data || []) as RawDeliveryTx[];
-      const rawVBookings = (vBookingsRes.data || []) as RawVehicleBooking[];
-      const rawVListings = (vListingsRes.data || []) as RawVehicleListing[];
-      const rawIntents = (intentsRes.data || []) as RawPaymentIntent[];
-      const rawVTypes = (vTypesRes.data || []) as MediatorVehicleType[];
+      const rawOrders = (ordersRes.data || []) as RawDeliveryOrderRow[];
+      const rawTxs = (txRes.data || []) as RawDeliveryTransactionRow[];
+      const rawVBookings = (vBookingsRes.data || []) as RawVehicleBookingRow[];
+      const rawIntents = (intentsRes.data || []) as RawPaymentIntentRow[];
       const rawDrivers = (driversRes.data || []) as MediatorDriverOption[];
-      const rawAudit = (auditRes.data || []) as MediatorAuditLogRow[];
+      const rawVTypes = (vTypesRes.data || []) as MediatorVehicleType[];
+      const rawVListings = (vListingsRes.data || []) as RawVehicleListingRow[];
+      const rawHubs = (hubsRes.data || []) as RawHubRow[];
+      const rawAudits = (auditRes.data || []) as MediatorAuditLogRow[];
 
-      // Resolve customer profiles in one query
+      const hubNameById = new Map<string, string>();
+      rawHubs.forEach((h) => hubNameById.set(h.id, h.name));
+
+      const enrichedDrivers: MediatorDriverOption[] = rawDrivers.map((d) => ({
+        ...d,
+        hub_name: d.hub_id ? hubNameById.get(d.hub_id) || 'Main Hub' : 'Main Hub',
+      }));
+
+      setDrivers(enrichedDrivers);
+      setVehicleTypes(rawVTypes);
+      setAuditLogs(rawAudits);
+
+      // Load customer profiles for friendly names & phones
       const customerIds = Array.from(
-        new Set([
-          ...rawOrders.map((o) => o.customer_id),
-          ...rawVBookings.map((b) => b.customer_id),
-        ])
-      ).filter(Boolean);
+        new Set(
+          [
+            ...rawOrders.map((o) => o.customer_id),
+            ...rawVBookings.map((b) => b.customer_id),
+          ].filter((id): id is string => Boolean(id))
+        )
+      );
 
-      const profileMap = new Map<string, RawProfileSnippet>();
+      const profileMap = new Map<string, RawProfileRow>();
       if (customerIds.length > 0) {
-        const profilesRes = await Promise.resolve(
-          supabase
-            .from('profiles')
-            .select('id, full_name, phone, email')
-            .in('id', customerIds)
-        ).catch(() => ({ data: [] }));
-
-        for (const p of (profilesRes.data || []) as RawProfileSnippet[]) {
+        const { data: profData } = await supabase
+          .from('profiles')
+          .select('id, full_name, phone')
+          .in('id', customerIds);
+        for (const p of (profData || []) as RawProfileRow[]) {
           profileMap.set(p.id, p);
         }
       }
 
-      // Fetch zero-secret OTP milestones via SECURITY DEFINER RPC (never raw OTPs)
-      const deliveryMilestoneMap = new Map<string, MediatorOtpMilestone>();
-      const vehicleMilestoneMap = new Map<string, MediatorOtpMilestone>();
+      // Fetch Zero-Secret Handover Milestones via `get_mediator_otp_milestones` RPC
       const orderIds = rawOrders.map((o) => o.id);
       const bookingIds = rawVBookings.map((b) => b.id);
+      let deliveryMilestones: Record<string, MediatorOtpMilestone> = {};
+      let vehicleMilestones: Record<string, MediatorOtpMilestone> = {};
 
       if (orderIds.length > 0 || bookingIds.length > 0) {
-        const msRes = await Promise.resolve(
-          supabase.rpc('get_mediator_otp_milestones', {
+        const { data: milestoneData } = await supabase.rpc(
+          'get_mediator_otp_milestones',
+          {
             p_order_ids: orderIds,
             p_booking_ids: bookingIds,
-          })
-        ).catch(() => ({ data: null, error: null }));
-
-        const payload = msRes.data as {
-          delivery?: Record<string, MediatorOtpMilestone>;
-          vehicle?: Record<string, MediatorOtpMilestone>;
-        } | null;
-
-        if (payload?.delivery) {
-          for (const [k, v] of Object.entries(payload.delivery)) {
-            deliveryMilestoneMap.set(k, v);
           }
-        }
-        if (payload?.vehicle) {
-          for (const [k, v] of Object.entries(payload.vehicle)) {
-            vehicleMilestoneMap.set(k, v);
-          }
-        }
-      }
-
-      const vTypeMap = new Map(rawVTypes.map((vt) => [vt.id, vt]));
-      const driverMap = new Map(rawDrivers.map((d) => [d.id, d]));
-      const vListingMap = new Map(rawVListings.map((vl) => [vl.id, vl]));
-
-      const activeUpiTxByOrder = new Map<string, RawDeliveryTx>();
-      for (const tx of rawTxs) {
-        if (
-          tx.tx_type === 'upi_payment' &&
-          tx.status !== 'rejected' &&
-          !activeUpiTxByOrder.has(tx.order_id)
-        ) {
-          activeUpiTxByOrder.set(tx.order_id, tx);
-        }
-      }
-
-      const intentById = new Map(rawIntents.map((i) => [i.id, i]));
-      const intentByRef = new Map<string, RawPaymentIntent>();
-      for (const intent of rawIntents) {
-        const key = `${intent.purpose}:${intent.reference_id}`;
-        if (!intentByRef.has(key)) {
-          intentByRef.set(key, intent);
-        }
-      }
-
-      // 1. Build UPI Verification Queue (Pick N Drop + Scheduled Vehicles)
-      const nextPaymentQueue: MediatorPaymentQueueItem[] = [];
-
-      for (const order of rawOrders) {
-        const intent = intentByRef.get(`pick_n_drop:${order.id}`);
-        const tx = activeUpiTxByOrder.get(order.id);
-        const isPending =
-          order.status === 'payment_submitted' ||
-          (order.status === 'awaiting_payment' &&
-            intent?.status === 'pending_manual');
-
-        if (!isPending) continue;
-
-        const prof = profileMap.get(order.customer_id);
-        const vt = vTypeMap.get(order.vehicle_type_id);
-        const expected = Number(order.quoted_fare_inr || 0);
-        const submitted = Number(
-          tx?.amount_inr ?? intent?.amount_inr ?? expected
         );
+        if (milestoneData && typeof milestoneData === 'object') {
+          const parsed = milestoneData as {
+            delivery?: Record<string, MediatorOtpMilestone>;
+            vehicle?: Record<string, MediatorOtpMilestone>;
+          };
+          deliveryMilestones = parsed.delivery || {};
+          vehicleMilestones = parsed.vehicle || {};
+        }
+      }
 
-        nextPaymentQueue.push({
-          id: order.id,
+      // Lookup maps
+      const driverById = new Map<string, MediatorDriverOption>();
+      enrichedDrivers.forEach((d) => driverById.set(d.id, d));
+
+      const vTypeById = new Map<string, MediatorVehicleType>();
+      rawVTypes.forEach((vt) => vTypeById.set(vt.id, vt));
+
+      const vListingById = new Map<string, RawVehicleListingRow>();
+      rawVListings.forEach((vl) => vListingById.set(vl.id, vl));
+
+      const txByOrderId = new Map<string, RawDeliveryTransactionRow>();
+      for (const tx of rawTxs) {
+        if (!txByOrderId.has(tx.order_id)) {
+          txByOrderId.set(tx.order_id, tx);
+        }
+      }
+
+      const intentByTargetId = new Map<string, RawPaymentIntentRow>();
+      for (const pi of rawIntents) {
+        if (pi.target_id && !intentByTargetId.has(pi.target_id)) {
+          intentByTargetId.set(pi.target_id, pi);
+        }
+      }
+
+      // 1. Build UPI Verification Queue
+      const nextUpiQueue: MediatorPaymentQueueItem[] = [];
+
+      for (const o of rawOrders) {
+        const tx = txByOrderId.get(o.id);
+        const pi = intentByTargetId.get(o.id);
+        const isPendingUpi =
+          o.status === 'payment_submitted' ||
+          (o.status === 'awaiting_payment' &&
+            (Boolean(o.payment_utr_ref) ||
+              Boolean(o.payment_proof_path) ||
+              pi?.status === 'proof_submitted'));
+
+        if (!isPendingUpi) continue;
+
+        const cust = o.customer_id ? profileMap.get(o.customer_id) : undefined;
+        const vt = o.vehicle_type_id
+          ? vTypeById.get(o.vehicle_type_id)
+          : undefined;
+        const utrRef = o.payment_utr_ref || tx?.utr_ref || pi?.utr_ref || null;
+        const proofPath =
+          o.payment_proof_path || tx?.proof_path || pi?.proof_path || null;
+        const submittedAt =
+          o.payment_submitted_at || pi?.submitted_at || o.created_at;
+
+        nextUpiQueue.push({
+          id: o.id,
           domain: 'pick_n_drop',
-          code: order.order_code,
-          status: order.status,
-          paymentIntentId: intent?.id || null,
-          utrRef: tx?.upi_utr_ref || intent?.upi_utr_ref || null,
-          proofPath: tx?.payment_proof_path || intent?.payment_proof_path || null,
-          expectedAmountInr: expected,
-          submittedAmountInr: submitted,
-          customerName:
-            prof?.full_name || prof?.email || order.recipient_name || 'Customer',
-          customerPhone: prof?.phone || order.sender_phone || '',
-          routeSummary: `${order.pickup_address} → ${order.dropoff_address}`,
+          code: o.order_code,
+          status: o.status,
+          paymentIntentId: pi?.id || null,
+          utrRef,
+          proofPath,
+          expectedAmountInr: Number(o.quoted_fare_inr || 0),
+          submittedAmountInr: Number(
+            pi?.amount_inr || tx?.amount_inr || o.quoted_fare_inr || 0
+          ),
+          customerName: cust?.full_name || o.recipient_name || 'Local Customer',
+          customerPhone: cust?.phone || o.recipient_phone || '',
+          routeSummary: `${o.pickup_address} → ${o.dropoff_address}`,
           vehicleClassSlug: vt?.slug || 'two_wheeler',
-          vehicleClassName: vt?.name || formatFleetClassLabel(vt?.slug),
-          submittedAt:
-            tx?.created_at ||
-            intent?.updated_at ||
-            order.updated_at ||
-            order.created_at,
-          createdAt: order.created_at,
-          cancellationRequest: order.status === 'payment_submitted' &&
-            (order.dispute_reason || '').startsWith(
-            'Customer cancellation requested'
-          )
-            ? order.dispute_reason
-            : null,
+          vehicleClassName:
+            vt?.name || formatFleetClassLabel(vt?.slug || 'two_wheeler'),
+          submittedAt,
+          createdAt: o.created_at,
+          cancellationRequest: o.cancellation_reason || null,
         });
       }
 
-      for (const vb of rawVBookings) {
-        const intent =
-          (vb.payment_intent_id ? intentById.get(vb.payment_intent_id) : null) ||
-          intentByRef.get(`vehicle_booking:${vb.id}`) ||
-          null;
-        const isPending =
-          vb.status === 'pending_payment_confirm' ||
-          (vb.status === 'soft_hold' && intent?.status === 'pending_manual');
+      for (const b of rawVBookings) {
+        const pi = intentByTargetId.get(b.id);
+        const isPendingUpi =
+          (b.status === 'pending_payment' || b.escrow_status === 'pending') &&
+          (Boolean(b.payment_utr_ref) ||
+            Boolean(b.payment_proof_path) ||
+            pi?.status === 'proof_submitted');
 
-        if (!isPending) continue;
+        if (!isPendingUpi) continue;
 
-        const prof = profileMap.get(vb.customer_id);
-        const vl = vListingMap.get(vb.vehicle_listing_id);
-        const vt = vl ? vTypeMap.get(vl.vehicle_type_id) : null;
-        const expected = Number(vb.advance_amount_inr || 0);
-        const submitted = Number(intent?.amount_inr ?? expected);
+        const cust = b.customer_id ? profileMap.get(b.customer_id) : undefined;
+        const listing = vListingById.get(b.vehicle_listing_id);
+        const expectedAmt =
+          Number(b.advance_amount_inr || 0) > 0
+            ? Number(b.advance_amount_inr)
+            : Number(b.total_fare_inr || 0);
 
-        nextPaymentQueue.push({
-          id: vb.id,
+        nextUpiQueue.push({
+          id: b.id,
           domain: 'vehicle_booking',
-          code: vb.booking_code,
-          status: vb.status,
-          paymentIntentId: intent?.id || null,
-          utrRef: intent?.upi_utr_ref || null,
-          proofPath: intent?.payment_proof_path || null,
-          expectedAmountInr: expected,
-          submittedAmountInr: submitted,
-          customerName: prof?.full_name || prof?.email || 'Customer',
-          customerPhone: prof?.phone || '',
-          routeSummary: `${vb.pickup_location}${vb.dropoff_location ? ` → ${vb.dropoff_location}` : ''}`,
-          vehicleClassSlug: vt?.slug || 'mini_van',
-          vehicleClassName: vt?.name || vl?.title || 'Scheduled Vehicle',
-          submittedAt:
-            intent?.updated_at || vb.updated_at || vb.created_at,
-          createdAt: vb.created_at,
-          cancellationRequest: vb.status === 'pending_payment_confirm' &&
-            (vb.dispute_reason || '').startsWith(
-            'Customer cancellation requested'
-          )
-            ? vb.dispute_reason
-            : null,
+          code: b.booking_code,
+          status: b.status,
+          paymentIntentId: pi?.id || null,
+          utrRef: b.payment_utr_ref || pi?.utr_ref || null,
+          proofPath: b.payment_proof_path || pi?.proof_path || null,
+          expectedAmountInr: expectedAmt,
+          submittedAmountInr: Number(pi?.amount_inr || expectedAmt),
+          customerName: cust?.full_name || 'Vehicle Passenger',
+          customerPhone: cust?.phone || '',
+          routeSummary: `${listing?.title || 'Scheduled Vehicle'} · ${b.pickup_location}${
+            b.dropoff_location ? ` → ${b.dropoff_location}` : ''
+          }`,
+          vehicleClassSlug: normalizeFleetClassSlug(
+            listing?.vehicle_type || 'mini_van'
+          ),
+          vehicleClassName: formatFleetClassLabel(
+            listing?.vehicle_type || 'mini_van'
+          ),
+          submittedAt: pi?.submitted_at || b.updated_at || b.created_at,
+          createdAt: b.created_at,
+          cancellationRequest: b.cancellation_reason || null,
         });
       }
 
-      // 2. Build Live Dispatch Queue (Funded orders awaiting pickup or needing reassignment)
-      const nextDispatchQueue: MediatorDispatchItem[] = [];
+      // Sort oldest submission first so closest to 10-minute SLA is at the top
+      nextUpiQueue.sort(
+        (a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)
+      );
+      setPaymentQueue(nextUpiQueue);
 
-      for (const order of rawOrders) {
-        if (!['escrow_held', 'driver_assigned'].includes(order.status)) continue;
-        const prof = profileMap.get(order.customer_id);
-        const vt = vTypeMap.get(order.vehicle_type_id);
-        const drv = order.driver_id ? driverMap.get(order.driver_id) : null;
+      // 2. Build Live Dispatch Queue (Paid / Active trips)
+      const nextDispatch: MediatorDispatchItem[] = [];
 
-        nextDispatchQueue.push({
-          id: order.id,
-          domain: 'pick_n_drop',
-          code: order.order_code,
-          status: order.status,
-          serviceLabel: `Pick N Drop · ${(order.service_mode || 'parcel').toUpperCase()}`,
-          customerName: prof?.full_name || order.recipient_name || 'Customer',
-          customerPhone: prof?.phone || order.sender_phone || '',
-          pickupAddress: order.pickup_address,
-          dropoffAddress: order.dropoff_address,
-          fareInr: Number(order.quoted_fare_inr || 0),
-          vehicleTypeId: order.vehicle_type_id,
-          vehicleClassSlug: vt?.slug || 'two_wheeler',
-          vehicleClassName: vt?.name || formatFleetClassLabel(vt?.slug),
-          driverId: order.driver_id,
-          driverName: drv?.full_name || null,
-          driverPhone: drv?.phone || null,
-          createdAt: order.created_at,
-          paymentVerifiedAt: order.payment_verified_at || null,
-        });
-      }
-
-      for (const vb of rawVBookings) {
-        if (!['confirmed', 'in_progress'].includes(vb.status)) continue;
-        const prof = profileMap.get(vb.customer_id);
-        const vl = vListingMap.get(vb.vehicle_listing_id);
-        const vt = vl ? vTypeMap.get(vl.vehicle_type_id) : null;
-        const resolvedDriverId = vb.assigned_driver_id || vl?.driver_id || null;
-        const drv = resolvedDriverId ? driverMap.get(resolvedDriverId) : null;
-
-        nextDispatchQueue.push({
-          id: vb.id,
-          domain: 'vehicle_booking',
-          code: vb.booking_code,
-          status: vb.status,
-          serviceLabel: vl?.title || 'Scheduled Vehicle',
-          customerName: prof?.full_name || 'Customer',
-          customerPhone: prof?.phone || '',
-          pickupAddress: vb.pickup_location,
-          dropoffAddress: vb.dropoff_location || 'Charter Schedule',
-          fareInr: Number(vb.advance_amount_inr || 0),
-          vehicleTypeId: vl?.vehicle_type_id || null,
-          vehicleClassSlug: vt?.slug || 'mini_van',
-          vehicleClassName: vt?.name || formatFleetClassLabel(vt?.slug),
-          driverId: resolvedDriverId,
-          driverName: drv?.full_name || null,
-          driverPhone: drv?.phone || null,
-          createdAt: vb.created_at,
-          paymentVerifiedAt: vb.payment_verified_at || null,
-        });
-      }
-
-      // 3. Build Escrow Payouts, POD Audit & Disputes Queue
-      const nextEscrowQueue: MediatorEscrowItem[] = [];
-
-      for (const order of rawOrders) {
-        // v21a (P0-03): funded orders awaiting pickup (escrow_held / driver_assigned) are
-        // refundable/freezable here too. Unverified UPI (`payment_submitted`) stays in the
-        // Verification queue (verify or reject) — never refund/release unconfirmed money.
+      for (const o of rawOrders) {
         if (
           ![
             'escrow_held',
@@ -530,799 +463,968 @@ export function MediatorWorkspace({
             'picked_up',
             'in_transit',
             'return_in_transit',
-            'delivered_pending_confirm',
-            'disputed',
-            'completed',
-          ].includes(order.status)
+          ].includes(o.status)
         ) {
           continue;
         }
-        const prof = profileMap.get(order.customer_id);
-        const drv = order.driver_id ? driverMap.get(order.driver_id) : null;
-        const fare = Number(order.quoted_fare_inr || 0);
-        const payout = Math.round(fare * 0.85 * 100) / 100;
-        const ms =
-          deliveryMilestoneMap.get(order.id) || {
-            ...DEFAULT_OTP_MILESTONE,
-            return_required: order.trip_type === 'two_way',
-          };
+        const cust = o.customer_id ? profileMap.get(o.customer_id) : undefined;
+        const vt = o.vehicle_type_id
+          ? vTypeById.get(o.vehicle_type_id)
+          : undefined;
+        const drv = o.driver_id ? driverById.get(o.driver_id) : undefined;
+        const modeLabel =
+          o.service_mode === 'gas'
+            ? 'LPG Cylinder 2-Way'
+            : o.service_mode === 'passenger'
+              ? 'Passenger Ride'
+              : o.trip_type === 'two_way'
+                ? 'Parcel 2-Way'
+                : 'Parcel 1-Way';
 
-        nextEscrowQueue.push({
-          id: order.id,
+        nextDispatch.push({
+          id: o.id,
           domain: 'pick_n_drop',
-          code: order.order_code,
-          status: order.status,
-          escrowStateLabel:
-            order.status === 'delivered_pending_confirm'
-              ? 'Ready to Release'
-              : order.status === 'disputed'
-                ? 'Frozen · Disputed'
-                : order.status === 'completed'
-                  ? 'Payout Settled'
-                  : order.status === 'escrow_held' || order.status === 'driver_assigned'
-                    ? 'Funded · Awaiting Pickup'
-                    : order.status.replace(/_/g, ' '),
-          tripType: order.trip_type,
+          code: o.order_code,
+          status: o.status,
+          serviceLabel: modeLabel,
+          customerName: cust?.full_name || o.recipient_name || 'Local Customer',
+          customerPhone: cust?.phone || o.recipient_phone || '',
+          pickupAddress: o.pickup_address,
+          dropoffAddress: o.dropoff_address,
+          fareInr: Number(o.quoted_fare_inr || 0),
+          vehicleTypeId: o.vehicle_type_id,
+          vehicleClassSlug: vt?.slug || drv?.vehicle_type || 'two_wheeler',
+          vehicleClassName:
+            vt?.name ||
+            formatFleetClassLabel(
+              vt?.slug || drv?.vehicle_type || 'two_wheeler'
+            ),
+          driverId: o.driver_id,
+          driverName: drv?.full_name || null,
+          driverPhone: drv?.phone || null,
+          createdAt: o.created_at,
+          paymentVerifiedAt: o.payment_verified_at,
+        });
+      }
+
+      for (const b of rawVBookings) {
+        if (!['confirmed', 'in_progress'].includes(b.status)) continue;
+        const cust = b.customer_id ? profileMap.get(b.customer_id) : undefined;
+        const listing = vListingById.get(b.vehicle_listing_id);
+        const drv = b.assigned_driver_id
+          ? driverById.get(b.assigned_driver_id)
+          : undefined;
+
+        nextDispatch.push({
+          id: b.id,
+          domain: 'vehicle_booking',
+          code: b.booking_code,
+          status: b.status,
+          serviceLabel:
+            b.booking_mode === 'full_vehicle'
+              ? 'Full Vehicle Charter'
+              : 'Scheduled Seat Booking',
+          customerName: cust?.full_name || 'Vehicle Passenger',
+          customerPhone: cust?.phone || '',
+          pickupAddress: b.pickup_location,
+          dropoffAddress: b.dropoff_location || listing?.title || 'Destination',
+          fareInr: Number(b.total_fare_inr || 0),
+          vehicleTypeId: null,
+          vehicleClassSlug: normalizeFleetClassSlug(
+            listing?.vehicle_type || drv?.vehicle_type || 'mini_van'
+          ),
+          vehicleClassName: formatFleetClassLabel(
+            listing?.vehicle_type || drv?.vehicle_type || 'mini_van'
+          ),
+          driverId: b.assigned_driver_id,
+          driverName: drv?.full_name || null,
+          driverPhone: drv?.phone || null,
+          createdAt: b.created_at,
+          paymentVerifiedAt: b.updated_at,
+        });
+      }
+
+      setDispatchItems(nextDispatch);
+
+      // 3. Build Payouts, Photos & Disputes List
+      const nextEscrows: MediatorEscrowItem[] = [];
+
+      for (const o of rawOrders) {
+        if (['awaiting_payment', 'payment_submitted'].includes(o.status)) {
+          continue;
+        }
+        const tx = txByOrderId.get(o.id);
+        const cust = o.customer_id ? profileMap.get(o.customer_id) : undefined;
+        const drv = o.driver_id ? driverById.get(o.driver_id) : undefined;
+        const milestones = deliveryMilestones[o.id] || {
+          ...DEFAULT_MILESTONE,
+          return_required: o.trip_type === 'two_way',
+        };
+        const fare = Number(o.quoted_fare_inr || 0);
+        const payout =
+          tx && Number(tx.driver_payout_inr) > 0
+            ? Number(tx.driver_payout_inr)
+            : Math.round(fare * 0.85);
+
+        const stateLabel =
+          o.status === 'disputed' || tx?.status === 'disputed'
+            ? 'Held for Dispute'
+            : o.status === 'completed' || tx?.status === 'released'
+              ? 'Rider Payout Released'
+              : o.status === 'cancelled' || tx?.status === 'refunded'
+                ? 'Customer Refunded'
+                : o.status === 'delivered_pending_confirm'
+                  ? 'Handover Complete · Ready for Payout'
+                  : 'Payment Held · Trip In Progress';
+
+        nextEscrows.push({
+          id: o.id,
+          domain: 'pick_n_drop',
+          code: o.order_code,
+          status: o.status,
+          escrowStateLabel: stateLabel,
+          tripType: o.trip_type === 'two_way' ? 'two_way' : 'one_way',
           fareInr: fare,
           payoutAmountInr: payout,
-          customerName: prof?.full_name || order.recipient_name || 'Customer',
-          customerPhone: prof?.phone || order.sender_phone || '',
+          customerName: cust?.full_name || o.recipient_name || 'Local Customer',
+          customerPhone: cust?.phone || o.recipient_phone || '',
           driverName: drv?.full_name || null,
           driverPhone: drv?.phone || null,
-          routeSummary: `${order.pickup_address} → ${order.dropoff_address}`,
-          disputeReason: order.dispute_reason || null,
-          podStoragePath: order.pod_storage_path || null,
-          podUploadedAt: order.pod_uploaded_at || null,
-          podPurgeAt: order.pod_purge_at || null,
-          payoutReleasedAt: order.payout_released_at || null,
-          updatedAt: order.updated_at,
-          otpMilestones: ms,
+          routeSummary: `${o.pickup_address} → ${o.dropoff_address}`,
+          disputeReason: o.dispute_reason,
+          podStoragePath: o.pod_storage_path,
+          podUploadedAt: o.pod_uploaded_at,
+          podPurgeAt: o.pod_purge_at,
+          payoutReleasedAt: o.payout_released_at,
+          updatedAt: o.updated_at,
+          otpMilestones: milestones,
         });
       }
 
-      for (const vb of rawVBookings) {
-        // v21a (P0-03): confirmed charters are refundable/freezable; completed charters stay
-        // in the queue until their escrow is actually released or refunded.
-        if (
-          !['confirmed', 'in_progress', 'disputed', 'completed'].includes(vb.status)
-        ) {
+      for (const b of rawVBookings) {
+        if (b.status === 'pending_payment' && b.escrow_status === 'pending') {
           continue;
         }
-        const prof = profileMap.get(vb.customer_id);
-        const vl = vListingMap.get(vb.vehicle_listing_id);
-        const resolvedDriverId = vb.assigned_driver_id || vl?.driver_id || null;
-        const drv = resolvedDriverId ? driverMap.get(resolvedDriverId) : null;
-        const adv = Number(vb.advance_amount_inr || 0);
-        const ms = vehicleMilestoneMap.get(vb.id) || DEFAULT_OTP_MILESTONE;
+        const cust = b.customer_id ? profileMap.get(b.customer_id) : undefined;
+        const drv = b.assigned_driver_id
+          ? driverById.get(b.assigned_driver_id)
+          : undefined;
+        const listing = vListingById.get(b.vehicle_listing_id);
+        const milestones = vehicleMilestones[b.id] || DEFAULT_MILESTONE;
+        const fare = Number(b.total_fare_inr || 0);
+        const payout = Math.round(fare * 0.88);
 
-        nextEscrowQueue.push({
-          id: vb.id,
+        const stateLabel =
+          b.status === 'disputed' || b.escrow_status === 'disputed'
+            ? 'Held for Dispute'
+            : b.escrow_status === 'released' || b.status === 'completed'
+              ? 'Rider Payout Released'
+              : b.escrow_status === 'refunded' || b.status === 'cancelled'
+                ? 'Customer Refunded'
+                : 'Payment Held (Charter)';
+
+        nextEscrows.push({
+          id: b.id,
           domain: 'vehicle_booking',
-          code: vb.booking_code,
-          status: vb.status,
-          escrowStateLabel:
-            vb.status === 'disputed'
-              ? 'Frozen · Disputed'
-              : vb.escrow_status === 'released'
-                ? 'Payout Settled'
-                : vb.escrow_status === 'refunded'
-                  ? 'Refunded'
-                  : vb.status === 'completed'
-                    ? 'Ready to Release'
-                    : vb.status === 'confirmed'
-                      ? 'Funded · Awaiting Trip'
-                      : 'In Progress',
+          code: b.booking_code,
+          status: b.status,
+          escrowStateLabel: stateLabel,
           tripType: 'scheduled',
-          fareInr: adv,
-          payoutAmountInr: adv,
-          customerName: prof?.full_name || 'Customer',
-          customerPhone: prof?.phone || '',
+          fareInr: fare,
+          payoutAmountInr: payout,
+          customerName: cust?.full_name || 'Vehicle Passenger',
+          customerPhone: cust?.phone || '',
           driverName: drv?.full_name || null,
           driverPhone: drv?.phone || null,
-          routeSummary: `${vb.pickup_location}${vb.dropoff_location ? ` → ${vb.dropoff_location}` : ''}`,
-          disputeReason: vb.dispute_reason || null,
-          podStoragePath: vb.pod_storage_path || null,
-          podUploadedAt: vb.pod_uploaded_at || null,
-          podPurgeAt: vb.pod_purge_at || null,
-          payoutReleasedAt: vb.payout_released_at || null,
-          updatedAt: vb.updated_at,
-          otpMilestones: ms,
-          escrowStatus: vb.escrow_status || null,
+          routeSummary: `${listing?.title || 'Scheduled Vehicle'} · ${b.pickup_location}${
+            b.dropoff_location ? ` → ${b.dropoff_location}` : ''
+          }`,
+          disputeReason: b.dispute_reason,
+          podStoragePath: b.pod_storage_path,
+          podUploadedAt: b.pod_uploaded_at,
+          podPurgeAt: b.pod_purge_at,
+          payoutReleasedAt: b.payout_released_at,
+          updatedAt: b.updated_at,
+          otpMilestones: milestones,
+          escrowStatus: b.escrow_status,
         });
       }
 
-      setPaymentQueue(nextPaymentQueue);
-      setDispatchQueue(nextDispatchQueue);
-      setEscrowQueue(nextEscrowQueue);
-
-      // v21a (P0-26): >15m unaccepted funded-job SLA (hub-scoped server-side)
-      try {
-        const { data: slaData, error: slaErr } = await supabase.rpc(
-          'get_pnd_dispatch_sla_breaches',
-          { p_threshold_minutes: 15 }
-        );
-        const breaches =
-          !slaErr && slaData && Array.isArray((slaData as { breaches?: unknown }).breaches)
-            ? ((slaData as { breaches: Array<Record<string, unknown>> }).breaches || []).map(
-                (b) => ({
-                  id: String(b.id || ''),
-                  order_code: String(b.order_code || ''),
-                  minutes_waiting: Number(b.minutes_waiting || 0),
-                })
-              )
-            : [];
-        setSlaBreaches(breaches);
-      } catch {
-        setSlaBreaches([]);
-      }
-      setDrivers(rawDrivers);
-      setAuditLogs(
-        authUserId
-          ? rawAudit.filter((r) => !r.actor_id || r.actor_id === authUserId)
-          : rawAudit
-      );
+      setEscrowItems(nextEscrows);
     } catch (err) {
       setNotice({
         type: 'error',
         text:
           err instanceof Error
             ? err.message
-            : 'Unable to load Dispatch Mediator console data.',
+            : 'Unable to load Dispatch Desk data.',
       });
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
-  }, [authUserId, setNotice]);
+  }, [setNotice]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadMediatorData();
+      void loadWorkspaceData();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadMediatorData]);
+  }, [loadWorkspaceData]);
 
-  // Live KPI computation
-  const kpis = useMemo<MediatorKpiMetrics>(() => {
-    const effectiveNow = nowMs || 0;
-    const overdueSlaCount =
-      effectiveNow > 0
-        ? paymentQueue.filter(
-            (item) => computeUpiSlaStatus(item.submittedAt, effectiveNow).isOverdue
-          ).length
-        : 0;
-
-    // v21a (P0-03): count each funded trip ONCE even when it appears in both the
-    // dispatch queue and the escrow queue (previously in-transit trips were double counted).
-    const fundedByKey = new Map<string, number>();
-    for (const item of dispatchQueue) {
-      fundedByKey.set(`${item.domain}-${item.id}`, item.fareInr);
-    }
-    for (const e of escrowQueue) {
-      if (
-        [
-          'escrow_held',
-          'driver_assigned',
-          'confirmed',
-          'picked_up',
-          'in_transit',
-          'in_progress',
-          'return_in_transit',
-          'delivered_pending_confirm',
-        ].includes(e.status)
-      ) {
-        fundedByKey.set(`${e.domain}-${e.id}`, e.fareInr);
-      }
-    }
-    const activeFundedEscrowsCount = fundedByKey.size;
-    const activeFundedEscrowsValueInr = Array.from(fundedByKey.values()).reduce(
-      (sum, v) => sum + v,
-      0
-    );
-
-    const openDisputesCount = escrowQueue.filter(
-      (e) => e.status === 'disputed'
+  // Compute KPI metrics + extra quick-jump counts
+  const kpis: MediatorKpiMetrics = useMemo(() => {
+    const now = Date.now();
+    const overdueSlaCount = paymentQueue.filter(
+      (item) => computeUpiSlaStatus(item.submittedAt, now).isOverdue
     ).length;
 
-    const startOfTodayMs =
-      effectiveNow > 0
-        ? new Date(
-            new Date(effectiveNow).getFullYear(),
-            new Date(effectiveNow).getMonth(),
-            new Date(effectiveNow).getDate()
-          ).getTime()
-        : 0;
+    const activeFunded = escrowItems.filter(
+      (e) =>
+        !e.payoutReleasedAt &&
+        e.status !== 'completed' &&
+        e.status !== 'cancelled' &&
+        e.status !== 'disputed' &&
+        e.escrowStatus !== 'released' &&
+        e.escrowStatus !== 'refunded' &&
+        e.escrowStatus !== 'disputed'
+    );
 
-    let releasedTodayInr = 0;
-    let releasedTodayCount = 0;
-    for (const item of escrowQueue) {
-      if (item.status !== 'completed' || !item.payoutReleasedAt) continue;
-      const releasedTs = Date.parse(item.payoutReleasedAt);
-      if (
-        startOfTodayMs > 0 &&
-        Number.isFinite(releasedTs) &&
-        releasedTs >= startOfTodayMs
-      ) {
-        releasedTodayInr += item.payoutAmountInr;
-        releasedTodayCount += 1;
-      }
-    }
+    const openDisputesCount = escrowItems.filter(
+      (e) => e.status === 'disputed' || e.escrowStatus === 'disputed'
+    ).length;
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayMs = startOfToday.getTime();
+
+    const releasedToday = escrowItems.filter((e) => {
+      if (!e.payoutReleasedAt && e.status !== 'completed') return false;
+      const ts = Date.parse(e.payoutReleasedAt || e.updatedAt);
+      return Number.isFinite(ts) && ts >= todayMs;
+    });
 
     return {
       pendingUpiCount: paymentQueue.length,
       overdueSlaCount,
-      activeFundedEscrowsCount,
-      activeFundedEscrowsValueInr,
+      activeFundedEscrowsCount: activeFunded.length,
+      activeFundedEscrowsValueInr: activeFunded.reduce(
+        (sum, item) => sum + item.fareInr,
+        0
+      ),
       openDisputesCount,
-      releasedTodayInr,
-      releasedTodayCount,
+      releasedTodayCount: releasedToday.length,
+      releasedTodayInr: releasedToday.reduce(
+        (sum, item) => sum + item.payoutAmountInr,
+        0
+      ),
     };
-  }, [paymentQueue, dispatchQueue, escrowQueue, nowMs]);
+  }, [paymentQueue, escrowItems]);
 
-  // RPC Actions
-  const handleVerifyPayment = async (item: MediatorPaymentQueueItem) => {
+  const awaitingRiderCount = useMemo(
+    () => dispatchItems.filter((i) => !i.driverId).length,
+    [dispatchItems]
+  );
+
+  const activeTripsInProgressCount = useMemo(
+    () => dispatchItems.filter((i) => Boolean(i.driverId)).length,
+    [dispatchItems]
+  );
+
+  // 5-tier online rider count bar
+  const onlineRidersByTier = useMemo(() => {
+    const map: Record<FleetClassSlug, { online: number; totalVerified: number }> = {
+      cycle_rickshaw: { online: 0, totalVerified: 0 },
+      two_wheeler: { online: 0, totalVerified: 0 },
+      e_rickshaw: { online: 0, totalVerified: 0 },
+      mini_van: { online: 0, totalVerified: 0 },
+      pickup_truck: { online: 0, totalVerified: 0 },
+    };
+    for (const d of drivers) {
+      const kycOk = d.kyc_verified || d.kyc_status === 'verified';
+      if (!d.is_active || !kycOk) continue;
+      const slug = normalizeFleetClassSlug(d.vehicle_type) as FleetClassSlug;
+      if (map[slug]) {
+        map[slug].totalVerified += 1;
+        if (d.is_online) {
+          map[slug].online += 1;
+        }
+      }
+    }
+    return map;
+  }, [drivers]);
+
+  // Action 1A: Verify Payment Proof -> Release to Dispatch
+  const handleVerifyPayment = async (
+    item: MediatorPaymentQueueItem,
+    note?: string
+  ) => {
     setBusyId(item.id);
-    setAppStatus('saving', `Verifying ${item.code}...`);
+    setNotice(null);
     try {
-      const { error } = await supabase.rpc('mediator_verify_upi_payment', {
+      const { error } = await supabase.rpc('mediator_verify_payment', {
         p_booking_id: item.id,
-        p_decision: 'verify',
-        p_notes: `Verified UTR ${item.utrRef || 'manual'} from Mediator Workspace`,
+        p_decision: 'approve',
+        p_note:
+          note || 'Payment reference verified and released to live dispatch',
       });
-      if (error) throw new Error(error.message);
-
+      if (error) {
+        setNotice({
+          type: 'error',
+          text: mapDuplicateUtrError(error),
+        });
+        return;
+      }
       setNotice({
         type: 'success',
-        text: `UPI verified and escrow funded for ${item.code}. Ready for driver dispatch.`,
+        text: `Verified payment proof for ${item.code}. Released to Live Dispatch.`,
       });
-      setAppStatus('success', 'Escrow funded');
-      await loadMediatorData();
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : `Failed to verify UPI payment for ${item.code}.`,
-      });
-      setAppStatus('error', 'Verification failed');
+      await loadWorkspaceData();
+      emitBadgesRefresh('mediator_verify_payment');
     } finally {
       setBusyId(null);
     }
   };
 
+  // Action 1B: Reject Payment Proof (mandatory reason)
   const handleRejectPayment = async (
     item: MediatorPaymentQueueItem,
     reason: string
   ) => {
     setBusyId(item.id);
-    setAppStatus('saving', `Rejecting ${item.code}...`);
+    setNotice(null);
     try {
-      const { error } = await supabase.rpc('mediator_verify_upi_payment', {
+      const { error } = await supabase.rpc('mediator_verify_payment', {
         p_booking_id: item.id,
         p_decision: 'reject',
-        p_notes: reason,
+        p_note: reason,
       });
-      if (error) throw new Error(error.message);
-
+      if (error) {
+        setNotice({
+          type: 'error',
+          text:
+            error.message ||
+            'Could not reject payment proof. Please try again.',
+        });
+        return;
+      }
       setNotice({
         type: 'info',
-        text: `Rejected manual UPI payment for ${item.code} and logged reason to audit history.`,
+        text: `Rejected payment proof for ${item.code}. Reference unlocked so customer can resubmit.`,
       });
-      setAppStatus('success', 'Payment rejected');
-      await loadMediatorData();
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : `Failed to reject payment for ${item.code}.`,
-      });
-      setAppStatus('error', 'Rejection failed');
+      await loadWorkspaceData();
+      emitBadgesRefresh('mediator_reject_payment');
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleDispatchDriver = async (
-    item: MediatorDispatchItem,
-    driverId: string,
+  // Action 1C: Short-lived 60s Signed URL for Private UPI Receipt
+  const handleOpenProofSignedUrl = async (
+    proofPath: string
+  ): Promise<string | null> => {
+    if (!proofPath) return null;
+    const clean = proofPath.replace(/^\/+/, '');
+    const bucketsToTry = ['payment-proofs', 'kyc-documents', 'delivery-pods'];
+    for (const bucket of bucketsToTry) {
+      const stripped = clean.startsWith(`${bucket}/`)
+        ? clean.slice(bucket.length + 1)
+        : clean;
+      const { data, error } = await supabase.storage
+        .from(bucket)
+        .createSignedUrl(stripped, 60);
+      if (!error && data?.signedUrl) {
+        return data.signedUrl;
+      }
+    }
+    return null;
+  };
+
+  // Action 2: Assign / Reassign Verified Rider
+  const handleAssignDriver = async (params: {
+    item: MediatorDispatchItem;
+    driverId: string;
+    vehicleTypeId: string | null;
+    reason?: string;
+  }) => {
+    setBusyId(params.item.id);
+    setNotice(null);
+    try {
+      const { error } = await supabase.rpc('mediator_dispatch_driver', {
+        p_booking_id: params.item.id,
+        p_driver_id: params.driverId,
+        p_vehicle_type_id: params.vehicleTypeId,
+        p_reason: params.reason || null,
+      });
+      if (error) {
+        setNotice({
+          type: 'error',
+          text: error.message || 'Unable to dispatch rider for this booking.',
+        });
+        return;
+      }
+      setNotice({
+        type: 'success',
+        text: `Rider dispatched to ${params.item.code}.`,
+      });
+      await loadWorkspaceData();
+      emitBadgesRefresh('mediator_dispatch_driver');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // Action 3A: Resolve Payout / Hold Dispute / Refund Customer
+  const handleResolveEscrow = async (
+    item: MediatorEscrowItem,
+    action: EscrowResolutionAction,
     reason?: string
   ) => {
     setBusyId(item.id);
-    setAppStatus('saving', `Dispatching driver for ${item.code}...`);
-    try {
-      const { error } = await supabase.rpc('mediator_dispatch_driver', {
-        p_booking_id: item.id,
-        p_driver_id: driverId,
-        p_reason: reason || null,
-      });
-      if (error) throw new Error(error.message);
-
-      setNotice({
-        type: 'success',
-        text: `Driver assigned cleanly to ${item.code} and recorded in audit history.`,
-      });
-      setAppStatus('success', 'Driver dispatched');
-      await loadMediatorData();
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : `Failed to dispatch driver for ${item.code}.`,
-      });
-      setAppStatus('error', 'Dispatch failed');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleResolveEscrow = async (
-    item: MediatorEscrowItem,
-    action: 'release_to_driver' | 'freeze_dispute' | 'refund_customer',
-    reason: string
-  ) => {
-    setBusyId(item.id);
-    setAppStatus('saving', `Updating escrow for ${item.code}...`);
+    setNotice(null);
     try {
       const { error } = await supabase.rpc('mediator_resolve_escrow_payout', {
         p_booking_id: item.id,
         p_action: action,
-        p_reason: reason,
+        p_reason: reason || null,
       });
-      if (error) throw new Error(error.message);
-
-      const actionMsg =
+      if (error) {
+        setNotice({
+          type: 'error',
+          text:
+            error.message ||
+            'Unable to complete payout resolution. Please verify handover milestones.',
+        });
+        return;
+      }
+      const actionLabel =
         action === 'release_to_driver'
-          ? `Escrow payout released for ${item.code}. POD photo scheduled for 48h auto-purge.`
+          ? 'Rider payout released'
           : action === 'freeze_dispute'
-            ? `Escrow frozen under dispute for ${item.code}.`
-            : `Customer escrow refund approved for ${item.code}.`;
-
-      setNotice({ type: 'success', text: actionMsg });
-      setAppStatus('success', 'Escrow updated');
-      await loadMediatorData();
-    } catch (err) {
+            ? 'Booking held for dispute'
+            : 'Customer refund approved';
       setNotice({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : `Failed to resolve escrow for ${item.code}.`,
+        type: 'success',
+        text: `${actionLabel} for ${item.code}.`,
       });
-      setAppStatus('error', 'Escrow update failed');
+      await loadWorkspaceData();
+      emitBadgesRefresh('mediator_resolve_escrow');
     } finally {
       setBusyId(null);
     }
   };
 
-  // 5 Nested Navigation Groups for WorkspaceNavShell
-  const navGroups = useMemo<WorkspaceNavGroup[]>(
+  // Action 3B: Short-lived 60s Signed URL for Private 48h Delivery Photo
+  const handleGetPodSignedUrl = async (
+    podStoragePath: string
+  ): Promise<{
+    signedUrl: string | null;
+    purgedOrMissing: boolean;
+    error: string | null;
+  }> => {
+    if (!podStoragePath) {
+      return { signedUrl: null, purgedOrMissing: true, error: null };
+    }
+    const clean = podStoragePath
+      .replace(/^\/+/, '')
+      .replace(/^delivery-pods\//, '');
+    const { data, error } = await supabase.storage
+      .from('delivery-pods')
+      .createSignedUrl(clean, 60);
+
+    if (error || !data?.signedUrl) {
+      const msg = (error?.message || '').toLowerCase();
+      if (
+        msg.includes('not found') ||
+        msg.includes('object not found') ||
+        msg.includes('404')
+      ) {
+        return { signedUrl: null, purgedOrMissing: true, error: null };
+      }
+      return {
+        signedUrl: null,
+        purgedOrMissing: false,
+        error:
+          error?.message || 'Unable to generate 60s delivery photo preview.',
+      };
+    }
+
+    return { signedUrl: data.signedUrl, purgedOrMissing: false, error: null };
+  };
+
+  const navItems = useMemo<
+    Array<{
+      id: MediatorSectionId;
+      label: string;
+      shortLabel: string;
+      description: string;
+      icon: React.ComponentType<{ className?: string }>;
+      badge?: number;
+      badgeTone?: 'amber' | 'rose' | 'sky';
+    }>
+  >(
     () => [
       {
-        id: 'pulse',
-        label: 'Overview & SLA Pulse',
-        shortLabel: 'Overview',
-        icon: Activity,
-        items: [
-          {
-            id: 'overview',
-            label: 'Overview & SLA Pulse',
-            shortLabel: 'Overview',
-            icon: Activity,
-            badge: kpis.overdueSlaCount > 0 ? kpis.overdueSlaCount : undefined,
-          },
-        ],
+        id: 'overview',
+        label: 'Live Pulse',
+        shortLabel: 'Live Pulse',
+        description: 'Urgent SLA alerts, dispatch counts & online fleet bar',
+        icon: LayoutDashboard,
       },
       {
-        id: 'verification',
-        label: 'UPI Verification Queue',
-        shortLabel: 'UPI Queue',
-        icon: CreditCard,
-        items: [
-          {
-            id: 'upi_queue',
-            label: 'UPI Verification Queue',
-            shortLabel: 'UPI Queue',
-            icon: CreditCard,
-            badge: kpis.pendingUpiCount || undefined,
-          },
-        ],
+        id: 'upi_queue',
+        label: 'Payment Proofs (10m SLA)',
+        shortLabel: 'Payment Proofs',
+        description: 'Verify payment references & release trips to dispatch',
+        icon: ShieldCheck,
+        badge: kpis.pendingUpiCount > 0 ? kpis.pendingUpiCount : undefined,
+        badgeTone: kpis.overdueSlaCount > 0 ? 'rose' : 'amber',
       },
       {
-        id: 'dispatch',
-        label: 'Live Dispatch & Fleet',
-        shortLabel: 'Dispatch',
+        id: 'live_dispatch',
+        label: 'Live Dispatch',
+        shortLabel: 'Live Dispatch',
+        description: '5-tier fleet class matching & verified rider assignment',
         icon: Truck,
-        items: [
-          {
-            id: 'live_dispatch',
-            label: 'Live Dispatch & Fleet Assignment',
-            shortLabel: 'Dispatch',
-            icon: Truck,
-            badge: dispatchQueue.filter((d) => !d.driverId).length || undefined,
-          },
-        ],
+        badge: awaitingRiderCount > 0 ? awaitingRiderCount : undefined,
+        badgeTone: 'sky',
       },
       {
-        id: 'escrow',
-        label: 'Escrow, POD & Disputes',
-        shortLabel: 'Escrow',
-        icon: Scale,
-        items: [
-          {
-            id: 'escrow_payouts',
-            label: 'Escrow Payouts, POD Audit & Disputes',
-            shortLabel: 'Escrow & POD',
-            icon: Scale,
-            badge:
-              escrowQueue.filter(
-                (e) =>
-                  e.status === 'delivered_pending_confirm' ||
-                  e.status === 'disputed'
-              ).length || undefined,
-          },
-        ],
+        id: 'escrow_payouts',
+        label: 'Payouts, Photos & Disputes',
+        shortLabel: 'Payouts & Disputes',
+        description: 'Handover milestones, 48h delivery photos & disputes',
+        icon: Wallet,
+        badge: kpis.openDisputesCount > 0 ? kpis.openDisputesCount : undefined,
+        badgeTone: 'rose',
       },
       {
-        id: 'audit',
-        label: 'Audit History',
-        shortLabel: 'Audit',
-        icon: ClipboardList,
-        items: [
-          {
-            id: 'audit_history',
-            label: 'Audit History',
-            shortLabel: 'Audit',
-            icon: ClipboardList,
-          },
-        ],
+        id: 'audit_history',
+        label: 'My Activity Log',
+        shortLabel: 'Activity Log',
+        description: 'Searchable log of verifications, assignments & payouts',
+        icon: FileText,
       },
     ],
-    [kpis, dispatchQueue, escrowQueue]
+    [
+      kpis.pendingUpiCount,
+      kpis.overdueSlaCount,
+      kpis.openDisputesCount,
+      awaitingRiderCount,
+    ]
   );
 
-  const headerSlot = (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="text-[var(--ps-text-muted)]">10m SLA Overdue</span>
-        <span
-          className={`font-mono font-bold ${
-            kpis.overdueSlaCount > 0
-              ? 'text-rose-600 dark:text-rose-400'
-              : 'text-emerald-600 dark:text-emerald-400'
-          }`}
-        >
-          {kpis.overdueSlaCount}
-        </span>
-      </div>
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="text-[var(--ps-text-muted)]">Open Disputes</span>
-        <span className="font-mono font-bold text-[var(--ps-text)]">
-          {kpis.openDisputesCount}
-        </span>
-      </div>
-    </div>
+  const mobileSelectOptions = useMemo<CustomSelectOption[]>(
+    () =>
+      navItems.map((item) => ({
+        value: item.id,
+        label:
+          typeof item.badge === 'number' && item.badge > 0
+            ? `${item.label} (${item.badge})`
+            : item.label,
+        triggerLabel:
+          typeof item.badge === 'number' && item.badge > 0
+            ? `Dispatch Desk / ${item.label} (${item.badge})`
+            : `Dispatch Desk / ${item.label}`,
+        description: item.description,
+      })),
+    [navItems]
   );
 
   return (
     <div
-      data-testid="mediator-workspace"
-      className="mx-auto w-full max-w-7xl px-4 py-4 sm:px-6 sm:py-5"
+      data-testid="mediator-workspace-root"
+      className="w-full max-w-full overflow-x-hidden"
     >
-      <WorkspaceNavShell
-        groups={navGroups}
-        activeId={activeSection}
-        onSelect={(id) => setActiveSection(id as MediatorSectionId)}
-        navTitle="Dispatch Mediator"
-        headerSlot={headerSlot}
-        testIdPrefix="mediator-nav"
-      >
-        <div className="space-y-4">
+      {/* Top Sleek Dispatch Desk Header Bar */}
+      <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--ps-accent)]/12 px-2.5 py-0.5 text-[11px] font-bold text-[var(--ps-accent)]">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Dispatch Desk · Protected UPI
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ps-text-muted)]">
+              <Lock className="h-3 w-3 text-emerald-500" />
+              Zero-Secret Handover Milestones · Private 60s Previews
+            </span>
+          </div>
+          <h1 className="text-lg font-extrabold tracking-tight text-[var(--ps-text)] sm:text-xl truncate">
+            Dispatch &amp; Payment Verification Desk
+          </h1>
+          <p className="text-xs text-[var(--ps-text-muted)]">
+            Logged in as{' '}
+            <strong className="text-[var(--ps-text)]">
+              {(typeof authUser?.user_metadata?.full_name === 'string'
+                ? authUser.user_metadata.full_name
+                : null) ||
+                authUser?.email ||
+                'Active Dispatcher'}
+            </strong>{' '}
+            · Verify payment proofs within 10 minutes, assign verified riders by
+            fleet class, and release payouts upon handover completion.
+          </p>
+        </div>
 
-          {/* SECTION 1: OVERVIEW & SLA PULSE */}
-          {activeSection === 'overview' && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 flex flex-wrap items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--ps-accent)]">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>Dispatch Mediator &amp; UPI Escrow Desk</span>
-                  </div>
-                  <h1 className="mt-1 text-lg font-extrabold tracking-tight text-[var(--ps-text)]">
-                    Overview &amp; SLA Pulse
-                  </h1>
-                  <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-                    Verify Pick N Drop &amp; Scheduled Vehicle UPI payments
-                    within the 10-minute SLA, dispatch KYC-verified drivers, and
-                    settle escrow payouts cleanly.
-                  </p>
-                </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void loadWorkspaceData()}
+            disabled={loading}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
+            Sync Live Queues
+          </button>
+        </div>
+      </div>
 
-                <button
-                  type="button"
-                  onClick={() => void loadMediatorData()}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Refresh Desk</span>
-                </button>
-              </div>
+      {/* Mobile Single Breadcrumb Selector (< lg) */}
+      <div className="mb-3 lg:hidden">
+        <CustomSelectModal
+          label="Switch Dispatch Desk Section"
+          hideLabel
+          testId="mediator-nav-mobile-trigger"
+          options={mobileSelectOptions}
+          value={activeSection}
+          onChange={(nextId) => setActiveSection(nextId as MediatorSectionId)}
+        />
+      </div>
 
-              {slaBreaches.length > 0 && (
-                <div
-                  role="alert"
-                  className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-800 dark:text-rose-200 space-y-1"
-                >
-                  <p className="font-extrabold">
-                    {slaBreaches.length} funded Pick N Drop job
-                    {slaBreaches.length === 1 ? ' has' : 's have'} waited over 15 minutes without a driver.
-                  </p>
-                  <p>
-                    {slaBreaches
-                      .slice(0, 6)
-                      .map((b) => `${b.order_code} (${b.minutes_waiting}m)`)
-                      .join(' · ')}
-                    {slaBreaches.length > 6 ? ' …' : ''} — dispatch a driver or refund from the
-                    Dispatch &amp; Escrow tabs.
-                  </p>
-                </div>
-              )}
-
-              {/* 5 Live KPI Cards */}
-              {isLoading ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-                  {[1, 2, 3, 4, 5].map((i) => (
-                    <div
-                      key={i}
-                      className="dd-shimmer h-28 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('upi_queue')}
-                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between text-[11px] font-bold text-[var(--ps-text-muted)]">
-                      <span>Pending UPI</span>
-                      <CreditCard className="h-4 w-4 text-[var(--ps-accent)]" />
-                    </div>
-                    <div className="mt-2 font-mono text-2xl font-extrabold text-[var(--ps-text)]">
-                      {kpis.pendingUpiCount}
-                    </div>
-                    <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)]">
-                      <span>Open queue</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('upi_queue')}
-                    className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                      kpis.overdueSlaCount > 0
-                        ? 'border-rose-500/45 bg-rose-500/8'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)]'
+      {/* Main v40 Console Layout: Fixed w-60 Desktop Sidebar + Overflow-Safe Main Pane */}
+      <div className="flex w-full max-w-full flex-col gap-4 lg:flex-row lg:items-start">
+        {/* Desktop Sidebar (w-60 shrink-0) */}
+        <aside
+          aria-label="Dispatch Desk Navigation"
+          className="hidden lg:flex lg:w-60 lg:shrink-0 lg:flex-col rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5 space-y-1"
+        >
+          <div className="px-2.5 py-2 border-b border-[var(--ps-border)] mb-1">
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+              Dispatch Operations
+            </p>
+          </div>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`mediator-nav-${item.id}`}
+                onClick={() => setActiveSection(item.id)}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
+                    : 'text-[var(--ps-text-muted)] hover:bg-[var(--ps-bg)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {typeof item.badge === 'number' && item.badge > 0 && (
+                  <span
+                    className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold tabular-nums ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : item.badgeTone === 'rose'
+                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : item.badgeTone === 'sky'
+                            ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[11px] font-bold text-[var(--ps-text-muted)]">
-                      <span>Overdue &gt;10m SLA</span>
-                      <Clock
-                        className={`h-4 w-4 ${
-                          kpis.overdueSlaCount > 0
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-emerald-600'
-                        }`}
-                      />
-                    </div>
-                    <div
-                      className={`mt-2 font-mono text-2xl font-extrabold ${
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Main Content Pane (flex-1 min-w-0 max-w-full overflow-x-hidden) */}
+        <main className="flex-1 min-w-0 max-w-full overflow-x-hidden">
+          {activeSection === 'overview' && (
+            <div className="space-y-4">
+              {/* 5 Clickable Urgent Quick-Jump Cards */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+                {/* 1. Pending UPI Proofs */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('upi_queue')}
+                  data-testid="kpi-pending-upi"
+                  className="group flex flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 text-left hover:border-[var(--ps-accent)]/60 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Pending UPI Proofs
+                    </span>
+                    <Clock className="h-4 w-4 text-amber-500" />
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span className="font-mono text-2xl font-extrabold text-[var(--ps-text)]">
+                      {kpis.pendingUpiCount}
+                    </span>
+                    <span className="text-[11px] text-[var(--ps-text-muted)]">
+                      awaiting check
+                    </span>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] font-semibold text-[var(--ps-accent)]">
+                    <span>Open 10m SLA Queue</span>
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+
+                {/* 2. Overdue > 10m SLA */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('upi_queue')}
+                  data-testid="kpi-overdue-sla"
+                  className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
+                    kpis.overdueSlaCount > 0
+                      ? 'border-rose-500/60 bg-rose-500/5 hover:border-rose-500'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)]/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Overdue &gt; 10m SLA
+                    </span>
+                    <AlertTriangle
+                      className={`h-4 w-4 ${
+                        kpis.overdueSlaCount > 0
+                          ? 'text-rose-500 animate-pulse'
+                          : 'text-emerald-500'
+                      }`}
+                    />
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span
+                      className={`font-mono text-2xl font-extrabold ${
                         kpis.overdueSlaCount > 0
                           ? 'text-rose-600 dark:text-rose-400'
                           : 'text-[var(--ps-text)]'
                       }`}
                     >
                       {kpis.overdueSlaCount}
-                    </div>
-                    <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-                      {kpis.overdueSlaCount > 0
-                        ? 'Immediate attention needed'
-                        : 'Within 10-min SLA'}
-                    </div>
-                  </button>
+                    </span>
+                    <span className="text-[11px] text-[var(--ps-text-muted)]">
+                      past 10m target
+                    </span>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] font-semibold text-[var(--ps-accent)]">
+                    <span>Review Overdue Proofs</span>
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('live_dispatch')}
-                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between text-[11px] font-bold text-[var(--ps-text-muted)]">
-                      <span>Active Escrows</span>
-                      <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                    </div>
-                    <div className="mt-2 font-mono text-2xl font-extrabold text-[var(--ps-text)]">
-                      {kpis.activeFundedEscrowsCount}
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] text-[var(--ps-text-muted)]">
-                      ₹
-                      {kpis.activeFundedEscrowsValueInr.toLocaleString('en-IN')}{' '}
-                      held
-                    </div>
-                  </button>
+                {/* 3. Awaiting Rider Assignment */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('live_dispatch')}
+                  data-testid="kpi-awaiting-rider"
+                  className="group flex flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 text-left hover:border-[var(--ps-accent)]/60 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Awaiting Rider Assignment
+                    </span>
+                    <UserCheck className="h-4 w-4 text-sky-500" />
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span className="font-mono text-2xl font-extrabold text-[var(--ps-text)]">
+                      {awaitingRiderCount}
+                    </span>
+                    <span className="text-[11px] text-[var(--ps-text-muted)]">
+                      paid &amp; ready
+                    </span>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] font-semibold text-[var(--ps-accent)]">
+                    <span>Assign Verified Rider</span>
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('escrow_payouts')}
-                    className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                      kpis.openDisputesCount > 0
-                        ? 'border-amber-500/45 bg-amber-500/8'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-[11px] font-bold text-[var(--ps-text-muted)]">
-                      <span>Open Disputes</span>
-                      <ShieldAlert className="h-4 w-4 text-amber-600" />
-                    </div>
-                    <div className="mt-2 font-mono text-2xl font-extrabold text-[var(--ps-text)]">
+                {/* 4. Active Trips In Progress */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('live_dispatch')}
+                  data-testid="kpi-active-trips"
+                  className="group flex flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 text-left hover:border-[var(--ps-accent)]/60 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Active Trips In Progress
+                    </span>
+                    <Truck className="h-4 w-4 text-emerald-500" />
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span className="font-mono text-2xl font-extrabold text-[var(--ps-text)]">
+                      {activeTripsInProgressCount}
+                    </span>
+                    <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                      ₹{kpis.activeFundedEscrowsValueInr.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] font-semibold text-[var(--ps-accent)]">
+                    <span>Track Live Dispatch</span>
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+
+                {/* 5. Open Disputes / Frozen Payouts */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('escrow_payouts')}
+                  data-testid="kpi-open-disputes"
+                  className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
+                    kpis.openDisputesCount > 0
+                      ? 'border-rose-500/60 bg-rose-500/5 hover:border-rose-500'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)]/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Open Disputes / Frozen Payouts
+                    </span>
+                    <ShieldAlert
+                      className={`h-4 w-4 ${
+                        kpis.openDisputesCount > 0
+                          ? 'text-rose-500'
+                          : 'text-[var(--ps-text-muted)]'
+                      }`}
+                    />
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span
+                      className={`font-mono text-2xl font-extrabold ${
+                        kpis.openDisputesCount > 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-[var(--ps-text)]'
+                      }`}
+                    >
                       {kpis.openDisputesCount}
-                    </div>
-                    <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                      <span>Inspect POD &amp; resolve</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </div>
-                  </button>
-
-                  <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-[var(--ps-text-muted)]">
-                      <span>Released Today</span>
-                      <IndianRupee className="h-4 w-4 text-emerald-600" />
-                    </div>
-                    <div className="mt-2 font-mono text-2xl font-extrabold text-emerald-700 dark:text-emerald-400">
-                      ₹{kpis.releasedTodayInr.toLocaleString('en-IN')}
-                    </div>
-                    <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-                      {kpis.releasedTodayCount} settlement
-                      {kpis.releasedTodayCount === 1 ? '' : 's'}
-                    </div>
+                    </span>
+                    <span className="text-[11px] text-[var(--ps-text-muted)]">
+                      today paid: ₹{kpis.releasedTodayInr.toLocaleString('en-IN')}
+                    </span>
                   </div>
-                </div>
-              )}
-
-              {/* Quick-Jump Operational Action Cards */}
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs font-bold text-[var(--ps-text)]">
-                      <AlertTriangle className="h-4 w-4 text-amber-600" />
-                      <span>Priority UPI Queue</span>
-                    </div>
-                    <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-                      {kpis.pendingUpiCount} manual UPI proof
-                      {kpis.pendingUpiCount === 1 ? '' : 's'} waiting for
-                      verification ({kpis.overdueSlaCount} past 10-minute SLA).
-                    </p>
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] font-semibold text-[var(--ps-accent)]">
+                    <span>Inspect Photos &amp; Resolve</span>
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('upi_queue')}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
-                  >
-                    <span>Review UPI Queue</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                </button>
+              </div>
+
+              {/* Live 5-Tier Online Rider Count Bar */}
+              <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-emerald-500" />
+                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text)]">
+                      Live 5-Tier Online Rider Availability
+                    </h2>
+                  </div>
+                  <span className="text-[11px] text-[var(--ps-text-muted)]">
+                    Cycle Rickshaw · Scooty · Auto · Mini Van · Bolero
+                  </span>
                 </div>
 
-                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs font-bold text-[var(--ps-text)]">
-                      <Truck className="h-4 w-4 text-[var(--ps-accent)]" />
-                      <span>Unassigned Funded Jobs</span>
-                    </div>
-                    <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-                      {dispatchQueue.filter((d) => !d.driverId).length} funded
-                      booking
-                      {dispatchQueue.filter((d) => !d.driverId).length === 1
-                        ? ''
-                        : 's'}{' '}
-                      ready for KYC-verified driver assignment.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('live_dispatch')}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                  >
-                    <span>Open Live Dispatch</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs font-bold text-[var(--ps-text)]">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>Escrow Settlements &amp; PODs</span>
-                    </div>
-                    <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-                      {
-                        escrowQueue.filter(
-                          (e) => e.status === 'delivered_pending_confirm'
-                        ).length
-                      }{' '}
-                      verified handover
-                      {escrowQueue.filter(
-                        (e) => e.status === 'delivered_pending_confirm'
-                      ).length === 1
-                        ? ''
-                        : 's'}{' '}
-                      ready for driver payout release.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('escrow_payouts')}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                  >
-                    <span>Settle Escrows</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                  {FLEET_PULSE_TIERS.map((tier) => {
+                    const stats = onlineRidersByTier[tier.slug];
+                    return (
+                      <button
+                        key={tier.slug}
+                        type="button"
+                        onClick={() => setActiveSection('live_dispatch')}
+                        className="flex flex-col justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-left hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-[var(--ps-text)] truncate">
+                            {tier.label}
+                          </span>
+                          <Bike className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                        </div>
+                        <div className="mt-2 flex items-baseline justify-between">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-base font-extrabold text-emerald-600 dark:text-emerald-400">
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                stats.online > 0
+                                  ? 'bg-emerald-500'
+                                  : 'bg-slate-400'
+                              }`}
+                            />
+                            {stats.online} online
+                          </span>
+                          <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                            / {stats.totalVerified} KYC
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+
+              {/* Urgent UPI Proofs Preview inside Live Pulse */}
+              <MediatorVerificationQueue
+                items={paymentQueue}
+                loading={loading}
+                busyId={busyId}
+                onRefresh={() => void loadWorkspaceData()}
+                onVerify={handleVerifyPayment}
+                onReject={handleRejectPayment}
+                onOpenProofSignedUrl={handleOpenProofSignedUrl}
+              />
             </div>
           )}
 
-          {/* SECTION 2: UPI VERIFICATION QUEUE */}
           {activeSection === 'upi_queue' && (
             <MediatorVerificationQueue
               items={paymentQueue}
-              isLoading={isLoading}
-              nowMs={nowMs}
+              loading={loading}
               busyId={busyId}
-              onRefresh={() => void loadMediatorData()}
-              onVerifyPayment={handleVerifyPayment}
-              onRejectPayment={handleRejectPayment}
+              onRefresh={() => void loadWorkspaceData()}
+              onVerify={handleVerifyPayment}
+              onReject={handleRejectPayment}
+              onOpenProofSignedUrl={handleOpenProofSignedUrl}
             />
           )}
 
-          {/* SECTION 3: LIVE DISPATCH & FLEET ASSIGNMENT */}
           {activeSection === 'live_dispatch' && (
             <MediatorLiveDispatchPanel
-              items={dispatchQueue}
+              items={dispatchItems}
               drivers={drivers}
-              isLoading={isLoading}
+              vehicleTypes={vehicleTypes}
+              loading={loading}
               busyId={busyId}
-              onRefresh={() => void loadMediatorData()}
-              onDispatchDriver={handleDispatchDriver}
+              onRefresh={() => void loadWorkspaceData()}
+              onAssignDriver={handleAssignDriver}
             />
           )}
 
-          {/* SECTION 4: ESCROW PAYOUTS, POD AUDIT & DISPUTES */}
           {activeSection === 'escrow_payouts' && (
             <MediatorEscrowPayoutsPanel
-              items={escrowQueue}
-              isLoading={isLoading}
-              nowMs={nowMs}
+              items={escrowItems}
+              loading={loading}
               busyId={busyId}
-              onRefresh={() => void loadMediatorData()}
+              onRefresh={() => void loadWorkspaceData()}
               onResolveEscrow={handleResolveEscrow}
+              onGetPodSignedUrl={handleGetPodSignedUrl}
             />
           )}
 
-          {/* SECTION 5: AUDIT HISTORY */}
           {activeSection === 'audit_history' && (
             <MediatorAuditHistory
               logs={auditLogs}
-              isLoading={isLoading}
-              onRefresh={() => void loadMediatorData()}
+              loading={loading}
+              onRefresh={() => void loadWorkspaceData()}
             />
           )}
-        </div>
-      </WorkspaceNavShell>
+        </main>
+      </div>
     </div>
   );
 }

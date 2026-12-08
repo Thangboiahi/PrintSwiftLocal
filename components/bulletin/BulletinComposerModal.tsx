@@ -14,6 +14,7 @@ import {
   ExternalLink,
   ImagePlus,
   Link2,
+  Lock,
   MapPin,
   Megaphone,
   ShieldCheck,
@@ -23,13 +24,13 @@ import {
   X,
 } from 'lucide-react';
 import {
-  YouTubeEmbedPlayer,
   buildTiptapDocFromPlainText,
-  isValidYouTubeVideoId,
   sanitizeBulletinHref,
   type TiptapDoc,
   type TiptapNode,
 } from '@/components/bulletin/BulletinContentRenderer';
+import { YouTubeFacadePlayer } from '@/components/media/YouTubeFacadePlayer';
+import { normalizeYouTubeUrl, parseYouTubeVideoId } from '@/lib/media/youtube';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
@@ -76,8 +77,8 @@ export interface EditableBulletinRecord {
   id: string;
   title: string;
   category: BulletinCategoryValue | string;
-  content_json?: TiptapDoc | string | null;
-  content_plain?: string | null;
+  content_json?: TiptapDoc | Record<string, unknown> | string | null;
+  excerpt?: string | null;
   image_urls?: string[] | null;
   youtube_video_id?: string | null;
   contact_channels?: {
@@ -106,6 +107,7 @@ export interface BulletinComposerModalProps {
   onClose: () => void;
   onPublished?: () => void;
   initialMode?: 'compose' | 'plans';
+  workspaceMode?: 'advertiser' | 'owner' | 'staff';
   editingBulletin?: EditableBulletinRecord | null;
 }
 
@@ -191,105 +193,77 @@ export const BULLETIN_CATEGORY_OPTIONS: Array<{
 ];
 
 /**
- * Strictly parses a YouTube URL or 11-character video ID.
- * Returns { videoId, error } — rejects non-YouTube domains/URLs cleanly.
+ * Strictly parses a YouTube URL or 11-character video ID via lib/media/youtube.ts.
+ * Returns { videoId, canonicalUrl, error } — rejects non-YouTube domains/URLs cleanly.
  */
 export function parseStrictYouTubeInput(rawInput: string): {
   videoId: string | null;
+  canonicalUrl: string | null;
   error: string | null;
 } {
   const trimmed = rawInput.trim();
   if (!trimmed) {
-    return { videoId: null, error: null };
+    return { videoId: null, canonicalUrl: null, error: null };
   }
 
-  // Raw 11-char ID allowed only if it doesn't contain slashes/dots/spaces
-  if (isValidYouTubeVideoId(trimmed)) {
-    return { videoId: trimmed, error: null };
-  }
-
-  let parsedUrl: URL;
-  try {
-    const withProtocol = /^https?:\/\//i.test(trimmed)
-      ? trimmed
-      : `https://${trimmed}`;
-    parsedUrl = new URL(withProtocol);
-  } catch {
+  const videoId = parseYouTubeVideoId(trimmed);
+  if (!videoId) {
     return {
       videoId: null,
+      canonicalUrl: null,
       error:
-        'Enter a valid YouTube URL (youtube.com/watch?v=..., youtu.be/..., or youtube.com/shorts/...).',
+        'Only official YouTube links (youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/...) or a valid 11-character YouTube video ID are allowed.',
     };
   }
 
-  const host = parsedUrl.hostname.toLowerCase().replace(/^www\./, '');
-  const allowedHosts = new Set([
-    'youtube.com',
-    'm.youtube.com',
-    'youtu.be',
-    'youtube-nocookie.com',
-  ]);
-
-  if (!allowedHosts.has(host)) {
-    return {
-      videoId: null,
-      error:
-        'Only official YouTube links (youtube.com or youtu.be) are allowed for embedded video notices.',
-    };
-  }
-
-  let candidate: string | null = null;
-  if (host === 'youtu.be') {
-    candidate = parsedUrl.pathname.replace(/^\/+/, '').split('/')[0] || null;
-  } else {
-    const vParam = parsedUrl.searchParams.get('v');
-    if (vParam) {
-      candidate = vParam;
-    } else {
-      const segments = parsedUrl.pathname.split('/').filter(Boolean);
-      if (
-        segments.length >= 2 &&
-        ['embed', 'shorts', 'live', 'v'].includes(segments[0].toLowerCase())
-      ) {
-        candidate = segments[1];
-      }
-    }
-  }
-
-  if (!candidate || !isValidYouTubeVideoId(candidate)) {
-    return {
-      videoId: null,
-      error:
-        'Could not extract a valid 11-character YouTube video ID from this link.',
-    };
-  }
-
-  return { videoId: candidate, error: null };
+  return {
+    videoId,
+    canonicalUrl: normalizeYouTubeUrl(videoId),
+    error: null,
+  };
 }
 
-function extractPlainTextFromContent(
-  doc: TiptapDoc | string | null | undefined,
-  fallbackPlain?: string | null
+export function extractPlainTextFromContent(
+  doc: TiptapDoc | Record<string, unknown> | string | null | undefined,
+  fallbackExcerpt?: string | null
 ): string {
-  if (fallbackPlain && fallbackPlain.trim()) return fallbackPlain.trim();
-  if (!doc) return '';
-  if (typeof doc === 'string') return doc.trim();
-
-  const parts: string[] = [];
-  const walk = (node: TiptapNode) => {
-    if (node.type === 'text' && node.text) {
-      parts.push(node.text);
-    } else if (node.type === 'hardBreak') {
-      parts.push('\n');
-    } else if (Array.isArray(node.content)) {
-      node.content.forEach(walk);
-      if (node.type === 'paragraph' || node.type === 'heading' || node.type === 'listItem') {
-        parts.push('\n\n');
-      }
+  if (doc && typeof doc === 'object') {
+    const rawText = (doc as Record<string, unknown>).text;
+    if (typeof rawText === 'string' && rawText.trim()) {
+      return rawText.trim();
     }
-  };
-  walk(doc);
-  return parts.join('').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  if (typeof doc === 'string' && doc.trim()) {
+    return doc.trim();
+  }
+
+  if (doc && typeof doc === 'object' && 'type' in doc) {
+    const parts: string[] = [];
+    const walk = (node: TiptapNode) => {
+      if (node.type === 'text' && node.text) {
+        parts.push(node.text);
+      } else if (node.type === 'hardBreak') {
+        parts.push('\n');
+      } else if (Array.isArray(node.content)) {
+        node.content.forEach(walk);
+        if (
+          node.type === 'paragraph' ||
+          node.type === 'heading' ||
+          node.type === 'listItem'
+        ) {
+          parts.push('\n\n');
+        }
+      }
+    };
+    walk(doc as TiptapDoc);
+    const extracted = parts.join('').replace(/\n{3,}/g, '\n\n').trim();
+    if (extracted) return extracted;
+  }
+
+  if (fallbackExcerpt && fallbackExcerpt.trim()) {
+    return fallbackExcerpt.trim();
+  }
+  return '';
 }
 
 async function compressImageToWebp(file: File): Promise<Blob> {
@@ -441,13 +415,14 @@ export function BulletinComposerModal({
       const nextCat = normalizeCategory(editingBulletin.category);
       const nextBody = extractPlainTextFromContent(
         editingBulletin.content_json,
-        editingBulletin.content_plain
+        editingBulletin.excerpt
       );
       const nextImgs = Array.isArray(editingBulletin.image_urls)
         ? editingBulletin.image_urls.filter(Boolean)
         : [];
       const nextYt = editingBulletin.youtube_video_id
-        ? `https://youtu.be/${editingBulletin.youtube_video_id}`
+        ? normalizeYouTubeUrl(editingBulletin.youtube_video_id) ||
+          `https://youtu.be/${editingBulletin.youtube_video_id}`
         : '';
       const ch = editingBulletin.contact_channels || {};
       const nextPhone = ch.phone ? normalizePhoneToE164(ch.phone) : '';
@@ -648,7 +623,7 @@ export function BulletinComposerModal({
           max_monthly_posts:
             typeof quota.monthly_limit === 'number' ? quota.monthly_limit : null,
           max_images_per_post: Math.max(
-            1,
+            0,
             Number(quota.max_images_per_post ?? 3)
           ),
           allow_youtube: Boolean(quota.allow_youtube),
@@ -727,8 +702,8 @@ export function BulletinComposerModal({
               : 0,
             max_monthly_posts: canPost ? rawMonthly : 0,
             max_images_per_post: Math.max(
-              1,
-              Number(planJoin.max_images_per_post ?? 4)
+              0,
+              Number(planJoin.max_images_per_post ?? 3)
             ),
             allow_youtube: Boolean(planJoin.allow_youtube),
             auto_verify_bulletins: Boolean(ent.auto_verify_bulletins),
@@ -749,7 +724,7 @@ export function BulletinComposerModal({
             is_trial: false,
             max_active_bulletins: 0,
             max_monthly_posts: 0,
-            max_images_per_post: 3,
+            max_images_per_post: 0,
             allow_youtube: false,
             auto_verify_bulletins: false,
             ends_at: null,
@@ -778,9 +753,6 @@ export function BulletinComposerModal({
   const isPrivileged = Boolean(isAdmin || isSuperAdmin);
   const monthlyLimit = isPrivileged ? null : activeSub?.max_monthly_posts ?? 0;
   const activeLimit = isPrivileged ? null : activeSub?.max_active_bulletins ?? 0;
-  const maxImagesAllowed = isPrivileged
-    ? 8
-    : Math.max(1, activeSub?.max_images_per_post ?? 3);
 
   const monthlyRemaining =
     monthlyLimit === null ? null : Math.max(0, monthlyLimit - monthlyUsed);
@@ -795,6 +767,16 @@ export function BulletinComposerModal({
 
   const canPublishDirectly = hasPlanQuotaToPublish || availablePasses > 0;
   const requiresPayPerPublish = !isEditing && !canPublishDirectly;
+
+  const rawPlanMaxImages = Math.max(
+    0,
+    Number(activeSub?.max_images_per_post ?? 0)
+  );
+  const maxImagesAllowed = isPrivileged
+    ? 8
+    : requiresPayPerPublish
+      ? Math.max(3, rawPlanMaxImages)
+      : rawPlanMaxImages;
 
   // Allow YouTube if privileged, plan includes YouTube, or publishing via Pay-Per (which offers YouTube boost)
   const allowYouTubeInput =
@@ -866,10 +848,14 @@ export function BulletinComposerModal({
       errs.bodyText = 'Please provide at least 20 characters of details.';
     }
 
+    const existingSavedVideoId = editingBulletin?.youtube_video_id || null;
     if (youtubeUrlInput.trim()) {
-      if (!allowYouTubeInput) {
+      const isUnchangedSavedVideo =
+        Boolean(isEditing && existingSavedVideoId) &&
+        youtubeParsed.videoId === existingSavedVideoId;
+      if (!allowYouTubeInput && !isUnchangedSavedVideo) {
         errs.youtubeUrlInput =
-          'Your current plan does not include YouTube video embeds. Upgrade or use Pay-Per YouTube Boost.';
+          'Your current plan does not include YouTube video embeds. Upgrade your plan or use Pay-Per YouTube Boost.';
       } else if (youtubeParsed.error) {
         errs.youtubeUrlInput = youtubeParsed.error;
       }
@@ -899,7 +885,10 @@ export function BulletinComposerModal({
       errs.venueLabel = 'Enter a venue name or landmark for the pinned location.';
     }
 
-    if (imageUrls.length + stagedFlyers.items.length > maxImagesAllowed) {
+    const totalImagesCount = imageUrls.length + stagedFlyers.items.length;
+    const isUnchangedExistingImages =
+      isEditing && stagedFlyers.items.length === 0;
+    if (totalImagesCount > maxImagesAllowed && !isUnchangedExistingImages) {
       errs.imageUrls = `At most ${maxImagesAllowed} image${maxImagesAllowed === 1 ? '' : 's'} allowed on your current plan.`;
     }
 
@@ -918,6 +907,9 @@ export function BulletinComposerModal({
     imageUrls.length,
     stagedFlyers.items.length,
     maxImagesAllowed,
+    isEditing,
+    editingBulletin?.youtube_video_id,
+    youtubeParsed.videoId,
   ]);
 
   const validationSummary = useMemo(
@@ -1035,7 +1027,12 @@ export function BulletinComposerModal({
           bulletinId
         );
 
-      const contentDoc = buildTiptapDocFromPlainText(bodyText.trim());
+      const cleanBodyText = bodyText.trim();
+      const tiptapDoc = buildTiptapDocFromPlainText(cleanBodyText);
+      const contentDoc: Record<string, unknown> = {
+        ...tiptapDoc,
+        text: cleanBodyText,
+      };
       const expiresIso = expiresAtDate
         ? new Date(`${expiresAtDate}T23:59:59+05:30`).toISOString()
         : new Date(Date.now() + 14 * 86400000).toISOString();
@@ -1044,7 +1041,7 @@ export function BulletinComposerModal({
         title: title.trim(),
         category,
         content_json: contentDoc,
-        content_plain: bodyText.trim(),
+        excerpt: cleanBodyText.slice(0, 220),
         image_urls: finalImageUrls,
         youtube_video_id: youtubeParsed.videoId,
         contact_channels: contactChannels,
@@ -1435,20 +1432,26 @@ export function BulletinComposerModal({
                         : isPrivileged
                           ? 'Admin / Super-Admin Unlimited Publishing'
                           : hasPlanQuotaToPublish
-                            ? `Included in your ${activeSub?.plan_name || 'Active Plan'} (${
+                            ? `Included in ${activeSub?.plan_name || 'Active Plan'} · ${
                                 monthlyRemaining === null
-                                  ? 'Unlimited'
-                                  : `${monthlyRemaining} remaining this month`
-                              })`
+                                  ? 'Unlimited monthly posts'
+                                  : `${monthlyRemaining} of ${monthlyLimit} left this month`
+                              } · ${
+                                activeLimit === null
+                                  ? 'Unlimited active'
+                                  : `up to ${activeLimit} active (${activeRemaining ?? 0} free)`
+                              }`
                             : availablePasses > 0
                               ? `Included via Verified Post Pass (${availablePasses} available)`
                               : 'Pay-Per Publish Required (or Upgrade Plan)'}
                     </div>
                     <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
                       {requiresPayPerPublish
-                        ? `Your ${activeSub?.plan_name || 'Default Free Tier'} has ${monthlyUsed}/${monthlyLimit ?? 0} monthly quota used. Submit to pick a 3–30 day Pay-Per slab, or activate a Free Trial.`
-                        : `Up to ${maxImagesAllowed} images per post${
-                            allowYouTubeInput ? ' • YouTube embeds enabled' : ''
+                        ? `Your ${activeSub?.plan_name || 'Default Free Tier'} has ${monthlyUsed}/${monthlyLimit ?? 0} monthly quota used (${activeUsed}/${activeLimit ?? 0} active). Submit to pick a 3–30 day Pay-Per slab, or compare advertiser plans.`
+                        : `Up to ${maxImagesAllowed} image${maxImagesAllowed === 1 ? '' : 's'} per post${
+                            allowYouTubeInput
+                              ? ' • YouTube video embeds enabled'
+                              : ' • YouTube embeds locked on current plan'
                           }.`}
                     </p>
                   </div>
@@ -1456,13 +1459,21 @@ export function BulletinComposerModal({
 
                 {requiresPayPerPublish && !isEditing && (
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMode('plans')}
+                      className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 cursor-pointer"
+                    >
+                      <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                      <span>View Plans</span>
+                    </button>
                     <Link
-                      href="/pricing"
+                      href="/pricing?role=advertiser"
                       onClick={onClose}
-                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1.5 text-xs font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50"
+                      className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:opacity-95"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      <span>Compare Unified Plans →</span>
+                      <span>Compare Plans →</span>
                     </Link>
                   </div>
                 )}
@@ -1565,7 +1576,7 @@ export function BulletinComposerModal({
 
             {/* Strict YouTube URL Parser & Privacy-Enhanced Embed Preview */}
             <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/50 p-3.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor="bulletin-youtube-input"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]"
@@ -1573,39 +1584,75 @@ export function BulletinComposerModal({
                   <Video className="h-3.5 w-3.5 text-rose-500" />
                   <span>YouTube Video Notice (Optional)</span>
                 </label>
-                {!allowYouTubeInput && (
-                  <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                    Requires Pro Plan or Pay-Per Boost
+                {!allowYouTubeInput ? (
+                  <Link
+                    href="/pricing?role=advertiser"
+                    onClick={onClose}
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 hover:underline"
+                  >
+                    <Lock className="h-3 w-3" />
+                    <span>Upgrade plan to embed YouTube videos</span>
+                  </Link>
+                ) : (
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    YouTube Embeds Enabled
                   </span>
                 )}
               </div>
-              <input
-                id="bulletin-youtube-input"
-                type="url"
-                value={youtubeUrlInput}
-                onChange={(e) => setYoutubeUrlInput(e.target.value)}
-                onBlur={() => markTouched('youtubeUrlInput')}
-                placeholder="https://www.youtube.com/watch?v=dQw4w9WgXcQ or https://youtu.be/..."
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
-              />
-              {showFieldError('youtubeUrlInput') && (
-                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                  {showFieldError('youtubeUrlInput')}
-                </p>
+
+              {allowYouTubeInput ? (
+                <>
+                  <input
+                    id="bulletin-youtube-input"
+                    type="url"
+                    value={youtubeUrlInput}
+                    onChange={(e) => setYoutubeUrlInput(e.target.value)}
+                    onBlur={() => markTouched('youtubeUrlInput')}
+                    placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
+                  />
+                  {showFieldError('youtubeUrlInput') && (
+                    <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                      {showFieldError('youtubeUrlInput')}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-dashed border-amber-500/35 bg-[var(--ps-bg)] px-3.5 py-2.5 text-xs text-[var(--ps-text-muted)]">
+                  <div className="flex items-center gap-2">
+                    <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>
+                      Upgrade plan to embed YouTube videos in bulletins
+                      {youtubeParsed.videoId
+                        ? ` (saved video ${youtubeParsed.videoId} preserved)`
+                        : '.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMode('plans')}
+                    className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50 cursor-pointer"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>Upgrade Plan</span>
+                  </button>
+                </div>
               )}
-              {youtubeParsed.videoId && allowYouTubeInput && (
+
+              {youtubeParsed.videoId && (
                 <div className="pt-1 space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
                     <span>
-                      Valid YouTube ID extracted: {youtubeParsed.videoId}
+                      YouTube ID: {youtubeParsed.videoId}
                     </span>
                     <span className="text-[10px] text-[var(--ps-text-muted)]">
-                      youtube-nocookie.com sandbox
+                      Click-to-play youtube-nocookie.com
                     </span>
                   </div>
-                  <YouTubeEmbedPlayer
-                    videoId={youtubeParsed.videoId}
-                    title={title.trim() || 'YouTube preview'}
+                  <YouTubeFacadePlayer
+                    url={youtubeParsed.videoId}
+                    title={title.trim() || 'Bulletin video notice'}
+                    compact
                   />
                 </div>
               )}
@@ -1617,20 +1664,31 @@ export function BulletinComposerModal({
                 <span className="text-xs font-bold text-[var(--ps-text)]">
                   Photos ({imageUrls.length + stagedFlyers.items.length} / {maxImagesAllowed})
                 </span>
-                <button
-                  type="button"
-                  disabled={
-                    isUploadingImage ||
-                    imageUrls.length + stagedFlyers.items.length >= maxImagesAllowed
-                  }
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-1.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 disabled:opacity-50 cursor-pointer"
-                >
-                  <ImagePlus className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                  <span>
-                    {isUploadingImage ? 'Uploading…' : 'Add Poster / Photo'}
-                  </span>
-                </button>
+                {maxImagesAllowed > 0 ? (
+                  <button
+                    type="button"
+                    disabled={
+                      isUploadingImage ||
+                      imageUrls.length + stagedFlyers.items.length >= maxImagesAllowed
+                    }
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 disabled:opacity-50 cursor-pointer"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                    <span>
+                      {isUploadingImage ? 'Uploading…' : 'Add Poster / Photo'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMode('plans')}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 text-[11px] font-bold text-amber-700 dark:text-amber-300 cursor-pointer"
+                  >
+                    <Lock className="h-3 w-3" />
+                    <span>Upgrade for Photos</span>
+                  </button>
+                )}
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1640,6 +1698,17 @@ export function BulletinComposerModal({
                   className="hidden"
                 />
               </div>
+
+              {maxImagesAllowed === 0 &&
+                imageUrls.length === 0 &&
+                stagedFlyers.items.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/40 px-3.5 py-2.5 text-[11px] text-[var(--ps-text-muted)] flex items-center gap-2">
+                    <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>
+                      Your current plan allows 0 images per notice. Upgrade to an Advertiser or Business plan (or use a Pay-Per Notice pass) to attach flyer photos.
+                    </span>
+                  </div>
+                )}
 
               {(imageUrls.length > 0 || stagedFlyers.items.length > 0) && (
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -1766,12 +1835,12 @@ export function BulletinComposerModal({
               </div>
             </div>
 
-            {/* Linked Business Listing (Optional) — CustomSelectModal (ZERO native select) */}
+            {/* Linked Business Listing (Optional) — CustomSelectModal (ZERO native select); shown ONLY when user owns >= 1 active listing */}
             {userListings.length > 0 && (
               <div>
                 <CustomSelectModal
                   id="bulletin-linked-listing"
-                  label="Link to One of Your Verified Businesses (Optional)"
+                  label="Link to My Business / Product / Event (Optional)"
                   value={linkedListingId}
                   onChange={setLinkedListingId}
                   options={[

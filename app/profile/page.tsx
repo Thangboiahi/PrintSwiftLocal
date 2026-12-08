@@ -113,6 +113,8 @@ function getRolePillStyle(rawRole: string): string {
 interface ProfileLiveHubStats {
   driverKycVerified: boolean;
   hasDriverRecord: boolean;
+  hasAdvertiserHat: boolean;
+  hasOwnerHat: boolean;
   activeSubPlanName: string | null;
   activeSubExpiresAt: string | null;
   availablePostPasses: number;
@@ -200,6 +202,8 @@ function ProfileContent() {
   const [hubStats, setHubStats] = useState<ProfileLiveHubStats>({
     driverKycVerified: false,
     hasDriverRecord: false,
+    hasAdvertiserHat: false,
+    hasOwnerHat: false,
     activeSubPlanName: null,
     activeSubExpiresAt: null,
     availablePostPasses: 0,
@@ -462,13 +466,18 @@ function ProfileContent() {
           activeVisitRequestsRes,
           receiptsRes,
           driverRes,
+          partnerAppsRes,
+          authoredBulletinsRes,
+          ownedListingsCountRes,
         ] = await Promise.all([
           supabase
             .from('user_subscriptions')
-            .select('expires_at, status, subscription_plans(name, slug)')
+            .select(
+              'expires_at, status, subscription_plans(name, slug, applicable_roles, can_post_bulletin, monthly_bulletin_posts, is_default_free)'
+            )
             .eq('user_id', targetId)
             .in('status', ['active', 'trialing'])
-            .gte('expires_at', nowIso)
+            .or(`expires_at.is.null,expires_at.gte.${nowIso}`)
             .order('expires_at', { ascending: false })
             .limit(1)
             .maybeSingle(),
@@ -539,6 +548,19 @@ function ProfileContent() {
                 .limit(1)
                 .maybeSingle()
             : Promise.resolve({ data: null }),
+          supabase
+            .from('partner_applications')
+            .select('application_type')
+            .eq('applicant_id', targetId)
+            .eq('status', 'approved'),
+          supabase
+            .from('bulletins')
+            .select('id', { count: 'exact', head: true })
+            .eq('author_id', targetId),
+          supabase
+            .from('listings')
+            .select('id', { count: 'exact', head: true })
+            .eq('owner_id', targetId),
         ]);
 
         let workspacePendingCount = 0;
@@ -627,8 +649,20 @@ function ProfileContent() {
           const subData = subRes.data as {
             expires_at?: string | null;
             subscription_plans?:
-              | { name?: string }
-              | Array<{ name?: string }>
+              | {
+                  name?: string;
+                  applicable_roles?: unknown;
+                  can_post_bulletin?: boolean | null;
+                  monthly_bulletin_posts?: number | null;
+                  is_default_free?: boolean | null;
+                }
+              | Array<{
+                  name?: string;
+                  applicable_roles?: unknown;
+                  can_post_bulletin?: boolean | null;
+                  monthly_bulletin_posts?: number | null;
+                  is_default_free?: boolean | null;
+                }>
               | null;
           } | null;
           const planObj = subData?.subscription_plans
@@ -641,9 +675,81 @@ function ProfileContent() {
             kyc_verified?: boolean;
           } | null;
 
+          let hasApprovedAdvertiserApp = false;
+          let hasApprovedBusinessApp = false;
+          if (Array.isArray(partnerAppsRes.data)) {
+            for (const a of partnerAppsRes.data as Array<{
+              application_type?: string | null;
+            }>) {
+              const t = String(a.application_type || '').toLowerCase();
+              if (t === 'advertiser' || t === 'bulletin_advertiser') {
+                hasApprovedAdvertiserApp = true;
+              }
+              if (t === 'business' || t === 'business_owner') {
+                hasApprovedBusinessApp = true;
+              }
+            }
+          }
+
+          let hasActiveAdvertiserSub = false;
+          let hasActiveOwnerSub = false;
+          if (planObj && planObj.is_default_free !== true) {
+            const rawRoles = Array.isArray(planObj.applicable_roles)
+              ? planObj.applicable_roles.map((r) => String(r || '').toLowerCase())
+              : [];
+            if (
+              rawRoles.includes('advertiser') ||
+              rawRoles.includes('bulletin_advertiser')
+            ) {
+              hasActiveAdvertiserSub = true;
+            }
+            if (
+              rawRoles.includes('owner') ||
+              rawRoles.includes('business_owner')
+            ) {
+              hasActiveOwnerSub = true;
+            }
+            if (rawRoles.length === 0) {
+              if (
+                planObj.can_post_bulletin === true &&
+                Number(planObj.monthly_bulletin_posts ?? 0) > 0
+              ) {
+                hasActiveAdvertiserSub = true;
+              }
+              hasActiveOwnerSub = true;
+            }
+          }
+
+          const authoredBulletinsCount = authoredBulletinsRes.count ?? 0;
+          const ownedListingsCount = ownedListingsCountRes.count ?? 0;
+          const isPrivilegedRole =
+            roleLower === 'admin' || roleLower === 'super_admin';
+
+          const resolvedAdvertiserHat =
+            roleLower === 'advertiser' ||
+            isPrivilegedRole ||
+            hasApprovedAdvertiserApp ||
+            hasActiveAdvertiserSub ||
+            authoredBulletinsCount > 0;
+          const resolvedOwnerHat =
+            roleLower === 'owner' ||
+            isPrivilegedRole ||
+            hasApprovedBusinessApp ||
+            hasActiveOwnerSub ||
+            ownedListingsCount > 0;
+
+          if (roleLower === 'advertiser' && !workspacePendingLabel) {
+            workspacePendingLabel =
+              authoredBulletinsCount > 0
+                ? `${authoredBulletinsCount} bulletin${authoredBulletinsCount === 1 ? '' : 's'} published`
+                : 'Ready to publish notices';
+          }
+
           setHubStats({
             driverKycVerified: Boolean(driverRow?.kyc_verified),
             hasDriverRecord: Boolean(driverRow?.id),
+            hasAdvertiserHat: resolvedAdvertiserHat,
+            hasOwnerHat: resolvedOwnerHat,
             activeSubPlanName: planObj?.name || null,
             activeSubExpiresAt: subData?.expires_at || null,
             availablePostPasses: passesRes.count ?? 0,
@@ -759,13 +865,28 @@ function ProfileContent() {
 
   const normalizedRole = profile.role.trim().toLowerCase();
   const isDriverRole = normalizedRole === 'driver';
+  const hasAdvertiserHat =
+    normalizedRole === 'advertiser' ||
+    normalizedRole === 'admin' ||
+    normalizedRole === 'super_admin' ||
+    hubStats.hasAdvertiserHat;
+  const hasOwnerHat =
+    normalizedRole === 'owner' ||
+    normalizedRole === 'admin' ||
+    normalizedRole === 'super_admin' ||
+    hubStats.hasOwnerHat;
   const hasWorkspaceAccess =
     isDriverRole ||
-    normalizedRole === 'owner' ||
+    hasOwnerHat ||
+    hasAdvertiserHat ||
     normalizedRole === 'staff' ||
+    normalizedRole === 'mediator' ||
     normalizedRole === 'hub_manager' ||
     normalizedRole === 'admin' ||
     normalizedRole === 'super_admin';
+
+  const isPrimaryAdvertiser =
+    normalizedRole === 'advertiser' || (hasAdvertiserHat && !hasOwnerHat);
 
   const workspaceHref = isDriverRole
     ? '/workspace/driver'
@@ -775,11 +896,13 @@ function ProfileContent() {
         ? '/workspace/hub'
         : normalizedRole === 'mediator'
           ? '/workspace/mediator'
-          : normalizedRole === 'owner'
-            ? '/workspace/owner'
-            : normalizedRole === 'staff'
-              ? '/workspace/staff'
-              : '/workspace';
+          : isPrimaryAdvertiser
+            ? '/workspace/advertiser'
+            : hasOwnerHat
+              ? '/workspace/owner'
+              : normalizedRole === 'staff'
+                ? '/workspace/staff'
+                : '/workspace';
   const workspaceTitle = isDriverRole
     ? 'Driver & Fleet Workspace'
     : normalizedRole === 'super_admin'
@@ -788,9 +911,11 @@ function ProfileContent() {
         ? `Hub Manager Operations (${activeHub.name})`
         : normalizedRole === 'admin'
           ? 'Admin Moderation & Operations Workspace'
-          : normalizedRole === 'owner'
-            ? 'Business Owner Workspace'
-            : 'Staff Operations Workspace';
+          : isPrimaryAdvertiser
+            ? 'Advertiser & Bulletin Desk'
+            : hasOwnerHat
+              ? 'Business Owner Workspace'
+              : 'Staff Operations Workspace';
 
   const homeHubRecord = useMemo(() => {
     const candidateId = profileDefaultHubId || authDefaultHubId;
@@ -987,50 +1112,108 @@ function ProfileContent() {
 
           {/* 2. Quick Workspace Launcher Card or Partner Onboarding CTA */}
           {hasWorkspaceAccess ? (
-            <Link
-              href={workspaceHref}
-              data-testid="profile-hub-workspace-link"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/8 p-4 hover:bg-[var(--ps-accent)]/12 transition-colors"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs">
-                  {isDriverRole ? (
-                    <Truck className="h-5 w-5" />
-                  ) : (
-                    <Briefcase className="h-5 w-5" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                      {workspaceTitle}
-                    </h2>
-                    {hubStats.workspacePendingLabel && (
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                          hubStats.workspacePendingCount > 0
-                            ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
-                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        }`}
-                      >
-                        {hubStats.workspacePendingLabel}
-                      </span>
+            <div className="space-y-2.5">
+              <Link
+                href={workspaceHref}
+                data-testid="profile-hub-workspace-link"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/8 p-4 hover:bg-[var(--ps-accent)]/12 transition-colors"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs">
+                    {isDriverRole ? (
+                      <Truck className="h-5 w-5" />
+                    ) : isPrimaryAdvertiser ? (
+                      <Megaphone className="h-5 w-5" />
+                    ) : (
+                      <Briefcase className="h-5 w-5" />
                     )}
                   </div>
-                  <p className="text-xs text-[var(--ps-text-muted)] truncate">
-                    {isDriverRole
-                      ? 'Manage Pick N Drop deliveries, Vehicle Bookings, live shift & handover codes'
-                      : getDisplayRoleLabel(profileState.role)
-                        ? `Open ${getDisplayRoleLabel(profileState.role)} tools, queues, and live operations`
-                        : 'Open your workspace tools, queues, and live operations'}
-                  </p>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-bold text-[var(--ps-text)]">
+                        {workspaceTitle}
+                      </h2>
+                      {hubStats.workspacePendingLabel && (
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                            hubStats.workspacePendingCount > 0
+                              ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {hubStats.workspacePendingLabel}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-[var(--ps-text-muted)] truncate">
+                      {isDriverRole
+                        ? 'Manage Pick N Drop deliveries, Vehicle Bookings, live shift & handover codes'
+                        : isPrimaryAdvertiser
+                          ? 'Publish & manage local notices, track monthly bulletin quotas, and view audience reach'
+                          : getDisplayRoleLabel(profileState.role)
+                            ? `Open ${getDisplayRoleLabel(profileState.role)} tools, queues, and live operations`
+                            : 'Open your workspace tools, queues, and live operations'}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <span className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)]">
-                <span>Launch Workspace</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </span>
-            </Link>
+                <span className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)]">
+                  <span>Launch Workspace</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
+
+              {hasAdvertiserHat && workspaceHref !== '/workspace/advertiser' && (
+                <Link
+                  href="/workspace/advertiser"
+                  data-testid="profile-hub-advertiser-workspace-link"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 hover:border-[var(--ps-accent)]/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
+                      <Megaphone className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-bold text-[var(--ps-text)]">
+                        Advertiser Desk
+                      </h3>
+                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                        Manage community bulletins, monthly notice quotas &amp; Pay-Per passes
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)]">
+                    <span>Open Advertiser Desk</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </Link>
+              )}
+
+              {hasOwnerHat && workspaceHref !== '/workspace/owner' && normalizedRole !== 'super_admin' && normalizedRole !== 'admin' && (
+                <Link
+                  href="/workspace/owner"
+                  data-testid="profile-hub-owner-workspace-link"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 hover:border-[var(--ps-accent)]/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
+                      <Briefcase className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-bold text-[var(--ps-text)]">
+                        My Businesses
+                      </h3>
+                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                        Manage your listings, orders, bookings, and staff assignments
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)]">
+                    <span>Open My Businesses</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </Link>
+              )}
+            </div>
           ) : (
             <section
               data-testid="profile-become-partner-card"

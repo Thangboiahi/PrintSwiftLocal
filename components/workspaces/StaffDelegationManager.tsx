@@ -946,16 +946,22 @@ export function StaffDelegationManager({
         ) : (
           <div className="space-y-2.5" data-testid="delegations-list">
             {displayTeam.map((del) => {
-              const isPendingInvite = del.status === 'pending';
+              const isPendingInvite =
+                del.status === 'pending' || del.status === 'pending_acceptance';
               const isDeclinedInvite = del.status === 'declined';
+              const isLeftBusiness =
+                del.status === 'left' ||
+                del.status === 'left_by_staff' ||
+                del.status === 'left_business';
               const isSuspended =
                 Boolean(del.status) &&
                 del.status !== 'active' &&
                 !isPendingInvite &&
-                !isDeclinedInvite;
+                !isDeclinedInvite &&
+                !isLeftBusiness;
               const statusBadge = isPendingInvite
                 ? {
-                    label: 'Pending Acceptance',
+                    label: 'Awaiting Staff Acceptance',
                     cls: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
                   }
                 : isDeclinedInvite
@@ -963,15 +969,20 @@ export function StaffDelegationManager({
                       label: 'Declined',
                       cls: 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300',
                     }
-                  : isSuspended
+                  : isLeftBusiness
                     ? {
-                        label: String(del.status).replace(/_/g, ' '),
-                        cls: 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300',
+                        label: 'Left Business',
+                        cls: 'border-slate-500/40 bg-slate-500/10 text-slate-700 dark:text-slate-300',
                       }
-                    : {
-                        label: 'Active',
-                        cls: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-                      };
+                    : isSuspended
+                      ? {
+                          label: String(del.status).replace(/_/g, ' '),
+                          cls: 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300',
+                        }
+                      : {
+                          label: 'Active',
+                          cls: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+                        };
               const isBusy = busyRowId === del.id;
               const activePermissionLabels = CORE_PERMISSION_OPTIONS.filter(
                 (opt) => Boolean(del.permissions?.[opt.key])

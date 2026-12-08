@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   BedDouble,
+  Bus,
   CalendarDays,
   CheckCircle2,
   Loader2,
@@ -14,6 +15,7 @@ import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
+import { toast } from '@/components/ui/ToastProvider';
 import {
   formatBookingInr,
   formatIstDateTime,
@@ -50,6 +52,16 @@ interface HydratedHubBookingRow extends ResourceBooking {
   resourceName: string;
 }
 
+interface ScheduledBusCharterRow {
+  id: string;
+  title: string;
+  stand_locality: string | null;
+  total_seats: number;
+  booking_mode: string;
+  is_active: boolean;
+  is_verified: boolean;
+}
+
 export function HubBookingsGovernancePanel({
   hubId,
   hubName,
@@ -59,6 +71,7 @@ export function HubBookingsGovernancePanel({
   const [isLoading, setIsLoading] = useState(false);
   const [hotels, setHotels] = useState<HydratedHotelRow[]>([]);
   const [bookings, setBookings] = useState<HydratedHubBookingRow[]>([]);
+  const [busCharters, setBusCharters] = useState<ScheduledBusCharterRow[]>([]);
   const [savingKey, setSavingKey] = useState<string | null>(null);
 
   // Filters
@@ -70,6 +83,9 @@ export function HubBookingsGovernancePanel({
     (type: 'success' | 'error' | 'info', text: string) => {
       onNotice?.({ type, text });
       setStatus(type === 'info' ? 'idle' : type, text);
+      if (type === 'success') toast.success(text);
+      else if (type === 'error') toast.error(text);
+      else toast.info(text);
     },
     [onNotice, setStatus]
   );
@@ -81,21 +97,35 @@ export function HubBookingsGovernancePanel({
     }
     setIsLoading(true);
     try {
-      const [hotelRes, bookRes] = await Promise.all([
-        supabase
-          .from('listing_hotel_profiles')
-          .select('*, listings(id, title, locality)')
-          .eq('hub_id', hubId)
-          .order('updated_at', { ascending: false })
-          .limit(100),
-        supabase
-          .from('resource_bookings')
-          .select(
-            '*, listings(id, title), listing_booking_resources(id, name)'
-          )
-          .eq('hub_id', hubId)
-          .order('created_at', { ascending: false })
-          .limit(150),
+      const [hotelRes, bookRes, busRes] = await Promise.all([
+        Promise.resolve(
+          supabase
+            .from('listing_hotel_profiles')
+            .select('*, listings(id, title, locality)')
+            .eq('hub_id', hubId)
+            .order('updated_at', { ascending: false })
+            .limit(100)
+        ).catch(() => ({ data: [] })),
+        Promise.resolve(
+          supabase
+            .from('resource_bookings')
+            .select(
+              '*, listings(id, title), listing_booking_resources(id, name)'
+            )
+            .eq('hub_id', hubId)
+            .order('created_at', { ascending: false })
+            .limit(150)
+        ).catch(() => ({ data: [] })),
+        Promise.resolve(
+          supabase
+            .from('vehicle_listings')
+            .select(
+              'id, title, stand_locality, total_seats, booking_mode, is_active, is_verified'
+            )
+            .eq('origin_hub_id', hubId)
+            .order('created_at', { ascending: false })
+            .limit(80)
+        ).catch(() => ({ data: [] })),
       ]);
 
       if (Array.isArray(hotelRes.data)) {
@@ -151,6 +181,27 @@ export function HubBookingsGovernancePanel({
         });
         setBookings(mappedBookings);
       }
+
+      if (Array.isArray(busRes.data)) {
+        const mappedBus: ScheduledBusCharterRow[] = (
+          busRes.data as Array<Record<string, unknown>>
+        ).map((row) => ({
+          id: String(row.id || ''),
+          title: String(row.title || 'Scheduled Route').replace(
+            /^\[SAMPLE\]\s*/i,
+            ''
+          ),
+          stand_locality:
+            typeof row.stand_locality === 'string'
+              ? row.stand_locality
+              : null,
+          total_seats: Number(row.total_seats || 4),
+          booking_mode: String(row.booking_mode || 'per_seat'),
+          is_active: row.is_active !== false,
+          is_verified: Boolean(row.is_verified),
+        }));
+        setBusCharters(mappedBus);
+      }
     } catch (err) {
       emit(
         'error',
@@ -164,7 +215,15 @@ export function HubBookingsGovernancePanel({
   }, [hubId, emit]);
 
   useEffect(() => {
-    void loadData();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) {
+        void loadData();
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleToggleVerifiedAmenity = async (
@@ -178,13 +237,18 @@ export function HubBookingsGovernancePanel({
         ...(hotel.verified_amenities || {}),
         [amenityKey]: !hotel.verified_amenities?.[amenityKey],
       };
-      const { error } = await guardWrite(supabase
-        .from('listing_hotel_profiles')
-        .update({
-          verified_amenities: nextVerified,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('listing_id', hotel.listing_id).select(), 'Listing hotel profiles');
+      const { error } = await guardWrite(
+        supabase
+          .from('listing_hotel_profiles')
+          .update({
+            verified_amenities: nextVerified,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('listing_id', hotel.listing_id)
+          .eq('hub_id', hubId)
+          .select(),
+        'Listing hotel profiles'
+      );
       if (error) throw error;
       setHotels((prev) =>
         prev.map((h) =>
@@ -217,13 +281,18 @@ export function HubBookingsGovernancePanel({
         ...hotel.payment_policy,
         shop_upi_verified: !hotel.payment_policy?.shop_upi_verified,
       };
-      const { error } = await guardWrite(supabase
-        .from('listing_hotel_profiles')
-        .update({
-          payment_policy: nextPolicy,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('listing_id', hotel.listing_id).select(), 'Listing hotel profiles');
+      const { error } = await guardWrite(
+        supabase
+          .from('listing_hotel_profiles')
+          .update({
+            payment_policy: nextPolicy,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('listing_id', hotel.listing_id)
+          .eq('hub_id', hubId)
+          .select(),
+        'Listing hotel profiles'
+      );
       if (error) throw error;
       setHotels((prev) =>
         prev.map((h) =>
@@ -242,6 +311,49 @@ export function HubBookingsGovernancePanel({
       emit(
         'error',
         err instanceof Error ? err.message : 'Failed to update UPI status.'
+      );
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleToggleScheduledBusListing = async (
+    bus: ScheduledBusCharterRow
+  ) => {
+    const keyId = `bus:${bus.id}`;
+    setSavingKey(keyId);
+    const nextActive = !bus.is_active;
+    try {
+      const { error } = await supabase.rpc(
+        'hub_manager_verify_vehicle_listing',
+        {
+          p_vehicle_listing_id: bus.id,
+          p_is_active: nextActive,
+          p_notes: nextActive
+            ? `Verified & activated for ${hubName}`
+            : `Paused by Hub Manager (${hubName})`,
+        }
+      );
+      if (error) throw error;
+      setBusCharters((prev) =>
+        prev.map((item) =>
+          item.id === bus.id
+            ? { ...item, is_active: nextActive, is_verified: nextActive }
+            : item
+        )
+      );
+      emit(
+        'success',
+        nextActive
+          ? `Verified & activated "${bus.title}" in ${hubName}.`
+          : `Paused "${bus.title}" in ${hubName}.`
+      );
+    } catch (err) {
+      emit(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'Failed to update scheduled route status.'
       );
     } finally {
       setSavingKey(null);
@@ -289,18 +401,18 @@ export function HubBookingsGovernancePanel({
         <div>
           <h3 className="text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-2">
             <CalendarDays className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-            <span>Bookings &amp; Stays Governance — {hubName}</span>
+            <span>Bookings, Stays &amp; Inter-City Bus — {hubName}</span>
           </h3>
           <p className="text-xs text-[var(--ps-text-muted)]">
-            Verify local hotel amenities &amp; UPI handles, and monitor live hub
-            venue/stay reservations.
+            Verify local hotel amenities, property UPI handles, and scheduled
+            inter-city bus/charter stands, and monitor live hub reservations.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadData()}
           disabled={isLoading}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] disabled:opacity-50"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] cursor-pointer disabled:opacity-50"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -314,7 +426,7 @@ export function HubBookingsGovernancePanel({
         <div className="flex items-center gap-2">
           <BedDouble className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
           <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
-            1. Local Hotel Amenity &amp; UPI Verification
+            1. Local Hotel Amenity &amp; UPI Verification ({hotels.length})
           </h4>
         </div>
 
@@ -394,7 +506,7 @@ export function HubBookingsGovernancePanel({
                                   onClick={() =>
                                     void handleToggleVerifiedAmenity(h, k)
                                   }
-                                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition ${
+                                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
                                     verified
                                       ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
                                       : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200 hover:bg-amber-500/20'
@@ -422,7 +534,7 @@ export function HubBookingsGovernancePanel({
                           type="button"
                           disabled={savingKey === `${h.listing_id}:upi`}
                           onClick={() => void handleToggleUpiVerified(h)}
-                          className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-bold transition ${
+                          className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-bold transition cursor-pointer ${
                             upiVerified
                               ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                               : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-emerald-500'
@@ -447,12 +559,86 @@ export function HubBookingsGovernancePanel({
         </ResponsiveTableScroll>
       </section>
 
-      {/* Section 2: Hub Bookings Overview (Read-Only) */}
+      {/* Section 2: Scheduled Inter-City Bus & Charter Stands */}
+      <section className="space-y-3 min-w-0">
+        <div className="flex items-center gap-2">
+          <Bus className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+          <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+            2. Scheduled Inter-City Bus &amp; Charter Stands ({busCharters.length})
+          </h4>
+        </div>
+
+        {busCharters.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--ps-border)] p-6 text-center text-xs text-[var(--ps-text-muted)]">
+            No scheduled inter-city bus or charter listings originating in{' '}
+            {hubName}.
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--ps-border)] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]">
+            {busCharters.map((bus) => {
+              const isBusy = savingKey === `bus:${bus.id}`;
+              return (
+                <div
+                  key={bus.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-bold text-[var(--ps-text)]">
+                        {bus.title}
+                      </span>
+                      <span
+                        className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                          bus.is_active
+                            ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        {bus.is_active ? 'Active' : 'Paused'}
+                      </span>
+                      {bus.is_verified && (
+                        <span className="inline-flex items-center rounded-md bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                          Verified Stand ✓
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[var(--ps-text-muted)]">
+                      Stand: {bus.stand_locality || hubName} · {bus.total_seats}{' '}
+                      seats ·{' '}
+                      {bus.booking_mode === 'per_seat'
+                        ? 'Per-Seat Booking'
+                        : 'Full Charter'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleToggleScheduledBusListing(bus)}
+                    className={`inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                      bus.is_active
+                        ? 'border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                        : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>
+                      {bus.is_active ? 'Pause Stand' : 'Verify & Activate'}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Section 3: Hub Bookings Overview (Read-Only) */}
       <section className="space-y-3 min-w-0">
         <div className="flex items-center gap-2">
           <CalendarDays className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
-            2. Hub Bookings Overview (Read-Only)
+            3. Hub Bookings Overview (Read-Only) ({bookings.length})
           </h4>
         </div>
 
@@ -487,9 +673,9 @@ export function HubBookingsGovernancePanel({
                 key={st}
                 type="button"
                 onClick={() => setBookingStatusFilter(st)}
-                className={`h-7 rounded-md px-2 text-[10px] font-semibold capitalize ${
+                className={`h-7 rounded-md px-2 text-[10px] font-semibold capitalize cursor-pointer ${
                   bookingStatusFilter === st
-                    ? 'bg-slate-900 text-white dark:bg-theme-primary dark:text-[hsl(var(--color-primary-foreground))]'
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
                     : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
                 }`}
               >

@@ -642,7 +642,13 @@ export function PropertyEditorModal({
       isUnlimitedRe ||
       (typeof maxRe === 'number' && maxRe > 0 && activePlanBackedCount < maxRe);
 
-    const canDrawPolygonViaPlanOrPayPer = true; // Real estate properties always support plot polygon via Plan/Add-On or Pay-Per pass
+    const canDrawPolygonViaPlanOrPayPer =
+      isSuperAdmin ||
+      canFeature('real_estate_polygon_overlay') ||
+      Boolean(entAny.real_estate_poly) ||
+      hasPlanSlotAvailable ||
+      hasActivePayPerPass ||
+      hasUnusedReeditCredit;
 
     return {
       isSuperAdmin,
@@ -658,6 +664,7 @@ export function PropertyEditorModal({
     };
   }, [
     effectiveEnt,
+    canFeature,
     existingRealEstateListings,
     initialListing,
     hasUnusedReeditCredit,
@@ -723,6 +730,18 @@ export function PropertyEditorModal({
     // Real Estate properties published via Pay-Per or Property Pack allow at least 8 photos
     return Math.max(Number(raw), 8);
   }, [effectiveEnt]);
+
+  const max360Panoramas = useMemo(() => {
+    if (effectiveEnt?.is_super_admin_bypass) return 12;
+    const entAny = (effectiveEnt ?? {}) as unknown as Record<string, unknown>;
+    const raw =
+      typeof entAny.max_360_views === 'number'
+        ? entAny.max_360_views
+        : getFeatureLimit('max_360_panoramas');
+    if (raw < 0 || raw >= 9999) return 10;
+    if (raw > 0) return raw;
+    return hasActivePropertyPaidPass ? 5 : 0;
+  }, [effectiveEnt, getFeatureLimit, hasActivePropertyPaidPass]);
 
   const persistPropertyRecord = useCallback(
     async (targetStatus: ListingStatus): Promise<string> => {
@@ -1992,8 +2011,8 @@ export function PropertyEditorModal({
                     setIsDirty(true);
                   }}
                   maxMediaLimit={maxGalleryPhotos}
-                  max360Limit={5}
-                  showPanoramaSection={true}
+                  max360Limit={max360Panoramas}
+                  showPanoramaSection={max360Panoramas > 0}
                   listingTitle={title}
                 />
                 <div className="mt-4">

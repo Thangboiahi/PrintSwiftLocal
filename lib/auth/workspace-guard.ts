@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { isVerifiedSuperAdmin } from '@/lib/auth/super-admin';
+import { normalizeSubscribablePlanRoles } from '@/lib/auth/role-registry';
 import { getPublicSupabaseConfig } from '@/lib/env';
 import {
   resolveEffectiveRoleValue,
@@ -352,7 +353,9 @@ export async function resolveServerWorkspaceContext(
         .eq('status', 'approved'),
       activeClient
         .from('user_subscriptions')
-        .select('id', { count: 'exact', head: true })
+        .select(
+          'id, subscription_plans(applicable_roles, can_post_bulletin, monthly_bulletin_posts, is_default_free)'
+        )
         .eq('user_id', user.id)
         .in('status', ['active', 'trialing'])
         .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`),
@@ -368,7 +371,7 @@ export async function resolveServerWorkspaceContext(
       PromiseSettledResult<{ data: unknown; error: unknown }>,
       PromiseSettledResult<{ count: number | null; error: unknown }>,
       PromiseSettledResult<{ data: unknown; error: unknown }>,
-      PromiseSettledResult<{ count: number | null; error: unknown }>,
+      PromiseSettledResult<{ data: unknown; error: unknown }>,
     ],
     defaultTimeoutMs
   );
@@ -489,14 +492,62 @@ export async function resolveServerWorkspaceContext(
     }
   }
 
-  const activeSubscriptionsCount =
-    activeSubsRes.status === 'fulfilled'
-      ? Number(activeSubsRes.value.count ?? 0)
-      : 0;
-  const hasActiveSubscription = activeSubscriptionsCount > 0;
+  let hasActiveOwnerSubscription = false;
+  let hasActiveAdvertiserSubscription = false;
+  if (
+    activeSubsRes.status === 'fulfilled' &&
+    Array.isArray(activeSubsRes.value.data)
+  ) {
+    for (const rawSub of activeSubsRes.value.data as Array<{
+      subscription_plans?:
+        | {
+            applicable_roles?: unknown;
+            can_post_bulletin?: boolean | null;
+            monthly_bulletin_posts?: number | null;
+            is_default_free?: boolean | null;
+          }
+        | Array<{
+            applicable_roles?: unknown;
+            can_post_bulletin?: boolean | null;
+            monthly_bulletin_posts?: number | null;
+            is_default_free?: boolean | null;
+          }>
+        | null;
+    }>) {
+      const plan = Array.isArray(rawSub.subscription_plans)
+        ? rawSub.subscription_plans[0]
+        : rawSub.subscription_plans;
+      if (!plan || plan.is_default_free === true) continue;
+      const roles = normalizeSubscribablePlanRoles(
+        Array.isArray(plan.applicable_roles)
+          ? (plan.applicable_roles as string[])
+          : null,
+        false
+      );
+      if (roles.includes('owner')) {
+        hasActiveOwnerSubscription = true;
+      }
+      if (roles.includes('advertiser')) {
+        hasActiveAdvertiserSubscription = true;
+      }
+      if (roles.length === 0) {
+        if (
+          plan.can_post_bulletin === true &&
+          Number(plan.monthly_bulletin_posts ?? 0) > 0
+        ) {
+          hasActiveAdvertiserSubscription = true;
+        }
+        hasActiveOwnerSubscription = true;
+      }
+    }
+  }
+
   const hasApprovedBusinessPartner =
     approvedPartnerTracks.has('business') ||
     approvedPartnerTracks.has('business_owner');
+  const hasApprovedAdvertiserPartner =
+    approvedPartnerTracks.has('advertiser') ||
+    approvedPartnerTracks.has('bulletin_advertiser');
 
   const isRoleOverridden = Boolean(
     verifiedSuper && viewAsCookie && effectiveRole !== actualRole
@@ -529,7 +580,7 @@ export async function resolveServerWorkspaceContext(
       ownerTotalCount > 0 ||
       effectiveRole === 'owner' ||
       hasApprovedBusinessPartner ||
-      hasActiveSubscription ||
+      hasActiveOwnerSubscription ||
       isEffectiveAdmin
     ) {
       authorizedHats.push('owner');
@@ -547,12 +598,9 @@ export async function resolveServerWorkspaceContext(
 
     if (
       effectiveRole === 'advertiser' ||
-      effectiveRole === 'owner' ||
-      ownerTotalCount > 0 ||
+      hasApprovedAdvertiserPartner ||
+      hasActiveAdvertiserSubscription ||
       bulletinsCount > 0 ||
-      approvedPartnerTracks.has('advertiser') ||
-      hasApprovedBusinessPartner ||
-      hasActiveSubscription ||
       isEffectiveAdmin
     ) {
       authorizedHats.push('advertiser');

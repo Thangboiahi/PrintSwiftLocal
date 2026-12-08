@@ -150,8 +150,23 @@ export interface OwnerOverviewAndPlanPanelProps {
 }
 
 function formatLimitLabel(limit: number | null | undefined): string {
-  if (limit === null || limit === undefined || limit < 0) return 'Unlimited';
+  if (limit === null || limit === undefined || limit < 0 || limit >= 9999) return '∞';
   return String(limit);
+}
+
+export interface PausedListingOption {
+  id: string;
+  title: string;
+  listing_vertical: string;
+}
+
+export interface ActiveListingUsageCounts {
+  galleryPhotos: number;
+  views360: number;
+  youtubeVideos: number;
+  shopProducts: number;
+  menuDishes: number;
+  bookableResources: number;
 }
 
 export function OwnerOverviewAndPlanPanel({
@@ -181,9 +196,26 @@ export function OwnerOverviewAndPlanPanel({
   const [expiryBannerDismissed, setExpiryBannerDismissed] =
     useState<boolean>(false);
   const [ownerFollowerCount, setOwnerFollowerCount] = useState<number>(0);
+  const [pausedStorefrontOptions, setPausedStorefrontOptions] = useState<
+    PausedListingOption[]
+  >([]);
+  const [isSwappingPrimaryId, setIsSwappingPrimaryId] = useState<string | null>(
+    null
+  );
+  const [featuredBoostsUsed, setFeaturedBoostsUsed] = useState<number>(0);
+  const [perListingUsage, setPerListingUsage] =
+    useState<ActiveListingUsageCounts>({
+      galleryPhotos: 0,
+      views360: 0,
+      youtubeVideos: 0,
+      shopProducts: 0,
+      menuDishes: 0,
+      bookableResources: 0,
+    });
 
   // Also hydrate feature capabilities from the Owner's ID (Staff inherit Owner capabilities)
   const {
+    entitlements,
     can,
     limit: fallbackLimit,
     isOverriddenBySuperAdmin,
@@ -204,29 +236,47 @@ export function OwnerOverviewAndPlanPanel({
 
     setIsLoading(true);
     try {
-      const [rpcRes, pausedListingsRes, pausedStaffRes, savedItemsRes, followersRes] =
-        await Promise.allSettled([
-          supabase.rpc('get_owner_workspace_summary', {
-            p_target_owner_id: targetOwnerId,
-          }),
-          supabase
-            .from('listings')
-            .select('id, listing_vertical, category, lifecycle_status')
-            .eq('owner_id', targetOwnerId)
-            .eq('lifecycle_status', 'plan_paused'),
-          supabase
-            .from('staff_delegations')
-            .select('id, status')
-            .eq('owner_id', targetOwnerId)
-            .eq('status', 'paused_plan_expired'),
-          supabase
-            .from('marketplace_products')
-            .select('id, is_active')
-            .eq('owner_id', targetOwnerId),
-          supabase.rpc('get_owner_follower_count', {
-            p_owner_id: targetOwnerId,
-          }),
-        ]);
+      const [
+        rpcRes,
+        pausedListingsRes,
+        pausedStaffRes,
+        savedItemsRes,
+        followersRes,
+        boostedListingsRes,
+      ] = await Promise.allSettled([
+        supabase.rpc('get_owner_workspace_summary', {
+          p_target_owner_id: targetOwnerId,
+        }),
+        supabase
+          .from('listings')
+          .select('id, title, listing_vertical, category, lifecycle_status')
+          .eq('owner_id', targetOwnerId)
+          .eq('lifecycle_status', 'plan_paused'),
+        supabase
+          .from('staff_delegations')
+          .select('id, status')
+          .eq('owner_id', targetOwnerId)
+          .eq('status', 'paused_plan_expired'),
+        supabase
+          .from('marketplace_products')
+          .select('id, is_active')
+          .eq('owner_id', targetOwnerId),
+        supabase.rpc('get_owner_follower_count', {
+          p_owner_id: targetOwnerId,
+        }),
+        supabase
+          .from('listings')
+          .select('id, is_featured')
+          .eq('owner_id', targetOwnerId)
+          .eq('is_featured', true),
+      ]);
+
+      if (
+        boostedListingsRes.status === 'fulfilled' &&
+        Array.isArray(boostedListingsRes.value.data)
+      ) {
+        setFeaturedBoostsUsed(boostedListingsRes.value.data.length);
+      }
 
       if (
         followersRes.status === 'fulfilled' &&
@@ -257,10 +307,19 @@ export function OwnerOverviewAndPlanPanel({
           String(r.listing_vertical || '').toLowerCase() === 'real_estate' ||
           String(r.category || '').toLowerCase() === 'real_estate'
       ).length;
-      const pausedStorefrontCountFallback = Math.max(
-        0,
-        pausedListingRows.length - pausedPropertyCountFallback
+      const pausedStorefrontRows = pausedListingRows.filter(
+        (r) =>
+          String(r.listing_vertical || '').toLowerCase() !== 'real_estate' &&
+          String(r.category || '').toLowerCase() !== 'real_estate'
       );
+      setPausedStorefrontOptions(
+        pausedStorefrontRows.map((r) => ({
+          id: String(r.id || ''),
+          title: String(r.title || 'Paused Business'),
+          listing_vertical: String(r.listing_vertical || 'general'),
+        }))
+      );
+      const pausedStorefrontCountFallback = pausedStorefrontRows.length;
       const pausedStaffCountFallback =
         pausedStaffRes.status === 'fulfilled' &&
         Array.isArray(pausedStaffRes.value.data)
@@ -271,6 +330,62 @@ export function OwnerOverviewAndPlanPanel({
         Array.isArray(savedItemsRes.value.data)
           ? savedItemsRes.value.data.length
           : 0;
+
+      // Per-Listing usage metrics for active selected business
+      if (activeListingId && isUuid(activeListingId)) {
+        const [activeListRes, activeProductsRes, activeDishesRes, activeResRes] =
+          await Promise.allSettled([
+            supabase
+              .from('listings')
+              .select('id, gallery_images, panoramas, youtube_video_urls')
+              .eq('id', activeListingId)
+              .maybeSingle(),
+            supabase
+              .from('marketplace_products')
+              .select('id', { count: 'exact', head: true })
+              .eq('listing_id', activeListingId),
+            supabase
+              .from('restaurant_menu_items')
+              .select('id', { count: 'exact', head: true })
+              .eq('listing_id', activeListingId),
+            supabase
+              .from('bookable_resources')
+              .select('id', { count: 'exact', head: true })
+              .eq('listing_id', activeListingId),
+          ]);
+
+        const listRow =
+          activeListRes.status === 'fulfilled' && activeListRes.value.data
+            ? (activeListRes.value.data as Record<string, unknown>)
+            : null;
+        const galleryArr = Array.isArray(listRow?.gallery_images)
+          ? listRow.gallery_images
+          : [];
+        const panoArr = Array.isArray(listRow?.panoramas)
+          ? listRow.panoramas
+          : [];
+        const ytArr = Array.isArray(listRow?.youtube_video_urls)
+          ? listRow.youtube_video_urls
+          : [];
+
+        setPerListingUsage({
+          galleryPhotos: galleryArr.length,
+          views360: panoArr.length,
+          youtubeVideos: ytArr.length,
+          shopProducts:
+            activeProductsRes.status === 'fulfilled'
+              ? Number(activeProductsRes.value.count ?? 0)
+              : 0,
+          menuDishes:
+            activeDishesRes.status === 'fulfilled'
+              ? Number(activeDishesRes.value.count ?? 0)
+              : 0,
+          bookableResources:
+            activeResRes.status === 'fulfilled'
+              ? Number(activeResRes.value.count ?? 0)
+              : 0,
+        });
+      }
 
       const rpcValue =
         rpcRes.status === 'fulfilled' ? rpcRes.value : { data: null, error: true };
@@ -612,6 +727,7 @@ export function OwnerOverviewAndPlanPanel({
     }
   }, [
     targetOwnerId,
+    activeListingId,
     isStaffMode,
     fallbackListingsUsed,
     fallbackMarketplaceUsed,
@@ -625,6 +741,46 @@ export function OwnerOverviewAndPlanPanel({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [loadSummary]);
+
+  const handleSwapPrimaryFreeListing = async (target: PausedListingOption) => {
+    if (isStaffMode || !target.id) return;
+    const accepted = await confirm({
+      title: `Set "${target.title}" as Your Active Free Business?`,
+      description:
+        'On the Default Free Tier, 1 permanent business storefront stays publicly active. Activating this business will make it live immediately and park your current active storefront safely.',
+      impactSummary: [
+        `Target Business: ${target.title}`,
+        'All products, reviews, and media on parked businesses remain 100% preserved.',
+      ],
+      confirmLabel: 'Set as Active Free Business',
+      cancelLabel: 'Cancel',
+      variant: 'info',
+    });
+    if (!accepted) return;
+
+    setIsSwappingPrimaryId(target.id);
+    try {
+      const { error } = await supabase.rpc('swap_primary_free_listing', {
+        p_listing_id: target.id,
+      });
+      if (error) throw new Error(error.message);
+      onNotice?.({
+        type: 'success',
+        text: `"${target.title}" is now your active Free Tier business.`,
+      });
+      await loadSummary();
+    } catch (err) {
+      onNotice?.({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to swap primary free business right now.',
+      });
+    } finally {
+      setIsSwappingPrimaryId(null);
+    }
+  };
 
   const handleStartFreeTrial = async (plan: WorkspacePlanCandidate) => {
     if (isStaffMode) return;
@@ -671,16 +827,25 @@ export function OwnerOverviewAndPlanPanel({
 
   // Resolve effective quota numbers combining RPC summary + useEffectiveEntitlements
   const quotaMeters = useMemo(() => {
+    const entAny = (entitlements ?? {}) as unknown as Record<string, unknown>;
+    const limitsAny = (entitlements?.limits ?? {}) as unknown as Record<
+      string,
+      unknown
+    >;
     const rawListingsLimit =
       summary?.quota_usage.listings.limit ??
       (fallbackLimit('max_active_listings') >= 0
         ? fallbackLimit('max_active_listings')
         : null);
-    const rawMarketplaceLimit =
-      summary?.quota_usage.marketplace_items.limit ??
-      (fallbackLimit('max_catalogue_items') >= 0
-        ? fallbackLimit('max_catalogue_items')
-        : null);
+    const reLimitRaw =
+      typeof entAny.max_real_estate_listings === 'number'
+        ? entAny.max_real_estate_listings
+        : typeof limitsAny.max_real_estate_listings === 'number'
+          ? limitsAny.max_real_estate_listings
+          : 0;
+    const rawRealEstateLimit =
+      summary?.quota_usage.real_estate?.limit ??
+      (reLimitRaw >= 0 ? reLimitRaw : null);
     const rawStaffLimit =
       summary?.quota_usage.active_staff.limit ??
       (fallbackLimit('max_staff_members') >= 0
@@ -691,35 +856,39 @@ export function OwnerOverviewAndPlanPanel({
       (fallbackLimit('max_monthly_bulletins') >= 0
         ? fallbackLimit('max_monthly_bulletins')
         : null);
+    const boostLimitRaw =
+      typeof entAny.max_featured_boosts === 'number'
+        ? entAny.max_featured_boosts
+        : typeof limitsAny.max_featured_boost_slots === 'number'
+          ? limitsAny.max_featured_boost_slots
+          : fallbackLimit('active_boost_slots');
+    const rawFeaturedBoostLimit = boostLimitRaw >= 0 ? boostLimitRaw : null;
 
     return [
       {
         id: 'listings',
-        label: 'Active Listings',
+        label: 'Storefronts',
         icon: Building2,
         used:
           summary?.quota_usage.listings.used ??
           fallbackCounts?.listingsUsed ??
           0,
         limit: rawListingsLimit,
-        actionLabel: 'Manage Listings',
+        actionLabel: 'Manage Businesses',
         targetSection: 'listings_portfolio',
       },
       {
-        id: 'marketplace',
-        label: 'Marketplace Products',
-        icon: ShoppingBag,
-        used:
-          summary?.quota_usage.marketplace_items.used ??
-          fallbackCounts?.marketplaceUsed ??
-          0,
-        limit: rawMarketplaceLimit,
-        actionLabel: 'Open Catalogue',
-        targetSection: 'marketplace_catalogue',
+        id: 'real_estate',
+        label: 'Real Estate Slots',
+        icon: Layers,
+        used: summary?.quota_usage.real_estate?.used ?? 0,
+        limit: rawRealEstateLimit,
+        actionLabel: 'Property Desk',
+        targetSection: 'real_estate_desk',
       },
       {
         id: 'staff',
-        label: 'Active Staff Seats',
+        label: 'Staff Seats',
         icon: Users,
         used:
           summary?.quota_usage.active_staff.used ??
@@ -744,13 +913,96 @@ export function OwnerOverviewAndPlanPanel({
         actionLabel: 'Bulletin Desk',
         targetSection: isStaffMode ? undefined : 'plans_bulletins',
       },
+      {
+        id: 'featured_boosts',
+        label: 'Featured Boosts',
+        icon: Sparkles,
+        used: featuredBoostsUsed,
+        limit: rawFeaturedBoostLimit,
+        actionLabel: 'Boost Listing',
+        targetSection: 'listings_portfolio',
+      },
     ];
   }, [
     summary,
+    entitlements,
     fallbackLimit,
     fallbackCounts,
     isStaffMode,
+    featuredBoostsUsed,
   ]);
+
+  const perListingQuotaMeters = useMemo(() => {
+    const entAny = (entitlements ?? {}) as unknown as Record<string, unknown>;
+    const maxGallery =
+      typeof entAny.max_gallery_photos === 'number'
+        ? entAny.max_gallery_photos
+        : fallbackLimit('max_gallery_photos');
+    const max360 =
+      typeof entAny.max_360_views === 'number'
+        ? entAny.max_360_views
+        : fallbackLimit('max_360_panoramas');
+    const allowYt =
+      typeof entAny.allow_listing_youtube === 'boolean'
+        ? entAny.allow_listing_youtube
+        : can('listing_youtube_embeds');
+    const maxYtRaw =
+      typeof entAny.max_youtube_videos_per_listing === 'number'
+        ? entAny.max_youtube_videos_per_listing
+        : fallbackLimit('max_youtube_videos_per_listing');
+    const maxYt = allowYt ? (maxYtRaw > 0 ? maxYtRaw : 1) : 0;
+    const maxShop =
+      typeof entAny.max_marketplace_items === 'number'
+        ? entAny.max_marketplace_items
+        : fallbackLimit('max_catalogue_items');
+    const maxMenu =
+      typeof entAny.max_menu_items === 'number'
+        ? entAny.max_menu_items
+        : fallbackLimit('max_menu_items');
+    const maxResources =
+      typeof entAny.max_bookable_resources === 'number'
+        ? entAny.max_bookable_resources
+        : fallbackLimit('max_booking_resources');
+
+    return [
+      {
+        id: 'gallery_photos',
+        label: 'Gallery Photos',
+        used: perListingUsage.galleryPhotos,
+        limit: maxGallery >= 0 ? maxGallery : null,
+      },
+      {
+        id: 'views_360',
+        label: '360° Views',
+        used: perListingUsage.views360,
+        limit: max360 >= 0 ? max360 : null,
+      },
+      {
+        id: 'youtube_videos',
+        label: 'YouTube Videos',
+        used: perListingUsage.youtubeVideos,
+        limit: maxYt,
+      },
+      {
+        id: 'shop_products',
+        label: 'Shop Products',
+        used: perListingUsage.shopProducts,
+        limit: maxShop >= 0 ? maxShop : null,
+      },
+      {
+        id: 'menu_dishes',
+        label: 'Menu Dishes',
+        used: perListingUsage.menuDishes,
+        limit: maxMenu >= 0 ? maxMenu : null,
+      },
+      {
+        id: 'bookable_resources',
+        label: 'Bookable Resources',
+        used: perListingUsage.bookableResources,
+        limit: maxResources >= 0 ? maxResources : null,
+      },
+    ];
+  }, [entitlements, fallbackLimit, can, perListingUsage]);
 
   const activeFeatures = useMemo(
     () =>
@@ -768,6 +1020,7 @@ export function OwnerOverviewAndPlanPanel({
   );
 
   const activeSub = summary?.active_subscription;
+  const activeAddonsList = summary?.active_addons || [];
   const isTrialEligible = Boolean(
     !isStaffMode && summary?.owner_profile.is_trial_eligible
   );
@@ -830,12 +1083,12 @@ export function OwnerOverviewAndPlanPanel({
     const parts: string[] = [];
     if (pausedStorefrontsCount > 0) {
       parts.push(
-        `${pausedStorefrontsCount} paused storefront${pausedStorefrontsCount === 1 ? '' : 's'}`
+        `${pausedStorefrontsCount} parked business${pausedStorefrontsCount === 1 ? '' : 'es'}`
       );
     }
     if (pausedPropertiesCount > 0) {
       parts.push(
-        `${pausedPropertiesCount} paused propert${pausedPropertiesCount === 1 ? 'y' : 'ies'}`
+        `${pausedPropertiesCount} parked propert${pausedPropertiesCount === 1 ? 'y' : 'ies'}`
       );
     }
     if (pausedStaffCount > 0) {
@@ -900,7 +1153,7 @@ export function OwnerOverviewAndPlanPanel({
                     : '/pricing'
                 }
                 data-testid="expiry-banner-renew-plan-link"
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95"
               >
                 <Crown className="h-3.5 w-3.5" />
                 <span>Renew Plan</span>
@@ -909,7 +1162,7 @@ export function OwnerOverviewAndPlanPanel({
                 type="button"
                 onClick={() => setExpiryBannerDismissed(true)}
                 data-testid="expiry-banner-dismiss-btn"
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                className="inline-flex h-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
               >
                 Dismiss
               </button>
@@ -917,50 +1170,81 @@ export function OwnerOverviewAndPlanPanel({
           </div>
         )}
 
-      {/* 0B. ACCOUNT ON DEFAULT FREE TIER — UPGRADE TO UNLOCK SUMMARY CARD */}
+      {/* 0B. DOWNGRADE / FREE-TIER SAFETY BANNER WITH 1-TAP SET AS ACTIVE FREE BUSINESS */}
       {hasPausedAssetsOrLockedFeatures && (
         <div
           data-testid="owner-free-tier-downgrade-summary-card"
-          className="rounded-2xl border border-[var(--ps-accent)]/35 bg-[var(--ps-surface)] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 shadow-2xs"
+          className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5 space-y-3 shadow-2xs"
         >
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
-              <Lock className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
-                  Account on Default Free Tier — Upgrade to Unlock
-                </h4>
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                  100% Data Preserved
-                </span>
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                <Lock className="h-5 w-5" aria-hidden="true" />
               </div>
-              <p className="text-xs font-semibold text-[var(--ps-accent)]">
-                {preservedAssetsSummaryParts.join(' · ')}
-              </p>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Zero listings, products, or staff records are ever deleted on downgrade. Upgrade your Base Plan or stack an Add-On to restore all paused assets immediately, or choose which permanent business uses your active Free Tier slot inside My Businesses.
-              </p>
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
+                    Account on Default Free Tier — Parked Businesses &amp; Paid Tools Safe
+                  </h4>
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    100% Data Preserved
+                  </span>
+                </div>
+                <p className="text-xs font-semibold text-amber-800 dark:text-amber-200">
+                  {preservedAssetsSummaryParts.join(' · ')}
+                </p>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Zero listings, products, or staff records are ever deleted on downgrade. Renew or upgrade your Base Plan or stack an Add-On to restore all parked businesses immediately, or swap which business uses your active Free Tier slot below.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Link
+                href="/pricing"
+                data-testid="downgrade-card-upgrade-plan-cta"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white shadow-2xs hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100"
+              >
+                <Crown className="h-3.5 w-3.5" />
+                <span>Renew / Upgrade Plan →</span>
+              </Link>
+              <Link
+                href="/pricing?focus=addons#addons"
+                data-testid="downgrade-card-browse-addons-cta"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+              >
+                <span>Browse Add-Ons</span>
+              </Link>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Link
-              href="/pricing"
-              data-testid="downgrade-card-upgrade-plan-cta"
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95"
-            >
-              <span>Upgrade Plan →</span>
-            </Link>
-            <Link
-              href="/pricing?focus=addons#addons"
-              data-testid="downgrade-card-browse-addons-cta"
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-            >
-              <span>Browse Add-Ons</span>
-            </Link>
-          </div>
+          {pausedStorefrontOptions.length > 0 && (
+            <div className="rounded-xl border border-amber-500/30 bg-[var(--ps-surface)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="text-[11px] text-[var(--ps-text)]">
+                <span className="font-bold">Parked Storefronts ({pausedStorefrontOptions.length}):</span>{' '}
+                Choose any parked business below to swap it into your active Free Tier slot in 1 tap.
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {pausedStorefrontOptions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={isSwappingPrimaryId === item.id}
+                    onClick={() => void handleSwapPrimaryFreeListing(item)}
+                    data-testid={`swap-primary-free-btn-${item.id}`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3 text-[11px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3 shrink-0" />
+                    <span>
+                      {isSwappingPrimaryId === item.id
+                        ? 'Activating…'
+                        : `Set "${item.title}" as Active Free Business`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -977,12 +1261,13 @@ export function OwnerOverviewAndPlanPanel({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
-                  Acting as Delegated Staff for{' '}
+                  Operating under{' '}
                   <span className="text-[var(--ps-accent)]">
                     {activeBusinessTitle ||
                       summary?.owner_profile.full_name ||
                       'Assigned Business'}
                   </span>
+                  &apos;s {activeSub?.plan_name || 'Active Plan'}
                 </span>
                 <span className="rounded-full border border-[var(--ps-accent)]/30 bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]">
                   Owner-Inherited Capabilities
@@ -998,7 +1283,7 @@ export function OwnerOverviewAndPlanPanel({
         </div>
       )}
 
-      {/* 2. ACTIVE PLAN / FREE TRIAL / DEFAULT FREE CARD + QUOTA METERS */}
+      {/* 2. ACTIVE PLAN & STACKABLE ADD-ONS CARD + TWO-SCOPE LIVE QUOTA METERS */}
       <div
         data-testid="owner-active-plan-and-quotas-card"
         className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-4 shadow-2xs"
@@ -1009,8 +1294,8 @@ export function OwnerOverviewAndPlanPanel({
               <div className="dd-shimmer h-10 w-64 rounded-xl" />
               <div className="dd-shimmer h-10 w-36 rounded-xl" />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {[0, 1, 2, 3].map((idx) => (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {[0, 1, 2, 3, 4].map((idx) => (
                 <div key={idx} className="dd-shimmer h-20 rounded-xl" />
               ))}
             </div>
@@ -1041,14 +1326,14 @@ export function OwnerOverviewAndPlanPanel({
                         ? 'Free Trial Active'
                         : activeSub?.is_default_free
                           ? 'Default Free Baseline'
-                          : 'Active Subscription'}
+                          : 'Active Base Plan'}
                     </span>
                     {typeof activeSub?.days_remaining === 'number' && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] tabular-nums">
                         <Clock className="h-3 w-3 text-[var(--ps-accent)]" />
                         <span>
                           {activeSub.days_remaining} day
-                          {activeSub.days_remaining === 1 ? '' : 's'} remaining
+                          {activeSub.days_remaining === 1 ? '' : 's'} left
                         </span>
                       </span>
                     )}
@@ -1058,7 +1343,7 @@ export function OwnerOverviewAndPlanPanel({
                         className="inline-flex items-center gap-1 rounded-full border border-purple-500/30 bg-purple-500/12 px-2.5 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300"
                       >
                         <ShieldCheck className="h-3 w-3" />
-                        <span>Super-Admin Override Active</span>
+                        <span>VIP Custom Overrides Active</span>
                       </span>
                     )}
                     <span
@@ -1074,7 +1359,7 @@ export function OwnerOverviewAndPlanPanel({
                   </div>
                   <p className="text-[11px] text-[var(--ps-text-muted)]">
                     {activeSub?.plan_info ||
-                      'Live quotas and feature gates inherit from your active plan or Default Free baseline.'}
+                      'Live quotas and feature gates inherit from your active Base Plan + Stackable Add-Ons.'}
                   </p>
                 </div>
               </div>
@@ -1088,9 +1373,9 @@ export function OwnerOverviewAndPlanPanel({
                       disabled={isStartingTrialId === bestTrialPlan.id}
                       onClick={() => void handleStartFreeTrial(bestTrialPlan)}
                       data-testid="owner-start-free-trial-btn"
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-extrabold text-amber-800 dark:text-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer disabled:opacity-50"
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 text-xs font-extrabold text-amber-800 dark:text-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <Sparkles className="h-4 w-4 shrink-0" />
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         {isStartingTrialId === bestTrialPlan.id
                           ? 'Activating Trial…'
@@ -1102,105 +1387,210 @@ export function OwnerOverviewAndPlanPanel({
                   <Link
                     href="/pricing"
                     data-testid="owner-explore-plans-link"
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 py-2 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white shadow-2xs hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 transition-colors"
                   >
                     <Crown className="h-3.5 w-3.5 shrink-0" />
-                    <span>Compare &amp; Upgrade Plans</span>
+                    <span>Manage / Upgrade Plan</span>
                     <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                   </Link>
                 </div>
               )}
             </div>
 
-            {/* 4 Live Quota Meters */}
+            {/* Nested List of Active Stackable Add-Ons & VIP Custom Overrides */}
             <div
-              data-testid="owner-live-quota-meters-grid"
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+              data-testid="owner-active-addons-strip"
+              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
             >
-              {quotaMeters.map((m) => {
-                const Icon = m.icon;
-                const isUnlimited = m.limit === null || m.limit < 0;
-                const isBlocked = m.limit === 0;
-                const isAtLimit =
-                  !isUnlimited && m.limit !== null && m.used >= m.limit;
-                const isNearLimit =
-                  !isUnlimited &&
-                  !isAtLimit &&
-                  m.limit !== null &&
-                  m.limit > 0 &&
-                  m.used / m.limit >= 0.8;
-                const pct = isUnlimited
-                  ? 25
-                  : m.limit === 0
-                    ? 100
-                    : Math.min(
-                        100,
-                        Math.round((m.used / Math.max(1, m.limit || 1)) * 100)
-                      );
-
-                return (
-                  <div
-                    key={m.id}
-                    data-testid={`owner-quota-meter-${m.id}`}
-                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 flex flex-col justify-between gap-2.5"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text-muted)] truncate">
-                          <Icon className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
-                          <span className="truncate">{m.label}</span>
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] mr-1">
+                  Stackable Add-Ons ({activeAddonsList.length}):
+                </span>
+                {activeAddonsList.length === 0 ? (
+                  <span className="text-[11px] text-[var(--ps-text-muted)]">
+                    No active stackable add-ons — add Counter POS, Extra Storefronts, Staff Seats, or Property Slots anytime.
+                  </span>
+                ) : (
+                  activeAddonsList.map((addon) => (
+                    <span
+                      key={addon.subscription_id || addon.plan_id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent)]"
+                    >
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      <span>+ {addon.plan_name}</span>
+                      {typeof addon.days_remaining === 'number' && (
+                        <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                          ({addon.days_remaining}d left)
                         </span>
-                        <span
-                          className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
-                            isAtLimit || isBlocked
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : isNearLimit
-                                ? 'text-amber-600 dark:text-amber-400'
-                                : 'text-[var(--ps-text)]'
-                          }`}
-                        >
-                          {m.used} / {formatLimitLabel(m.limit)}
-                        </span>
-                      </div>
-
-                      <div className="h-1.5 w-full rounded-full bg-[var(--ps-surface-alt)] overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${
-                            isAtLimit || isBlocked
-                              ? 'bg-rose-500'
-                              : isNearLimit
-                                ? 'bg-amber-500'
-                                : 'bg-[var(--ps-accent)]'
-                          }`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <span className="text-[10.5px] text-[var(--ps-text-muted)]">
-                        {isBlocked
-                          ? 'Plan upgrade required'
-                          : isAtLimit
-                            ? 'Quota reached — use Pay-Per or Upgrade'
-                            : isNearLimit
-                              ? 'Near plan quota'
-                              : 'Within plan quota'}
-                      </span>
-
-                      {m.targetSection && onNavigateToSection && (
-                        <button
-                          type="button"
-                          onClick={() => onNavigateToSection(m.targetSection!)}
-                          className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline shrink-0 cursor-pointer"
-                        >
-                          {m.actionLabel} →
-                        </button>
                       )}
+                    </span>
+                  ))
+                )}
+              </div>
+              {!isStaffMode && (
+                <Link
+                  href="/pricing?focus=addons#addons"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)]"
+                >
+                  <span>+ Stack Add-On</span>
+                  <ArrowUpRight className="h-3 w-3" />
+                </Link>
+              )}
+            </div>
+
+            {/* SCOPE 1: ACCOUNT-WIDE LIVE QUOTA METERS */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Account-Wide Quotas (Base Plan + Stacked Add-Ons)
+                </span>
+              </div>
+              <div
+                data-testid="owner-live-quota-meters-grid"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5"
+              >
+                {quotaMeters.map((m) => {
+                  const Icon = m.icon;
+                  const isUnlimited =
+                    m.limit === null || m.limit < 0 || m.limit >= 9999;
+                  const isBlocked = m.limit === 0;
+                  const isAtLimit =
+                    !isUnlimited && m.limit !== null && m.used >= m.limit;
+                  const isNearLimit =
+                    !isUnlimited &&
+                    !isAtLimit &&
+                    m.limit !== null &&
+                    m.limit > 0 &&
+                    m.used / m.limit >= 0.8;
+                  const pct = isUnlimited
+                    ? 25
+                    : m.limit === 0
+                      ? 100
+                      : Math.min(
+                          100,
+                          Math.round((m.used / Math.max(1, m.limit || 1)) * 100)
+                        );
+
+                  return (
+                    <div
+                      key={m.id}
+                      data-testid={`owner-quota-meter-${m.id}`}
+                      className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 flex flex-col justify-between gap-2"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text-muted)] truncate">
+                            <Icon className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                            <span className="truncate">{m.label}</span>
+                          </span>
+                          <span
+                            className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
+                              isAtLimit || isBlocked
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : isNearLimit
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-[var(--ps-text)]'
+                            }`}
+                          >
+                            {m.used} / {formatLimitLabel(m.limit)}
+                          </span>
+                        </div>
+
+                        <div className="h-1.5 w-full rounded-full bg-[var(--ps-surface-alt)] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              isAtLimit || isBlocked
+                                ? 'bg-rose-500'
+                                : isNearLimit
+                                  ? 'bg-amber-500'
+                                  : 'bg-[var(--ps-accent)]'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <span className="text-[10.5px] text-[var(--ps-text-muted)] truncate">
+                          {isBlocked
+                            ? 'Add-On / Upgrade'
+                            : isAtLimit
+                              ? 'At cap — Upgrade/Pay-Per'
+                              : isNearLimit
+                                ? 'Near plan cap'
+                                : 'Within quota'}
+                        </span>
+
+                        {m.targetSection && onNavigateToSection && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateToSection(m.targetSection!)}
+                            className="text-[10.5px] font-bold text-[var(--ps-accent)] hover:underline shrink-0 cursor-pointer"
+                          >
+                            {m.actionLabel} →
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* SCOPE 2: PER-LISTING LIVE QUOTA METERS (For Active Selected Business) */}
+            <div className="space-y-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Per-Listing Allowances{' '}
+                  {activeBusinessTitle ? `(${activeBusinessTitle})` : ''}
+                </span>
+                <span className="text-[10.5px] text-[var(--ps-text-muted)]">
+                  Media, catalogue &amp; resource caps per active business
+                </span>
+              </div>
+              <div
+                data-testid="owner-per-listing-quota-meters-grid"
+                className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"
+              >
+                {perListingQuotaMeters.map((pm) => {
+                  const isUnlimited =
+                    pm.limit === null || pm.limit < 0 || pm.limit >= 9999;
+                  const isBlocked = pm.limit === 0;
+                  const isAtCap =
+                    !isUnlimited && pm.limit !== null && pm.used >= pm.limit;
+                  return (
+                    <div
+                      key={pm.id}
+                      data-testid={`owner-per-listing-meter-${pm.id}`}
+                      className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 flex flex-col justify-between gap-1"
+                    >
+                      <span className="text-[11px] font-semibold text-[var(--ps-text-muted)] truncate">
+                        {pm.label}
+                      </span>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span
+                          className={`font-mono text-xs font-extrabold tabular-nums ${
+                            isBlocked || isAtCap
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-[var(--ps-text)]'
+                          }`}
+                        >
+                          {pm.used} / {formatLimitLabel(pm.limit)}
+                        </span>
+                        <span className="text-[10px] text-[var(--ps-text-muted)]">
+                          {isBlocked
+                            ? '🔒 Locked'
+                            : isUnlimited
+                              ? 'Unlimited'
+                              : isAtCap
+                                ? 'At Cap'
+                                : 'Active'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Targeted VIP Plans ("Special Plan for You") */}
@@ -1240,14 +1630,14 @@ export function OwnerOverviewAndPlanPanel({
                             type="button"
                             disabled={isStartingTrialId === vip.id}
                             onClick={() => void handleStartFreeTrial(vip)}
-                            className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-200 cursor-pointer"
+                            className="inline-flex h-8 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 text-[11px] font-bold text-amber-800 dark:text-amber-200 cursor-pointer"
                           >
                             Start {vip.trial_days}d Trial
                           </button>
                         )}
                         <Link
                           href={`/pricing?plan=${encodeURIComponent(vip.slug)}`}
-                          className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--ps-accent)] px-3 py-1.5 text-[11px] font-bold text-[var(--ps-accent-fg)]"
+                          className="inline-flex h-8 items-center justify-center rounded-lg bg-[var(--ps-accent)] px-3 text-[11px] font-bold text-[var(--ps-accent-fg)]"
                         >
                           View Offer
                         </Link>

@@ -90,7 +90,17 @@ export async function fetchDelegations(
     .from('staff_delegations')
     .select('*, profiles:staff_id(id, username, full_name, avatar_url)')
     .eq('listing_id', trimmedListingId)
-    .in('status', ['pending', 'active', 'declined', 'suspended', 'inactive'])
+    .in('status', [
+      'pending',
+      'pending_acceptance',
+      'active',
+      'declined',
+      'left',
+      'left_by_staff',
+      'left_business',
+      'suspended',
+      'inactive',
+    ])
     .order('granted_at', { ascending: false });
 
   type RawDelegationRow = {

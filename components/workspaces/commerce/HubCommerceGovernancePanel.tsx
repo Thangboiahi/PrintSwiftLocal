@@ -15,10 +15,12 @@ import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
+import { toast } from '@/components/ui/ToastProvider';
 import { isRealHubUuid } from '@/lib/config/types';
 import type { CommercePaymentPolicy } from '@/lib/commerce/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface HubCommerceGovernancePanelProps {
   hubId: string;
@@ -230,7 +232,15 @@ export function HubCommerceGovernancePanel({
   }, [hubId]);
 
   useEffect(() => {
-    void loadData();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) {
+        void loadData();
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleTogglePrimaryVerification = async (row: VerifiedMerchantRow) => {
@@ -244,10 +254,15 @@ export function HubCommerceGovernancePanel({
           : 'listing_shop_profiles';
       const field =
         row.vertical === 'restaurant_food' ? 'fssai_verified' : 'store_verified';
-      const { error } = await supabase
-        .from(table)
-        .update({ [field]: nextVal })
-        .eq('listing_id', row.listing_id);
+      const { error } = await guardWrite(
+        supabase
+          .from(table)
+          .update({ [field]: nextVal })
+          .eq('listing_id', row.listing_id)
+          .eq('hub_id', hubId)
+          .select(),
+        'Merchant profile'
+      );
       if (error) throw error;
       setMerchants((prev) =>
         prev.map((m) =>
@@ -256,17 +271,16 @@ export function HubCommerceGovernancePanel({
             : m
         )
       );
-      setStatus(
-        'success',
-        `${row.listingTitle} ${
-          row.vertical === 'restaurant_food' ? 'FSSAI' : 'Store'
-        } verification ${nextVal ? 'approved' : 'revoked'}.`
-      );
+      const msg = `${row.listingTitle} ${
+        row.vertical === 'restaurant_food' ? 'FSSAI' : 'Store'
+      } verification ${nextVal ? 'approved' : 'revoked'}.`;
+      setStatus('success', msg);
+      toast.success(msg);
     } catch (err) {
-      setStatus(
-        'error',
-        err instanceof Error ? err.message : 'Verification update failed.'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Verification update failed.';
+      setStatus('error', msg);
+      toast.error(msg);
     } finally {
       setBusyKey(null);
     }
@@ -284,10 +298,15 @@ export function HubCommerceGovernancePanel({
         row.vertical === 'restaurant_food'
           ? 'listing_restaurant_profiles'
           : 'listing_shop_profiles';
-      const { error } = await supabase
-        .from(table)
-        .update({ payment_policy: nextPolicy })
-        .eq('listing_id', row.listing_id);
+      const { error } = await guardWrite(
+        supabase
+          .from(table)
+          .update({ payment_policy: nextPolicy })
+          .eq('listing_id', row.listing_id)
+          .eq('hub_id', hubId)
+          .select(),
+        'Merchant UPI'
+      );
       if (error) throw error;
       setMerchants((prev) =>
         prev.map((m) =>
@@ -296,17 +315,16 @@ export function HubCommerceGovernancePanel({
             : m
         )
       );
-      setStatus(
-        'success',
-        `${row.listingTitle} UPI ${
-          nextPolicy.shop_upi_verified ? 'verified' : 'unverified'
-        }.`
-      );
+      const msg = `${row.listingTitle} UPI ${
+        nextPolicy.shop_upi_verified ? 'verified' : 'unverified'
+      }.`;
+      setStatus('success', msg);
+      toast.success(msg);
     } catch (err) {
-      setStatus(
-        'error',
-        err instanceof Error ? err.message : 'UPI verification update failed.'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'UPI verification update failed.';
+      setStatus('error', msg);
+      toast.error(msg);
     } finally {
       setBusyKey(null);
     }

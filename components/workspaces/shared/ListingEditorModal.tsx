@@ -53,7 +53,7 @@ import {
   type PayPerPricingConfig,
 } from '@/lib/monetization/pay-per';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
-import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -3413,7 +3413,7 @@ export function ListingEditorModal({
                     </div>
                     {verticalPaymentPolicy?.escrow_required && (
                       <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300">
-                        Escrow Required
+                        Protected UPI Required
                       </span>
                     )}
                   </div>
@@ -4075,7 +4075,7 @@ export function ListingEditorModal({
       </div>
 
       {/* Explicit Submission / Update Confirmation Gate (z-[95]) */}
-      <ConfirmActionModal
+      <ConfirmDialog
         isOpen={Boolean(confirmAction)}
         title={confirmAction?.title || ''}
         description={confirmAction?.description}
@@ -4088,7 +4088,7 @@ export function ListingEditorModal({
       />
 
       {/* Unsaved Leave / Close Confirmation Guard (z-[95]) */}
-      <ConfirmActionModal
+      <ConfirmDialog
         isOpen={showLeaveConfirm}
         title="Leave Listing Form?"
         description="Your changes are only saved temporarily and have not been submitted yet. Would you like to continue editing or discard this draft?"

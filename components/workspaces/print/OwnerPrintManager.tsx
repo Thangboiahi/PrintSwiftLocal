@@ -41,7 +41,7 @@ import {
 } from '@/components/ui/ResponsiveTableWrapper';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import { CounterQrPosterModal } from '@/components/workspaces/print/CounterQrPosterModal';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { FormModal } from '@/components/ui/FormModal';
 import { ItemRefundPolicyField } from '@/components/commerce/ItemRefundPolicyField';
 import { useModalLock } from '@/hooks/useModalLock';
@@ -296,7 +296,7 @@ export function OwnerPrintManager({
   const isStaff = Boolean(isStaffMode) || mode === 'staff';
   const { setStatus } = useAppStatus();
   const { confirm: confirmPrintAction, dialog: confirmPrintDialog } =
-    useConfirmDialog();
+    useConfirmDialogState();
 
   const [selectedListingId, setSelectedListingId] = useState<string>(
     () => activeListingId || listings[0]?.id || ''
@@ -349,7 +349,7 @@ export function OwnerPrintManager({
   const [maxFileSizeMb, setMaxFileSizeMb] = useState<string>('25');
   const [allowDirectPay, setAllowDirectPay] = useState<boolean>(true);
   const [directPayMaxInr, setDirectPayMaxInr] = useState<string>('300');
-  const [allowEscrow, setAllowEscrow] = useState<boolean>(true);
+  const [allowProtectedUpi, setAllowProtectedUpi] = useState<boolean>(true);
   const [shopUpiId, setShopUpiId] = useState<string>('');
   const [shopUpiName, setShopUpiName] = useState<string>('');
   const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
@@ -497,7 +497,7 @@ export function OwnerPrintManager({
       const pp = p ? p.payment_policy : DEFAULT_PAYMENT_POLICY;
       setAllowDirectPay(pp.allow_direct_pay);
       setDirectPayMaxInr(String(pp.direct_pay_max_inr ?? 300));
-      setAllowEscrow(pp.allow_escrow);
+      setAllowProtectedUpi(pp.allow_escrow);
       setShopUpiId(pp.shop_upi_id || '');
       setShopUpiName(pp.shop_upi_name || '');
       setUseCustomRefundPolicy(Boolean(rawProf.use_custom_refund_policy));
@@ -960,7 +960,7 @@ export function OwnerPrintManager({
           0,
           Math.min(50000, Number(directPayMaxInr) || 0)
         ),
-        allow_escrow: allowEscrow,
+        allow_escrow: allowProtectedUpi,
         shop_upi_id: normalizedUpiId,
         shop_upi_name: shopUpiName.trim() || null,
         shop_upi_verified: upiIdUnchanged
@@ -1014,7 +1014,7 @@ export function OwnerPrintManager({
       profile,
       allowDirectPay,
       directPayMaxInr,
-      allowEscrow,
+      allowProtectedUpi,
       shopUpiId,
       shopUpiName,
       turnaroundBadge,
@@ -1438,7 +1438,7 @@ export function OwnerPrintManager({
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
               {isStaff
                 ? 'Process active print jobs, open 5-minute secure PDFs, send custom quotes, and verify 4-digit handover OTPs.'
-                : 'Manage counter availability, verified capabilities, rate cards, dual-rail payment policy, live queue, and escrow settlements.'}
+                : 'Manage counter availability, verified capabilities, rate cards, dual-rail payment policy, live queue, and Protected UPI settlements.'}
             </p>
           </div>
 
@@ -1582,7 +1582,7 @@ export function OwnerPrintManager({
                   <p className="text-xs text-[var(--ps-text-muted)] max-w-2xl leading-relaxed">
                     Accept PDF &amp; multi-photo orders directly from DD oodle,
                     publish verified capability badges &amp; rate cards, receive
-                    Direct Counter/UPI or DD oodle Escrow payouts, and auto-purge
+                    Direct Counter/UPI or DD oodle Protected UPI payouts, and auto-purge
                     customer documents after 48 hours.
                   </p>
                 </div>
@@ -1617,7 +1617,7 @@ export function OwnerPrintManager({
                           <p className="mt-1 text-[11px] text-[var(--ps-text-muted)] tabular-nums">
                             {plan.duration_days} days · Up to{' '}
                             {maxMonthly.toLocaleString('en-IN')} orders/mo ·
-                            Instant Print + Custom Digital + Escrow
+                            Instant Print + Custom Digital + Protected UPI
                           </p>
                         </div>
 
@@ -1677,7 +1677,7 @@ export function OwnerPrintManager({
                 },
                 {
                   id: 'settlements' as const,
-                  label: `Escrow Settlements (${settlements.length})`,
+                  label: `Protected UPI Settlements (${settlements.length})`,
                   icon: Wallet,
                 },
               ].map((tab) => {
@@ -2116,8 +2116,8 @@ export function OwnerPrintManager({
                   <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-bg)] p-3 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={allowEscrow}
-                      onChange={(e) => setAllowEscrow(e.target.checked)}
+                      checked={allowProtectedUpi}
+                      onChange={(e) => setAllowProtectedUpi(e.target.checked)}
                       className="mt-0.5 h-4 w-4 rounded accent-[var(--color-primary)]"
                     />
                     <div>
@@ -2803,7 +2803,7 @@ export function OwnerPrintManager({
           )}
 
           {/* =============================================================== */}
-          {/* SUB-TAB 3: ESCROW SETTLEMENTS LEDGER (OWNER ONLY)               */}
+          {/* SUB-TAB 3: PROTECTED UPI SETTLEMENTS LEDGER (OWNER ONLY)        */}
           {/* =============================================================== */}
           {!isStaff && activeSubTab === 'settlements' && (
             <section className="space-y-4 min-w-0">

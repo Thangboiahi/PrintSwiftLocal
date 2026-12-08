@@ -5,7 +5,7 @@
  */
 
 export const DUPLICATE_UTR_FRIENDLY_MESSAGE =
-  'This UPI UTR reference has already been submitted. Please check your transaction ID or contact support.';
+  'This payment reference has already been submitted. Please check your transaction ID or contact support.';
 
 export const POD_PURGED_POLICY_MESSAGE =
   'Purged automatically after 48 hours per privacy policy';
@@ -62,7 +62,7 @@ export function mapDuplicateUtrError(
     | undefined
 ): string {
   if (!error) {
-    return 'Unable to submit UPI reference. Please verify and try again.';
+    return 'Unable to submit payment reference. Please verify and try again.';
   }
 
   const code = typeof error === 'string' ? '' : String(error.code || '');
@@ -74,7 +74,9 @@ export function mapDuplicateUtrError(
 
   if (
     code === '23505' ||
+    code === '409' ||
     lower.includes('23505') ||
+    lower.includes('409') ||
     lower.includes('idx_payment_intents_unique_active_utr') ||
     lower.includes('idx_delivery_transactions_unique_active_utr') ||
     lower.includes('idx_unique_succeeded_utr') ||
@@ -84,7 +86,7 @@ export function mapDuplicateUtrError(
     return DUPLICATE_UTR_FRIENDLY_MESSAGE;
   }
 
-  return rawMessage || 'Unable to submit UPI reference. Please try again.';
+  return rawMessage || 'Unable to submit payment reference. Please try again.';
 }
 
 export type SlaSeverity = 'normal' | 'warning' | 'urgent';
@@ -171,6 +173,9 @@ export interface MediatorDriverOption {
   is_online: boolean;
   is_active: boolean;
   hub_id: string | null;
+  hub_name?: string | null;
+  avg_rating?: number | null;
+  rating_count?: number | null;
 }
 
 export interface MediatorVehicleType {

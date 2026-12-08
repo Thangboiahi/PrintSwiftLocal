@@ -3,109 +3,105 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  ClipboardList,
+  FileText,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
-  Truck,
+  UserCheck,
   XCircle,
 } from 'lucide-react';
 import type { MediatorAuditLogRow } from '@/lib/mediator/types';
 
 export interface MediatorAuditHistoryProps {
   logs: MediatorAuditLogRow[];
-  isLoading: boolean;
+  loading: boolean;
   onRefresh: () => void;
 }
 
-type AuditFilter = 'all' | 'verify' | 'reject' | 'dispatch' | 'escrow';
+const ACTION_META: Record<
+  string,
+  {
+    label: string;
+    badgeClass: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }
+> = {
+  mediator_verify_payment_approved: {
+    label: 'Payment Proof Verified',
+    badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    icon: CheckCircle2,
+  },
+  mediator_verify_payment_rejected: {
+    label: 'Payment Proof Rejected',
+    badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+    icon: XCircle,
+  },
+  mediator_dispatch_driver_assigned: {
+    label: 'Rider Assigned',
+    badgeClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+    icon: UserCheck,
+  },
+  mediator_dispatch_driver_reassigned: {
+    label: 'Rider Reassigned',
+    badgeClass: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
+    icon: UserCheck,
+  },
+  mediator_escrow_released_to_driver: {
+    label: 'Rider Payout Released',
+    badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    icon: CheckCircle2,
+  },
+  mediator_escrow_frozen_dispute: {
+    label: 'Held for Dispute',
+    badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    icon: ShieldAlert,
+  },
+  mediator_escrow_refunded_customer: {
+    label: 'Customer Refunded',
+    badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+    icon: RotateCcw,
+  },
+};
 
-function getActionBadgeMeta(action: string) {
-  const clean = action.toLowerCase();
-  if (clean.includes('verify')) {
-    return {
-      label: 'UPI Verified',
-      icon: CheckCircle2,
-      classes:
-        'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-    };
-  }
-  if (clean.includes('reject')) {
-    return {
-      label: 'UPI Rejected',
-      icon: XCircle,
-      classes:
-        'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300',
-    };
-  }
-  if (clean.includes('dispatch') || clean.includes('reassign')) {
-    return {
-      label: clean.includes('reassign') ? 'Driver Reassigned' : 'Driver Dispatched',
-      icon: Truck,
-      classes:
-        'border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]',
-    };
-  }
-  if (clean.includes('refund')) {
-    return {
-      label: 'Refund Approved',
-      icon: RotateCcw,
-      classes:
-        'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300',
-    };
-  }
-  if (clean.includes('release') || clean.includes('payout')) {
-    return {
-      label: 'Escrow Released',
-      icon: CheckCircle2,
-      classes:
-        'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-    };
-  }
-  if (clean.includes('freeze') || clean.includes('dispute')) {
-    return {
-      label: 'Dispute Frozen',
-      icon: ShieldAlert,
-      classes:
-        'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200',
-    };
-  }
-  return {
-    label: action.replace(/_/g, ' '),
-    icon: ClipboardList,
-    classes:
-      'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]',
-  };
+function formatFriendlyTargetLabel(rawTable: string | null | undefined): string {
+  const clean = String(rawTable || '')
+    .trim()
+    .toLowerCase();
+  if (clean.includes('delivery_order')) return 'Pick N Drop Trip';
+  if (clean.includes('vehicle_booking')) return 'Scheduled Vehicle Booking';
+  if (clean.includes('payment_intent') || clean.includes('delivery_transaction'))
+    return 'UPI Payment Proof';
+  if (clean.includes('driver')) return 'Rider Profile';
+  return 'Dispatch Record';
 }
 
 export function MediatorAuditHistory({
   logs,
-  isLoading,
+  loading,
   onRefresh,
 }: MediatorAuditHistoryProps) {
-  const [filter, setFilter] = useState<AuditFilter>('all');
+  const [actionFilter, setActionFilter] = useState<
+    'all' | 'upi' | 'dispatch' | 'payouts'
+  >('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return logs.filter((row) => {
-      const act = row.action.toLowerCase();
-      if (filter === 'verify' && !act.includes('verify')) return false;
-      if (filter === 'reject' && !act.includes('reject')) return false;
       if (
-        filter === 'dispatch' &&
-        !act.includes('dispatch') &&
-        !act.includes('reassign')
+        actionFilter === 'upi' &&
+        !row.action.includes('verify_payment')
       ) {
         return false;
       }
       if (
-        filter === 'escrow' &&
-        !act.includes('release') &&
-        !act.includes('freeze') &&
-        !act.includes('refund')
+        actionFilter === 'dispatch' &&
+        !row.action.includes('dispatch_driver')
       ) {
+        return false;
+      }
+      if (actionFilter === 'payouts' && !row.action.includes('escrow')) {
         return false;
       }
       if (!q) return true;
@@ -113,142 +109,168 @@ export function MediatorAuditHistory({
         row.action.toLowerCase().includes(q) ||
         (row.target_name || '').toLowerCase().includes(q) ||
         (row.details || '').toLowerCase().includes(q) ||
-        (row.target_id || '').toLowerCase().includes(q)
+        (row.actor_name || '').toLowerCase().includes(q)
       );
     });
-  }, [logs, filter, searchQuery]);
+  }, [logs, actionFilter, searchQuery]);
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-bold tracking-tight text-[var(--ps-text)]">
-              Mediator Audit History
+    <div className="w-full max-w-full overflow-x-hidden space-y-4">
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-[var(--ps-text)]">
+              My Activity Log
             </h2>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Read-only immutable ledger of your UPI verifications, driver
-              dispatches, dispute freezes, and escrow settlements.
+              Timestamped record of your recent payment proof verifications,
+              rider assignments, payout releases, and dispute decisions.
             </p>
           </div>
+
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+            disabled={loading}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Refresh Feed</span>
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
+            Refresh Log
           </button>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'all', label: `All (${logs.length})` },
-                { id: 'verify', label: 'Verified' },
-                { id: 'reject', label: 'Rejected' },
-                { id: 'dispatch', label: 'Dispatch' },
-                { id: 'escrow', label: 'Escrow / Disputes' },
-              ] as Array<{ id: AuditFilter; label: string }>
-            ).map((opt) => (
+                { id: 'all', label: 'All Actions' },
+                { id: 'upi', label: 'Payment Proofs' },
+                { id: 'dispatch', label: 'Rider Assignments' },
+                { id: 'payouts', label: 'Payouts & Disputes' },
+              ] as const
+            ).map((f) => (
               <button
-                key={opt.id}
+                key={f.id}
                 type="button"
-                onClick={() => setFilter(opt.id)}
-                className={`inline-flex min-h-[44px] items-center rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                  filter === opt.id
-                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                onClick={() => setActionFilter(f.id)}
+                className={`inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  actionFilter === f.id
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                 }`}
               >
-                {opt.label}
+                {f.label}
               </button>
             ))}
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+          <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
             <input
-              type="text"
+              type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter by code or notes..."
-              aria-label="Search mediator audit logs"
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              placeholder="Search booking code, note, dispatcher..."
+              aria-label="Search my activity log"
+              className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
             />
           </div>
         </div>
       </div>
 
-      {isLoading ? (
-        <div className="space-y-2.5">
-          {[1, 2, 3, 4].map((idx) => (
+      {loading && logs.length === 0 ? (
+        <div className="space-y-3">
+          {[1, 2, 3, 4].map((n) => (
             <div
-              key={idx}
-              className="dd-shimmer h-20 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
+              key={n}
+              className="dd-shimmer h-20 w-full rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
             />
           ))}
         </div>
       ) : filteredLogs.length === 0 ? (
-        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center">
-          <ClipboardList className="mx-auto h-9 w-9 text-[var(--ps-text-muted)]" />
-          <h3 className="mt-3 text-sm font-bold text-[var(--ps-text)]">
-            No Audit Entries Yet
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] px-6 py-10 text-center">
+          <FileText className="h-9 w-9 text-[var(--ps-text-muted)] mb-2.5" />
+          <h3 className="text-sm font-bold text-[var(--ps-text)]">
+            No Activity Entries Found
           </h3>
-          <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-            Your UPI verifications, dispatches, and escrow decisions will appear
-            here automatically.
+          <p className="mt-1 max-w-md text-xs text-[var(--ps-text-muted)]">
+            Every payment verification, rider dispatch, and payout decision you
+            make is recorded here automatically.
           </p>
         </div>
       ) : (
         <div className="space-y-2.5">
           {filteredLogs.map((row) => {
-            const meta = getActionBadgeMeta(row.action);
+            const meta = ACTION_META[row.action] || {
+              label: row.action
+                .replace(/^mediator_/, '')
+                .replace(/escrow/gi, 'payout')
+                .replace(/_/g, ' '),
+              badgeClass:
+                'bg-[var(--ps-bg)] text-[var(--ps-text)] border border-[var(--ps-border)]',
+              icon: FileText,
+            };
             const Icon = meta.icon;
+            const metaReason =
+              typeof row.metadata?.reason === 'string'
+                ? row.metadata.reason
+                : typeof row.metadata?.note === 'string'
+                  ? row.metadata.note
+                  : null;
+
             return (
               <div
                 key={row.id}
-                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+                data-testid={`mediator-audit-row-${row.id}`}
+                className="flex flex-col gap-2 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-w-0 space-y-1">
+                <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${meta.classes}`}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-bold capitalize ${meta.badgeClass}`}
                     >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span>{meta.label}</span>
+                      <Icon className="h-3 w-3" />
+                      {meta.label}
                     </span>
+
                     {row.target_name && (
-                      <span className="font-mono text-xs font-bold text-[var(--ps-text)]">
+                      <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-xs font-bold text-[var(--ps-text)]">
                         {row.target_name}
                       </span>
                     )}
+
                     {row.target_table && (
-                      <span className="text-[10px] font-mono text-[var(--ps-text-muted)]">
-                        {row.target_table}
+                      <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                        · {formatFriendlyTargetLabel(row.target_table)}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-[var(--ps-text)]">
-                    {row.details || 'Action recorded in mediator audit ledger.'}
-                  </p>
+
+                  {row.details && (
+                    <p className="text-xs text-[var(--ps-text)]">
+                      {row.details.replace(/escrow/gi, 'payout').replace(/UTR/g, 'reference')}
+                    </p>
+                  )}
+
+                  {metaReason && metaReason !== row.details && (
+                    <p className="text-[11px] text-[var(--ps-text-muted)]">
+                      Reason / Note: {metaReason}
+                    </p>
+                  )}
                 </div>
 
-                <div className="shrink-0 text-left sm:text-right text-[11px] font-mono text-[var(--ps-text-muted)]">
-                  <div>
+                <div className="flex shrink-0 flex-col items-start sm:items-end text-[11px] text-[var(--ps-text-muted)]">
+                  <span className="font-semibold text-[var(--ps-text)]">
+                    {row.actor_name || 'Dispatcher'}
+                  </span>
+                  <span>
                     {new Date(row.created_at).toLocaleString('en-IN', {
-                      day: '2-digit',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
                     })}
-                  </div>
-                  {row.actor_role && (
-                    <div className="text-[10px] uppercase">
-                      {row.actor_role}
-                    </div>
-                  )}
+                  </span>
                 </div>
               </div>
             );
@@ -258,5 +280,3 @@ export function MediatorAuditHistory({
     </div>
   );
 }
-
-export default MediatorAuditHistory;

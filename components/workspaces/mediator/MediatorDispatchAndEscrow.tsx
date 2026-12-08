@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Camera,
-  Car,
+  ArrowRight,
+  Bike,
   CheckCircle2,
   Clock,
+  Eye,
   Lock,
   MapPin,
-  Package,
   Phone,
   RefreshCw,
   RotateCcw,
@@ -18,350 +18,458 @@ import {
   ShieldCheck,
   Truck,
   UserCheck,
+  Wallet,
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { FormModal } from '@/components/ui/FormModal';
-import { supabase } from '@/lib/supabase/client';
 import {
-  DELIVERY_PODS_BUCKET,
-} from '@/lib/supabase/storage';
+  CustomSelectModal,
+  type CustomSelectOption,
+} from '@/components/ui/CustomSelectModal';
+import { FormModal } from '@/components/ui/FormModal';
+import { useModalLock } from '@/hooks/useModalLock';
 import {
   formatFleetClassLabel,
   normalizeFleetClassSlug,
   POD_PURGED_POLICY_MESSAGE,
+  type FleetClassSlug,
   type MediatorDispatchItem,
   type MediatorDomainFilter,
   type MediatorDriverOption,
   type MediatorEscrowItem,
+  type MediatorVehicleType,
 } from '@/lib/mediator/types';
 
-// =============================================================================
-// 1. LIVE DISPATCH & FLEET ASSIGNMENT PANEL
-// =============================================================================
+// ============================================================================
+// PART A: Live Dispatch Panel (5-Tier Fleet Matching & Rider Assignment)
+// ============================================================================
 
-export interface MediatorLiveDispatchPanelProps {
+export interface MediatorLiveDispatchProps {
   items: MediatorDispatchItem[];
   drivers: MediatorDriverOption[];
-  isLoading: boolean;
+  vehicleTypes: MediatorVehicleType[];
+  loading: boolean;
   busyId: string | null;
   onRefresh: () => void;
-  onDispatchDriver: (
-    item: MediatorDispatchItem,
-    driverId: string,
-    reason?: string
-  ) => Promise<void>;
+  onAssignDriver: (params: {
+    item: MediatorDispatchItem;
+    driverId: string;
+    vehicleTypeId: string | null;
+    reason?: string;
+  }) => Promise<void>;
 }
+
+const FLEET_CLASS_FILTER_PILLS: Array<{
+  id: 'all' | FleetClassSlug;
+  label: string;
+}> = [
+  { id: 'all', label: 'All' },
+  { id: 'cycle_rickshaw', label: 'Cycle Rickshaw' },
+  { id: 'two_wheeler', label: 'Scooty' },
+  { id: 'e_rickshaw', label: 'Auto' },
+  { id: 'mini_van', label: 'Mini Van' },
+  { id: 'pickup_truck', label: 'Bolero' },
+];
 
 export function MediatorLiveDispatchPanel({
   items,
   drivers,
-  isLoading,
+  vehicleTypes,
+  loading,
   busyId,
   onRefresh,
-  onDispatchDriver,
-}: MediatorLiveDispatchPanelProps) {
-  const [domainFilter, setDomainFilter] =
-    useState<MediatorDomainFilter>('all');
-  const [assignmentFilter, setAssignmentFilter] = useState<
+  onAssignDriver,
+}: MediatorLiveDispatchProps) {
+  const [domainFilter, setDomainFilter] = useState<MediatorDomainFilter>('all');
+  const [fleetClassFilter, setFleetClassFilter] = useState<
+    'all' | FleetClassSlug
+  >('all');
+  const [statusFilter, setStatusFilter] = useState<
     'all' | 'unassigned' | 'assigned'
   >('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Assign / Reassign FormModal state
-  const [dispatchTarget, setDispatchTarget] =
-    useState<MediatorDispatchItem | null>(null);
-  const [selectedDriverId, setSelectedDriverId] = useState('');
-  const [dispatchReason, setDispatchReason] = useState('');
-  const [driverTouched, setDriverTouched] = useState(false);
+  const [assignTarget, setAssignTarget] = useState<MediatorDispatchItem | null>(
+    null
+  );
+  const [selectedFleetSlug, setSelectedFleetSlug] = useState<string>('');
+  const [selectedDriverId, setSelectedDriverId] = useState<string>('');
+  const [reassignReason, setReassignReason] = useState<string>('');
   const [reasonTouched, setReasonTouched] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
+  const openAssignModal = (item: MediatorDispatchItem) => {
+    const initialSlug = normalizeFleetClassSlug(item.vehicleClassSlug);
+    setAssignTarget(item);
+    setSelectedFleetSlug(initialSlug);
+    setSelectedDriverId(item.driverId || '');
+    setReassignReason('');
+    setReasonTouched(false);
+    setSubmitAttempted(false);
+  };
+
+  const closeAssignModal = () => {
+    setAssignTarget(null);
+    setSelectedFleetSlug('');
+    setSelectedDriverId('');
+    setReassignReason('');
+    setReasonTouched(false);
+    setSubmitAttempted(false);
+  };
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((it) => {
-      if (domainFilter !== 'all' && it.domain !== domainFilter) return false;
-      if (assignmentFilter === 'unassigned' && it.driverId) return false;
-      if (assignmentFilter === 'assigned' && !it.driverId) return false;
+    return items.filter((item) => {
+      if (domainFilter !== 'all' && item.domain !== domainFilter) return false;
+      if (fleetClassFilter !== 'all') {
+        const itemFleet = normalizeFleetClassSlug(item.vehicleClassSlug);
+        if (itemFleet !== fleetClassFilter) return false;
+      }
+      if (statusFilter === 'unassigned' && item.driverId) return false;
+      if (statusFilter === 'assigned' && !item.driverId) return false;
       if (!q) return true;
       return (
-        it.code.toLowerCase().includes(q) ||
-        it.customerName.toLowerCase().includes(q) ||
-        it.pickupAddress.toLowerCase().includes(q) ||
-        it.dropoffAddress.toLowerCase().includes(q) ||
-        (it.driverName || '').toLowerCase().includes(q)
+        item.code.toLowerCase().includes(q) ||
+        item.customerName.toLowerCase().includes(q) ||
+        item.pickupAddress.toLowerCase().includes(q) ||
+        item.dropoffAddress.toLowerCase().includes(q) ||
+        (item.driverName || '').toLowerCase().includes(q)
       );
     });
-  }, [items, domainFilter, assignmentFilter, searchQuery]);
+  }, [items, domainFilter, fleetClassFilter, statusFilter, searchQuery]);
 
-  // Filter KYC-verified active drivers strictly matching the booking's 5-tier fleet class
-  const matchingDrivers = useMemo(() => {
-    if (!dispatchTarget) return [];
-    const targetSlug = normalizeFleetClassSlug(dispatchTarget.vehicleClassSlug);
-    return drivers
-      .filter(
+  const fleetSelectOptions: CustomSelectOption[] = useMemo(() => {
+    const canonical: FleetClassSlug[] = [
+      'cycle_rickshaw',
+      'two_wheeler',
+      'e_rickshaw',
+      'mini_van',
+      'pickup_truck',
+    ];
+    return canonical.map((slug) => {
+      const verifiedOnlineCount = drivers.filter(
         (d) =>
           d.is_active &&
           (d.kyc_verified || d.kyc_status === 'verified') &&
-          normalizeFleetClassSlug(d.vehicle_type) === targetSlug
-      )
-      .sort((a, b) => Number(b.is_online) - Number(a.is_online));
-  }, [drivers, dispatchTarget]);
+          d.is_online &&
+          normalizeFleetClassSlug(d.vehicle_type) === slug
+      ).length;
+      return {
+        value: slug,
+        label: formatFleetClassLabel(slug),
+        description: `${verifiedOnlineCount} verified online rider(s) ready`,
+      };
+    });
+  }, [drivers]);
+
+  // Verified, active drivers matching the selected fleet tier
+  const eligibleDrivers = useMemo(() => {
+    const targetSlug = normalizeFleetClassSlug(selectedFleetSlug);
+    return drivers
+      .filter((d) => {
+        const isKycOk = d.kyc_verified || d.kyc_status === 'verified';
+        if (!d.is_active || !isKycOk) return false;
+        return normalizeFleetClassSlug(d.vehicle_type) === targetSlug;
+      })
+      .sort((a, b) => {
+        if (a.is_online !== b.is_online) return a.is_online ? -1 : 1;
+        return a.full_name.localeCompare(b.full_name);
+      });
+  }, [drivers, selectedFleetSlug]);
+
+  const riderSelectOptions = useMemo<CustomSelectOption[]>(() => {
+    return eligibleDrivers.map((d) => {
+      const ratingNum = Number(d.avg_rating || 0);
+      const countNum = Number(d.rating_count || 0);
+      const ratingPart =
+        countNum > 0
+          ? `★ ${ratingNum.toFixed(1)} (${countNum})`
+          : '★ New Rider';
+      const hubPart = d.hub_name || 'Main Hub';
+      const statusDot = d.is_online ? '● Online' : '○ Offline';
+      return {
+        value: d.id,
+        label: `${d.full_name} · ${statusDot} · ${ratingPart}`,
+        description: `${formatFleetClassLabel(d.vehicle_type)} · ${
+          d.vehicle_reg_no || 'Reg Verified'
+        } · ${hubPart} · ${d.phone}`,
+      };
+    });
+  }, [eligibleDrivers]);
+
+  const selectedDriverObj = useMemo(
+    () => eligibleDrivers.find((d) => d.id === selectedDriverId) || null,
+    [eligibleDrivers, selectedDriverId]
+  );
 
   const isReassignment = Boolean(
-    dispatchTarget?.driverId &&
+    assignTarget?.driverId &&
       selectedDriverId &&
-      dispatchTarget.driverId !== selectedDriverId
+      assignTarget.driverId !== selectedDriverId
   );
 
-  const driverError = !selectedDriverId
-    ? 'Select an active, KYC-verified driver from the matching fleet class.'
-    : null;
-  const reasonError =
-    isReassignment && dispatchReason.trim().length < 4
-      ? 'Provide a brief reason (min 4 characters) when reassigning a driver.'
-      : null;
-  const validationErrors = [driverError, reasonError].filter(
-    (msg): msg is string => Boolean(msg)
-  );
-  const isFormValid = validationErrors.length === 0;
-  const isFormDirty = Boolean(
-    (selectedDriverId && selectedDriverId !== (dispatchTarget?.driverId || '')) ||
-      dispatchReason.trim().length > 0
-  );
+  const validationErrors = useMemo(() => {
+    const errs: string[] = [];
+    if (!selectedDriverId) {
+      errs.push('Please select a verified rider for this trip.');
+    }
+    if (isReassignment && reassignReason.trim().length < 4) {
+      errs.push(
+        'A reassignment reason (minimum 4 characters) is required when changing an already assigned rider.'
+      );
+    }
+    return errs;
+  }, [selectedDriverId, isReassignment, reassignReason]);
 
-  const openDispatchModal = (item: MediatorDispatchItem) => {
-    setDispatchTarget(item);
-    setSelectedDriverId(item.driverId || '');
-    setDispatchReason('');
-    setDriverTouched(false);
-    setReasonTouched(false);
-    setSubmitAttempted(false);
-  };
-
-  const closeDispatchModal = () => {
-    setDispatchTarget(null);
-    setSelectedDriverId('');
-    setDispatchReason('');
-    setDriverTouched(false);
-    setReasonTouched(false);
-    setSubmitAttempted(false);
-  };
-
-  const selectedDriverObj = matchingDrivers.find(
-    (d) => d.id === selectedDriverId
-  );
+  const matchedVehicleTypeId = useMemo(() => {
+    const targetSlug = normalizeFleetClassSlug(selectedFleetSlug);
+    const found = vehicleTypes.find(
+      (vt) => normalizeFleetClassSlug(vt.slug) === targetSlug
+    );
+    return found?.id || assignTarget?.vehicleTypeId || null;
+  }, [vehicleTypes, selectedFleetSlug, assignTarget]);
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-bold tracking-tight text-[var(--ps-text)]">
-              Live Dispatch &amp; Fleet Assignment
+    <div className="w-full max-w-full overflow-x-hidden space-y-4">
+      {/* Header + Filters */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-[var(--ps-text)]">
+              Live Dispatch
             </h2>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Assign or reassign KYC-verified drivers to funded Pick N Drop
-              orders and confirmed Scheduled Vehicle trips by matching 5-tier
-              fleet class.
+              Assign or reassign verified riders by fleet class (Cycle Rickshaw
+              · Scooty · Auto · Mini Van · Bolero).
             </p>
           </div>
+
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+            disabled={loading}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Refresh Fleet</span>
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
+            Refresh Dispatch
           </button>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {/* 2-Pill Domain Switcher + Status Filter + Search */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'all', label: `All Funded (${items.length})` },
+                { id: 'all', label: 'All Trips' },
+                { id: 'pick_n_drop', label: 'Pick N Drop Trips' },
                 {
-                  id: 'unassigned',
-                  label: `Awaiting Driver (${items.filter((i) => !i.driverId).length})`,
-                },
-                {
-                  id: 'assigned',
-                  label: `Assigned (${items.filter((i) => Boolean(i.driverId)).length})`,
+                  id: 'vehicle_booking',
+                  label: 'Scheduled Vehicle Bookings',
                 },
               ] as const
-            ).map((tab) => (
+            ).map((d) => (
               <button
-                key={tab.id}
+                key={d.id}
                 type="button"
-                onClick={() => setAssignmentFilter(tab.id)}
-                className={`inline-flex min-h-[44px] items-center rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                  assignmentFilter === tab.id
-                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                onClick={() => setDomainFilter(d.id)}
+                className={`inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  domainFilter === d.id
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                 }`}
               >
-                {tab.label}
+                {d.label}
               </button>
             ))}
 
-            <div className="flex items-center gap-1 border-l border-[var(--ps-border)] pl-2">
-              {(
-                [
-                  { id: 'all', label: 'Both' },
-                  { id: 'pick_n_drop', label: 'PnD' },
-                  { id: 'vehicle_booking', label: 'Vehicles' },
-                ] as Array<{ id: MediatorDomainFilter; label: string }>
-              ).map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => setDomainFilter(d.id)}
-                  className={`inline-flex min-h-[44px] items-center rounded-xl border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    domainFilter === d.id
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                  }`}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
+            <div className="mx-1 h-4 w-px bg-[var(--ps-border)] hidden sm:block" />
+
+            {(
+              [
+                { id: 'all', label: 'All Statuses' },
+                { id: 'unassigned', label: 'Awaiting Rider' },
+                { id: 'assigned', label: 'Rider Assigned' },
+              ] as const
+            ).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setStatusFilter(s.id)}
+                className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  statusFilter === s.id
+                    ? 'border border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+          <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
             <input
-              type="text"
+              type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search code, route, driver..."
-              aria-label="Search dispatch jobs"
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              placeholder="Search order code, address, customer..."
+              aria-label="Search live dispatch trips"
+              className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
             />
           </div>
         </div>
+
+        {/* 5-Tier Fleet Class Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--ps-border)] pt-2.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] mr-1">
+            Fleet Class:
+          </span>
+          {FLEET_CLASS_FILTER_PILLS.map((fc) => {
+            const active = fleetClassFilter === fc.id;
+            return (
+              <button
+                key={fc.id}
+                type="button"
+                onClick={() => setFleetClassFilter(fc.id)}
+                className={`inline-flex h-7 items-center rounded-md px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                {fc.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {isLoading ? (
+      {/* Dispatch List */}
+      {loading && items.length === 0 ? (
         <div className="space-y-3">
-          {[1, 2, 3].map((idx) => (
+          {[1, 2, 3].map((n) => (
             <div
-              key={idx}
-              className="dd-shimmer h-36 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
+              key={n}
+              className="dd-shimmer h-28 w-full rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
             />
           ))}
         </div>
       ) : filteredItems.length === 0 ? (
-        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center">
-          <Truck className="mx-auto h-9 w-9 text-[var(--ps-text-muted)]" />
-          <h3 className="mt-3 text-sm font-bold text-[var(--ps-text)]">
-            No Active Dispatch Jobs
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] px-6 py-10 text-center">
+          <Truck className="h-9 w-9 text-[var(--ps-text-muted)] mb-2.5" />
+          <h3 className="text-sm font-bold text-[var(--ps-text)]">
+            No Active Dispatch Bookings Found
           </h3>
-          <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-            Funded Pick N Drop orders and confirmed vehicle bookings awaiting
-            pickup or reassignment will appear here.
+          <p className="mt-1 max-w-md text-xs text-[var(--ps-text-muted)]">
+            Bookings appear here immediately after their payment proof is
+            verified.
           </p>
         </div>
       ) : (
         <div className="space-y-3">
           {filteredItems.map((item) => {
+            const isAssigned = Boolean(item.driverId);
             const isBusy = busyId === item.id;
             return (
               <div
                 key={`${item.domain}-${item.id}`}
-                data-testid={`mediator-dispatch-card-${item.code}`}
-                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-3"
+                data-testid={`dispatch-card-${item.code}`}
+                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text)]">
-                      {item.domain === 'pick_n_drop' ? (
-                        <Package className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      ) : (
-                        <Car className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      )}
-                      <span>{item.serviceLabel}</span>
-                    </span>
-                    <span className="font-mono text-xs font-extrabold text-[var(--ps-text)]">
-                      {item.code}
-                    </span>
-                    <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                      {item.status.replace(/_/g, ' ')}
-                    </span>
-                  </div>
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="space-y-2 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 font-mono text-xs font-bold text-[var(--ps-text)]">
+                        {item.code}
+                      </span>
 
-                  <span className="font-mono text-sm font-extrabold text-[var(--ps-text)]">
-                    ₹{item.fareInr.toLocaleString('en-IN')}
-                  </span>
-                </div>
+                      <span className="inline-flex items-center rounded-md bg-[var(--ps-accent)]/12 px-2 py-0.5 text-[11px] font-bold text-[var(--ps-accent)]">
+                        {item.serviceLabel}
+                      </span>
 
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-1">
-                    <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      <MapPin className="h-3 w-3 text-emerald-600" />
-                      <span>Pickup &amp; Dropoff</span>
-                    </div>
-                    <p className="text-xs font-semibold text-[var(--ps-text)] line-clamp-1">
-                      From: {item.pickupAddress}
-                    </p>
-                    <p className="text-[11px] text-[var(--ps-text-muted)] line-clamp-1">
-                      To: {item.dropoffAddress}
-                    </p>
-                  </div>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ps-text)]">
+                        <Bike className="h-3 w-3 text-[var(--ps-accent)]" />
+                        {item.vehicleClassName ||
+                          formatFleetClassLabel(item.vehicleClassSlug)}
+                      </span>
 
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      Required Fleet Class &amp; Customer
-                    </div>
-                    <div className="text-xs font-bold text-[var(--ps-text)]">
-                      {formatFleetClassLabel(item.vehicleClassSlug)}
-                    </div>
-                    <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                      {item.customerName}
-                      {item.customerPhone ? ` · ${item.customerPhone}` : ''}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      Assigned Driver
-                    </div>
-                    {item.driverId ? (
-                      <>
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                          <UserCheck className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">
-                            {item.driverName || 'Assigned Driver'}
-                          </span>
-                        </div>
-                        {item.driverPhone && (
-                          <div className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--ps-text-muted)]">
-                            <Phone className="h-3 w-3" />
-                            <span>{item.driverPhone}</span>
-                          </div>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                          isAssigned
+                            ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {isAssigned ? (
+                          <>
+                            <UserCheck className="h-3 w-3" />
+                            Rider Assigned ({item.status.replace(/_/g, ' ')})
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="h-3 w-3" />
+                            Awaiting Rider Assignment
+                          </>
                         )}
-                      </>
-                    ) : (
-                      <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                        Unassigned — Awaiting Driver Dispatch
-                      </div>
-                    )}
-                  </div>
-                </div>
+                      </span>
+                    </div>
 
-                <div className="flex items-center justify-end border-t border-[var(--ps-border)] pt-3">
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => openDispatchModal(item)}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
-                  >
-                    <Truck className="h-4 w-4" />
-                    <span>
-                      {item.driverId ? 'Reassign Driver' : 'Assign Driver'}
-                    </span>
-                  </button>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ps-text)]">
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <MapPin className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                        {item.pickupAddress}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 text-[var(--ps-text-muted)] shrink-0" />
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <MapPin className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                        {item.dropoffAddress}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ps-text-muted)]">
+                      <span>
+                        Customer:{' '}
+                        <strong className="text-[var(--ps-text)]">
+                          {item.customerName}
+                        </strong>
+                        {item.customerPhone ? ` (${item.customerPhone})` : ''}
+                      </span>
+                      <span>
+                        Paid Fare:{' '}
+                        <strong className="font-mono text-[var(--ps-text)]">
+                          ₹{item.fareInr.toLocaleString('en-IN')}
+                        </strong>
+                      </span>
+                      {item.driverName && (
+                        <span>
+                          Assigned Rider:{' '}
+                          <strong className="text-emerald-600 dark:text-emerald-400">
+                            {item.driverName}
+                          </strong>
+                          {item.driverPhone ? ` (${item.driverPhone})` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => openAssignModal(item)}
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                        isAssigned
+                          ? 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50'
+                          : 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs hover:opacity-90'
+                      }`}
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                      {isAssigned ? 'Reassign Rider' : 'Assign Rider'}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -369,176 +477,168 @@ export function MediatorLiveDispatchPanel({
         </div>
       )}
 
-      {/* Driver Assignment / Reassignment FormModal */}
+      {/* Assign / Reassign Rider FormModal */}
       <FormModal
-        isOpen={Boolean(dispatchTarget)}
+        isOpen={Boolean(assignTarget)}
         title={
-          dispatchTarget?.driverId
-            ? `Reassign Driver (${dispatchTarget.code})`
-            : `Assign Driver (${dispatchTarget?.code || ''})`
+          assignTarget?.driverId
+            ? `Reassign Rider (${assignTarget.code})`
+            : `Assign Verified Rider (${assignTarget?.code || ''})`
         }
-        subtitle={
-          dispatchTarget
-            ? `Showing active KYC-verified drivers for ${formatFleetClassLabel(dispatchTarget.vehicleClassSlug)}`
-            : undefined
-        }
+        subtitle="Only active riders with verified KYC matching the required fleet class can be dispatched."
         hints={[
-          'Drivers are filtered strictly to the matching 5-tier fleet class and KYC-verified status.',
-          'Online drivers are listed first with their verified phone number for coordination.',
+          'Online riders are listed first with their live star rating and hub.',
+          'When reassigning an already assigned trip, a short reason is required for the activity log.',
         ]}
-        cautions={[
-          'Dispatching updates the live order status and writes an immutable record to audit_logs.',
-        ]}
-        isDirty={isFormDirty}
-        isValid={isFormValid}
+        isDirty={
+          Boolean(selectedDriverId) &&
+          (selectedDriverId !== (assignTarget?.driverId || '') ||
+            reassignReason.trim().length > 0)
+        }
+        isValid={validationErrors.length === 0}
         validationSummary={validationErrors}
         onSubmitAttempt={() => {
-          setDriverTouched(true);
           setReasonTouched(true);
           setSubmitAttempted(true);
         }}
         submitLabel={
-          dispatchTarget?.driverId ? 'Confirm Reassignment' : 'Dispatch Driver'
+          assignTarget?.driverId ? 'Confirm Reassignment' : 'Dispatch Rider'
         }
         confirmSubmitTitle={
-          dispatchTarget?.driverId
-            ? 'Confirm Driver Reassignment'
-            : 'Confirm Driver Dispatch'
+          assignTarget?.driverId
+            ? 'Confirm Rider Reassignment'
+            : 'Confirm Rider Dispatch'
         }
         confirmSubmitDescription={
-          selectedDriverObj && dispatchTarget
-            ? `Assign ${selectedDriverObj.full_name} (${selectedDriverObj.phone}) to ${dispatchTarget.code}?`
-            : 'Confirm assigning the selected driver to this booking?'
+          assignTarget
+            ? `Dispatch selected rider to ${assignTarget.code}?`
+            : undefined
         }
-        confirmSubmitVariant="info"
-        isSubmitting={Boolean(dispatchTarget && busyId === dispatchTarget.id)}
+        isSubmitting={Boolean(assignTarget && busyId === assignTarget.id)}
         maxWidthClassName="max-w-xl"
         onSubmit={async () => {
-          if (!dispatchTarget || !isFormValid) return;
-          await onDispatchDriver(
-            dispatchTarget,
-            selectedDriverId,
-            dispatchReason.trim() || undefined
-          );
-          closeDispatchModal();
+          if (!assignTarget || validationErrors.length > 0) return;
+          await onAssignDriver({
+            item: assignTarget,
+            driverId: selectedDriverId,
+            vehicleTypeId: matchedVehicleTypeId,
+            reason: isReassignment ? reassignReason.trim() : undefined,
+          });
+          closeAssignModal();
         }}
-        onClose={closeDispatchModal}
+        onClose={closeAssignModal}
       >
-        {dispatchTarget && (
+        {assignTarget && (
           <div className="space-y-4">
+            {/* Route summary */}
             <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs space-y-1">
-              <div className="font-bold text-[var(--ps-text)]">
-                {dispatchTarget.code} ·{' '}
-                {formatFleetClassLabel(dispatchTarget.vehicleClassSlug)}
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[var(--ps-text)]">
+                  {assignTarget.code} · {assignTarget.serviceLabel}
+                </span>
+                <span className="font-mono font-bold text-[var(--ps-text)]">
+                  ₹{assignTarget.fareInr.toLocaleString('en-IN')}
+                </span>
               </div>
               <p className="text-[var(--ps-text-muted)]">
-                {dispatchTarget.pickupAddress} → {dispatchTarget.dropoffAddress}
+                {assignTarget.pickupAddress} → {assignTarget.dropoffAddress}
               </p>
             </div>
 
-            <div className="space-y-2">
-              <div className="text-xs font-bold text-[var(--ps-text)]">
-                Select KYC-Verified Driver{' '}
-                <span className="text-rose-600">*</span>
+            {/* 5-Tier Fleet Class Selector (CustomSelectModal) */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-[var(--ps-text)]">
+                Fleet Class Tier
+              </label>
+              <CustomSelectModal
+                label="Select Fleet Class Tier"
+                hideLabel
+                options={fleetSelectOptions}
+                value={selectedFleetSlug}
+                onChange={(nextSlug) => {
+                  setSelectedFleetSlug(nextSlug);
+                  setSelectedDriverId('');
+                }}
+              />
+            </div>
+
+            {/* Verified Rider Selector (CustomSelectModal showing Online dot, Star Rating & Hub) */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-bold text-[var(--ps-text)]">
+                  Verified Rider ({eligibleDrivers.length} matching class){' '}
+                  <span className="text-rose-600">*</span>
+                </label>
+                <span className="text-[11px] text-[var(--ps-text-muted)]">
+                  KYC Verified + Active Only
+                </span>
               </div>
 
-              {matchingDrivers.length === 0 ? (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200">
-                  No active, KYC-verified drivers are currently registered for{' '}
-                  <strong>
-                    {formatFleetClassLabel(dispatchTarget.vehicleClassSlug)}
-                  </strong>
-                  . Verify a driver in Fleet Onboarding before dispatching.
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {matchingDrivers.map((drv) => {
-                    const isSelected = selectedDriverId === drv.id;
-                    return (
-                      <button
-                        key={drv.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedDriverId(drv.id);
-                          setDriverTouched(true);
-                        }}
-                        className={`flex w-full min-h-[52px] items-center justify-between gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10'
-                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] hover:bg-[var(--ps-surface-alt)]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-[var(--ps-text)] truncate">
-                              {drv.full_name}
-                            </span>
-                            <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                              KYC Verified
-                            </span>
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ps-text-muted)]">
-                            <span className="inline-flex items-center gap-1 font-mono">
-                              <Phone className="h-3 w-3" />
-                              {drv.phone}
-                            </span>
-                            {drv.vehicle_reg_no && (
-                              <span className="font-mono">
-                                · {drv.vehicle_reg_no}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <span
-                          className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-bold ${
-                            drv.is_online
-                              ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                          }`}
-                        >
-                          {drv.is_online ? 'Online' : 'Offline'}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {(driverTouched || submitAttempted) && driverError && (
-                <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                  {driverError}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="mediator-dispatch-reason"
-                className="block text-xs font-bold text-[var(--ps-text)]"
-              >
-                Dispatch / Reassignment Note{' '}
-                {isReassignment && <span className="text-rose-600">*</span>}
-              </label>
-              <textarea
-                id="mediator-dispatch-reason"
-                rows={2}
-                value={dispatchReason}
-                onChange={(e) => setDispatchReason(e.target.value)}
-                onBlur={() => setReasonTouched(true)}
-                placeholder={
-                  isReassignment
-                    ? 'Required: explain why the previous driver is being replaced...'
-                    : 'Optional note for the dispatch audit trail...'
-                }
-                className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              <CustomSelectModal
+                label={`Select Verified Rider (${formatFleetClassLabel(selectedFleetSlug)})`}
+                hideLabel
+                placeholder={`Choose a verified rider for ${formatFleetClassLabel(selectedFleetSlug)}...`}
+                options={riderSelectOptions}
+                value={selectedDriverId}
+                onChange={(nextDriverId) => setSelectedDriverId(nextDriverId)}
               />
-              {(reasonTouched || submitAttempted) && reasonError && (
+
+              {selectedDriverObj && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      selectedDriverObj.is_online
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                  <span className="font-bold text-[var(--ps-text)]">
+                    {selectedDriverObj.full_name}
+                  </span>
+                  <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                    ★{' '}
+                    {Number(selectedDriverObj.rating_count || 0) > 0
+                      ? `${Number(selectedDriverObj.avg_rating || 0).toFixed(1)} (${Number(selectedDriverObj.rating_count || 0)})`
+                      : 'New'}
+                  </span>
+                  <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                    {selectedDriverObj.hub_name || 'Main Hub'}
+                  </span>
+                </div>
+              )}
+
+              {submitAttempted && !selectedDriverId && (
                 <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                  {reasonError}
+                  Please select a verified rider before dispatching.
                 </p>
               )}
             </div>
+
+            {isReassignment && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="mediator-reassign-reason"
+                  className="block text-xs font-bold text-[var(--ps-text)]"
+                >
+                  Reassignment Reason <span className="text-rose-600">*</span>
+                </label>
+                <textarea
+                  id="mediator-reassign-reason"
+                  rows={2}
+                  value={reassignReason}
+                  onChange={(e) => setReassignReason(e.target.value)}
+                  onBlur={() => setReasonTouched(true)}
+                  placeholder="Why is this trip being reassigned to a different rider?"
+                  className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                />
+                {(reasonTouched || submitAttempted) &&
+                  reassignReason.trim().length < 4 && (
+                    <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                      A reassignment reason (min 4 characters) is required.
+                    </p>
+                  )}
+              </div>
+            )}
           </div>
         )}
       </FormModal>
@@ -546,48 +646,51 @@ export function MediatorLiveDispatchPanel({
   );
 }
 
-// =============================================================================
-// 2. ESCROW PAYOUTS, POD AUDIT & DISPUTES PANEL
-// =============================================================================
+// ============================================================================
+// PART B: Payouts, Photos & Disputes Panel
+// ============================================================================
 
-export interface MediatorEscrowPayoutsPanelProps {
+export type EscrowResolutionAction =
+  | 'release_to_driver'
+  | 'freeze_dispute'
+  | 'refund_customer';
+
+export interface MediatorEscrowPayoutsProps {
   items: MediatorEscrowItem[];
-  isLoading: boolean;
-  nowMs: number;
+  loading: boolean;
   busyId: string | null;
   onRefresh: () => void;
   onResolveEscrow: (
     item: MediatorEscrowItem,
-    action: 'release_to_driver' | 'freeze_dispute' | 'refund_customer',
-    reason: string
+    action: EscrowResolutionAction,
+    reason?: string
   ) => Promise<void>;
+  onGetPodSignedUrl: (podStoragePath: string) => Promise<{
+    signedUrl: string | null;
+    purgedOrMissing: boolean;
+    error: string | null;
+  }>;
 }
 
 export function MediatorEscrowPayoutsPanel({
   items,
-  isLoading,
-  nowMs,
+  loading,
   busyId,
   onRefresh,
   onResolveEscrow,
-}: MediatorEscrowPayoutsPanelProps) {
-  const [statusFilter, setStatusFilter] = useState<
-    'all' | 'ready_payout' | 'disputed' | 'completed'
+  onGetPodSignedUrl,
+}: MediatorEscrowPayoutsProps) {
+  const [stateFilter, setStateFilter] = useState<
+    'all' | 'ready_for_release' | 'in_progress' | 'disputed' | 'settled'
   >('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Private 48h Signed POD Inspection Modal
-  const [podTarget, setPodTarget] = useState<MediatorEscrowItem | null>(null);
-  const [podSignedUrl, setPodSignedUrl] = useState<string | null>(null);
-  const [podLoading, setPodLoading] = useState(false);
-  const [podPurgedOrMissing, setPodPurgedOrMissing] = useState(false);
-  const [podError, setPodError] = useState<string | null>(null);
+  // Release Payout ConfirmDialog state
+  const [releaseTarget, setReleaseTarget] = useState<MediatorEscrowItem | null>(
+    null
+  );
 
-  // Release Payout ConfirmDialog (standard verified-OTP release)
-  const [releaseTarget, setReleaseTarget] =
-    useState<MediatorEscrowItem | null>(null);
-
-  // Reasoned Action FormModal (freeze_dispute, refund_customer, OR dispute override release)
+  // Hold for Dispute / Refund Customer FormModal state (mandatory reason)
   const [reasonModalState, setReasonModalState] = useState<{
     item: MediatorEscrowItem;
     action: 'freeze_dispute' | 'refund_customer' | 'release_to_driver';
@@ -596,99 +699,106 @@ export function MediatorEscrowPayoutsPanel({
   const [reasonTouched, setReasonTouched] = useState(false);
   const [reasonSubmitAttempted, setReasonSubmitAttempted] = useState(false);
 
+  // In-app Delivery Photo Modal (60s signed URL)
+  const [podTarget, setPodTarget] = useState<MediatorEscrowItem | null>(null);
+  const [podSignedUrl, setPodSignedUrl] = useState<string | null>(null);
+  const [podLoading, setPodLoading] = useState(false);
+  const [podPurgedOrMissing, setPodPurgedOrMissing] = useState(false);
+  const [podError, setPodError] = useState<string | null>(null);
+
+  const closePodModal = useCallback(() => {
+    setPodTarget(null);
+    setPodSignedUrl(null);
+    setPodError(null);
+    setPodPurgedOrMissing(false);
+  }, []);
+
+  useModalLock(Boolean(podTarget), closePodModal);
+
+  const isHandoverComplete = (item: MediatorEscrowItem): boolean => {
+    const m = item.otpMilestones;
+    if (item.domain === 'vehicle_booking') {
+      return (
+        m.dropoff_verified ||
+        item.status === 'completed' ||
+        item.status === 'in_progress'
+      );
+    }
+    if (m.return_required) {
+      return m.pickup_verified && m.dropoff_verified && m.return_verified;
+    }
+    return (
+      (m.pickup_verified && m.dropoff_verified) ||
+      item.status === 'delivered_pending_confirm' ||
+      item.status === 'completed'
+    );
+  };
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    // v21a (P0-03): scheduled charters are `completed` on dropoff OTP but stay "ready to
-    // release" until their escrow_status is released/refunded.
-    const isCharterAwaitingRelease = (it: MediatorEscrowItem) =>
-      it.domain === 'vehicle_booking' &&
-      it.status === 'completed' &&
-      it.escrowStatus !== 'released' &&
-      it.escrowStatus !== 'refunded';
-    return items.filter((it) => {
+    return items.filter((item) => {
+      const settled =
+        Boolean(item.payoutReleasedAt) ||
+        item.status === 'completed' ||
+        item.status === 'cancelled' ||
+        item.escrowStatus === 'released' ||
+        item.escrowStatus === 'refunded';
+      const disputed =
+        item.status === 'disputed' || item.escrowStatus === 'disputed';
+      const ready = !settled && !disputed && isHandoverComplete(item);
+
+      if (stateFilter === 'ready_for_release' && !ready) return false;
+      if (stateFilter === 'disputed' && !disputed) return false;
+      if (stateFilter === 'settled' && !settled) return false;
       if (
-        statusFilter === 'ready_payout' &&
-        it.status !== 'delivered_pending_confirm' &&
-        !isCharterAwaitingRelease(it)
+        stateFilter === 'in_progress' &&
+        (settled || disputed || ready)
       ) {
         return false;
       }
-      if (statusFilter === 'disputed' && it.status !== 'disputed') {
-        return false;
-      }
-      if (
-        statusFilter === 'completed' &&
-        (it.status !== 'completed' || isCharterAwaitingRelease(it))
-      ) {
-        return false;
-      }
+
       if (!q) return true;
       return (
-        it.code.toLowerCase().includes(q) ||
-        it.customerName.toLowerCase().includes(q) ||
-        (it.driverName || '').toLowerCase().includes(q) ||
-        it.routeSummary.toLowerCase().includes(q)
+        item.code.toLowerCase().includes(q) ||
+        item.customerName.toLowerCase().includes(q) ||
+        (item.driverName || '').toLowerCase().includes(q) ||
+        item.routeSummary.toLowerCase().includes(q)
       );
     });
-  }, [items, statusFilter, searchQuery]);
+  }, [items, stateFilter, searchQuery]);
 
   const handleInspectPod = async (item: MediatorEscrowItem) => {
     setPodTarget(item);
     setPodSignedUrl(null);
     setPodError(null);
-    setPodPurgedOrMissing(false);
 
-    const isPurgeExpired =
-      item.podPurgeAt !== null && Date.parse(item.podPurgeAt) <= nowMs;
-
-    if (!item.podStoragePath || isPurgeExpired) {
-      setPodPurgedOrMissing(true);
+    const purgeMs = item.podPurgeAt ? Date.parse(item.podPurgeAt) : NaN;
+    if (
+      !item.podStoragePath ||
+      (Number.isFinite(purgeMs) && Date.now() >= purgeMs)
+    ) {
       setPodLoading(false);
+      setPodPurgedOrMissing(true);
       return;
     }
 
     setPodLoading(true);
+    setPodPurgedOrMissing(false);
     try {
-      const cleanPath = item.podStoragePath.trim().replace(/^\/+/, '');
-      // Strictly 60-second short-lived signed URL for private delivery-pods bucket
-      const { data, error } = await supabase.storage
-        .from(DELIVERY_PODS_BUCKET)
-        .createSignedUrl(cleanPath, 60);
-
-      if (error || !data?.signedUrl) {
-        const msg = (error?.message || '').toLowerCase();
-        if (msg.includes('not found') || msg.includes('object')) {
-          setPodPurgedOrMissing(true);
-        } else {
-          setPodError(
-            error?.message ||
-              'Unable to generate a temporary 60-second POD link.'
-          );
-        }
-        return;
-      }
-
-      setPodSignedUrl(data.signedUrl);
-    } catch (err) {
-      setPodError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to inspect private POD image.'
-      );
+      const res = await onGetPodSignedUrl(item.podStoragePath);
+      setPodSignedUrl(res.signedUrl);
+      setPodPurgedOrMissing(res.purgedOrMissing);
+      setPodError(res.error);
     } finally {
       setPodLoading(false);
     }
   };
 
-  const openReasonModal = (
-    item: MediatorEscrowItem,
-    action: 'freeze_dispute' | 'refund_customer' | 'release_to_driver'
-  ) => {
-    setReasonModalState({ item, action });
-    setActionReason('');
-    setReasonTouched(false);
-    setReasonSubmitAttempted(false);
-  };
+  const trimmedReason = actionReason.trim();
+  const isReasonValid = trimmedReason.length >= 4;
+  const reasonFieldError = !isReasonValid
+    ? 'A clear reason (minimum 4 characters) is required for the activity log.'
+    : null;
 
   const closeReasonModal = () => {
     setReasonModalState(null);
@@ -697,348 +807,380 @@ export function MediatorEscrowPayoutsPanel({
     setReasonSubmitAttempted(false);
   };
 
-  const trimmedReason = actionReason.trim();
-  const minReasonLen =
-    reasonModalState?.action === 'release_to_driver' ? 5 : 4;
-  const reasonFieldError =
-    trimmedReason.length === 0
-      ? 'A clear resolution reason is required.'
-      : trimmedReason.length < minReasonLen
-        ? `Please enter at least ${minReasonLen} characters for the audit trail.`
-        : null;
-  const isReasonValid = reasonFieldError === null;
-
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-bold tracking-tight text-[var(--ps-text)]">
-              Escrow Payouts, POD Audit &amp; Disputes
-            </h2>
+    <div className="w-full max-w-full overflow-x-hidden space-y-4">
+      {/* Header + Filter Bar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-[var(--ps-text)]">
+                Payouts, Photos &amp; Disputes
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                <ShieldCheck className="h-3 w-3" />
+                Zero-Secret Handover Milestones · 48h Private Photos
+              </span>
+            </div>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              Verify handover OTP milestones (boolean status only — raw OTP
-              secrets are never exposed), inspect private 48-hour POD photos,
-              and settle driver payouts or customer refunds.
+              Review handover completion milestones and private delivery photos,
+              release rider payouts, or resolve customer disputes.
             </p>
           </div>
+
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+            disabled={loading}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Refresh Escrow</span>
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
+            Refresh Payouts
           </button>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'all', label: `All (${items.length})` },
-                {
-                  id: 'ready_payout',
-                  label: `Ready to Release (${items.filter((i) => i.status === 'delivered_pending_confirm').length})`,
-                },
-                {
-                  id: 'disputed',
-                  label: `Disputed (${items.filter((i) => i.status === 'disputed').length})`,
-                },
-                {
-                  id: 'completed',
-                  label: `Settled (${items.filter((i) => i.status === 'completed').length})`,
-                },
+                { id: 'all', label: 'All Trips' },
+                { id: 'ready_for_release', label: 'Ready for Payout' },
+                { id: 'in_progress', label: 'In Transit' },
+                { id: 'disputed', label: 'Held for Dispute' },
+                { id: 'settled', label: 'Settled / Refunded' },
               ] as const
-            ).map((tab) => (
+            ).map((f) => (
               <button
-                key={tab.id}
+                key={f.id}
                 type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`inline-flex min-h-[44px] items-center rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                  statusFilter === tab.id
-                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                onClick={() => setStateFilter(f.id)}
+                className={`inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  stateFilter === f.id
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                 }`}
               >
-                {tab.label}
+                {f.label}
               </button>
             ))}
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+          <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
             <input
-              type="text"
+              type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search code, driver, customer..."
-              aria-label="Search escrow records"
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              placeholder="Search booking code, rider, customer..."
+              aria-label="Search payouts and disputes"
+              className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
             />
           </div>
         </div>
       </div>
 
-      {isLoading ? (
+      {/* Payout & Dispute Cards */}
+      {loading && items.length === 0 ? (
         <div className="space-y-3">
-          {[1, 2, 3].map((idx) => (
+          {[1, 2, 3].map((n) => (
             <div
-              key={idx}
-              className="dd-shimmer h-40 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
+              key={n}
+              className="dd-shimmer h-36 w-full rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]"
             />
           ))}
         </div>
       ) : filteredItems.length === 0 ? (
-        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center">
-          <ShieldCheck className="mx-auto h-9 w-9 text-emerald-600 dark:text-emerald-400" />
-          <h3 className="mt-3 text-sm font-bold text-[var(--ps-text)]">
-            No Escrow Settlements Found
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] px-6 py-10 text-center">
+          <Wallet className="h-9 w-9 text-[var(--ps-text-muted)] mb-2.5" />
+          <h3 className="text-sm font-bold text-[var(--ps-text)]">
+            No Payout Records Match This Filter
           </h3>
-          <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-            Trips in transit, awaiting payout confirmation, or under dispute
-            will appear here.
+          <p className="mt-1 max-w-md text-xs text-[var(--ps-text-muted)]">
+            Switch filter tabs above to inspect active trips, completed
+            handovers, or settled payouts.
           </p>
         </div>
       ) : (
         <div className="space-y-3">
           {filteredItems.map((item) => {
-            const isBusy = busyId === item.id;
-            // v21a (P0-03): a scheduled charter is `completed` the moment its dropoff OTP is
-            // verified, but its escrow stays held until a mediator releases it — so settlement
-            // is decided by escrow_status for vehicle bookings, not by trip status.
+            const m = item.otpMilestones;
+            const handoverDone = isHandoverComplete(item);
+            const isDisputed =
+              item.status === 'disputed' || item.escrowStatus === 'disputed';
             const isSettled =
-              item.domain === 'vehicle_booking'
-                ? item.status === 'cancelled' ||
-                  item.escrowStatus === 'released' ||
-                  item.escrowStatus === 'refunded'
-                : item.status === 'completed' || item.status === 'cancelled';
-            const otpReadyForPayout =
-              item.domain === 'vehicle_booking'
-                ? item.otpMilestones.dropoff_verified || item.status === 'completed'
-                : item.tripType === 'two_way'
-                ? (item.otpMilestones.dropoff_verified &&
-                    item.otpMilestones.return_verified) ||
-                  item.status === 'delivered_pending_confirm'
-                : item.otpMilestones.dropoff_verified ||
-                  item.status === 'delivered_pending_confirm';
-
-            const canReleaseDirect = !isSettled && otpReadyForPayout;
-            const canReleaseOverride =
-              !isSettled && !otpReadyForPayout && item.status === 'disputed';
+              Boolean(item.payoutReleasedAt) ||
+              item.status === 'completed' ||
+              item.status === 'cancelled' ||
+              item.escrowStatus === 'released' ||
+              item.escrowStatus === 'refunded';
+            const isBusy = busyId === item.id;
 
             return (
               <div
                 key={`${item.domain}-${item.id}`}
-                data-testid={`mediator-escrow-card-${item.code}`}
-                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-3.5"
+                data-testid={`escrow-card-${item.code}`}
+                className={`rounded-2xl border bg-[var(--ps-surface)] p-4 ${
+                  isDisputed
+                    ? 'border-rose-500/50 ring-1 ring-rose-500/20'
+                    : handoverDone && !isSettled
+                      ? 'border-emerald-500/40'
+                      : 'border-[var(--ps-border)]'
+                }`}
               >
-                {/* Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-extrabold text-[var(--ps-text)]">
-                      {item.code}
-                    </span>
-                    <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
-                      {item.domain === 'pick_n_drop'
-                        ? item.tripType === 'two_way'
-                          ? 'Pick N Drop · Two-Way'
-                          : 'Pick N Drop · One-Way'
-                        : 'Scheduled Vehicle'}
-                    </span>
-                    <span
-                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                        item.status === 'disputed'
-                          ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                          : item.status === 'completed'
-                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                      }`}
-                    >
-                      {item.escrowStateLabel}
-                    </span>
-                  </div>
-
-                  <div className="text-right">
-                    <div className="font-mono text-sm font-extrabold text-[var(--ps-text)]">
-                      Escrow ₹{item.fareInr.toLocaleString('en-IN')}
-                    </div>
-                    <div className="text-[11px] text-[var(--ps-text-muted)]">
-                      Driver Payout ₹
-                      {item.payoutAmountInr.toLocaleString('en-IN')}
-                    </div>
-                  </div>
-                </div>
-
-                {/* OTP Milestone Checklist (Zero Raw OTPs) */}
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--ps-text)]">
-                      <Lock className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      <span>Asymmetric Handover OTP Milestones</span>
-                    </span>
-                    <span className="text-[10px] text-[var(--ps-text-muted)]">
-                      Codes shielded · Boolean verification status only
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
-                        item.otpMilestones.pickup_verified
-                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                      }`}
-                    >
-                      {item.otpMilestones.pickup_verified ? (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      ) : (
-                        <Clock className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        Pickup OTP:{' '}
-                        {item.otpMilestones.pickup_verified
-                          ? 'Verified'
-                          : 'Pending'}
+                <div className="flex flex-col gap-3">
+                  {/* Top row: Code + State + Payout Amounts */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 font-mono text-xs font-bold text-[var(--ps-text)]">
+                        {item.code}
                       </span>
-                    </span>
 
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
-                        item.otpMilestones.dropoff_verified
-                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                      }`}
-                    >
-                      {item.otpMilestones.dropoff_verified ? (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      ) : (
-                        <Clock className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        Dropoff OTP:{' '}
-                        {item.otpMilestones.dropoff_verified
-                          ? 'Verified'
-                          : 'Pending'}
-                      </span>
-                    </span>
-
-                    {(item.tripType === 'two_way' ||
-                      item.otpMilestones.return_required) && (
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
-                          item.otpMilestones.return_verified
-                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                        className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-[11px] font-bold ${
+                          isDisputed
+                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : isSettled
+                              ? 'bg-slate-500/15 text-[var(--ps-text-muted)]'
+                              : handoverDone
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                         }`}
                       >
-                        {item.otpMilestones.return_verified ? (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        ) : (
-                          <Clock className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          Return OTP:{' '}
-                          {item.otpMilestones.return_verified
-                            ? 'Verified'
-                            : 'Pending'}
-                        </span>
+                        {item.escrowStateLabel}
                       </span>
-                    )}
-                  </div>
-                </div>
 
-                {/* Details + Dispute Reason */}
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
-                  <div className="text-[var(--ps-text-muted)]">
-                    <span className="font-semibold text-[var(--ps-text)]">
-                      Customer:
-                    </span>{' '}
-                    {item.customerName}
-                    {item.customerPhone ? ` (${item.customerPhone})` : ''}
-                  </div>
-                  <div className="text-[var(--ps-text-muted)]">
-                    <span className="font-semibold text-[var(--ps-text)]">
-                      Driver:
-                    </span>{' '}
-                    {item.driverName || 'Unassigned'}
-                    {item.driverPhone ? ` (${item.driverPhone})` : ''}
-                  </div>
-                </div>
+                      <span className="text-xs text-[var(--ps-text-muted)]">
+                        {item.routeSummary}
+                      </span>
+                    </div>
 
-                {item.disputeReason && (
-                  <div className="rounded-xl border border-rose-500/30 bg-rose-500/8 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                    <span className="font-bold">Dispute Note: </span>
-                    {item.disputeReason}
+                    <div className="flex items-center gap-3 font-mono text-xs">
+                      <span className="text-[var(--ps-text-muted)]">
+                        Paid Fare:{' '}
+                        <strong className="text-[var(--ps-text)]">
+                          ₹{item.fareInr.toLocaleString('en-IN')}
+                        </strong>
+                      </span>
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        Rider Payout:{' '}
+                        <strong>
+                          ₹{item.payoutAmountInr.toLocaleString('en-IN')}
+                        </strong>
+                      </span>
+                    </div>
                   </div>
-                )}
 
-                {/* Action Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)] pt-3">
-                  <button
-                    type="button"
-                    onClick={() => void handleInspectPod(item)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
-                  >
-                    <Camera className="h-4 w-4 text-[var(--ps-accent)]" />
-                    <span>Inspect 48h POD</span>
-                  </button>
-
-                  {!isSettled && (
+                  {/* Middle row: Zero-Secret Handover Milestones + Delivery Photo Button */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      {item.status !== 'disputed' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            openReasonModal(item, 'freeze_dispute')
-                          }
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 text-xs font-bold text-amber-800 hover:bg-amber-500/15 disabled:opacity-50 dark:text-amber-200 transition-colors cursor-pointer"
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Handover Milestones:
+                      </span>
+
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                          m.pickup_verified
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]'
+                        }`}
+                      >
+                        {m.pickup_verified ? (
+                          <>
+                            <CheckCircle2 className="h-3 w-3" />
+                            Pickup Verified ✓
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="h-3 w-3" />
+                            Pickup Pending
+                          </>
+                        )}
+                      </span>
+
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                          m.dropoff_verified
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]'
+                        }`}
+                      >
+                        {m.dropoff_verified ? (
+                          <>
+                            <CheckCircle2 className="h-3 w-3" />
+                            Dropoff Verified ✓
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="h-3 w-3" />
+                            Dropoff Pending
+                          </>
+                        )}
+                      </span>
+
+                      {m.return_required && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                            m.return_verified
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]'
+                          }`}
                         >
-                          <ShieldAlert className="h-4 w-4" />
-                          <span>Freeze for Dispute</span>
-                        </button>
+                          {m.return_verified ? (
+                            <>
+                              <CheckCircle2 className="h-3 w-3" />
+                              Return Verified ✓
+                            </>
+                          ) : (
+                            <>
+                              <Clock className="h-3 w-3" />
+                              Return Pending
+                            </>
+                          )}
+                        </span>
                       )}
 
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => openReasonModal(item, 'refund_customer')}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 text-xs font-bold text-rose-700 hover:bg-rose-500/15 disabled:opacity-50 dark:text-rose-300 transition-colors cursor-pointer"
-                      >
-                        <RotateCcw className="h-4 w-4" />
-                        <span>Approve Refund</span>
-                      </button>
-
-                      {canReleaseDirect ? (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => setReleaseTarget(item)}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>Release Payout</span>
-                        </button>
-                      ) : canReleaseOverride ? (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            openReasonModal(item, 'release_to_driver')
-                          }
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 transition-colors cursor-pointer"
-                        >
-                          <AlertTriangle className="h-4 w-4" />
-                          <span>Dispute Override Release</span>
-                        </button>
-                      ) : (
-                        <span className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                          Awaiting Dropoff OTP
+                      {m.is_locked && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                          <Lock className="h-3 w-3" />
+                          Code Locked ({m.failed_attempts}/5 attempts)
                         </span>
                       )}
                     </div>
+
+                    {/* Private 48h Delivery Photo Audit Button */}
+                    <div className="flex items-center gap-2">
+                      {item.podStoragePath || item.podPurgeAt ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleInspectPod(item)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                          View Delivery Photo (48h)
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-[var(--ps-text-muted)]">
+                          No Delivery Photo Uploaded Yet
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Dispute reason banner if present */}
+                  {item.disputeReason && (
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <div>
+                        <strong>Dispute / Hold Note:</strong>{' '}
+                        {item.disputeReason}
+                      </div>
+                    </div>
                   )}
+
+                  {/* Bottom row: Customer/Rider info + Resolution Actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ps-text-muted)]">
+                      <span>
+                        Customer:{' '}
+                        <strong className="text-[var(--ps-text)]">
+                          {item.customerName}
+                        </strong>
+                        {item.customerPhone ? (
+                          <a
+                            href={`tel:${item.customerPhone}`}
+                            className="ml-1 inline-flex items-center gap-0.5 font-mono text-[var(--ps-accent)] hover:underline"
+                          >
+                            <Phone className="h-3 w-3" />
+                            {item.customerPhone}
+                          </a>
+                        ) : (
+                          ''
+                        )}
+                      </span>
+                      <span>
+                        Rider:{' '}
+                        <strong className="text-[var(--ps-text)]">
+                          {item.driverName || 'Unassigned'}
+                        </strong>
+                        {item.driverPhone ? (
+                          <a
+                            href={`tel:${item.driverPhone}`}
+                            className="ml-1 inline-flex items-center gap-0.5 font-mono text-[var(--ps-accent)] hover:underline"
+                          >
+                            <Phone className="h-3 w-3" />
+                            {item.driverPhone}
+                          </a>
+                        ) : (
+                          ''
+                        )}
+                      </span>
+                    </div>
+
+                    {!isSettled && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy || (!handoverDone && !isDisputed)}
+                          onClick={() => {
+                            if (isDisputed) {
+                              setReasonModalState({
+                                item,
+                                action: 'release_to_driver',
+                              });
+                              setActionReason('');
+                            } else {
+                              setReleaseTarget(item);
+                            }
+                          }}
+                          title={
+                            !handoverDone && !isDisputed
+                              ? 'Handover code milestones must be verified before releasing rider payout'
+                              : 'Release Rider Payout'
+                          }
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-emerald-500 transition-colors cursor-pointer disabled:opacity-45"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Release Rider Payout
+                        </button>
+
+                        {!isDisputed && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setReasonModalState({
+                                item,
+                                action: 'freeze_dispute',
+                              });
+                              setActionReason('');
+                            }}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                            Hold for Dispute
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setReasonModalState({
+                              item,
+                              action: 'refund_customer',
+                            });
+                            setActionReason('');
+                          }}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Refund Customer
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -1046,38 +1188,45 @@ export function MediatorEscrowPayoutsPanel({
         </div>
       )}
 
-      {/* Private 48-Hour POD Inspection Modal */}
+      {/* In-App Private 48-Hour Delivery Photo Modal */}
       {podTarget && (
         <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
-          aria-label="Private Proof of Delivery Inspection"
+          aria-label="Private Delivery Photo Inspection"
+          onClick={closePodModal}
         >
-          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl">
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--ps-border)] px-5 py-4">
+          <div
+            className="w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overscroll-contain"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--ps-border)] px-5 py-3.5">
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-[var(--ps-text)] truncate">
-                  Private POD Audit · {podTarget.code}
-                </h3>
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Private bucket (`delivery-pods`) · Short-lived 60s signed URL
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold text-[var(--ps-text)] truncate">
+                    Delivery Photo · {podTarget.code}
+                  </h3>
+                  <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                    <Lock className="h-3 w-3" />
+                    Private · Auto-deletes 48h after delivery
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                  Short-lived 60-second preview link
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setPodTarget(null);
-                  setPodSignedUrl(null);
-                }}
-                aria-label="Close POD inspection modal"
-                className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:bg-[var(--ps-bg)] hover:text-[var(--ps-text)] cursor-pointer"
+                onClick={closePodModal}
+                aria-label="Close delivery photo modal"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-3">
+            <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-3">
               {podLoading ? (
                 <div className="dd-shimmer h-64 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]" />
               ) : podPurgedOrMissing ? (
@@ -1090,8 +1239,8 @@ export function MediatorEscrowPayoutsPanel({
                     {POD_PURGED_POLICY_MESSAGE}
                   </p>
                   <p className="text-[11px] text-[var(--ps-text-muted)]">
-                    Proof-of-Delivery photos are stored in a private bucket and
-                    automatically deleted 48 hours after completion.
+                    Delivery photos are stored in a private bucket and
+                    automatically deleted 48 hours after delivery completion.
                   </p>
                 </div>
               ) : podError ? (
@@ -1104,7 +1253,7 @@ export function MediatorEscrowPayoutsPanel({
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={podSignedUrl}
-                      alt={`Proof of delivery for ${podTarget.code}`}
+                      alt={`Delivery photo for ${podTarget.code}`}
                       referrerPolicy="no-referrer"
                       className="max-h-80 w-full object-contain"
                     />
@@ -1113,7 +1262,7 @@ export function MediatorEscrowPayoutsPanel({
                     <span>Temporary signed link expires in 60 seconds.</span>
                     {podTarget.podPurgeAt && (
                       <span>
-                        Auto-purge:{' '}
+                        Auto-deletes:{' '}
                         {new Date(podTarget.podPurgeAt).toLocaleString('en-IN')}
                       </span>
                     )}
@@ -1125,11 +1274,8 @@ export function MediatorEscrowPayoutsPanel({
             <div className="flex justify-end border-t border-[var(--ps-border)] bg-[var(--ps-bg)]/60 px-5 py-3">
               <button
                 type="button"
-                onClick={() => {
-                  setPodTarget(null);
-                  setPodSignedUrl(null);
-                }}
-                className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                onClick={closePodModal}
+                className="inline-flex h-8 items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
               >
                 Close
               </button>
@@ -1138,23 +1284,23 @@ export function MediatorEscrowPayoutsPanel({
         </div>
       )}
 
-      {/* Release Payout Confirmation Dialog */}
+      {/* Release Rider Payout Confirmation Dialog */}
       <ConfirmDialog
         isOpen={Boolean(releaseTarget)}
-        title={`Release Escrow Payout (${releaseTarget?.code || ''})?`}
-        description="Handover OTP verification is confirmed. Releasing settles the driver payout and schedules the private POD photo for automatic 48-hour purge."
-        caution="Payout settlement is irreversible once recorded on the ledger."
+        title={`Release Rider Payout (${releaseTarget?.code || ''})?`}
+        description="Handover code verification is confirmed. Releasing settles the rider payout and schedules the private delivery photo for automatic 48-hour deletion."
+        caution="Payout settlement is final once recorded on the ledger."
         impactSummary={
           releaseTarget
             ? [
                 `Booking: ${releaseTarget.code}`,
-                `Driver: ${releaseTarget.driverName || 'Assigned Driver'}`,
-                `Driver Payout: ₹${releaseTarget.payoutAmountInr.toLocaleString('en-IN')}`,
-                'POD Photo: Auto-purged 48 hours after settlement',
+                `Rider: ${releaseTarget.driverName || 'Assigned Rider'}`,
+                `Rider Payout: ₹${releaseTarget.payoutAmountInr.toLocaleString('en-IN')}`,
+                'Delivery Photo: Auto-deleted 48 hours after settlement',
               ]
             : undefined
         }
-        confirmLabel="Release Payout"
+        confirmLabel="Release Rider Payout"
         cancelLabel="Cancel"
         variant="warning"
         loading={Boolean(releaseTarget && busyId === releaseTarget.id)}
@@ -1164,34 +1310,34 @@ export function MediatorEscrowPayoutsPanel({
           await onResolveEscrow(
             target,
             'release_to_driver',
-            'Escrow released upon verified OTP handover'
+            'Payout released upon verified handover completion'
           );
           setReleaseTarget(null);
         }}
         onCancel={() => setReleaseTarget(null)}
       />
 
-      {/* Freeze Dispute / Approve Refund / Dispute Override Release FormModal */}
+      {/* Hold for Dispute / Refund Customer / Override Release FormModal */}
       <FormModal
         isOpen={Boolean(reasonModalState)}
         title={
           reasonModalState?.action === 'freeze_dispute'
-            ? `Freeze Escrow for Dispute (${reasonModalState.item.code})`
+            ? `Hold for Dispute (${reasonModalState.item.code})`
             : reasonModalState?.action === 'refund_customer'
-              ? `Approve Customer Refund (${reasonModalState.item.code})`
-              : `Dispute Override Payout (${reasonModalState?.item.code || ''})`
+              ? `Refund Customer (${reasonModalState.item.code})`
+              : `Release Rider Payout (${reasonModalState?.item.code || ''})`
         }
-        subtitle="A documented reason is mandatory and permanently logged to the Mediator audit trail."
+        subtitle="A documented reason is mandatory and logged in your activity history."
         hints={[
-          'Inspect the private 48h POD photo and contact both customer and driver before settling disputed escrows.',
+          'Inspect the private 48h delivery photo and speak with both customer and rider before resolving a disputed trip.',
         ]}
         cautions={
           reasonModalState?.action === 'refund_customer'
             ? [
-                'Approving a refund cancels the booking and records a refund entry for the customer.',
+                'Approving a refund cancels the booking and records a customer refund on the ledger.',
               ]
             : [
-                'Freezing escrow pauses all driver payouts until the dispute is resolved.',
+                'Holding for dispute pauses the rider payout until the issue is resolved.',
               ]
         }
         isDirty={actionReason.trim().length > 0}
@@ -1203,21 +1349,21 @@ export function MediatorEscrowPayoutsPanel({
         }}
         submitLabel={
           reasonModalState?.action === 'freeze_dispute'
-            ? 'Freeze Escrow'
+            ? 'Hold for Dispute'
             : reasonModalState?.action === 'refund_customer'
-              ? 'Approve Refund'
-              : 'Override & Release Payout'
+               ? 'Refund Customer'
+              : 'Release Rider Payout'
         }
         confirmSubmitTitle={
           reasonModalState?.action === 'freeze_dispute'
-            ? 'Confirm Escrow Freeze'
+            ? 'Confirm Hold for Dispute'
             : reasonModalState?.action === 'refund_customer'
               ? 'Confirm Customer Refund'
-              : 'Confirm Dispute Override Payout'
+              : 'Confirm Rider Payout Release'
         }
         confirmSubmitDescription={
           reasonModalState
-            ? `Apply "${reasonModalState.action.replace(/_/g, ' ')}" on ${reasonModalState.item.code}?`
+            ? `Apply this decision on ${reasonModalState.item.code}?`
             : undefined
         }
         confirmSubmitVariant={
@@ -1252,18 +1398,18 @@ export function MediatorEscrowPayoutsPanel({
 
             <div className="space-y-1.5">
               <label
-                htmlFor="mediator-escrow-reason"
+                htmlFor="mediator-payout-reason"
                 className="block text-xs font-bold text-[var(--ps-text)]"
               >
                 Resolution Reason <span className="text-rose-600">*</span>
               </label>
               <textarea
-                id="mediator-escrow-reason"
+                id="mediator-payout-reason"
                 rows={3}
                 value={actionReason}
                 onChange={(e) => setActionReason(e.target.value)}
                 onBlur={() => setReasonTouched(true)}
-                placeholder="Document evidence, call confirmation, or POD inspection findings..."
+                placeholder="Document call confirmation, delivery photo findings, or resolution notes..."
                 className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
               />
               {(reasonTouched || reasonSubmitAttempted) && reasonFieldError && (

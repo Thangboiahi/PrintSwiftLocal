@@ -33,7 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { FormModal } from '@/components/ui/FormModal';
 import {
@@ -270,7 +270,7 @@ export function OwnerCommerceManager({
   const isHydrated = useHydrated();
   const { setStatus } = useAppStatus();
   const { user } = useAuth();
-  const { confirm, dialog: confirmDialog } = useConfirmDialog();
+  const { confirm, dialog: confirmDialog } = useConfirmDialogState();
 
   const [enrichedListings, setEnrichedListings] = useState<
     Array<{
