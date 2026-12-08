@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import { WorkspaceHelpButton } from '@/components/guides/WorkspaceHelpDrawer';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
-import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 
 export interface SuperadminNavItem {
@@ -34,6 +33,7 @@ export interface SuperadminNavShellProps {
   activeId: string;
   onSelect: (id: string) => void;
   headerSlot?: React.ReactNode;
+  mobileStatusBar?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -49,6 +49,7 @@ export function SuperadminNavShell({
   activeId,
   onSelect,
   headerSlot,
+  mobileStatusBar,
   children,
 }: SuperadminNavShellProps) {
   // Immediately tear down console UI with a full browser reload if the user signs out
@@ -369,71 +370,76 @@ export function SuperadminNavShell({
 
   return (
     <div className="w-full min-w-0 max-w-full overflow-x-clip">
-      {/* MOBILE (< md): Dual Horizontally Scrollable Tab Strips (Row 1: Main Groups, Row 2: Nested Child Tabs) */}
+      {/* MOBILE (< md): Single Sleek Compact Header Bar (inline status row + unified breadcrumb selector) */}
       <div
         data-testid="superadmin-mobile-dual-tabs"
         data-console-nav="true"
-        className="md:hidden sticky top-[var(--header-visible-height,0px)] z-[35] -mx-4 mb-4 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2 text-[var(--ps-text)] max-w-[calc(100%+2rem)] overflow-x-clip space-y-1.5 transition-[top] duration-200"
+        className="md:hidden sticky top-[var(--header-visible-height,0px)] z-[35] -mx-4 mb-3 border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-sm px-3 py-1.5 text-[var(--ps-text)] max-w-[calc(100%+2rem)] overflow-x-clip space-y-1.5 transition-[top] duration-200"
       >
-        {/* Row 1: Primary Groups */}
-        <ScrollableTabRail
-          ariaLabel="Superadmin console sections"
-          variant="solid"
-          activeId={activeContext.group?.id || ''}
-          onSelect={(groupId) => {
-            const targetGroup = visibleGroups.find((g) => g.id === groupId);
-            if (targetGroup && targetGroup.id !== activeContext.group?.id && targetGroup.items[0]) {
-              handleSelectItem(targetGroup.items[0].id);
-            }
-          }}
-          items={visibleGroups.map((group) => {
-            const totalBadge = sumGroupBadge(group);
-            return {
-              id: group.id,
-              label: group.label,
-              icon: group.icon,
-              badge: totalBadge > 0 ? totalBadge : undefined,
-            };
-          })}
-          trailingSlot={
+        {mobileStatusBar && (
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 overflow-x-auto no-scrollbar">
+              {mobileStatusBar}
+            </div>
             <WorkspaceHelpButton
               roleId="super_admin"
               activeTab={activeContext.item?.label || activeId}
               compact
               testId="superadmin-mobile-help-btn"
             />
-          }
-        />
+          </div>
+        )}
 
-        {/* Row 2: Compact Section Picker on mobile when group has multiple sections */}
-        {activeContext.group && activeContext.group.items.length > 1 && (
-          <div className="border-t border-[var(--ps-border)] pt-2">
+        <div className="flex items-center gap-1.5">
+          <div className="min-w-0 flex-1">
             <CustomSelectModal
               value={activeId}
               onChange={(itemId) => handleSelectItem(itemId)}
-              label={`${activeContext.group.label} Section`}
+              label="Navigate Console"
               hideLabel
-              placeholder={`Select ${activeContext.group.label} section`}
+                placeholder={
+                activeContext.group && activeContext.item
+                  ? `${activeContext.group.label} › ${activeContext.item.label}`
+                  : 'Select section'
+              }
               testId="superadmin-mobile-section-select"
-              options={activeContext.group.items.map((item) => {
-                const hasBadge =
-                  item.badge !== undefined &&
-                  item.badge !== '' &&
-                  item.badge !== 0;
-                return {
-                  value: item.id,
-                  label: hasBadge
-                    ? `${item.label} (${item.badge})`
-                    : item.label,
-                  subtitle:
-                    item.shortLabel && item.shortLabel !== item.label
-                      ? item.shortLabel
-                      : undefined,
-                };
-              })}
+              options={visibleGroups.flatMap((group) =>
+                group.items.map((item) => {
+                  const hasBadge =
+                    item.badge !== undefined &&
+                    item.badge !== '' &&
+                    item.badge !== 0;
+                  const shortGroup =
+                    group.id === 'operations'
+                      ? 'Operations'
+                      : group.id === 'builders'
+                        ? 'Builders'
+                        : group.id === 'governance'
+                          ? 'People'
+                          : group.id === 'overview'
+                            ? 'Overview'
+                            : group.label;
+                  const isSingleRoot = group.items.length === 1;
+                  return {
+                    value: item.id,
+                    label: isSingleRoot
+                      ? `${item.label}${hasBadge ? ` (${item.badge})` : ''}`
+                      : `${shortGroup} › ${item.label}${hasBadge ? ` (${item.badge})` : ''}`,
+                    group: group.label,
+                  };
+                })
+              )}
             />
           </div>
-        )}
+          {!mobileStatusBar && (
+            <WorkspaceHelpButton
+              roleId="super_admin"
+              activeTab={activeContext.item?.label || activeId}
+              compact
+              testId="superadmin-mobile-help-btn"
+            />
+          )}
+        </div>
       </div>
 
       {/* MAIN LAYOUT: Tablet/Desktop Independently Scrollable Sidebar + Content Pane */}

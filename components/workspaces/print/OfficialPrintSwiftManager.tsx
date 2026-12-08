@@ -7,6 +7,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   ExternalLink,
@@ -30,7 +31,7 @@ import {
   summarizeDaywiseHours,
   type FullDaywiseHours,
 } from '@/lib/hours/daywise';
-import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -146,6 +147,8 @@ const DEFAULT_CAPS: PrintCapabilities = {
   color_a4: true,
   duplex: true,
   a3_large: true,
+  legal_paper: true,
+  booklet_printing: true,
   spiral_binding: true,
   lamination: true,
   custom_digital_jobs: true,
@@ -153,9 +156,9 @@ const DEFAULT_CAPS: PrintCapabilities = {
 };
 
 const TURNAROUND_OPTIONS: CustomSelectOption[] = [
-  { value: 'express_30m', label: 'Express (~30 min)' },
-  { value: 'same_day', label: 'Same-Day' },
-  { value: 'next_day', label: 'Next-Day' },
+  { value: 'express_30m', label: 'Express (≤ 60 mins)' },
+  { value: 'same_day', label: 'Same-Day (2–8 hrs)' },
+  { value: 'next_day', label: 'Next-Day (24 hrs)' },
 ];
 
 const SURCHARGE_TYPE_OPTIONS: CustomSelectOption[] = [
@@ -169,11 +172,32 @@ const CAPABILITY_ITEMS: Array<{ key: keyof PrintCapabilities; label: string }> =
     { key: 'color_a4', label: 'Color A4' },
     { key: 'duplex', label: 'Double-Sided (Duplex)' },
     { key: 'a3_large', label: 'A3 Large Format' },
+    { key: 'legal_paper', label: 'Legal Paper' },
+    { key: 'booklet_printing', label: 'Booklet Printing' },
     { key: 'spiral_binding', label: 'Spiral & Hard Binding' },
     { key: 'lamination', label: 'Lamination' },
     { key: 'custom_digital_jobs', label: 'Custom Digital & Design' },
     { key: 'sealed_envelope', label: 'Sealed Privacy Envelope' },
   ];
+
+function sanitizeOfficialCoverImage(raw: unknown): string {
+  const url = String(raw ?? '').trim();
+  if (!url) return '/icon.svg';
+  if (
+    /picsum\.photos|images\.unsplash\.com|via\.placeholder\.com|placehold\.co/i.test(
+      url
+    )
+  ) {
+    return '/icon.svg';
+  }
+  return url;
+}
+
+function deriveBadgeFromTurnaroundMins(mins: number): PrintTurnaroundBadge {
+  if (mins <= 60) return 'express_30m';
+  if (mins <= 480) return 'same_day';
+  return 'next_day';
+}
 
 function asRecord(val: unknown): Record<string, unknown> {
   return val && typeof val === 'object' && !Array.isArray(val)
@@ -293,6 +317,7 @@ export function OfficialPrintSwiftManager({
 
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [confirmProvisionOpen, setConfirmProvisionOpen] = useState(false);
+  const [manualCoordsOpen, setManualCoordsOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [stagedCoverFile, setStagedCoverFile] = useState<File | null>(null);
   const [stagedLogoFile, setStagedLogoFile] = useState<File | null>(null);
@@ -415,7 +440,7 @@ export function OfficialPrintSwiftManager({
         ),
         lat: Number(nextLat.toFixed(6)),
         lng: Number(nextLng.toFixed(6)),
-        coverImage: String(l.cover_image || base.coverImage).trim(),
+        coverImage: sanitizeOfficialCoverImage(l.cover_image || base.coverImage),
         logoUrl: resolvedLogo,
         isAcceptingOrders: normProf ? normProf.is_accepting_orders : true,
         expressEtaMins: normProf?.express_eta_mins ?? 30,
@@ -580,7 +605,7 @@ export function OfficialPrintSwiftManager({
     const uploadedPaths: string[] = [];
     let accessToken: string | null = null;
     try {
-      let resolvedCoverUrl = draft.coverImage.trim();
+      let resolvedCoverUrl = sanitizeOfficialCoverImage(draft.coverImage);
       let resolvedLogoUrl = draft.logoUrl.trim();
       if (stagedCoverFile || stagedLogoFile) {
         const { data: sessData } = await supabase.auth.getSession();
@@ -1048,7 +1073,7 @@ export function OfficialPrintSwiftManager({
                   ok: draft.pricingMatrix.bw_a4_single_inr > 0,
                 },
                 {
-                  label: 'Zero-Trust OTP + Escrow Rail',
+                  label: 'Collection Code + Verified Payments',
                   ok: true,
                 },
                 {
@@ -1195,7 +1220,7 @@ export function OfficialPrintSwiftManager({
                     : null
                 }
                 hubLabel={activeHubObj?.name || 'Service Hub'}
-                helperText="Pan the map so the centered crosshair tip sits directly over the official print counter."
+                helperText="Pan the map so the centered crosshair sits directly over the official print counter."
                 onChangeCoordinates={(next) =>
                   setDraft((prev) => ({
                     ...prev,
@@ -1204,6 +1229,64 @@ export function OfficialPrintSwiftManager({
                   }))
                 }
               />
+
+              {/* Collapsible Manual Lat/Lng Override (collapsed by default) */}
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setManualCoordsOpen((prev) => !prev)}
+                  aria-expanded={manualCoordsOpen}
+                  className="flex h-8 w-full items-center justify-between gap-2 px-3 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                >
+                  <span>
+                    Manual Lat/Lng ({draft.lat.toFixed(5)}, {draft.lng.toFixed(5)})
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      manualCoordsOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {manualCoordsOpen && (
+                  <div className="grid grid-cols-2 gap-2 border-t border-[var(--ps-border)] p-2.5">
+                    <label className="block space-y-1">
+                      <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                        Latitude
+                      </span>
+                      <input
+                        type="number"
+                        step="0.000001"
+                        value={draft.lat}
+                        onChange={(e) => {
+                          const v = Number.parseFloat(e.target.value);
+                          if (Number.isFinite(v)) {
+                            setDraft((prev) => ({ ...prev, lat: Number(v.toFixed(6)) }));
+                          }
+                        }}
+                        className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs text-[var(--ps-text)]"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                        Longitude
+                      </span>
+                      <input
+                        type="number"
+                        step="0.000001"
+                        value={draft.lng}
+                        onChange={(e) => {
+                          const v = Number.parseFloat(e.target.value);
+                          if (Number.isFinite(v)) {
+                            setDraft((prev) => ({ ...prev, lng: Number(v.toFixed(6)) }));
+                          }
+                        }}
+                        className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs text-[var(--ps-text)]"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
 
               {/* Cover Photo & Logo Upload */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
@@ -1309,7 +1392,7 @@ export function OfficialPrintSwiftManager({
               </button>
 
               <label className="block space-y-1">
-                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                <span className="block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                   Express Turnaround (mins)
                 </span>
                 <input
@@ -1319,10 +1402,11 @@ export function OfficialPrintSwiftManager({
                   value={draft.expressEtaMins}
                   onChange={(e) => {
                     const mins = Number.parseInt(e.target.value, 10);
+                    const safeMins = Number.isFinite(mins) && mins >= 5 ? mins : 30;
                     setDraft((prev) => ({
                       ...prev,
-                      expressEtaMins:
-                        Number.isFinite(mins) && mins >= 5 ? mins : 30,
+                      expressEtaMins: safeMins,
+                      turnaroundBadge: deriveBadgeFromTurnaroundMins(safeMins),
                     }));
                   }}
                   className="h-9 w-full min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] tabular-nums"
@@ -1335,14 +1419,24 @@ export function OfficialPrintSwiftManager({
                 </span>
                 <CustomSelectModal
                   value={draft.turnaroundBadge}
-                  onChange={(val) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      turnaroundBadge: val as PrintTurnaroundBadge,
-                    }))
-                  }
+                  onChange={(val) => {
+                    const nextBadge = val as PrintTurnaroundBadge;
+                    setDraft((prev) => {
+                      let nextMins = prev.expressEtaMins;
+                      if (nextBadge === 'express_30m' && nextMins > 60) nextMins = 30;
+                      else if (nextBadge === 'same_day' && (nextMins <= 60 || nextMins > 480))
+                        nextMins = 180;
+                      else if (nextBadge === 'next_day' && nextMins <= 480) nextMins = 1440;
+                      return {
+                        ...prev,
+                        turnaroundBadge: nextBadge,
+                        expressEtaMins: nextMins,
+                      };
+                    });
+                  }}
                   options={TURNAROUND_OPTIONS}
                   label="Turnaround Badge"
+                  hideLabel
                 />
               </div>
             </div>
@@ -1354,6 +1448,7 @@ export function OfficialPrintSwiftManager({
                   <button
                     key={cap.key}
                     type="button"
+                    aria-pressed={enabled}
                     onClick={() =>
                       setDraft((prev) => ({
                         ...prev,
@@ -1365,11 +1460,13 @@ export function OfficialPrintSwiftManager({
                     }
                     className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition cursor-pointer ${
                       enabled
-                        ? 'border-theme-primary bg-theme-primary/12 text-theme-primary'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)]/60 hover:text-[var(--ps-text)]'
                     }`}
                   >
-                    <CheckCircle2 className="h-3 w-3 shrink-0" />
+                    <CheckCircle2
+                      className={`h-3 w-3 shrink-0 ${enabled ? 'opacity-100' : 'opacity-45'}`}
+                    />
                     <span>{cap.label}</span>
                   </button>
                 );
@@ -1380,8 +1477,8 @@ export function OfficialPrintSwiftManager({
               <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
                 Counter Pickup Instructions
               </span>
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 value={draft.pickupInstructions}
                 onChange={(e) =>
                   setDraft((prev) => ({
@@ -1389,7 +1486,8 @@ export function OfficialPrintSwiftManager({
                     pickupInstructions: e.target.value,
                   }))
                 }
-                className="h-9 w-full min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                placeholder="Share counter directions, collection code steps, or pickup notes…"
+                className="w-full min-w-0 resize-none rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs leading-relaxed text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
               />
             </label>
           </div>
@@ -1465,7 +1563,8 @@ export function OfficialPrintSwiftManager({
                       )
                     }
                     options={SURCHARGE_TYPE_OPTIONS}
-                    label="Urgent Express Surcharge Type"
+                    label="Express Surcharge Type"
+                    hideLabel
                   />
                 </div>
                 {numberField(
@@ -1492,7 +1591,7 @@ export function OfficialPrintSwiftManager({
                 </span>
               ) : (
                 <span>
-                  Synced live with Supabase for {activeHubObj?.name || 'this hub'}
+                  Live settings for {activeHubObj?.name || 'this hub'}
                 </span>
               )}
             </div>
@@ -1524,11 +1623,11 @@ export function OfficialPrintSwiftManager({
         </div>
       )}
 
-      {/* Confirmation Modal: Save Official Hub Changes */}
-      <ConfirmActionModal
+      {/* Confirmation Dialog: Save Official Hub Changes */}
+      <ConfirmDialog
         isOpen={confirmSaveOpen}
         title="Save Official DD oodle Print Hub Settings?"
-        description={`Publish updated counter details, pin coordinates, pricing matrix, and order acceptance settings for "${draft.title}" in ${activeHubObj?.name || 'this hub'}?`}
+        description={`Publish updated counter details, pin coordinates, rate card, and order acceptance settings for "${draft.title}" in ${activeHubObj?.name || 'this hub'}?`}
         confirmLabel="Publish Settings"
         loading={isSaving}
         onConfirm={() => void handleConfirmProvisionOrSave(false)}
@@ -1537,12 +1636,12 @@ export function OfficialPrintSwiftManager({
         }}
       />
 
-      {/* Confirmation Modal: Provision Official Hub */}
-      <ConfirmActionModal
+      {/* Confirmation Dialog: Provision Official Hub */}
+      <ConfirmDialog
         isOpen={confirmProvisionOpen}
-        title="Provision Official DD oodle Print Hub?"
-        description={`Create a dedicated verified Official DD oodle Print hub listing and complete print profile in Supabase for ${activeHubObj?.name || 'this hub'}?`}
-        confirmLabel="Provision Hub"
+        title="Set Up Official DD oodle Print Hub?"
+        description={`Create a dedicated verified Official DD oodle Print Hub listing and rate card for ${activeHubObj?.name || 'this hub'}?`}
+        confirmLabel="Create Official Print Hub"
         loading={isSaving}
         onConfirm={() => void handleConfirmProvisionOrSave(true)}
         onCancel={() => {

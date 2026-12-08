@@ -107,6 +107,8 @@ export function normalizeClientPrintProfile(
     color_a4: Boolean(capsRaw.color_a4),
     duplex: Boolean(capsRaw.duplex),
     a3_large: Boolean(capsRaw.a3_large),
+    legal_paper: Boolean(capsRaw.legal_paper),
+    booklet_printing: Boolean(capsRaw.booklet_printing),
     spiral_binding: Boolean(capsRaw.spiral_binding),
     lamination: Boolean(capsRaw.lamination),
     custom_digital_jobs: Boolean(capsRaw.custom_digital_jobs),
@@ -295,6 +297,8 @@ export function getVerifiedCapabilityChipLabels(
   if (source.spiral_binding) chips.push('Binding');
   if (source.lamination) chips.push('Lamination');
   if (source.a3_large) chips.push('A3 Large');
+  if (source.legal_paper) chips.push('Legal Paper');
+  if (source.booklet_printing) chips.push('Booklet Printing');
   if (source.custom_digital_jobs) chips.push('Custom Digital');
   if (source.sealed_envelope) chips.push('Sealed Envelope');
   return chips;

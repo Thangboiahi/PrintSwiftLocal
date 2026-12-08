@@ -3,22 +3,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Award,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Coins,
-  Flag,
   Gift,
   Loader2,
   RefreshCw,
   Save,
   Search,
   Settings2,
-  ShieldCheck,
+  Sparkles,
   ToggleLeft,
   ToggleRight,
   Trophy,
-  X,
+  UserCheck,
+  Users,
+  XCircle,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
@@ -36,6 +43,7 @@ import {
   type ServiceHubRecord,
 } from '@/lib/config/types';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
@@ -76,11 +84,19 @@ interface ProfileMini {
   phone: string | null;
 }
 
+interface ActivePromoOption {
+  id: string;
+  code: string;
+  description: string | null;
+  discount_type: string | null;
+  discount_value: number | null;
+}
+
 export interface ReferralsTrackingPanelProps {
   /** When set, scopes referrals to this hub. Omit for global Super-Admin tracking. */
   hubId?: string | null;
   hubs?: ServiceHubRecord[];
-  /** Enables the Onboarding Fees & Referral Settings editor (Super-Admin only). */
+  /** Enables the Reward Settings editor (Super-Admin only). */
   isSuperAdmin?: boolean;
   onSavePlatformSetting?: (
     key: string,
@@ -94,21 +110,44 @@ export interface ReferralsTrackingPanelProps {
   }) => void;
 }
 
-const STATUS_FILTERS: Array<{ id: 'all' | ReferralStatus; label: string }> = [
+const BASE_STATUS_FILTERS: Array<{ id: 'all' | ReferralStatus; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'pending', label: 'Pending' },
   { id: 'qualified', label: 'Qualified' },
   { id: 'rewarded', label: 'Rewarded' },
-  { id: 'flagged', label: 'Flagged' },
   { id: 'rejected', label: 'Rejected' },
 ];
 
-const TYPE_LABELS: Record<ReferralType, string> = {
-  user_signup: 'User Sign-Up',
-  partner_onboarding: 'Business Partner',
-  driver_onboarding: 'Driver Fleet',
-  advertiser_onboarding: 'Advertiser',
-};
+function isPartnerReferral(type: ReferralType): boolean {
+  return type !== 'user_signup';
+}
+
+function getTypeDisplay(type: ReferralType): {
+  kind: 'Customer' | 'Partner';
+  sublabel: string;
+  badgeCls: string;
+} {
+  if (type === 'user_signup') {
+    return {
+      kind: 'Customer',
+      sublabel: 'Member Invite',
+      badgeCls:
+        'border-sky-500/30 bg-sky-500/12 text-sky-700 dark:text-sky-300',
+    };
+  }
+  const sublabel =
+    type === 'driver_onboarding'
+      ? 'Driver'
+      : type === 'advertiser_onboarding'
+        ? 'Advertiser'
+        : 'Business';
+  return {
+    kind: 'Partner',
+    sublabel,
+    badgeCls:
+      'border-violet-500/30 bg-violet-500/12 text-violet-700 dark:text-violet-300',
+  };
+}
 
 function getReferralStatusPill(status: ReferralStatus): {
   label: string;
@@ -127,7 +166,7 @@ function getReferralStatusPill(status: ReferralStatus): {
       };
     case 'flagged':
       return {
-        label: 'Flagged',
+        label: 'Needs Review',
         cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/35',
       };
     case 'rejected':
@@ -143,6 +182,60 @@ function getReferralStatusPill(status: ReferralStatus): {
   }
 }
 
+function formatDateShort(iso: string): string {
+  try {
+    return new Date(iso).toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '—';
+  }
+}
+
+function MilestoneStepper({
+  type,
+  status,
+}: {
+  type: ReferralType;
+  status: ReferralStatus;
+}) {
+  const targetStep = isPartnerReferral(type)
+    ? 'Partner Approved'
+    : 'First Paid Order';
+  const step2Done = status === 'qualified' || status === 'rewarded';
+  const step2Rejected = status === 'rejected';
+
+  return (
+    <div className="inline-flex flex-wrap items-center gap-1 text-[11px] leading-tight">
+      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+        <Check className="w-3 h-3 shrink-0" />
+        <span>Joined</span>
+      </span>
+      <ArrowRight className="w-3 h-3 text-[var(--ps-text-muted)] shrink-0" />
+      <span
+        className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-semibold ${
+          step2Done
+            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            : step2Rejected
+              ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+        }`}
+      >
+        {step2Done ? (
+          <Check className="w-3 h-3 shrink-0" />
+        ) : step2Rejected ? (
+          <XCircle className="w-3 h-3 shrink-0" />
+        ) : (
+          <Clock className="w-3 h-3 shrink-0" />
+        )}
+        <span>{targetStep}</span>
+      </span>
+    </div>
+  );
+}
+
 export function ReferralsTrackingPanel({
   hubId = null,
   hubs = [],
@@ -154,6 +247,7 @@ export function ReferralsTrackingPanel({
   const { user } = useAuth();
   const { onboardingAndReferrals, refreshConfig } = useAppConfig();
   const { setStatus } = useAppStatus();
+  const showToast = useToastNotice();
   const { confirm: confirmDialog, dialog: confirmModal } =
     useConfirmDialogState();
 
@@ -161,6 +255,7 @@ export function ReferralsTrackingPanel({
   const [profilesById, setProfilesById] = useState<Record<string, ProfileMini>>(
     {}
   );
+  const [activePromos, setActivePromos] = useState<ActivePromoOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -170,11 +265,7 @@ export function ReferralsTrackingPanel({
   );
   const [hubFilter, setHubFilter] = useState<string>('all');
   const [isMutatingId, setIsMutatingId] = useState<string | null>(null);
-
-  // Reward credit modal state
-  const [rewardTarget, setRewardTarget] = useState<ReferralRow | null>(null);
-  const [rewardCreditInput, setRewardCreditInput] = useState<string>('100');
-  const [rewardNoteInput, setRewardNoteInput] = useState<string>('');
+  const [showAdvancedFees, setShowAdvancedFees] = useState(false);
 
   // Super-Admin settings draft state
   const [settingsDraft, setSettingsDraft] =
@@ -190,6 +281,15 @@ export function ReferralsTrackingPanel({
   });
   const [isSavingSettings, setIsSavingSettings] = useState(false);
 
+  const notify = useCallback(
+    (type: 'success' | 'error' | 'info', text: string) => {
+      showToast({ type, text });
+      onNotice?.({ type, text });
+      setStatus(type === 'info' ? 'idle' : type, text);
+    },
+    [onNotice, setStatus, showToast]
+  );
+
   useEffect(() => {
     queueMicrotask(() => {
       setSettingsDraft(onboardingAndReferrals);
@@ -199,14 +299,24 @@ export function ReferralsTrackingPanel({
   useEffect(() => {
     if (!isSuperAdmin || !isSupabaseConfigured()) return;
     let active = true;
-    supabase
-      .from('platform_settings')
-      .select('value')
-      .eq('key', 'referral_reward_config')
-      .maybeSingle()
-      .then(({ data }) => {
-        if (!active || !data?.value || typeof data.value !== 'object') return;
-        const val = data.value as Record<string, unknown>;
+
+    Promise.all([
+      supabase
+        .from('platform_settings')
+        .select('value')
+        .eq('key', 'referral_reward_config')
+        .maybeSingle(),
+      supabase
+        .from('promo_codes')
+        .select('id, code, description, discount_type, discount_value, is_active')
+        .eq('is_active', true)
+        .order('code', { ascending: true })
+        .limit(100),
+    ]).then(([configRes, promoRes]) => {
+      if (!active) return;
+
+      if (configRes.data?.value && typeof configRes.data.value === 'object') {
+        const val = configRes.data.value as Record<string, unknown>;
         setRewardConfigDraft({
           mode: val.mode === 'auto' ? 'auto' : 'manual',
           customer_reward_promo_code:
@@ -218,7 +328,22 @@ export function ReferralsTrackingPanel({
             Math.round(Number(val.partner_bonus_days ?? 14) || 0)
           ),
         });
-      });
+      }
+
+      if (Array.isArray(promoRes.data)) {
+        setActivePromos(
+          (promoRes.data as Record<string, unknown>[]).map((p) => ({
+            id: String(p.id),
+            code: String(p.code || '').toUpperCase(),
+            description: p.description ? String(p.description) : null,
+            discount_type: p.discount_type ? String(p.discount_type) : null,
+            discount_value:
+              p.discount_value != null ? Number(p.discount_value) : null,
+          }))
+        );
+      }
+    });
+
     return () => {
       active = false;
     };
@@ -239,6 +364,45 @@ export function ReferralsTrackingPanel({
     }
     return opts;
   }, [hubs]);
+
+  const promoSelectOptions: CustomSelectOption[] = useMemo(() => {
+    const opts: CustomSelectOption[] = [
+      {
+        value: '',
+        label: 'No Promo Code (Use ₹ Credit Only)',
+        description: 'Rewards customers with wallet credit instead of a promo code',
+      },
+    ];
+
+    const seen = new Set<string>();
+    for (const promo of activePromos) {
+      if (!promo.code || seen.has(promo.code)) continue;
+      seen.add(promo.code);
+      const valueText =
+        promo.discount_type === 'percentage' && promo.discount_value != null
+          ? `${promo.discount_value}% off`
+          : promo.discount_value != null
+            ? `₹${promo.discount_value} off`
+            : '';
+      const desc = [valueText, promo.description].filter(Boolean).join(' · ');
+      opts.push({
+        value: promo.code,
+        label: promo.code,
+        description: desc || 'Active promo code',
+      });
+    }
+
+    const saved = rewardConfigDraft.customer_reward_promo_code.trim();
+    if (saved && !seen.has(saved)) {
+      opts.push({
+        value: saved,
+        label: saved,
+        description: 'Currently saved code (inactive or archived)',
+      });
+    }
+
+    return opts;
+  }, [activePromos, rewardConfigDraft.customer_reward_promo_code]);
 
   const fetchReferrals = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -289,7 +453,6 @@ export function ReferralsTrackingPanel({
           .length
       );
 
-      // Hydrate referrer & referred user labels
       const uniqueIds = Array.from(
         new Set(
           rows
@@ -327,7 +490,7 @@ export function ReferralsTrackingPanel({
   const getProfileLabel = useCallback(
     (id: string): { title: string; sub: string } => {
       const p = profilesById[id];
-      if (!p) return { title: id.slice(0, 8), sub: 'User' };
+      if (!p) return { title: id.slice(0, 8), sub: 'Member' };
       return {
         title: p.full_name || p.name || p.email || id.slice(0, 8),
         sub: p.phone || p.email || '',
@@ -340,10 +503,12 @@ export function ReferralsTrackingPanel({
     let pending = 0;
     let qualified = 0;
     let rewarded = 0;
+    let rejected = 0;
+    let flagged = 0;
     let totalCredit = 0;
     const byReferrer = new Map<
       string,
-      { referrerId: string; total: number; qualifiedOrRewarded: number }
+      { referrerId: string; total: number; completed: number }
     >();
 
     for (const r of referrals) {
@@ -352,16 +517,17 @@ export function ReferralsTrackingPanel({
       else if (r.status === 'rewarded') {
         rewarded += 1;
         totalCredit += Number(r.reward_credit_inr || 0);
-      }
+      } else if (r.status === 'rejected') rejected += 1;
+      else if (r.status === 'flagged') flagged += 1;
 
       const prev = byReferrer.get(r.referrer_id) || {
         referrerId: r.referrer_id,
         total: 0,
-        qualifiedOrRewarded: 0,
+        completed: 0,
       };
       prev.total += 1;
       if (r.status === 'qualified' || r.status === 'rewarded') {
-        prev.qualifiedOrRewarded += 1;
+        prev.completed += 1;
       }
       byReferrer.set(r.referrer_id, prev);
     }
@@ -375,10 +541,36 @@ export function ReferralsTrackingPanel({
       pending,
       qualified,
       rewarded,
+      rejected,
+      flagged,
       totalCredit,
       topReferrers,
     };
   }, [referrals]);
+
+  const statusFilters = useMemo(() => {
+    const base = BASE_STATUS_FILTERS.map((f) => ({
+      ...f,
+      count:
+        f.id === 'all'
+          ? kpis.total
+          : f.id === 'pending'
+            ? kpis.pending
+            : f.id === 'qualified'
+              ? kpis.qualified
+              : f.id === 'rewarded'
+                ? kpis.rewarded
+                : kpis.rejected,
+    }));
+    if (kpis.flagged > 0) {
+      base.splice(4, 0, {
+        id: 'flagged',
+        label: 'Needs Review',
+        count: kpis.flagged,
+      });
+    }
+    return base;
+  }, [kpis]);
 
   const filteredReferrals = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -390,6 +582,7 @@ export function ReferralsTrackingPanel({
       const refA = getProfileLabel(row.referrer_id);
       const refB = getProfileLabel(row.referred_user_id);
       const hubName = row.hub_id ? hubMap.get(row.hub_id)?.name || '' : '';
+      const typeInfo = getTypeDisplay(row.referral_type);
       const haystack = [
         row.referral_code_used,
         refA.title,
@@ -397,7 +590,8 @@ export function ReferralsTrackingPanel({
         refB.title,
         refB.sub,
         hubName,
-        TYPE_LABELS[row.referral_type],
+        typeInfo.kind,
+        typeInfo.sublabel,
         row.reward_note || '',
       ]
         .join(' ')
@@ -414,118 +608,166 @@ export function ReferralsTrackingPanel({
     hubMap,
   ]);
 
-  const handleUpdateReferralStatus = async (
-    row: ReferralRow,
-    nextStatus: ReferralStatus,
-    creditOverride?: number,
-    noteOverride?: string
-  ) => {
+  const getPlannedRewardDetails = useCallback(
+    (row: ReferralRow): { creditInr: number; summary: string; note: string } => {
+      const defaultCredit = Math.max(
+        0,
+        Math.round(
+          Number(
+            row.reward_credit_inr > 0
+              ? row.reward_credit_inr
+              : settingsDraft.default_referral_credit_inr || 0
+          )
+        )
+      );
+      if (isPartnerReferral(row.referral_type)) {
+        const bonusDays = Math.max(0, rewardConfigDraft.partner_bonus_days);
+        const parts: string[] = [];
+        if (bonusDays > 0) parts.push(`+${bonusDays} Extra Plan Days`);
+        if (defaultCredit > 0) parts.push(`₹${defaultCredit} Credit`);
+        const summary =
+          parts.length > 0 ? parts.join(' + ') : 'Verified Partner Bonus';
+        return {
+          creditInr: defaultCredit,
+          summary,
+          note: `Partner referral approved (${summary})`,
+        };
+      }
+
+      const promo = rewardConfigDraft.customer_reward_promo_code.trim();
+      const parts: string[] = [];
+      if (promo) parts.push(`Promo: ${promo}`);
+      if (defaultCredit > 0) parts.push(`₹${defaultCredit} Credit`);
+      const summary =
+        parts.length > 0 ? parts.join(' + ') : 'Customer Referral Reward';
+      return {
+        creditInr: defaultCredit,
+        summary,
+        note: promo
+          ? `Customer reward issued (Promo ${promo}${defaultCredit > 0 ? ` + ₹${defaultCredit} credit` : ''})`
+          : `Customer referral reward credit (₹${defaultCredit})`,
+      };
+    },
+    [
+      rewardConfigDraft.customer_reward_promo_code,
+      rewardConfigDraft.partner_bonus_days,
+      settingsDraft.default_referral_credit_inr,
+    ]
+  );
+
+  const handleApproveAndReward = async (row: ReferralRow) => {
+    const referrer = getProfileLabel(row.referrer_id);
+    const invitee = getProfileLabel(row.referred_user_id);
+    const planned = getPlannedRewardDetails(row);
+
+    const ok = await confirmDialog({
+      title: 'Approve & Send Referral Reward?',
+      description: `Send ${planned.summary} to ${referrer.title} for inviting ${invitee.title} (code ${row.referral_code_used}). The referrer will be notified immediately.`,
+      confirmLabel: 'Approve & Send Reward',
+      cancelLabel: 'Cancel',
+    });
+    if (!ok) return;
+
     setIsMutatingId(row.id);
-    setStatus('saving', 'Updating referral status…');
+    setStatus('saving', 'Approving and sending reward…');
     try {
       const nowIso = new Date().toISOString();
-      const updatePayload: Record<string, unknown> = {
-        status: nextStatus,
-        reviewed_by: user?.id ?? null,
-        updated_at: nowIso,
-      };
-      if (nextStatus === 'qualified') {
-        updatePayload.qualified_at = row.qualified_at || nowIso;
-      }
-      if (nextStatus === 'rewarded') {
-        updatePayload.qualified_at = row.qualified_at || nowIso;
-        updatePayload.rewarded_at = nowIso;
-        updatePayload.reward_credit_inr = Math.max(
-          0,
-          Math.round(Number(creditOverride ?? row.reward_credit_inr ?? 0))
-        );
-        updatePayload.reward_note = noteOverride?.trim() || row.reward_note;
-      }
-      if (
-        (nextStatus === 'flagged' || nextStatus === 'rejected') &&
-        noteOverride?.trim()
-      ) {
-        updatePayload.reward_note = noteOverride.trim();
-      }
-
-      const { error } = await guardWrite(supabase
-        .from('referrals')
-        .update(updatePayload)
-        .eq('id', row.id).select(), 'Referrals');
+      const { error } = await guardWrite(
+        supabase
+          .from('referrals')
+          .update({
+            status: 'rewarded',
+            qualified_at: row.qualified_at || nowIso,
+            rewarded_at: nowIso,
+            reward_credit_inr: planned.creditInr,
+            reward_note: planned.note,
+            reviewed_by: user?.id ?? null,
+            updated_at: nowIso,
+          })
+          .eq('id', row.id)
+          .select(),
+        'Referrals'
+      );
 
       if (error) {
-        setStatus('error', error.message);
-        onNotice?.({ type: 'error', text: error.message });
+        notify('error', error.message);
         return;
       }
 
-      const msg = `Referral ${row.referral_code_used} marked as ${getReferralStatusPill(nextStatus).label}.`;
-      setStatus('success', msg);
-      onNotice?.({ type: 'success', text: msg });
+      // Notify the referrer via in-app notification bell (best-effort)
+      if (row.referrer_id) {
+        await supabase.from('notifications').insert({
+          user_id: row.referrer_id,
+          title: 'Referral Reward Unlocked',
+          body: `Your invite for ${invitee.title} was approved! Reward issued: ${planned.summary}.`,
+          type: 'system',
+          is_read: false,
+        });
+      }
+
+      notify(
+        'success',
+        `Reward sent to ${referrer.title} (${planned.summary}).`
+      );
       await fetchReferrals();
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Could not update referral.';
-      setStatus('error', msg);
-      onNotice?.({ type: 'error', text: msg });
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Could not send referral reward.'
+      );
     } finally {
       setIsMutatingId(null);
     }
   };
 
-  const handleQuickQualify = async (row: ReferralRow) => {
+  const handleRejectReferral = async (row: ReferralRow) => {
+    const referrer = getProfileLabel(row.referrer_id);
+    const invitee = getProfileLabel(row.referred_user_id);
+
     const ok = await confirmDialog({
-      title: 'Mark Referral Qualified?',
-      description: `Confirm that the invited user completed signup/onboarding via code ${row.referral_code_used}.`,
-      confirmLabel: 'Mark Qualified',
+      title: 'Reject This Referral?',
+      description: `Reject the invite from ${referrer.title} to ${invitee.title} (code ${row.referral_code_used}). No reward or bonus days will be sent.`,
+      confirmLabel: 'Reject Referral',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
     });
     if (!ok) return;
-    await handleUpdateReferralStatus(row, 'qualified');
-  };
 
-  const handleQuickFlagReject = async (
-    row: ReferralRow,
-    mode: 'flagged' | 'rejected'
-  ) => {
-    const ok = await confirmDialog({
-      title:
-        mode === 'flagged'
-          ? 'Flag Referral for Audit?'
-          : 'Reject Referral Entry?',
-      description:
-        mode === 'flagged'
-          ? `Flag referral ${row.referral_code_used} as suspicious or duplicate pending review.`
-          : `Reject referral ${row.referral_code_used}. No reward credit will be issued.`,
-      confirmLabel: mode === 'flagged' ? 'Flag Referral' : 'Reject Referral',
-      variant: mode === 'rejected' ? 'danger' : 'warning',
-    });
-    if (!ok) return;
-    await handleUpdateReferralStatus(row, mode);
-  };
+    setIsMutatingId(row.id);
+    setStatus('saving', 'Rejecting referral…');
+    try {
+      const nowIso = new Date().toISOString();
+      const { error } = await guardWrite(
+        supabase
+          .from('referrals')
+          .update({
+            status: 'rejected',
+            reviewed_by: user?.id ?? null,
+            updated_at: nowIso,
+          })
+          .eq('id', row.id)
+          .select(),
+        'Referrals'
+      );
 
-  const handleOpenRewardModal = (row: ReferralRow) => {
-    setRewardTarget(row);
-    setRewardCreditInput(
-      String(
-        row.reward_credit_inr > 0
-          ? row.reward_credit_inr
-          : onboardingAndReferrals.default_referral_credit_inr || 100
-      )
-    );
-    setRewardNoteInput(row.reward_note || 'Verified referral reward credit');
-  };
+      if (error) {
+        notify('error', error.message);
+        return;
+      }
 
-  const handleConfirmReward = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!rewardTarget) return;
-    const creditNum = Math.max(0, Math.round(Number(rewardCreditInput) || 0));
-    await handleUpdateReferralStatus(
-      rewardTarget,
-      'rewarded',
-      creditNum,
-      rewardNoteInput
-    );
-    setRewardTarget(null);
+      notify(
+        'success',
+        `Referral ${row.referral_code_used} rejected. No reward was sent.`
+      );
+      await fetchReferrals();
+    } catch (err) {
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Could not reject referral.'
+      );
+    } finally {
+      setIsMutatingId(null);
+    }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
@@ -564,49 +806,61 @@ export function ReferralsTrackingPanel({
           .replace(/[^A-Z0-9_-]/g, ''),
         partner_bonus_days: Math.max(
           0,
-          Math.round(Number(rewardConfigDraft.partner_bonus_days) || 0)
+          Math.min(365, Math.round(Number(rewardConfigDraft.partner_bonus_days) || 0))
         ),
       };
 
       if (onSavePlatformSetting) {
-        await onSavePlatformSetting(
+        const okReward = await onSavePlatformSetting(
           'referral_reward_config',
           cleanRewardConfig,
-          'Referral reward automation mode saved!'
+          'Referral reward mode updated.'
         );
-        await onSavePlatformSetting(
+        const okPolicy = await onSavePlatformSetting(
           'onboarding_and_referrals',
           cleanPayload,
-          'Onboarding fees & referral policy saved and applied live!'
+          'Referral reward settings saved!'
         );
+        if (okReward && okPolicy) {
+          showToast({
+            type: 'success',
+            text:
+              cleanRewardConfig.mode === 'auto'
+                ? 'Saved — automatic referral rewards are now active.'
+                : 'Saved — referral rewards require manual approval.',
+          });
+        }
       } else {
         const nowIso = new Date().toISOString();
-        const { error } = await guardWrite(supabase.from('platform_settings').upsert(
-          [
-            {
-              key: 'onboarding_and_referrals',
-              value: cleanPayload,
-              updated_by: user?.id ?? null,
-              updated_at: nowIso,
-            },
-            {
-              key: 'referral_reward_config',
-              value: cleanRewardConfig,
-              updated_by: user?.id ?? null,
-              updated_at: nowIso,
-            },
-          ],
-          { onConflict: 'key' }
-        ).select(), 'Platform settings');
+        const { error } = await guardWrite(
+          supabase
+            .from('platform_settings')
+            .upsert(
+              [
+                {
+                  key: 'onboarding_and_referrals',
+                  value: cleanPayload,
+                  updated_by: user?.id ?? null,
+                  updated_at: nowIso,
+                },
+                {
+                  key: 'referral_reward_config',
+                  value: cleanRewardConfig,
+                  updated_by: user?.id ?? null,
+                  updated_at: nowIso,
+                },
+              ],
+              { onConflict: 'key' }
+            )
+            .select(),
+          'Platform settings'
+        );
         if (error) {
-          setStatus('error', error.message);
-          onNotice?.({ type: 'error', text: error.message });
+          notify('error', error.message);
           return;
         }
         await refreshConfig(true);
-        const msg = 'Onboarding fees & referral reward settings saved!';
-        setStatus('success', msg);
-        onNotice?.({ type: 'success', text: msg });
+        notify('success', 'Referral reward settings saved and applied live!');
       }
     } finally {
       setIsSavingSettings(false);
@@ -625,11 +879,11 @@ export function ReferralsTrackingPanel({
             <div className="flex items-center gap-2">
               <Gift className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
               <h3 className="text-sm font-extrabold tracking-tight text-[var(--ps-text)] truncate">
-                Referrals &amp; Invite Tracking Desk
+                Referrals &amp; Rewards
               </h3>
             </div>
             <p className="text-xs text-[var(--ps-text-muted)] mt-0.5">
-              Verify referred sign-ups, partner/driver invites, reward credits, and top community ambassadors.
+              Track customer and partner invites, configure reward rules, and approve payouts in one tap.
             </p>
           </div>
           <button
@@ -647,12 +901,28 @@ export function ReferralsTrackingPanel({
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
           {[
-            { label: 'Total Invites', value: String(kpis.total), tone: 'text-[var(--ps-text)]' },
-            { label: 'Pending', value: String(kpis.pending), tone: 'text-[var(--ps-accent)]' },
-            { label: 'Qualified', value: String(kpis.qualified), tone: 'text-sky-600 dark:text-sky-400' },
-            { label: 'Rewarded', value: String(kpis.rewarded), tone: 'text-emerald-600 dark:text-emerald-400' },
             {
-              label: 'Credits Issued',
+              label: 'Total Invites',
+              value: String(kpis.total),
+              tone: 'text-[var(--ps-text)]',
+            },
+            {
+              label: 'Pending',
+              value: String(kpis.pending),
+              tone: 'text-[var(--ps-accent)]',
+            },
+            {
+              label: 'Qualified',
+              value: String(kpis.qualified),
+              tone: 'text-sky-600 dark:text-sky-400',
+            },
+            {
+              label: 'Rewarded',
+              value: String(kpis.rewarded),
+              tone: 'text-emerald-600 dark:text-emerald-400',
+            },
+            {
+              label: 'Credits Sent',
               value: `₹${kpis.totalCredit.toLocaleString('en-IN')}`,
               tone: 'text-amber-700 dark:text-amber-300',
             },
@@ -677,7 +947,7 @@ export function ReferralsTrackingPanel({
           <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
               <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-              <span>Top Referrers</span>
+              <span>Top Community Referrers</span>
             </div>
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
               {kpis.topReferrers.map((entry, idx) => {
@@ -692,7 +962,7 @@ export function ReferralsTrackingPanel({
                         #{idx + 1}
                       </span>
                       <span className="text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
-                        {entry.qualifiedOrRewarded}/{entry.total} qual.
+                        {entry.completed}/{entry.total} completed
                       </span>
                     </div>
                     <p className="text-xs font-bold text-[var(--ps-text)] truncate mt-0.5">
@@ -711,25 +981,26 @@ export function ReferralsTrackingPanel({
         )}
       </div>
 
-      {/* Super-Admin Only: Onboarding Fees & Referral Policy Editor */}
+      {/* Super-Admin Only: Plain-English Reward Settings Card */}
       {isSuperAdmin && (
         <form
           onSubmit={handleSaveSettings}
           data-testid="superadmin-onboarding-referral-settings"
-          className="rounded-2xl border border-[var(--ps-accent)]/35 bg-[var(--ps-surface)] p-4 space-y-3.5"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
             <div className="flex items-center gap-2 min-w-0">
               <Settings2 className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
               <div className="min-w-0">
                 <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
-                  Referral Program &amp; Onboarding Registration Fees
+                  Reward Settings
                 </h4>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Disclosed transparently on /onboarding before users submit applications.
+                  Choose manual review or automatic rewards, and set what customers and partners receive.
                 </p>
               </div>
             </div>
+
             <button
               type="button"
               onClick={() =>
@@ -738,7 +1009,7 @@ export function ReferralsTrackingPanel({
                   referrals_enabled: !prev.referrals_enabled,
                 }))
               }
-              className={`h-8 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              className={`h-8 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
                 settingsDraft.referrals_enabled
                   ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                   : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
@@ -750,169 +1021,52 @@ export function ReferralsTrackingPanel({
                 <ToggleLeft className="w-4 h-4" />
               )}
               <span>
-                Referrals {settingsDraft.referrals_enabled ? 'Enabled' : 'Paused'}
+                Referrals {settingsDraft.referrals_enabled ? 'Active' : 'Paused'}
               </span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="space-y-1">
-              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
-                Business Reg. Fee (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={settingsDraft.business_registration_fee_inr}
-                onChange={(e) =>
-                  setSettingsDraft((prev) => ({
-                    ...prev,
-                    business_registration_fee_inr: Number(e.target.value) || 0,
-                  }))
-                }
-                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-mono text-[var(--ps-text)]"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
-                Driver Reg. Fee (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={settingsDraft.driver_registration_fee_inr}
-                onChange={(e) =>
-                  setSettingsDraft((prev) => ({
-                    ...prev,
-                    driver_registration_fee_inr: Number(e.target.value) || 0,
-                  }))
-                }
-                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-mono text-[var(--ps-text)]"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
-                Advertiser Reg. Fee (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={settingsDraft.advertiser_registration_fee_inr}
-                onChange={(e) =>
-                  setSettingsDraft((prev) => ({
-                    ...prev,
-                    advertiser_registration_fee_inr:
-                      Number(e.target.value) || 0,
-                  }))
-                }
-                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-mono text-[var(--ps-text)]"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
-                Default Referral Credit (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={settingsDraft.default_referral_credit_inr}
-                onChange={(e) =>
-                  setSettingsDraft((prev) => ({
-                    ...prev,
-                    default_referral_credit_inr: Number(e.target.value) || 0,
-                  }))
-                }
-                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-mono text-[var(--ps-text)]"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
-                Registration Fee Disclosure Note
-              </label>
-              <input
-                type="text"
-                value={settingsDraft.registration_fee_note}
-                onChange={(e) =>
-                  setSettingsDraft((prev) => ({
-                    ...prev,
-                    registration_fee_note: e.target.value,
-                  }))
-                }
-                placeholder="One-time onboarding & manual KYC verification charge payable only after approval."
-                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)]"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
-                Referral Reward Summary (Shown to Users)
-              </label>
-              <input
-                type="text"
-                value={settingsDraft.referral_reward_summary}
-                onChange={(e) =>
-                  setSettingsDraft((prev) => ({
-                    ...prev,
-                    referral_reward_summary: e.target.value,
-                  }))
-                }
-                placeholder="Invite friends, local shops, or drivers to DD oodle and earn verified community rewards."
-                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)]"
-              />
-            </div>
-          </div>
-
-          {/* Phase I-2: Superadmin Manual vs. Auto Referral Reward Mode */}
+          {/* Manual Approval vs Automatic Rewards */}
           <div
             data-testid="superadmin-referral-reward-mode"
-            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/80 p-3.5 space-y-3"
+            className="space-y-2"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-xs font-extrabold text-[var(--ps-text)]">
-                  Referral Reward Fulfillment Mode
-                </p>
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Choose whether admins grant rewards manually or auto-issue rewards on first paid order / partner KYC approval.
-                </p>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                Approval Mode
+              </span>
               <span
-                className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
                   rewardConfigDraft.mode === 'auto'
                     ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                    : 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                    : 'border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]'
                 }`}
               >
                 {rewardConfigDraft.mode === 'auto'
-                  ? 'Auto Rewarding'
-                  : 'Manual Queue (Default)'}
+                  ? 'Automatic Rewards On'
+                  : 'Manual Approval'}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 data-testid="referral-mode-manual-btn"
                 onClick={() =>
                   setRewardConfigDraft((prev) => ({ ...prev, mode: 'manual' }))
                 }
-                className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                className={`rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                   rewardConfigDraft.mode === 'manual'
                     ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                 }`}
               >
-                <span className="block text-xs font-extrabold">
-                  Manual Rewarding (Default)
-                </span>
-                <span className="block text-[10px] opacity-85 mt-0.5">
-                  Admin reviews qualified referrals below and grants rewards manually.
+                <div className="flex items-center gap-1.5">
+                  <UserCheck className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                  <span className="text-xs font-extrabold">Manual Approval</span>
+                </div>
+                <span className="block text-[11px] text-[var(--ps-text-muted)] mt-0.5">
+                  Review each referral before sending rewards.
                 </span>
               </button>
 
@@ -922,71 +1076,232 @@ export function ReferralsTrackingPanel({
                 onClick={() =>
                   setRewardConfigDraft((prev) => ({ ...prev, mode: 'auto' }))
                 }
-                className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                className={`rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                   rewardConfigDraft.mode === 'auto'
-                    ? 'border-emerald-600 bg-emerald-500/10 text-[var(--ps-text)]'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    ? 'border-emerald-500 bg-emerald-500/10 text-[var(--ps-text)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                 }`}
               >
-                <span className="block text-xs font-extrabold">
-                  Auto Rewarding
-                </span>
-                <span className="block text-[10px] opacity-85 mt-0.5">
-                  Automatically grants promo code / bonus days on first paid order or KYC approval.
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="text-xs font-extrabold">
+                    Automatic Rewards
+                  </span>
+                </div>
+                <span className="block text-[11px] text-[var(--ps-text-muted)] mt-0.5">
+                  Reward customers and partners automatically as soon as their invite completes a milestone.
                 </span>
               </button>
             </div>
+          </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div className="space-y-1">
-                <label className="block text-[11px] font-bold text-[var(--ps-text)]">
-                  Customer Reward Promo Code (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={rewardConfigDraft.customer_reward_promo_code}
-                  onChange={(e) =>
-                    setRewardConfigDraft((prev) => ({
-                      ...prev,
-                      customer_reward_promo_code: e.target.value
-                        .toUpperCase()
-                        .slice(0, 32),
-                    }))
-                  }
-                  placeholder="e.g. REFREWARD50"
-                  data-testid="referral-auto-promo-code-input"
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono uppercase text-[var(--ps-text)]"
-                />
-              </div>
+          {/* Customer Reward & Partner Bonus */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                Customer Reward · Promo Code
+              </label>
+              <CustomSelectModal
+                value={rewardConfigDraft.customer_reward_promo_code}
+                onChange={(val) =>
+                  setRewardConfigDraft((prev) => ({
+                    ...prev,
+                    customer_reward_promo_code: val.toUpperCase(),
+                  }))
+                }
+                options={promoSelectOptions}
+                placeholder="Pick an active promo code…"
+                label="Choose Customer Reward Promo Code"
+                hideLabel
+                testId="referral-auto-promo-code-input"
+                triggerClassName="h-9"
+              />
+              <p className="text-[10px] text-[var(--ps-text-muted)]">
+                Sent to customers when their invited friend completes a first paid order.
+              </p>
+            </div>
 
-              <div className="space-y-1">
-                <label className="block text-[11px] font-bold text-[var(--ps-text)]">
-                  Partner Bonus Plan Days (On KYC Approval)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={365}
-                  value={rewardConfigDraft.partner_bonus_days}
-                  onChange={(e) =>
-                    setRewardConfigDraft((prev) => ({
-                      ...prev,
-                      partner_bonus_days: Math.max(
-                        0,
-                        Math.min(365, Math.round(Number(e.target.value) || 0))
-                      ),
-                    }))
-                  }
-                  data-testid="referral-auto-partner-days-input"
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono text-[var(--ps-text)]"
-                />
-              </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                Customer Reward · Credit Amount (₹)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={settingsDraft.default_referral_credit_inr}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({
+                    ...prev,
+                    default_referral_credit_inr: Math.max(
+                      0,
+                      Math.round(Number(e.target.value) || 0)
+                    ),
+                  }))
+                }
+                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-mono text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              />
+              <p className="text-[10px] text-[var(--ps-text-muted)]">
+                Optional wallet credit amount (set to 0 if rewarding via promo code only).
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                Partner Bonus · Extra Plan Days
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={365}
+                value={rewardConfigDraft.partner_bonus_days}
+                onChange={(e) =>
+                  setRewardConfigDraft((prev) => ({
+                    ...prev,
+                    partner_bonus_days: Math.max(
+                      0,
+                      Math.min(365, Math.round(Number(e.target.value) || 0))
+                    ),
+                  }))
+                }
+                data-testid="referral-auto-partner-days-input"
+                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-mono text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              />
+              <p className="text-[10px] text-[var(--ps-text-muted)]">
+                Extra subscription days added when an invited partner gets approved.
+              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          {/* Collapsible Partner Registration Fees & Public Summary */}
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/60">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedFees((prev) => !prev)}
+              className="w-full h-9 px-3 flex items-center justify-between text-xs font-bold text-[var(--ps-text)] cursor-pointer hover:bg-[var(--ps-surface-alt)]/50 rounded-xl transition-colors"
+            >
+              <span>Partner Registration Fees &amp; Invite Message Copy</span>
+              {showAdvancedFees ? (
+                <ChevronUp className="w-4 h-4 text-[var(--ps-text-muted)]" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[var(--ps-text-muted)]" />
+              )}
+            </button>
+
+            <AnimatePresence initial={false}>
+              {showAdvancedFees && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  className="overflow-hidden"
+                >
+                  <div className="px-3 pb-3 pt-1 space-y-3 border-t border-[var(--ps-border)]">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                          Business Sign-Up Fee (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={settingsDraft.business_registration_fee_inr}
+                          onChange={(e) =>
+                            setSettingsDraft((prev) => ({
+                              ...prev,
+                              business_registration_fee_inr:
+                                Number(e.target.value) || 0,
+                            }))
+                          }
+                          className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono text-[var(--ps-text)]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                          Driver Sign-Up Fee (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={settingsDraft.driver_registration_fee_inr}
+                          onChange={(e) =>
+                            setSettingsDraft((prev) => ({
+                              ...prev,
+                              driver_registration_fee_inr:
+                                Number(e.target.value) || 0,
+                            }))
+                          }
+                          className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono text-[var(--ps-text)]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                          Advertiser Sign-Up Fee (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={settingsDraft.advertiser_registration_fee_inr}
+                          onChange={(e) =>
+                            setSettingsDraft((prev) => ({
+                              ...prev,
+                              advertiser_registration_fee_inr:
+                                Number(e.target.value) || 0,
+                            }))
+                          }
+                          className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono text-[var(--ps-text)]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                          Fee Explanation Note
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.registration_fee_note}
+                          onChange={(e) =>
+                            setSettingsDraft((prev) => ({
+                              ...prev,
+                              registration_fee_note: e.target.value,
+                            }))
+                          }
+                          placeholder="One-time partner verification fee payable only after approval."
+                          className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs text-[var(--ps-text)]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[var(--ps-text)]">
+                          Invite Reward Description (Shown to Users)
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.referral_reward_summary}
+                          onChange={(e) =>
+                            setSettingsDraft((prev) => ({
+                              ...prev,
+                              referral_reward_summary: e.target.value,
+                            }))
+                          }
+                          placeholder="Invite friends, local shops, or drivers and earn rewards when they complete their first milestone."
+                          className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs text-[var(--ps-text)]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <span className="text-[11px] text-[var(--ps-text-muted)]">
-              Changes apply immediately to `/onboarding`, `/profile`, and WhatsApp handoff notices.
+              Changes take effect immediately for all customer and partner invite links.
             </span>
             <button
               type="submit"
@@ -999,14 +1314,26 @@ export function ReferralsTrackingPanel({
               ) : (
                 <Save className="w-3.5 h-3.5" />
               )}
-              <span>Save &amp; Apply</span>
+              <span>Save Settings</span>
             </button>
           </div>
         </form>
       )}
 
-      {/* Search + Filters + Table */}
-      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-3">
+      {/* Referral Activity Queue */}
+      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
+            <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
+              Referral Activity Queue
+            </h4>
+          </div>
+          <span className="text-[11px] font-semibold text-[var(--ps-text-muted)] tabular-nums">
+            Showing {filteredReferrals.length} of {referrals.length}
+          </span>
+        </div>
+
         <WorkspaceTableToolbar>
           <div className="relative w-full min-w-0 sm:flex-1 sm:min-w-[200px]">
             <Search className="w-3.5 h-3.5 text-[var(--ps-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1014,7 +1341,7 @@ export function ReferralsTrackingPanel({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search referral code, referrer, invited user, or hub…"
+              placeholder="Search referrer, invitee, invite code, or hub…"
               data-testid="referrals-search-input"
               className="w-full h-9 pl-9 pr-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
             />
@@ -1027,26 +1354,39 @@ export function ReferralsTrackingPanel({
                 onChange={setHubFilter}
                 options={hubFilterOptions}
                 placeholder="Filter by Hub"
+                label="Filter by Hub"
+                hideLabel
+                triggerClassName="h-9"
               />
             </div>
           )}
         </WorkspaceTableToolbar>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 max-w-full">
-          {STATUS_FILTERS.map((opt) => {
+        {/* Wrapping Status Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {statusFilters.map((opt) => {
             const active = statusFilter === opt.id;
             return (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setStatusFilter(opt.id)}
-                className={`h-7 px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                className={`h-8 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
                     : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
                 }`}
               >
-                {opt.label}
+                <span>{opt.label}</span>
+                <span
+                  className={`text-[10px] tabular-nums px-1.5 py-0.2 rounded-md ${
+                    active
+                      ? 'bg-white/20 text-[var(--ps-accent-fg)]'
+                      : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {opt.count}
+                </span>
               </button>
             );
           })}
@@ -1059,265 +1399,306 @@ export function ReferralsTrackingPanel({
           </div>
         )}
 
-        <ResponsiveTableScroll minWidthClass="min-w-[820px]">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[var(--ps-border)] text-[10px] uppercase tracking-wider text-[var(--ps-text-muted)] bg-[var(--ps-bg)]/70">
-                <th className="py-2.5 px-3 font-bold">Code &amp; Date</th>
-                <th className="py-2.5 px-3 font-bold">Referrer</th>
-                <th className="py-2.5 px-3 font-bold">Invited User</th>
-                <th className="py-2.5 px-3 font-bold">Type &amp; Hub</th>
-                <th className="py-2.5 px-3 font-bold">Status &amp; Credit</th>
-                <th className="py-2.5 px-3 font-bold text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--ps-border)]">
-              {isLoading ? (
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="py-10 text-center text-[var(--ps-text-muted)]"
+        {/* Loading / Empty states */}
+        {isLoading ? (
+          <div className="py-10 text-center text-xs text-[var(--ps-text-muted)]">
+            <Loader2 className="w-5 h-5 animate-spin mx-auto mb-1.5" />
+            Loading referral activity…
+          </div>
+        ) : filteredReferrals.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)]/50 py-10 px-4 text-center space-y-1">
+            <Gift className="w-6 h-6 mx-auto text-[var(--ps-text-muted)] opacity-70" />
+            <p className="text-xs font-bold text-[var(--ps-text)]">
+              No referrals match your filters
+            </p>
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
+              New customer and partner invites will appear here as soon as someone uses an invite code.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Mobile Card Queue */}
+            <div className="space-y-2.5 md:hidden">
+              {filteredReferrals.map((row) => {
+                const referrer = getProfileLabel(row.referrer_id);
+                const invitee = getProfileLabel(row.referred_user_id);
+                const pill = getReferralStatusPill(row.status);
+                const typeInfo = getTypeDisplay(row.referral_type);
+                const planned = getPlannedRewardDetails(row);
+                const hubName = row.hub_id
+                  ? hubMap.get(row.hub_id)?.name || 'Hub'
+                  : 'All Hubs';
+                const isBusy = isMutatingId === row.id;
+                const canAct =
+                  row.status === 'pending' ||
+                  row.status === 'qualified' ||
+                  row.status === 'flagged';
+
+                return (
+                  <div
+                    key={row.id}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5"
                   >
-                    <Loader2 className="w-5 h-5 animate-spin mx-auto mb-1.5" />
-                    Loading referrals…
-                  </td>
-                </tr>
-              ) : filteredReferrals.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="py-10 text-center text-[var(--ps-text-muted)]"
-                  >
-                    No referral records match the current filters.
-                  </td>
-                </tr>
-              ) : (
-                filteredReferrals.map((row) => {
-                  const referrer = getProfileLabel(row.referrer_id);
-                  const referred = getProfileLabel(row.referred_user_id);
-                  const pill = getReferralStatusPill(row.status);
-                  const hubName = row.hub_id
-                    ? hubMap.get(row.hub_id)?.name || 'Hub'
-                    : 'Global';
-                  const isBusy = isMutatingId === row.id;
-
-                  return (
-                    <tr
-                      key={row.id}
-                      className="hover:bg-[var(--ps-surface-alt)]/50 transition-colors"
-                    >
-                      <td className="py-2.5 px-3 align-top whitespace-nowrap">
-                        <div className="font-mono font-bold text-[var(--ps-accent)]">
-                          {row.referral_code_used}
-                        </div>
-                        <div className="text-[10px] text-[var(--ps-text-muted)] mt-0.5 tabular-nums">
-                          {new Date(row.created_at).toLocaleDateString('en-IN', {
-                            day: '2-digit',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
-                        </div>
-                      </td>
-
-                      <td className="py-2.5 px-3 align-top max-w-[180px]">
-                        <div className="font-bold text-[var(--ps-text)] truncate">
-                          {referrer.title}
-                        </div>
-                        {referrer.sub && (
-                          <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
-                            {referrer.sub}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="py-2.5 px-3 align-top max-w-[180px]">
-                        <div className="font-semibold text-[var(--ps-text)] truncate">
-                          {referred.title}
-                        </div>
-                        {referred.sub && (
-                          <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
-                            {referred.sub}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="py-2.5 px-3 align-top whitespace-nowrap">
-                        <div className="font-semibold text-[var(--ps-text)]">
-                          {TYPE_LABELS[row.referral_type] || row.referral_type}
-                        </div>
-                        <div className="text-[10px] text-[var(--ps-text-muted)]">
-                          {hubName}
-                        </div>
-                      </td>
-
-                      <td className="py-2.5 px-3 align-top">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${pill.cls}`}
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold ${typeInfo.badgeCls}`}
                           >
-                            {pill.label}
+                            {typeInfo.kind} · {typeInfo.sublabel}
                           </span>
-                          {row.reward_credit_inr > 0 && (
-                            <span className="inline-flex items-center gap-0.5 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300">
-                              <Coins className="w-3 h-3" />₹
-                              {row.reward_credit_inr}
-                            </span>
-                          )}
+                          <span className="font-mono text-[11px] font-bold text-[var(--ps-accent)]">
+                            {row.referral_code_used}
+                          </span>
                         </div>
-                        {row.reward_note && (
-                          <p className="text-[10px] text-[var(--ps-text-muted)] mt-0.5 max-w-[180px] truncate">
-                            {row.reward_note}
+                        <p className="text-[10px] text-[var(--ps-text-muted)] mt-0.5">
+                          {hubName} · {formatDateShort(row.created_at)}
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${pill.cls}`}
+                      >
+                        {pill.label}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="min-w-0 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1.5">
+                        <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                          Referrer
+                        </p>
+                        <p className="font-bold text-[var(--ps-text)] truncate">
+                          {referrer.title}
+                        </p>
+                        {referrer.sub && (
+                          <p className="text-[10px] text-[var(--ps-text-muted)] truncate">
+                            {referrer.sub}
                           </p>
                         )}
-                      </td>
+                      </div>
 
-                      <td className="py-2.5 px-3 align-top text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          {row.status === 'pending' && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleQuickQualify(row)}
-                              className="h-7 px-2 rounded-lg border border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[11px] font-bold inline-flex items-center gap-1 hover:bg-sky-500/20 disabled:opacity-50 cursor-pointer"
-                            >
-                              <CheckCircle2 className="w-3 h-3" />
-                              <span>Qualify</span>
-                            </button>
-                          )}
+                      <div className="min-w-0 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1.5">
+                        <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                          Invitee
+                        </p>
+                        <p className="font-semibold text-[var(--ps-text)] truncate">
+                          {invitee.title}
+                        </p>
+                        {invitee.sub && (
+                          <p className="text-[10px] text-[var(--ps-text-muted)] truncate">
+                            {invitee.sub}
+                          </p>
+                        )}
+                      </div>
+                    </div>
 
-                          {(row.status === 'pending' ||
-                            row.status === 'qualified') && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleOpenRewardModal(row)}
-                              className="h-7 px-2 rounded-lg bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-                            >
-                              <Award className="w-3 h-3" />
-                              <span>Reward</span>
-                            </button>
-                          )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <MilestoneStepper
+                        type={row.referral_type}
+                        status={row.status}
+                      />
+                      <span className="text-[11px] font-semibold text-[var(--ps-text)]">
+                        {row.status === 'rewarded' ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {row.reward_credit_inr > 0
+                              ? `₹${row.reward_credit_inr}`
+                              : row.reward_note || 'Rewarded'}
+                          </span>
+                        ) : (
+                          <span className="text-[var(--ps-text-muted)]">
+                            {planned.summary}
+                          </span>
+                        )}
+                      </span>
+                    </div>
 
-                          {row.status !== 'rejected' && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleQuickFlagReject(
-                                  row,
-                                  row.status === 'flagged'
-                                    ? 'rejected'
-                                    : 'flagged'
-                                )
-                              }
-                              className="h-7 px-2 rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-[11px] font-bold inline-flex items-center gap-1 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
-                            >
-                              <Flag className="w-3 h-3" />
-                              <span>
-                                {row.status === 'flagged' ? 'Reject' : 'Flag'}
-                              </span>
-                            </button>
+                    {canAct && (
+                      <div className="flex items-center gap-2 pt-1 border-t border-[var(--ps-border)]">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleApproveAndReward(row)}
+                          className="flex-1 h-8 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Award className="w-3.5 h-3.5" />
                           )}
-                        </div>
-                      </td>
+                          <span>Approve &amp; Send Reward</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleRejectReferral(row)}
+                          className="h-8 px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-bold inline-flex items-center gap-1 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Compact Table */}
+            <div className="hidden md:block">
+              <ResponsiveTableScroll minWidthClass="min-w-[880px]">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--ps-border)] text-[10px] uppercase tracking-wider text-[var(--ps-text-muted)] bg-[var(--ps-bg)]/70">
+                      <th className="py-2.5 px-3 font-bold">Referrer</th>
+                      <th className="py-2.5 px-3 font-bold">Invitee</th>
+                      <th className="py-2.5 px-3 font-bold">Type</th>
+                      <th className="py-2.5 px-3 font-bold">
+                        Milestone Progress
+                      </th>
+                      <th className="py-2.5 px-3 font-bold">Reward &amp; Status</th>
+                      <th className="py-2.5 px-3 font-bold text-right">
+                        Actions
+                      </th>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </ResponsiveTableScroll>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--ps-border)]">
+                    {filteredReferrals.map((row) => {
+                      const referrer = getProfileLabel(row.referrer_id);
+                      const invitee = getProfileLabel(row.referred_user_id);
+                      const pill = getReferralStatusPill(row.status);
+                      const typeInfo = getTypeDisplay(row.referral_type);
+                      const planned = getPlannedRewardDetails(row);
+                      const hubName = row.hub_id
+                        ? hubMap.get(row.hub_id)?.name || 'Hub'
+                        : 'All Hubs';
+                      const isBusy = isMutatingId === row.id;
+                      const canAct =
+                        row.status === 'pending' ||
+                        row.status === 'qualified' ||
+                        row.status === 'flagged';
+
+                      return (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-[var(--ps-surface-alt)]/45 transition-colors"
+                        >
+                          <td className="py-2.5 px-3 align-top max-w-[180px]">
+                            <div className="font-bold text-[var(--ps-text)] truncate">
+                              {referrer.title}
+                            </div>
+                            {referrer.sub && (
+                              <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
+                                {referrer.sub}
+                              </div>
+                            )}
+                            <div className="text-[10px] font-mono font-bold text-[var(--ps-accent)] mt-0.5">
+                              {row.referral_code_used}
+                            </div>
+                          </td>
+
+                          <td className="py-2.5 px-3 align-top max-w-[180px]">
+                            <div className="font-semibold text-[var(--ps-text)] truncate">
+                              {invitee.title}
+                            </div>
+                            {invitee.sub && (
+                              <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
+                                {invitee.sub}
+                              </div>
+                            )}
+                            <div className="text-[10px] text-[var(--ps-text-muted)] tabular-nums mt-0.5">
+                              {formatDateShort(row.created_at)}
+                            </div>
+                          </td>
+
+                          <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold ${typeInfo.badgeCls}`}
+                            >
+                              {typeInfo.kind}
+                            </span>
+                            <div className="text-[10px] text-[var(--ps-text-muted)] mt-0.5">
+                              {typeInfo.sublabel} · {hubName}
+                            </div>
+                          </td>
+
+                          <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                            <MilestoneStepper
+                              type={row.referral_type}
+                              status={row.status}
+                            />
+                          </td>
+
+                          <td className="py-2.5 px-3 align-top max-w-[210px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${pill.cls}`}
+                              >
+                                {pill.label}
+                              </span>
+                              {row.status === 'rewarded' &&
+                                row.reward_credit_inr > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                                    <Coins className="w-3 h-3" />₹
+                                    {row.reward_credit_inr}
+                                  </span>
+                                )}
+                            </div>
+                            <p className="text-[10px] text-[var(--ps-text-muted)] mt-0.5 truncate">
+                              {row.status === 'rewarded'
+                                ? row.reward_note || 'Reward sent'
+                                : row.status === 'rejected'
+                                  ? 'No reward issued'
+                                  : planned.summary}
+                            </p>
+                          </td>
+
+                          <td className="py-2.5 px-3 align-top text-right whitespace-nowrap">
+                            {canAct ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleApproveAndReward(row)
+                                  }
+                                  className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {isBusy ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Award className="w-3 h-3" />
+                                  )}
+                                  <span>Approve &amp; Send Reward</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleRejectReferral(row)}
+                                  className="h-8 px-2.5 rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-[11px] font-bold inline-flex items-center gap-1 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                                >
+                                  <XCircle className="w-3 h-3" />
+                                  <span>Reject</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-[var(--ps-text-muted)]">
+                                {row.status === 'rewarded'
+                                  ? 'Completed'
+                                  : 'Closed'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </ResponsiveTableScroll>
+            </div>
+          </>
+        )}
       </div>
-
-      {/* Reward Credit Modal (z-[90]) */}
-      {rewardTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Issue Referral Reward Credit"
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
-          onClick={() => setRewardTarget(null)}
-        >
-          <form
-            onSubmit={handleConfirmReward}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-                <h4 className="text-sm font-extrabold">
-                  Mark Referral Rewarded
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRewardTarget(null)}
-                className="h-7 w-7 rounded-lg border border-[var(--ps-border)] inline-flex items-center justify-center text-[var(--ps-text-muted)] cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <p className="text-xs text-[var(--ps-text-muted)]">
-              Issuing reward for code{' '}
-              <strong className="font-mono text-[var(--ps-text)]">
-                {rewardTarget.referral_code_used}
-              </strong>{' '}
-              (Referrer: {getProfileLabel(rewardTarget.referrer_id).title}).
-            </p>
-
-            <div className="space-y-1">
-              <label className="block text-xs font-bold text-[var(--ps-text)]">
-                Reward Credit Amount (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                required
-                value={rewardCreditInput}
-                onChange={(e) => setRewardCreditInput(e.target.value)}
-                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-mono text-[var(--ps-text)]"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-xs font-bold text-[var(--ps-text)]">
-                Reward Note / Payout Reference
-              </label>
-              <input
-                type="text"
-                value={rewardNoteInput}
-                onChange={(e) => setRewardNoteInput(e.target.value)}
-                placeholder="e.g., Bulletin wallet credit / UPI payout ref"
-                className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)]"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setRewardTarget(null)}
-                className="h-9 px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isMutatingId === rewardTarget.id}
-                className="h-9 px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-              >
-                {isMutatingId === rewardTarget.id ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Award className="w-3.5 h-3.5" />
-                )}
-                <span>Confirm Reward</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {confirmModal}
     </div>

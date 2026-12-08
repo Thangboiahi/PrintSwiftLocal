@@ -5,30 +5,28 @@ import {
   CalendarPlus,
   Clock,
   Crown,
+  Layers,
+  PauseCircle,
+  PlayCircle,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { FormModal } from '@/components/ui/FormModal';
-import { CustomSelect } from '@/components/ui/CustomSelect';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
-import {
-  ENTITLEMENT_FEATURE_META,
-  FREE_BASELINE_ENTITLEMENTS,
-  mergeEntitlements,
-  normalizePlanEntitlements,
-  type EntitlementFeatureKey,
-  type PlanEntitlements,
-  type PlanEntitlementsOverride,
-} from '@/lib/subscriptions/entitlements';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import {
   ManualSubscriptionModal,
+  type ManualSubscriptionModeTab,
   type ManualSubscriptionTargetUser,
 } from '@/components/workspaces/superadmin/ManualSubscriptionModal';
 
@@ -42,32 +40,69 @@ type SubscriptionStatus =
   | 'paused'
   | 'pending_payment';
 
-interface SubscriberRow {
-  id: string;
-  user_id: string;
-  user_name: string;
-  user_email: string;
-  user_role: string;
-  user_trial_used_at: string | null;
-  plan_id: string | null;
-  plan_title: string;
-  plan_entitlements: PlanEntitlements;
-  status: SubscriptionStatus;
-  starts_at: string | null;
-  ends_at: string | null;
-  entitlements_snapshot: PlanEntitlements;
-  custom_overrides: PlanEntitlementsOverride;
-  admin_notes: string;
-  updated_at: string | null;
-}
+type CustomerFilterKey =
+  | 'all'
+  | 'active'
+  | 'trialing'
+  | 'expiring_soon'
+  | 'has_addons'
+  | 'suspended'
+  | 'expired';
 
-interface PlanOption {
+interface PlanCatalogItem {
   id: string;
   title: string;
   slug: string;
   duration_days: number;
+  billing_cycle: string | null;
   price_inr: number;
-  entitlements: PlanEntitlements;
+  is_addon: boolean;
+  is_default_free: boolean;
+  entitlements: Record<string, unknown>;
+  limits: Record<string, unknown>;
+  features: Record<string, unknown>;
+}
+
+interface RawSubscriptionRecord {
+  id: string;
+  user_id: string;
+  plan_id: string | null;
+  plan_title: string;
+  plan_billing_cycle: string;
+  plan_duration_days: number;
+  plan_price_inr: number;
+  is_addon: boolean;
+  is_default_free: boolean;
+  status: SubscriptionStatus;
+  starts_at: string | null;
+  ends_at: string | null;
+  parent_subscription_id: string | null;
+  stack_quantity: number;
+  listing_id: string | null;
+  entitlements_snapshot: Record<string, unknown>;
+  raw_overrides: Record<string, unknown>;
+  override_expires_at: string | null;
+  admin_notes: string;
+  updated_at: string | null;
+  plan_entitlements: Record<string, unknown>;
+  plan_limits: Record<string, unknown>;
+  plan_features: Record<string, unknown>;
+}
+
+interface GroupedCustomerCard {
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: string;
+  trialUsedAt: string | null;
+  baseSub: RawSubscriptionRecord | null;
+  activeAddons: RawSubscriptionRecord[];
+  allSubs: RawSubscriptionRecord[];
+  primaryStatus: 'active' | 'trialing' | 'expiring_soon' | 'suspended' | 'expired';
+  daysRemaining: number | null;
+  vipSummaryChips: string[];
+  vipExpiresAt: string | null;
 }
 
 interface SubscribersManagerProps {
@@ -77,42 +112,35 @@ interface SubscribersManagerProps {
   }) => void;
 }
 
-const STATUS_FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'trialing', label: 'Trialing' },
-  { id: 'active', label: 'Active' },
-  { id: 'pending', label: 'Pending' },
-  { id: 'suspended', label: 'Suspended' },
-  { id: 'expired', label: 'Expired' },
-  { id: 'cancelled', label: 'Cancelled' },
-] as const;
-
-const EDITABLE_STATUSES: Array<{ value: SubscriptionStatus; label: string }> = [
-  { value: 'trialing', label: 'Trialing' },
-  { value: 'active', label: 'Active' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'suspended', label: 'Suspended' },
-  { value: 'expired', label: 'Expired' },
-  { value: 'cancelled', label: 'Cancelled' },
-];
-
-function statusBadgeStyle(status: string): string {
-  switch (status) {
-    case 'trialing':
-      return 'border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-300';
-    case 'active':
-      return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
-    case 'suspended':
-      return 'border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300';
-    case 'cancelled':
-    case 'expired':
-      return 'border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300';
-    default:
-      return 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]';
-  }
+interface VipOverrideDraft {
+  max_listings: number | null;
+  max_real_estate_listings: number | null;
+  max_staff: number | null;
+  monthly_bulletins: number | null;
+  max_gallery_photos: number | null;
+  max_360_views: number | null;
+  max_marketplace_items: number | null;
+  max_menu_items: number | null;
+  max_bookable_resources: number | null;
+  can_use_pos: boolean;
+  print_order: boolean;
+  bookings: boolean;
+  pnd_dispatch: boolean;
 }
 
-function formatDateShort(iso: string | null): string {
+const CUSTOMER_FILTERS: Array<{ id: CustomerFilterKey; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'trialing', label: 'Trial' },
+  { id: 'expiring_soon', label: 'Expiring Soon' },
+  { id: 'has_addons', label: 'Has Add-Ons' },
+  { id: 'suspended', label: 'Suspended' },
+  { id: 'expired', label: 'Expired' },
+];
+
+const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+
+function formatDateShort(iso: string | null | undefined): string {
   if (!iso) return 'No expiry';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
@@ -123,54 +151,351 @@ function formatDateShort(iso: string | null): string {
   });
 }
 
-function formatRemainingDays(iso: string | null, status: string): string | null {
-  if (!iso) return null;
-  if (status !== 'trialing' && status !== 'active') return null;
-  const targetMs = new Date(iso).getTime();
-  if (Number.isNaN(targetMs)) return null;
-  const diffDays = Math.ceil((targetMs - Date.now()) / (24 * 60 * 60 * 1000));
-  if (diffDays <= 0) return 'Expired';
-  if (diffDays === 1) return '1d left';
-  return `${diffDays}d left`;
+function formatDayMonth(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
 }
 
-function toDateInputValue(iso: string | null): string {
+function toDateInputValue(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toISOString().slice(0, 10);
 }
 
-function computeExtendedEndsIso(
-  currentEndsAt: string | null,
-  days: number
-): string {
-  const nowMs = Date.now();
-  const existingMs = currentEndsAt ? new Date(currentEndsAt).getTime() : 0;
-  const baseMs = existingMs > nowMs ? existingMs : nowMs;
-  return new Date(baseMs + days * 24 * 60 * 60 * 1000).toISOString();
+function getDaysRemaining(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return Math.ceil((ms - Date.now()) / (24 * 60 * 60 * 1000));
 }
 
-// =============================================================================
-// PHASE 10 SKELETAL LOADER
-// =============================================================================
+function isLiveSubscription(sub: RawSubscriptionRecord): boolean {
+  if (sub.status !== 'active' && sub.status !== 'trialing') return false;
+  if (!sub.ends_at) return true;
+  const ms = Date.parse(sub.ends_at);
+  return !Number.isFinite(ms) || ms > Date.now();
+}
+
+function formatCycleLabel(days: number, billingCycle: string | null): string {
+  const c = (billingCycle || '').toLowerCase();
+  if (c === 'annual' || c === 'yearly' || days >= 360) return 'Annual';
+  if (c === 'quarterly' || (days >= 85 && days <= 95)) return 'Quarterly';
+  if (c === 'monthly' || (days >= 28 && days <= 32)) return 'Monthly';
+  return `${days}d Cycle`;
+}
+
+function readNumOrUnlimited(
+  raw: unknown,
+  fallback: number | null
+): number | null {
+  if (raw === null) return null;
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  if (n < 0 || n >= 9999) return null;
+  return Math.max(0, Math.floor(n));
+}
+
+function readBool(raw: unknown, fallback: boolean): boolean {
+  if (typeof raw === 'boolean') return raw;
+  return fallback;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function summarizeAddonDelta(sub: RawSubscriptionRecord): string {
+  const ent = isRecord(sub.plan_entitlements)
+    ? sub.plan_entitlements
+    : isRecord(sub.entitlements_snapshot)
+      ? sub.entitlements_snapshot
+      : {};
+  const lim = isRecord(sub.plan_limits) ? sub.plan_limits : {};
+  const feat = isRecord(sub.plan_features) ? sub.plan_features : {};
+  const qty = Math.max(1, sub.stack_quantity || 1);
+  const parts: string[] = [];
+
+  const listingsDelta = Number(ent.max_listings ?? lim.max_listings ?? 0);
+  if (listingsDelta > 0) {
+    parts.push(`+${listingsDelta * qty} Storefront${listingsDelta * qty > 1 ? 's' : ''}`);
+  }
+  const reDelta = Number(
+    ent.max_real_estate_listings ?? lim.max_real_estate_listings ?? 0
+  );
+  if (reDelta > 0) {
+    parts.push(`+${reDelta * qty} Real Estate Slots`);
+  }
+  const staffObj = isRecord(ent.staffing) ? ent.staffing : {};
+  const staffDelta = Number(
+    staffObj.max_staff ?? staffObj.limit ?? lim.max_staff_members ?? 0
+  );
+  if (staffDelta > 0) {
+    parts.push(`+${staffDelta * qty} Staff Seats`);
+  }
+  const shopDelta = Number(
+    ent.max_marketplace_items ?? lim.max_marketplace_items ?? 0
+  );
+  if (shopDelta > 0) {
+    parts.push(`+${shopDelta * qty} Shop Items`);
+  }
+  const photoDelta = Number(
+    ent.max_gallery_photos ?? lim.max_gallery_photos ?? 0
+  );
+  if (photoDelta > 0) {
+    parts.push(`+${photoDelta * qty} Gallery Photos`);
+  }
+  const panoDelta = Number(ent.max_360_views ?? lim.max_360_views ?? 0);
+  if (panoDelta > 0) {
+    parts.push(`+${panoDelta * qty} 360° Views`);
+  }
+  const bulletinsObj = isRecord(ent.bulletins) ? ent.bulletins : {};
+  const bullDelta = Number(
+    bulletinsObj.monthly_limit ??
+      bulletinsObj.limit ??
+      lim.max_monthly_bulletins ??
+      0
+  );
+  if (bullDelta > 0) {
+    parts.push(`+${bullDelta * qty} Monthly Bulletins`);
+  }
+
+  const posObj = isRecord(ent.pos_counter) ? ent.pos_counter : {};
+  if (
+    ent.can_use_pos === true ||
+    posObj.enabled === true ||
+    feat.pos_counter === true
+  ) {
+    parts.push('Counter POS Desk');
+  }
+  const printObj = isRecord(ent.print_order) ? ent.print_order : {};
+  if (printObj.enabled === true || feat.print_online_orders === true) {
+    parts.push('Online Print');
+  }
+  const bookingsObj = isRecord(ent.bookings) ? ent.bookings : {};
+  if (bookingsObj.enabled === true || feat.booking_slots === true) {
+    parts.push('Bookings');
+  }
+  const pndObj = isRecord(ent.pnd_dispatch) ? ent.pnd_dispatch : {};
+  if (pndObj.enabled === true || feat.pick_n_drop_dispatch === true) {
+    parts.push('Pick N Drop');
+  }
+
+  return parts.length > 0 ? parts.slice(0, 2).join(' · ') : 'Active Add-On';
+}
+
+function getEffectiveOverrideExpiry(sub: RawSubscriptionRecord): string | null {
+  if (sub.override_expires_at) return sub.override_expires_at;
+  const rawExp = sub.raw_overrides?.expires_at;
+  return typeof rawExp === 'string' && rawExp.trim() ? rawExp : null;
+}
+
+function hasActiveCustomOverrides(sub: RawSubscriptionRecord): boolean {
+  const ov = sub.raw_overrides;
+  if (!ov || !isRecord(ov)) return false;
+  const meaningfulKeys = Object.keys(ov).filter((k) => k !== 'expires_at');
+  if (meaningfulKeys.length === 0) return false;
+  const exp = getEffectiveOverrideExpiry(sub);
+  if (exp) {
+    const ms = Date.parse(exp);
+    if (Number.isFinite(ms) && ms <= Date.now()) return false;
+  }
+  return true;
+}
+
+function summarizeVipOverrides(sub: RawSubscriptionRecord): string[] {
+  if (!hasActiveCustomOverrides(sub)) return [];
+  const ov = sub.raw_overrides;
+  const chips: string[] = [];
+
+  if ('max_listings' in ov) {
+    chips.push(
+      `Storefronts: ${ov.max_listings === null ? '∞' : Number(ov.max_listings)}`
+    );
+  }
+  if ('max_real_estate_listings' in ov) {
+    chips.push(
+      `Real Estate: ${ov.max_real_estate_listings === null ? '∞' : Number(ov.max_real_estate_listings)}`
+    );
+  }
+  if (isRecord(ov.staffing) && ('max_staff' in ov.staffing || 'limit' in ov.staffing)) {
+    const val = ov.staffing.max_staff ?? ov.staffing.limit;
+    chips.push(`Max Staff: ${val === null ? '∞' : Number(val)}`);
+  }
+  if (isRecord(ov.bulletins) && ('monthly_limit' in ov.bulletins || 'limit' in ov.bulletins)) {
+    const val = ov.bulletins.monthly_limit ?? ov.bulletins.limit;
+    chips.push(`Bulletins: ${val === null ? '∞' : Number(val)}`);
+  }
+  if ('max_gallery_photos' in ov) {
+    chips.push(
+      `Photos: ${ov.max_gallery_photos === null ? '∞' : Number(ov.max_gallery_photos)}`
+    );
+  }
+  if ('max_360_views' in ov) {
+    chips.push(
+      `360° Views: ${ov.max_360_views === null ? '∞' : Number(ov.max_360_views)}`
+    );
+  }
+  if ('max_marketplace_items' in ov) {
+    chips.push(
+      `Shop Items: ${ov.max_marketplace_items === null ? '∞' : Number(ov.max_marketplace_items)}`
+    );
+  }
+  if ('max_menu_items' in ov) {
+    chips.push(
+      `Menu Dishes: ${ov.max_menu_items === null ? '∞' : Number(ov.max_menu_items)}`
+    );
+  }
+  if (isRecord(ov.bookings) && 'limit' in ov.bookings) {
+    chips.push(
+      `Resources: ${ov.bookings.limit === null ? '∞' : Number(ov.bookings.limit)}`
+    );
+  }
+  if (ov.can_use_pos === true || (isRecord(ov.pos_counter) && ov.pos_counter.enabled === true)) {
+    chips.push('Counter POS');
+  }
+  if (isRecord(ov.print_order) && ov.print_order.enabled === true) {
+    chips.push('Online Print');
+  }
+  if (isRecord(ov.pnd_dispatch) && ov.pnd_dispatch.enabled === true) {
+    chips.push('Pick N Drop');
+  }
+
+  return chips.slice(0, 4);
+}
+
+function buildInitialVipDraft(sub: RawSubscriptionRecord): VipOverrideDraft {
+  const base = isRecord(sub.entitlements_snapshot)
+    ? sub.entitlements_snapshot
+    : {};
+  const ov = hasActiveCustomOverrides(sub) ? sub.raw_overrides : {};
+  const baseStaff = isRecord(base.staffing) ? base.staffing : {};
+  const ovStaff = isRecord(ov.staffing) ? ov.staffing : {};
+  const baseBull = isRecord(base.bulletins) ? base.bulletins : {};
+  const ovBull = isRecord(ov.bulletins) ? ov.bulletins : {};
+  const baseBook = isRecord(base.bookings) ? base.bookings : {};
+  const ovBook = isRecord(ov.bookings) ? ov.bookings : {};
+  const basePrint = isRecord(base.print_order) ? base.print_order : {};
+  const ovPrint = isRecord(ov.print_order) ? ov.print_order : {};
+  const basePnd = isRecord(base.pnd_dispatch) ? base.pnd_dispatch : {};
+  const ovPnd = isRecord(ov.pnd_dispatch) ? ov.pnd_dispatch : {};
+  const ovPos = isRecord(ov.pos_counter) ? ov.pos_counter : {};
+
+  return {
+    max_listings: readNumOrUnlimited(
+      'max_listings' in ov ? ov.max_listings : base.max_listings,
+      1
+    ),
+    max_real_estate_listings: readNumOrUnlimited(
+      'max_real_estate_listings' in ov
+        ? ov.max_real_estate_listings
+        : base.max_real_estate_listings,
+      0
+    ),
+    max_staff: readNumOrUnlimited(
+      'max_staff' in ovStaff
+        ? ovStaff.max_staff
+        : 'limit' in ovStaff
+          ? ovStaff.limit
+          : (baseStaff.max_staff ?? baseStaff.limit),
+      0
+    ),
+    monthly_bulletins: readNumOrUnlimited(
+      'monthly_limit' in ovBull
+        ? ovBull.monthly_limit
+        : 'limit' in ovBull
+          ? ovBull.limit
+          : (baseBull.monthly_limit ?? baseBull.limit),
+      1
+    ),
+    max_gallery_photos: readNumOrUnlimited(
+      'max_gallery_photos' in ov
+        ? ov.max_gallery_photos
+        : base.max_gallery_photos,
+      4
+    ),
+    max_360_views: readNumOrUnlimited(
+      'max_360_views' in ov ? ov.max_360_views : base.max_360_views,
+      0
+    ),
+    max_marketplace_items: readNumOrUnlimited(
+      'max_marketplace_items' in ov
+        ? ov.max_marketplace_items
+        : base.max_marketplace_items,
+      10
+    ),
+    max_menu_items: readNumOrUnlimited(
+      'max_menu_items' in ov ? ov.max_menu_items : base.max_menu_items,
+      10
+    ),
+    max_bookable_resources: readNumOrUnlimited(
+      'limit' in ovBook ? ovBook.limit : baseBook.limit,
+      0
+    ),
+    can_use_pos: readBool(
+      ovPos.enabled ?? ov.can_use_pos,
+      readBool(base.can_use_pos, false)
+    ),
+    print_order: readBool(
+      ovPrint.enabled,
+      readBool(basePrint.enabled, false)
+    ),
+    bookings: readBool(ovBook.enabled, readBool(baseBook.enabled, false)),
+    pnd_dispatch: readBool(ovPnd.enabled, readBool(basePnd.enabled, false)),
+  };
+}
+
+function statusPillMeta(
+  status: GroupedCustomerCard['primaryStatus']
+): { label: string; cls: string } {
+  switch (status) {
+    case 'active':
+      return {
+        label: 'Active',
+        cls: 'border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+      };
+    case 'trialing':
+      return {
+        label: 'Trial',
+        cls: 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300',
+      };
+    case 'expiring_soon':
+      return {
+        label: 'Expiring Soon',
+        cls: 'border-amber-500/40 bg-amber-500/14 text-amber-800 dark:text-amber-300',
+      };
+    case 'suspended':
+      return {
+        label: 'Suspended',
+        cls: 'border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300',
+      };
+    default:
+      return {
+        label: 'Expired',
+        cls: 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]',
+      };
+  }
+}
+
 function SubscribersSkeleton() {
   return (
     <div className="space-y-3" aria-busy="true" aria-label="Loading subscribers">
-      {[1, 2, 3, 4].map((i) => (
+      {[1, 2, 3].map((i) => (
         <div
           key={i}
-          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
         >
-          <div className="space-y-2 flex-1">
-            <div className="h-4 w-48 rounded-lg dd-shimmer" />
-            <div className="h-3 w-64 rounded-lg dd-shimmer" />
+          <div className="flex items-center justify-between gap-3">
+            <div className="space-y-1.5 flex-1">
+              <div className="h-4 w-44 rounded-lg dd-shimmer" />
+              <div className="h-3 w-60 rounded-lg dd-shimmer" />
+            </div>
+            <div className="h-6 w-20 rounded-full dd-shimmer" />
           </div>
-          <div className="flex gap-2">
-            <div className="h-11 w-20 rounded-xl dd-shimmer" />
-            <div className="h-11 w-24 rounded-xl dd-shimmer" />
-            <div className="h-11 w-28 rounded-xl dd-shimmer" />
-          </div>
+          <div className="h-12 w-full rounded-xl dd-shimmer" />
         </div>
       ))}
     </div>
@@ -178,391 +503,472 @@ function SubscribersSkeleton() {
 }
 
 // =============================================================================
-// MODAL-ONLY SUBSCRIBER OVERRIDES EDITOR
+// COMPACT CUSTOM SWITCH
 // =============================================================================
-interface SubscriberEditModalProps {
+function CompactSwitch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+        checked
+          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]'
+          : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)]'
+      }`}
+    >
+      <span
+        className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+          checked ? 'translate-x-4' : 'translate-x-0.5'
+        }`}
+      />
+    </button>
+  );
+}
+
+// =============================================================================
+// PLAIN-ENGLISH CUSTOMER LIFECYCLE & VIP CUSTOM LIMITS MODAL
+// =============================================================================
+interface CustomerManageModalProps {
   open: boolean;
-  subscriber: SubscriberRow;
-  plans: PlanOption[];
+  customer: GroupedCustomerCard;
   saving: boolean;
   onClose: () => void;
-  onSave: (payload: {
-    plan_id: string | null;
-    status: SubscriptionStatus;
-    ends_at: string | null;
-    entitlements_snapshot: PlanEntitlements;
-    custom_overrides: PlanEntitlementsOverride;
-    admin_notes: string | null;
+  onSwitchBasePlan: () => void;
+  onAttachAddon: () => void;
+  onExtendDays: (sub: RawSubscriptionRecord, days: number) => void;
+  onToggleSuspend: (sub: RawSubscriptionRecord, nextSuspended: boolean) => void;
+  onResetTrial: () => void;
+  onSaveLimits: (payload: {
+    subId: string;
+    hasOverrides: boolean;
+    overridesJson: Record<string, unknown>;
+    overrideExpiresAt: string | null;
+    adminNote: string | null;
   }) => Promise<void>;
 }
 
-function SubscriberEditModal({
+function CustomerManageModal({
   open,
-  subscriber,
-  plans,
+  customer,
   saving,
   onClose,
-  onSave,
-}: SubscriberEditModalProps) {
-  const initialEnds = toDateInputValue(subscriber.ends_at);
-  const initialHasOverrides = Boolean(
-    subscriber.custom_overrides &&
-      Object.keys(subscriber.custom_overrides).length > 0
+  onSwitchBasePlan,
+  onAttachAddon,
+  onExtendDays,
+  onToggleSuspend,
+  onResetTrial,
+  onSaveLimits,
+}: CustomerManageModalProps) {
+  const targetSub = customer.baseSub ?? customer.allSubs[0] ?? null;
+  const initialHasOverrides = targetSub
+    ? hasActiveCustomOverrides(targetSub)
+    : false;
+  const initialDraft = useMemo(
+    () => (targetSub ? buildInitialVipDraft(targetSub) : null),
+    [targetSub]
   );
-  const initialEffective = useMemo(
-    () =>
-      mergeEntitlements(
-        subscriber.entitlements_snapshot,
-        subscriber.custom_overrides
-      ),
-    [subscriber.entitlements_snapshot, subscriber.custom_overrides]
-  );
+  const initialExpiry = targetSub
+    ? toDateInputValue(getEffectiveOverrideExpiry(targetSub))
+    : '';
+  const initialNote = targetSub?.admin_notes || '';
 
-  const [draftPlanId, setDraftPlanId] = useState<string>(
-    subscriber.plan_id || ''
+  const [hasOverrides, setHasOverrides] = useState(initialHasOverrides);
+  const [draft, setDraft] = useState<VipOverrideDraft>(
+    initialDraft ?? {
+      max_listings: 1,
+      max_real_estate_listings: 0,
+      max_staff: 0,
+      monthly_bulletins: 1,
+      max_gallery_photos: 4,
+      max_360_views: 0,
+      max_marketplace_items: 10,
+      max_menu_items: 10,
+      max_bookable_resources: 0,
+      can_use_pos: false,
+      print_order: false,
+      bookings: false,
+      pnd_dispatch: false,
+    }
   );
-  const [draftStatus, setDraftStatus] = useState<SubscriptionStatus>(
-    subscriber.status
-  );
-  const [draftEndsDate, setDraftEndsDate] = useState<string>(initialEnds);
-  const [draftAdminNotes, setDraftAdminNotes] = useState<string>(
-    subscriber.admin_notes || ''
-  );
-  const [draftEffective, setDraftEffective] =
-    useState<PlanEntitlements>(initialEffective);
-  const [draftHasOverrides, setDraftHasOverrides] =
-    useState<boolean>(initialHasOverrides);
+  const [overrideExpiryDate, setOverrideExpiryDate] = useState(initialExpiry);
+  const [note, setNote] = useState(initialNote);
 
   const isDirty = useMemo(() => {
+    if (!initialDraft) return false;
     return (
-      draftPlanId !== (subscriber.plan_id || '') ||
-      draftStatus !== subscriber.status ||
-      draftEndsDate !== initialEnds ||
-      draftAdminNotes.trim() !== (subscriber.admin_notes || '').trim() ||
-      draftHasOverrides !== initialHasOverrides ||
-      JSON.stringify(draftEffective) !== JSON.stringify(initialEffective)
+      hasOverrides !== initialHasOverrides ||
+      overrideExpiryDate !== initialExpiry ||
+      note.trim() !== initialNote.trim() ||
+      JSON.stringify(draft) !== JSON.stringify(initialDraft)
     );
   }, [
-    draftPlanId,
-    draftStatus,
-    draftEndsDate,
-    draftAdminNotes,
-    draftHasOverrides,
-    draftEffective,
-    subscriber.plan_id,
-    subscriber.status,
-    subscriber.admin_notes,
-    initialEnds,
+    hasOverrides,
     initialHasOverrides,
-    initialEffective,
+    overrideExpiryDate,
+    initialExpiry,
+    note,
+    initialNote,
+    draft,
+    initialDraft,
   ]);
 
-  const updateDraftFeature = (
-    key: EntitlementFeatureKey,
-    patch: Partial<{ enabled: boolean; limit: number | null }>
-  ) => {
-    setDraftHasOverrides(true);
-    setDraftEffective((prev) => ({
-      ...prev,
-      [key]: {
-        ...prev[key],
-        ...patch,
-      },
-    }));
+  if (!targetSub) return null;
+
+  const isCurrentlyLive = isLiveSubscription(targetSub);
+
+  const updateNumField = (key: keyof VipOverrideDraft, nextVal: number | null) => {
+    setHasOverrides(true);
+    setDraft((prev) => ({ ...prev, [key]: nextVal }));
   };
 
-  const isFreezing =
-    (draftStatus === 'suspended' || draftStatus === 'cancelled') &&
-    subscriber.status !== draftStatus;
-  const selectedPlan = plans.find((p) => p.id === draftPlanId);
+  const updateBoolField = (key: keyof VipOverrideDraft, nextVal: boolean) => {
+    setHasOverrides(true);
+    setDraft((prev) => ({ ...prev, [key]: nextVal }));
+  };
 
-  const handleSubmit = async () => {
-    const nextSnapshot =
-      selectedPlan && selectedPlan.id !== subscriber.plan_id
-        ? selectedPlan.entitlements
-        : subscriber.entitlements_snapshot;
-    const nextEndsIso = draftEndsDate
-      ? new Date(`${draftEndsDate}T23:59:59.000Z`).toISOString()
-      : null;
+  const handleSave = async () => {
+    const expiryIso =
+      hasOverrides && overrideExpiryDate.trim()
+        ? new Date(`${overrideExpiryDate.trim()}T23:59:59.000Z`).toISOString()
+        : null;
 
-    await onSave({
-      plan_id: draftPlanId || subscriber.plan_id,
-      status: draftStatus,
-      ends_at: nextEndsIso,
-      entitlements_snapshot: nextSnapshot,
-      custom_overrides: draftHasOverrides ? draftEffective : {},
-      admin_notes: draftAdminNotes.trim() || null,
+    const overridesJson: Record<string, unknown> = hasOverrides
+      ? {
+          max_listings: draft.max_listings,
+          max_real_estate_listings: draft.max_real_estate_listings,
+          max_gallery_photos: draft.max_gallery_photos,
+          max_360_views: draft.max_360_views,
+          max_marketplace_items: draft.max_marketplace_items,
+          max_menu_items: draft.max_menu_items,
+          staffing: {
+            enabled: draft.max_staff === null || draft.max_staff > 0,
+            max_staff: draft.max_staff,
+            limit: draft.max_staff,
+          },
+          bulletins: {
+            enabled:
+              draft.monthly_bulletins === null || draft.monthly_bulletins > 0,
+            monthly_limit: draft.monthly_bulletins,
+            limit: draft.monthly_bulletins,
+          },
+          bookings: {
+            enabled:
+              draft.bookings ||
+              draft.max_bookable_resources === null ||
+              draft.max_bookable_resources > 0,
+            limit: draft.max_bookable_resources,
+          },
+          can_use_pos: draft.can_use_pos,
+          pos_counter: { enabled: draft.can_use_pos },
+          print_order: { enabled: draft.print_order },
+          pnd_dispatch: { enabled: draft.pnd_dispatch },
+          ...(expiryIso ? { expires_at: expiryIso } : {}),
+        }
+      : {};
+
+    await onSaveLimits({
+      subId: targetSub.id,
+      hasOverrides,
+      overridesJson,
+      overrideExpiresAt: expiryIso,
+      adminNote: note.trim() || null,
     });
+  };
+
+  const renderLimitRow = (
+    label: string,
+    fieldKey: keyof VipOverrideDraft,
+    defaultNumeric: number
+  ) => {
+    const current = draft[fieldKey] as number | null;
+    const isUnlimited = current === null;
+    return (
+      <div
+        key={fieldKey}
+        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2"
+      >
+        <span className="text-xs font-semibold text-[var(--ps-text)] truncate">
+          {label}
+        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              updateNumField(fieldKey, isUnlimited ? defaultNumeric : null)
+            }
+            className={`h-7 rounded-lg border px-2 text-[10.5px] font-bold transition cursor-pointer ${
+              isUnlimited
+                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+            }`}
+          >
+            Unlimited
+          </button>
+          {!isUnlimited && (
+            <input
+              type="number"
+              min={0}
+              max={999}
+              value={current ?? 0}
+              onChange={(e) =>
+                updateNumField(
+                  fieldKey,
+                  Math.max(0, parseInt(e.target.value, 10) || 0)
+                )
+              }
+              className="h-7 w-16 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+            />
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
     <FormModal
       isOpen={open}
-      title={`Manage Subscription — ${subscriber.user_name}`}
-      subtitle={`${subscriber.user_email} · Soft-freeze safe governance`}
+      title={`Manage Customer — ${customer.name}`}
+      subtitle={`${[customer.email, customer.phone].filter(Boolean).join(' · ')} · ${targetSub.plan_title}`}
       hints={[
-        'Per-customer custom_overrides apply strictly to this account without mutating the shared plan template.',
-        'Use Reset to Defaults anytime to revert back to the plan snapshot.',
-      ]}
-      cautions={[
-        'Suspending, expiring, or cancelling a subscription soft-freezes premium features back to the free baseline — customer listings and photos are never deleted.',
+        'Custom limits apply strictly to this customer without changing the shared plan for anyone else.',
+        'Set an optional expiry date if you only want these VIP limits to last for a promotional period.',
+        'Suspending a plan safely pauses extra features back to the Free Tier — customer data is never deleted.',
       ]}
       isDirty={isDirty}
       isValid={true}
-      submitLabel={isFreezing ? 'Confirm & Freeze' : 'Review & Save'}
-      confirmSubmitTitle={
-        isFreezing
-          ? `${draftStatus === 'suspended' ? 'Suspend' : 'Cancel'} ${subscriber.user_name}'s Subscription?`
-          : `Save Subscription Changes for ${subscriber.user_name}?`
-      }
+      submitLabel="Save Custom Limits"
+      confirmSubmitTitle={`Save Custom Limits for ${customer.name}?`}
       confirmSubmitDescription={
-        isFreezing
-          ? 'Suspending or cancelling immediately soft-freezes premium features back to the safe free baseline without deleting any customer listings or data.'
-          : 'Updates user_subscriptions and logs an immutable entry in audit_logs.'
+        hasOverrides
+          ? 'Applies these custom limits strictly to this customer and notifies them.'
+          : 'Resets this customer back to their standard plan limits.'
       }
       confirmSubmitImpact={[
-        `Subscriber: ${subscriber.user_name} (${subscriber.user_email})`,
-        `Plan: ${selectedPlan ? selectedPlan.title : subscriber.plan_title} · Status: ${draftStatus.toUpperCase()}`,
-        `Valid until: ${draftEndsDate || 'No expiry'}`,
-        `Custom overrides: ${draftHasOverrides ? 'Active (custom per-customer matrix)' : 'Reset to plan defaults'}`,
+        `Customer: ${customer.name}`,
+        `Active Plan: ${targetSub.plan_title}`,
+        `Custom Limits: ${hasOverrides ? 'Enabled (VIP Limits)' : 'Reset to Plan Defaults'}`,
+        ...(hasOverrides && overrideExpiryDate
+          ? [`Custom Limits Expire: ${formatDateShort(`${overrideExpiryDate}T23:59:59.000Z`)}`]
+          : []),
       ]}
-      confirmSubmitVariant={isFreezing ? 'danger' : 'info'}
+      confirmSubmitVariant="info"
       isSubmitting={saving}
       maxWidthClassName="max-w-3xl"
-      onSubmit={handleSubmit}
+      onSubmit={handleSave}
       onClose={onClose}
+      successToastMessage={false}
     >
       <div className="space-y-4">
-
-        {/* Plan, Status, Validity */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]">
-              Assigned Plan
-            </label>
-            <CustomSelect
-              value={draftPlanId}
-              onChange={(nextId) => {
-                setDraftPlanId(nextId);
-                const nextPlan = plans.find((p) => p.id === nextId);
-                if (nextPlan && !draftHasOverrides) {
-                  setDraftEffective(nextPlan.entitlements);
-                }
-              }}
-              options={[
-                {
-                  value: '',
-                  label: `Keep Current (${subscriber.plan_title})`,
-                },
-                ...plans.map((p) => ({
-                  value: p.id,
-                  label: p.title,
-                  badge: `₹${p.price_inr} / ${p.duration_days}d`,
-                })),
-              ]}
-              placeholder={`Keep Current (${subscriber.plan_title})`}
-              hideLabel
-              label="Assigned Plan"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]">
-              Status
-            </label>
-            <CustomSelect
-              value={draftStatus}
-              onChange={(next) => setDraftStatus(next as SubscriptionStatus)}
-              options={EDITABLE_STATUSES.map((st) => ({
-                value: st.value,
-                label: st.label,
-              }))}
-              placeholder="Select status"
-              hideLabel
-              label="Subscription Status"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]">
-              Valid Until (<code className="font-mono">ends_at</code>)
-            </label>
-            <CustomDateTimeInput
-              mode="date"
-              value={draftEndsDate}
-              onChange={setDraftEndsDate}
-              placeholder="Select expiry date…"
-              hideLabel
-              label="Valid Until"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]">
-            Superadmin Governance Note (<code className="font-mono">admin_notes</code>)
-          </label>
-          <input
-            type="text"
-            value={draftAdminNotes}
-            onChange={(e) => setDraftAdminNotes(e.target.value)}
-            placeholder="e.g., Granted complimentary UPI checkout & +3 staff seats for partner launch"
-            className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
-          />
-        </div>
-
-        {/* Per-Customer Custom Overrides Matrix */}
-        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-3">
+        {/* Quick Lifecycle Actions */}
+        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-bold text-[var(--ps-text)]">
-                Per-Customer Entitlement Overrides
-              </div>
+              <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                Quick Plan Actions
+              </p>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                {draftHasOverrides
-                  ? 'Custom overrides active — these values override the plan snapshot for this customer only.'
-                  : 'Inheriting exact plan defaults. Adjust any item below to apply a customer-specific override.'}
+                Current Base Plan: <strong className="text-[var(--ps-text)]">{targetSub.plan_title}</strong> · Valid until{' '}
+                <span className="font-semibold text-[var(--ps-text)]">
+                  {formatDateShort(targetSub.ends_at)}
+                </span>
               </p>
             </div>
-            {draftHasOverrides && (
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[7, 30, 90].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => onExtendDays(targetSub, d)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+              >
+                <CalendarPlus className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Extend +{d}d</span>
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={onSwitchBasePlan}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+            >
+              <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+              <span>Switch Base Plan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onAttachAddon}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 cursor-pointer"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Attach Add-On</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleSuspend(targetSub, isCurrentlyLive)}
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold cursor-pointer ${
+                isCurrentlyLive
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {isCurrentlyLive ? (
+                <>
+                  <PauseCircle className="h-3.5 w-3.5" />
+                  <span>Suspend</span>
+                </>
+              ) : (
+                <>
+                  <PlayCircle className="h-3.5 w-3.5" />
+                  <span>Reactivate</span>
+                </>
+              )}
+            </button>
+
+            {customer.trialUsedAt && (
+              <button
+                type="button"
+                onClick={onResetTrial}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Trial</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Custom Limits for This Customer */}
+        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-extrabold text-[var(--ps-text)]">
+                Custom Limits for This Customer
+              </h4>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                {hasOverrides
+                  ? 'VIP limits are active for this customer.'
+                  : 'Currently following standard plan defaults. Change any number or switch below to grant VIP limits.'}
+              </p>
+            </div>
+            {hasOverrides && (
               <button
                 type="button"
                 onClick={() => {
-                  setDraftHasOverrides(false);
-                  setDraftEffective(subscriber.entitlements_snapshot);
+                  setHasOverrides(false);
+                  setOverrideExpiryDate('');
+                  if (initialDraft) setDraft(initialDraft);
                 }}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset to Defaults</span>
+                <span>Reset to Plan Defaults</span>
               </button>
             )}
           </div>
 
-          {/* Quota Overrides */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {(
-              [
-                { key: 'max_listings', label: 'Max Listings' },
-                {
-                  key: 'max_marketplace_items',
-                  label: 'Max Marketplace Items',
-                },
-              ] as const
-            ).map((item) => {
-              const val = draftEffective[item.key];
-              const isUnlimited = val === null;
-              return (
-                <div
-                  key={item.key}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3"
-                >
-                  <span className="text-xs font-semibold text-[var(--ps-text)]">
-                    {item.label}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <label className="inline-flex min-h-[36px] items-center gap-1 text-[11px] text-[var(--ps-text-muted)] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={isUnlimited}
-                        onChange={(e) => {
-                          setDraftHasOverrides(true);
-                          setDraftEffective((prev) => ({
-                            ...prev,
-                            [item.key]: e.target.checked ? null : 5,
-                          }));
-                        }}
-                        className="h-4 w-4 accent-[var(--ps-accent)]"
-                      />
-                      <span>∞</span>
-                    </label>
-                    {!isUnlimited && (
-                      <input
-                        type="number"
-                        min={0}
-                        value={val ?? 0}
-                        onChange={(e) => {
-                          setDraftHasOverrides(true);
-                          setDraftEffective((prev) => ({
-                            ...prev,
-                            [item.key]: Math.max(
-                              0,
-                              parseInt(e.target.value, 10) || 0
-                            ),
-                          }));
-                        }}
-                        className="min-h-[38px] w-16 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-                      />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+          {/* Group 1: Account-Wide Limits */}
+          <div className="space-y-1.5">
+            <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+              Account-Wide Limits
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {renderLimitRow('Storefronts', 'max_listings', 2)}
+              {renderLimitRow('Real Estate Slots', 'max_real_estate_listings', 5)}
+              {renderLimitRow('Staff Seats', 'max_staff', 3)}
+              {renderLimitRow('Monthly Bulletins', 'monthly_bulletins', 5)}
+            </div>
           </div>
 
-          {/* Feature Override Toggles */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {ENTITLEMENT_FEATURE_META.map((meta) => {
-              const feat = draftEffective[meta.key];
-              return (
-                <div
-                  key={meta.key}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-[var(--ps-text)] truncate">
-                      {meta.label}
-                    </div>
-                    {feat.enabled && meta.supportsNumericLimit && (
-                      <div className="mt-1.5 flex items-center gap-1.5">
-                        <label className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ps-text-muted)] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={feat.limit === null}
-                            onChange={(e) =>
-                              updateDraftFeature(meta.key, {
-                                limit: e.target.checked ? null : 5,
-                              })
-                            }
-                            className="h-3.5 w-3.5 accent-[var(--ps-accent)]"
-                          />
-                          <span>∞</span>
-                        </label>
-                        {feat.limit !== null && (
-                          <input
-                            type="number"
-                            min={0}
-                            value={feat.limit}
-                            onChange={(e) =>
-                              updateDraftFeature(meta.key, {
-                                limit: Math.max(
-                                  0,
-                                  parseInt(e.target.value, 10) || 0
-                                ),
-                              })
-                            }
-                            className="min-h-[34px] w-16 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 font-mono text-[11px] tabular-nums text-[var(--ps-text)]"
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <label className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={feat.enabled}
-                      onChange={(e) =>
-                        updateDraftFeature(meta.key, {
-                          enabled: e.target.checked,
-                        })
-                      }
-                      className="h-4 w-4 accent-[var(--ps-accent)]"
+          {/* Group 2: Per-Listing Limits */}
+          <div className="space-y-1.5">
+            <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+              Per-Listing Limits
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {renderLimitRow('Gallery Photos', 'max_gallery_photos', 10)}
+              {renderLimitRow('360° Views', 'max_360_views', 2)}
+              {renderLimitRow('Shop Items', 'max_marketplace_items', 50)}
+              {renderLimitRow('Menu Dishes', 'max_menu_items', 40)}
+              {renderLimitRow('Bookable Resources', 'max_bookable_resources', 5)}
+            </div>
+          </div>
+
+          {/* Group 3: Key Feature Switches */}
+          <div className="space-y-1.5">
+            <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+              Key Feature Switches
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(
+                [
+                  { key: 'can_use_pos', label: 'Counter POS' },
+                  { key: 'print_order', label: 'Online Print' },
+                  { key: 'bookings', label: 'Bookings' },
+                  { key: 'pnd_dispatch', label: 'Pick N Drop' },
+                ] as const
+              ).map((item) => {
+                const enabled = Boolean(draft[item.key]);
+                return (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2"
+                  >
+                    <span className="text-xs font-semibold text-[var(--ps-text)] truncate">
+                      {item.label}
+                    </span>
+                    <CompactSwitch
+                      checked={enabled}
+                      label={item.label}
+                      onChange={(val) => updateBoolField(item.key, val)}
                     />
-                    <span>{feat.enabled ? 'On' : 'Off'}</span>
-                  </label>
-                </div>
-              );
-            })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Optional Custom Expiry Date + Internal Note */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="space-y-1">
+              <CustomDateTimeInput
+                mode="date"
+                label="VIP Limits Expiry Date (Optional)"
+                value={overrideExpiryDate}
+                onChange={(val) => {
+                  setHasOverrides(true);
+                  setOverrideExpiryDate(val);
+                }}
+                placeholder="No expiry — stays active with plan"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-bold text-[var(--ps-text)]">
+                Internal Note (Optional)
+              </label>
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="e.g. Launch partner bonus seats until December"
+                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -571,130 +977,179 @@ function SubscriberEditModal({
 }
 
 // =============================================================================
-// MAIN SUBSCRIBERS MANAGER
+// MAIN SUBSCRIBERS & OVERRIDES CONSOLE
 // =============================================================================
 export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
   const { confirm, dialog } = useConfirmDialogState();
+  const showToast = useToastNotice();
 
-  const [rows, setRows] = useState<SubscriberRow[]>([]);
-  const [plans, setPlans] = useState<PlanOption[]>([]);
-  const [assignTargetUser, setAssignTargetUser] =
-    useState<ManualSubscriptionTargetUser | null>(null);
+  const notify = useCallback(
+    (type: 'success' | 'error' | 'info', text: string) => {
+      showToast({ type, text });
+      onNotice?.({ type, text });
+    },
+    [onNotice, showToast]
+  );
+
+  const [customers, setCustomers] = useState<GroupedCustomerCard[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<CustomerFilterKey>('all');
   const [mutatingId, setMutatingId] = useState<string | null>(null);
 
-  const [editingSub, setEditingSub] = useState<SubscriberRow | null>(null);
+  // Manual assignment modal state
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [assignModalMode, setAssignModalMode] =
+    useState<ManualSubscriptionModeTab>('base');
+  const [assignTargetUser, setAssignTargetUser] =
+    useState<ManualSubscriptionTargetUser | null>(null);
+
+  // Customer lifecycle & VIP limits modal state
+  const [manageCustomer, setManageCustomer] =
+    useState<GroupedCustomerCard | null>(null);
   const [modalSeq, setModalSeq] = useState(0);
   const [isSavingModal, setIsSavingModal] = useState(false);
+
+  const sendCustomerNotification = useCallback(
+    async (userId: string, title: string, message: string) => {
+      if (!userId || !isSupabaseConfigured()) return;
+      try {
+        await supabase.from('notifications').insert({
+          user_id: userId,
+          title,
+          message,
+          is_read: false,
+        });
+      } catch {
+        // non-blocking bell notification
+      }
+    },
+    []
+  );
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setErrorMsg(null);
     if (!isSupabaseConfigured()) {
       setIsLoading(false);
-      setErrorMsg('Supabase is not configured in this environment.');
+      setErrorMsg('Live directory connection is not configured.');
       return;
     }
 
     try {
-      const [subsRes, plansRes, profilesRes] = await Promise.all([
+      const [subsRes, plansRpcRes, profilesRes] = await Promise.all([
         supabase
           .from('user_subscriptions')
           .select('*')
           .order('updated_at', { ascending: false })
           .order('created_at', { ascending: false })
-          .limit(250),
-        supabase
-          .from('subscription_plans')
-          .select('id, title, name, slug, duration_days, price_inr, entitlements')
-          .order('sort_order', { ascending: true }),
+          .limit(500),
+        supabase.rpc('superadmin_list_subscription_plans'),
         supabase
           .from('profiles')
-          .select('id, full_name, email, role, trial_used_at')
-          .limit(500),
+          .select('id, full_name, email, phone, role, trial_used_at')
+          .limit(600),
       ]);
 
       if (subsRes.error) throw new Error(subsRes.error.message);
 
+      let rawPlanRows: Record<string, unknown>[] = [];
+      if (!plansRpcRes.error && Array.isArray(plansRpcRes.data)) {
+        rawPlanRows = plansRpcRes.data as Record<string, unknown>[];
+      } else {
+        const directPlans = await supabase
+          .from('subscription_plans')
+          .select(
+            'id, title, name, slug, duration_days, billing_cycle, price_inr, is_addon, is_default_free, entitlements, limits, features'
+          )
+          .order('sort_order', { ascending: true });
+        rawPlanRows = (directPlans.data as Record<string, unknown>[]) || [];
+      }
+
       let profileRows: Record<string, unknown>[] = Array.isArray(profilesRes.data)
         ? (profilesRes.data as Record<string, unknown>[])
         : [];
-      if (profilesRes.error && /trial_used_at/i.test(profilesRes.error.message)) {
+      if (profilesRes.error) {
         const fallbackProf = await supabase
           .from('profiles')
-          .select('id, full_name, email, role')
-          .limit(500);
+          .select('id, full_name, email, phone, role')
+          .limit(600);
         if (Array.isArray(fallbackProf.data)) {
           profileRows = fallbackProf.data as Record<string, unknown>[];
         }
       }
 
-      const planMap = new Map<string, PlanOption>();
-      const planList: PlanOption[] = (
-        (plansRes.data as Record<string, unknown>[]) || []
-      ).map((p) => {
-        const opt: PlanOption = {
-          id: String(p.id || ''),
-          title: String(p.title || p.name || 'Plan'),
+      const planMap = new Map<string, PlanCatalogItem>();
+      for (const p of rawPlanRows) {
+        const id = String(p.id || '');
+        if (!id) continue;
+        planMap.set(id, {
+          id,
+          title: String(p.title || p.name || 'Plan').trim(),
           slug: String(p.slug || ''),
-          duration_days: Number(p.duration_days || 30),
+          duration_days: Math.max(1, Number(p.duration_days || 30)),
+          billing_cycle:
+            typeof p.billing_cycle === 'string' ? p.billing_cycle : null,
           price_inr: Number(p.price_inr || 0),
-          entitlements: normalizePlanEntitlements(p.entitlements),
-        };
-        planMap.set(opt.id, opt);
-        return opt;
-      });
-      setPlans(planList);
+          is_addon: p.is_addon === true,
+          is_default_free: p.is_default_free === true,
+          entitlements: isRecord(p.entitlements) ? p.entitlements : {},
+          limits: isRecord(p.limits) ? p.limits : {},
+          features: isRecord(p.features) ? p.features : {},
+        });
+      }
 
       const profileMap = new Map<
         string,
         {
-          full_name: string;
+          name: string;
           email: string;
+          phone: string;
           role: string;
-          trial_used_at: string | null;
+          trialUsedAt: string | null;
         }
       >();
       for (const prof of profileRows) {
         const pid = String(prof.id || '');
         if (!pid) continue;
         profileMap.set(pid, {
-          full_name: String(prof.full_name || prof.email || 'Subscriber'),
-          email: String(prof.email || ''),
-          role: String(prof.role || 'visitor'),
-          trial_used_at:
+          name: String(prof.full_name || prof.email || 'Subscriber').trim(),
+          email: String(prof.email || '').trim(),
+          phone: String(prof.phone || '').trim(),
+          role: String(prof.role || 'visitor').trim(),
+          trialUsedAt:
             typeof prof.trial_used_at === 'string' ? prof.trial_used_at : null,
         });
       }
 
-      const normalized: SubscriberRow[] = (
+      // Normalize all subscription rows
+      const normalizedSubs: RawSubscriptionRecord[] = (
         (subsRes.data as Record<string, unknown>[]) || []
       ).map((raw) => {
         const uid = String(raw.user_id || '');
         const pid = raw.plan_id ? String(raw.plan_id) : null;
-        const prof = profileMap.get(uid);
         const plan = pid ? planMap.get(pid) : undefined;
-        const planEnt = plan?.entitlements ?? FREE_BASELINE_ENTITLEMENTS;
-        const snapshot = raw.entitlements_snapshot
-          ? normalizePlanEntitlements(raw.entitlements_snapshot, planEnt)
-          : planEnt;
-        const overrides = (raw.custom_overrides ||
-          raw.entitlement_overrides ||
-          {}) as PlanEntitlementsOverride;
+        const rawOverrides = isRecord(raw.custom_overrides) &&
+          Object.keys(raw.custom_overrides).length > 0
+          ? raw.custom_overrides
+          : isRecord(raw.entitlement_overrides)
+            ? raw.entitlement_overrides
+            : {};
 
         return {
           id: String(raw.id || ''),
           user_id: uid,
-          user_name: prof?.full_name || `User ${uid.slice(0, 8)}`,
-          user_email: prof?.email || uid,
-          user_role: prof?.role || 'visitor',
-          user_trial_used_at: prof?.trial_used_at ?? null,
           plan_id: pid,
-          plan_title: plan?.title || 'Unlinked Plan',
-          plan_entitlements: planEnt,
+          plan_title: plan?.title || 'Custom Plan',
+          plan_billing_cycle: formatCycleLabel(
+            plan?.duration_days ?? 30,
+            plan?.billing_cycle ?? null
+          ),
+          plan_duration_days: plan?.duration_days ?? 30,
+          plan_price_inr: plan?.price_inr ?? 0,
+          is_addon: plan?.is_addon === true,
+          is_default_free: plan?.is_default_free === true,
           status: String(raw.status || 'pending') as SubscriptionStatus,
           starts_at:
             typeof raw.starts_at === 'string'
@@ -708,15 +1163,132 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
               : typeof raw.expires_at === 'string'
                 ? raw.expires_at
                 : null,
-          entitlements_snapshot: snapshot,
-          custom_overrides: overrides,
+          parent_subscription_id:
+            typeof raw.parent_subscription_id === 'string'
+              ? raw.parent_subscription_id
+              : null,
+          stack_quantity: Math.max(1, Number(raw.stack_quantity ?? 1)),
+          listing_id: typeof raw.listing_id === 'string' ? raw.listing_id : null,
+          entitlements_snapshot: isRecord(raw.entitlements_snapshot)
+            ? raw.entitlements_snapshot
+            : plan?.entitlements ?? {},
+          raw_overrides: rawOverrides,
+          override_expires_at:
+            typeof raw.override_expires_at === 'string'
+              ? raw.override_expires_at
+              : null,
           admin_notes: String(raw.admin_notes || raw.override_reason || ''),
           updated_at:
             typeof raw.updated_at === 'string' ? raw.updated_at : null,
+          plan_entitlements: plan?.entitlements ?? {},
+          plan_limits: plan?.limits ?? {},
+          plan_features: plan?.features ?? {},
         };
       });
 
-      setRows(normalized);
+      // Group by user_id
+      const byUser = new Map<string, RawSubscriptionRecord[]>();
+      for (const s of normalizedSubs) {
+        if (!s.user_id) continue;
+        const arr = byUser.get(s.user_id) ?? [];
+        arr.push(s);
+        byUser.set(s.user_id, arr);
+      }
+
+      const grouped: GroupedCustomerCard[] = [];
+      for (const [uid, userSubs] of byUser.entries()) {
+        const prof = profileMap.get(uid);
+        const baseCandidates = userSubs.filter((s) => !s.is_addon);
+        const addonCandidates = userSubs.filter((s) => s.is_addon);
+
+        // Prefer live active/trialing base plan, else most recent base plan
+        const activeBase =
+          baseCandidates.find((s) => isLiveSubscription(s)) ||
+          baseCandidates[0] ||
+          null;
+
+        // Active stackable add-ons
+        const activeAddons = addonCandidates.filter((s) =>
+          isLiveSubscription(s)
+        );
+
+        // Compute primary customer status
+        const referenceSub = activeBase || activeAddons[0] || userSubs[0];
+        let primaryStatus: GroupedCustomerCard['primaryStatus'] = 'expired';
+        const daysLeft = referenceSub?.ends_at
+          ? getDaysRemaining(referenceSub.ends_at)
+          : null;
+
+        if (referenceSub) {
+          if (referenceSub.status === 'suspended' || referenceSub.status === 'paused') {
+            primaryStatus = 'suspended';
+          } else if (isLiveSubscription(referenceSub)) {
+            const endMs = referenceSub.ends_at
+              ? Date.parse(referenceSub.ends_at)
+              : Number.NaN;
+            if (
+              Number.isFinite(endMs) &&
+              endMs - Date.now() <= THREE_DAYS_MS
+            ) {
+              primaryStatus = 'expiring_soon';
+            } else if (referenceSub.status === 'trialing') {
+              primaryStatus = 'trialing';
+            } else {
+              primaryStatus = 'active';
+            }
+          } else {
+            primaryStatus = 'expired';
+          }
+        }
+
+        // VIP custom limits summary from active base or any active row
+        const overrideSource =
+          (activeBase && hasActiveCustomOverrides(activeBase)
+            ? activeBase
+            : userSubs.find((s) => hasActiveCustomOverrides(s))) || null;
+
+        grouped.push({
+          userId: uid,
+          name: prof?.name || `Customer ${uid.slice(0, 6)}`,
+          email: prof?.email || '',
+          phone: prof?.phone || '',
+          role: prof?.role || 'owner',
+          trialUsedAt: prof?.trialUsedAt ?? null,
+          baseSub: activeBase,
+          activeAddons,
+          allSubs: userSubs,
+          primaryStatus,
+          daysRemaining:
+            primaryStatus === 'active' ||
+            primaryStatus === 'trialing' ||
+            primaryStatus === 'expiring_soon'
+              ? daysLeft
+              : null,
+          vipSummaryChips: overrideSource
+            ? summarizeVipOverrides(overrideSource)
+            : [],
+          vipExpiresAt: overrideSource
+            ? getEffectiveOverrideExpiry(overrideSource)
+            : null,
+        });
+      }
+
+      // Sort: Expiring Soon first, then Active/Trialing, then Suspended/Expired
+      const statusWeight: Record<GroupedCustomerCard['primaryStatus'], number> = {
+        expiring_soon: 0,
+        active: 1,
+        trialing: 2,
+        suspended: 3,
+        expired: 4,
+      };
+      grouped.sort((a, b) => {
+        const diff =
+          statusWeight[a.primaryStatus] - statusWeight[b.primaryStatus];
+        if (diff !== 0) return diff;
+        return a.name.localeCompare(b.name);
+      });
+
+      setCustomers(grouped);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Failed to load subscribers.'
@@ -732,217 +1304,370 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     });
   }, [loadData]);
 
-  const filteredRows = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return rows.filter((r) => {
-      if (statusFilter !== 'all') {
-        if (
-          statusFilter === 'pending' &&
-          r.status !== 'pending' &&
-          r.status !== 'pending_payment'
-        ) {
-          return false;
-        } else if (statusFilter !== 'pending' && r.status !== statusFilter) {
-          return false;
-        }
+  // Top 5 KPI counts
+  const kpis = useMemo(() => {
+    let paidBase = 0;
+    let activeTrials = 0;
+    let stackableAddons = 0;
+    let expiringSoon = 0;
+    let suspendedOrExpired = 0;
+
+    for (const c of customers) {
+      if (
+        c.baseSub &&
+        isLiveSubscription(c.baseSub) &&
+        !c.baseSub.is_default_free &&
+        c.baseSub.status === 'active'
+      ) {
+        paidBase += 1;
       }
-      if (!q) return true;
-      return (
-        r.user_name.toLowerCase().includes(q) ||
-        r.user_email.toLowerCase().includes(q) ||
-        r.plan_title.toLowerCase().includes(q) ||
-        r.status.toLowerCase().includes(q)
-      );
-    });
-  }, [rows, searchQuery, statusFilter]);
-
-  const openManageModal = (sub: SubscriberRow) => {
-    setModalSeq((s) => s + 1);
-    setEditingSub(sub);
-  };
-
-  const handleQuickStatusChange = async (
-    sub: SubscriberRow,
-    nextStatus: SubscriptionStatus
-  ) => {
-    const isDestructive =
-      nextStatus === 'suspended' || nextStatus === 'cancelled';
-
-    const ok = await confirm({
-      title: isDestructive
-        ? `${nextStatus === 'suspended' ? 'Suspend' : 'Cancel'} ${sub.user_name}'s Subscription?`
-        : `Activate ${sub.user_name}'s Subscription?`,
-      description: isDestructive
-        ? 'Premium entitlements immediately soft-freeze back to the safe free-tier baseline. All customer listings and data remain preserved.'
-        : 'Restores full entitlements from this subscriber’s plan snapshot and custom overrides immediately.',
-      impactSummary: [
-        `Account: ${sub.user_email}`,
-        `Plan: ${sub.plan_title}`,
-        `Status: ${sub.status.toUpperCase()} -> ${nextStatus.toUpperCase()}`,
-      ],
-      confirmLabel: isDestructive
-        ? nextStatus === 'suspended'
-          ? 'Suspend Subscription'
-          : 'Cancel Subscription'
-        : 'Activate Subscription',
-      variant: isDestructive ? 'danger' : 'info',
-    });
-    if (!ok) return;
-
-    setMutatingId(sub.id);
-    try {
-      const { error } = await guardWrite(supabase
-        .from('user_subscriptions')
-        .update({ status: nextStatus })
-        .eq('id', sub.id).select(), 'User subscriptions');
-      if (error) throw new Error(error.message);
-      onNotice?.({
-        type: 'success',
-        text: `Updated ${sub.user_name}'s subscription status to ${nextStatus}.`,
-      });
-      await loadData();
-    } catch (err) {
-      onNotice?.({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to update status.',
-      });
-    } finally {
-      setMutatingId(null);
+      if (c.baseSub && isLiveSubscription(c.baseSub) && c.baseSub.status === 'trialing') {
+        activeTrials += 1;
+      }
+      stackableAddons += c.activeAddons.length;
+      if (c.primaryStatus === 'expiring_soon') {
+        expiringSoon += 1;
+      }
+      if (c.primaryStatus === 'suspended' || c.primaryStatus === 'expired') {
+        suspendedOrExpired += 1;
+      }
     }
+
+    return {
+      paidBase,
+      activeTrials,
+      stackableAddons,
+      expiringSoon,
+      suspendedOrExpired,
+    };
+  }, [customers]);
+
+  const filteredCustomers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return customers.filter((c) => {
+      if (statusFilter === 'active' && c.primaryStatus !== 'active') return false;
+      if (statusFilter === 'trialing' && c.primaryStatus !== 'trialing')
+        return false;
+      if (
+        statusFilter === 'expiring_soon' &&
+        c.primaryStatus !== 'expiring_soon'
+      )
+        return false;
+      if (statusFilter === 'has_addons' && c.activeAddons.length === 0)
+        return false;
+      if (statusFilter === 'suspended' && c.primaryStatus !== 'suspended')
+        return false;
+      if (statusFilter === 'expired' && c.primaryStatus !== 'expired')
+        return false;
+
+      if (!q) return true;
+      const haystack = [
+        c.name,
+        c.email,
+        c.phone,
+        c.baseSub?.plan_title || '',
+        ...c.activeAddons.map((a) => a.plan_title),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [customers, searchQuery, statusFilter]);
+
+  const openAssignModal = (
+    customer: GroupedCustomerCard | null,
+    mode: ManualSubscriptionModeTab
+  ) => {
+    setAssignModalMode(mode);
+    setAssignTargetUser(
+      customer
+        ? {
+            id: customer.userId,
+            name: customer.name,
+            email: customer.email,
+            role: customer.role,
+            currentPlanTitle: customer.baseSub?.plan_title ?? null,
+            currentPlanEndsAt: customer.baseSub?.ends_at ?? null,
+            currentStatus: customer.baseSub?.status ?? null,
+            activeBaseSubscriptionId: customer.baseSub?.id ?? null,
+          }
+        : null
+    );
+    setAssignModalOpen(true);
   };
 
-  const handleQuickExtendDays = async (
-    sub: SubscriberRow,
-    days: number,
-    keepTrialing = false
+  const openManageCustomer = (customer: GroupedCustomerCard) => {
+    setModalSeq((s) => s + 1);
+    setManageCustomer(customer);
+  };
+
+  const handleExtendDays = async (
+    customer: GroupedCustomerCard,
+    sub: RawSubscriptionRecord,
+    days: number
   ) => {
-    const nextEndsIso = computeExtendedEndsIso(sub.ends_at, days);
-    const nextStatus: SubscriptionStatus = keepTrialing ? 'trialing' : 'active';
+    const nowMs = Date.now();
+    const existingMs = sub.ends_at ? Date.parse(sub.ends_at) : 0;
+    const baseMs = existingMs > nowMs ? existingMs : nowMs;
+    const nextEndsIso = new Date(
+      baseMs + days * 24 * 60 * 60 * 1000
+    ).toISOString();
+    const keepTrial = sub.status === 'trialing';
+
     const ok = await confirm({
-      title: keepTrialing
-        ? `Extend ${sub.user_name}'s Trial by +${days} Days?`
-        : `Extend ${sub.user_name} by +${days} Days?`,
-      description: keepTrialing
-        ? 'Extends the active free trial expiry date without charging and records an audit entry.'
-        : 'Extends subscription validity and sets status to Active, writing an audit entry to public.audit_logs.',
+      title: `Extend ${customer.name} by +${days} Days?`,
+      description: `Extends "${sub.plan_title}" until ${formatDateShort(nextEndsIso)} and sends a confirmation alert to the customer.`,
       impactSummary: [
+        `Customer: ${customer.name}`,
         `Plan: ${sub.plan_title}`,
-        `Current expiry: ${formatDateShort(sub.ends_at)}`,
-        `New expiry: ${formatDateShort(nextEndsIso)}`,
-        `Status: ${nextStatus.toUpperCase()}`,
+        `New Expiry: ${formatDateShort(nextEndsIso)}`,
       ],
-      confirmLabel: keepTrialing ? `Extend Trial +${days}d` : `Extend +${days} Days`,
+      confirmLabel: `Extend +${days} Days`,
       variant: 'info',
     });
     if (!ok) return;
 
     setMutatingId(sub.id);
+    setAppStatus('saving', `Extending ${customer.name} by +${days} days…`);
     try {
-      const { error } = await guardWrite(supabase
-        .from('user_subscriptions')
-        .update({
-          status: nextStatus,
-          ends_at: nextEndsIso,
-          expires_at: nextEndsIso,
-        })
-        .eq('id', sub.id).select(), 'User subscriptions');
+      const { error } = await guardWrite(
+        supabase
+          .from('user_subscriptions')
+          .update({
+            status: keepTrial ? 'trialing' : 'active',
+            ends_at: nextEndsIso,
+            expires_at: nextEndsIso,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', sub.id)
+          .select(),
+        'User subscriptions'
+      );
       if (error) throw new Error(error.message);
-      onNotice?.({
-        type: 'success',
-        text: `Extended ${sub.user_name}'s ${keepTrialing ? 'trial' : 'subscription'} by +${days} days (ends ${formatDateShort(nextEndsIso)}).`,
-      });
+
+      await sendCustomerNotification(
+        customer.userId,
+        `Plan Extended by ${days} Days`,
+        `Your "${sub.plan_title}" plan has been extended until ${formatDateShort(nextEndsIso)}.`
+      );
+
+      const msg = `Extended ${customer.name}’s "${sub.plan_title}" by +${days} days (until ${formatDateShort(nextEndsIso)}).`;
+      setAppStatus('success', msg);
+      notify('success', msg);
+      setManageCustomer(null);
       await loadData();
     } catch (err) {
-      onNotice?.({
-        type: 'error',
-        text:
-          err instanceof Error ? err.message : 'Failed to extend subscription.',
-      });
+      const msg =
+        err instanceof Error ? err.message : 'Failed to extend subscription.';
+      setAppStatus('error', msg);
+      notify('error', msg);
     } finally {
       setMutatingId(null);
     }
   };
 
-  const handleResetTrialEligibility = async (sub: SubscriberRow) => {
+  const handleToggleSuspend = async (
+    customer: GroupedCustomerCard,
+    sub: RawSubscriptionRecord,
+    nextSuspended: boolean
+  ) => {
     const ok = await confirm({
-      title: `Reset Free Trial Eligibility for ${sub.user_name}?`,
-      description:
-        'Clears profiles.trial_used_at so this user can claim one eligible free trial again. Logged to public.audit_logs.',
+      title: nextSuspended
+        ? `Suspend ${customer.name}’s Plan?`
+        : `Reactivate ${customer.name}’s Plan?`,
+      description: nextSuspended
+        ? 'Extra plan tools will pause back to the Free Tier immediately. Listings and data stay safe and untouched.'
+        : 'Restores full plan access and sends a confirmation alert to the customer.',
       impactSummary: [
-        `Account: ${sub.user_email}`,
-        `Previous trial claimed: ${formatDateShort(sub.user_trial_used_at)}`,
+        `Customer: ${customer.name}`,
+        `Plan: ${sub.plan_title}`,
+        `New Status: ${nextSuspended ? 'Suspended' : 'Active'}`,
+      ],
+      confirmLabel: nextSuspended ? 'Suspend Plan' : 'Reactivate Plan',
+      variant: nextSuspended ? 'danger' : 'info',
+    });
+    if (!ok) return;
+
+    setMutatingId(sub.id);
+    try {
+      const nextStatus: SubscriptionStatus = nextSuspended
+        ? 'suspended'
+        : 'active';
+      const { error } = await guardWrite(
+        supabase
+          .from('user_subscriptions')
+          .update({
+            status: nextStatus,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', sub.id)
+          .select(),
+        'User subscriptions'
+      );
+      if (error) throw new Error(error.message);
+
+      await sendCustomerNotification(
+        customer.userId,
+        nextSuspended ? 'Subscription Paused' : 'Subscription Reactivated',
+        nextSuspended
+          ? `Your "${sub.plan_title}" plan has been paused by support. Your listings and data remain safely saved.`
+          : `Your "${sub.plan_title}" plan is active again.`
+      );
+
+      const msg = nextSuspended
+        ? `Suspended ${customer.name}’s "${sub.plan_title}" plan.`
+        : `Reactivated ${customer.name}’s "${sub.plan_title}" plan.`;
+      notify('success', msg);
+      setManageCustomer(null);
+      await loadData();
+    } catch (err) {
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Could not update plan status.'
+      );
+    } finally {
+      setMutatingId(null);
+    }
+  };
+
+  const handleCancelAddon = async (
+    customer: GroupedCustomerCard,
+    addonSub: RawSubscriptionRecord
+  ) => {
+    const ok = await confirm({
+      title: `Cancel "${addonSub.plan_title}" Add-On for ${customer.name}?`,
+      description:
+        'Removes this stacked add-on while leaving the customer’s Base Plan untouched.',
+      impactSummary: [
+        `Customer: ${customer.name}`,
+        `Add-On: ${addonSub.plan_title}${addonSub.stack_quantity > 1 ? ` ×${addonSub.stack_quantity}` : ''}`,
+      ],
+      confirmLabel: 'Cancel Add-On',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setMutatingId(addonSub.id);
+    try {
+      const { error } = await guardWrite(
+        supabase
+          .from('user_subscriptions')
+          .update({
+            status: 'cancelled',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', addonSub.id)
+          .select(),
+        'User subscriptions'
+      );
+      if (error) throw new Error(error.message);
+
+      await sendCustomerNotification(
+        customer.userId,
+        `Add-On Cancelled: ${addonSub.plan_title}`,
+        `Your "${addonSub.plan_title}" add-on has been cancelled. Your main Base Plan remains active.`
+      );
+
+      notify(
+        'success',
+        `Cancelled "${addonSub.plan_title}" add-on for ${customer.name}.`
+      );
+      await loadData();
+    } catch (err) {
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Failed to cancel add-on.'
+      );
+    } finally {
+      setMutatingId(null);
+    }
+  };
+
+  const handleResetTrial = async (customer: GroupedCustomerCard) => {
+    const ok = await confirm({
+      title: `Reset Free Trial Eligibility for ${customer.name}?`,
+      description:
+        'Allows this customer to claim one eligible free trial again.',
+      impactSummary: [
+        `Customer: ${customer.name}`,
+        `Previous trial used: ${formatDateShort(customer.trialUsedAt)}`,
       ],
       confirmLabel: 'Reset Trial Eligibility',
       variant: 'warning',
     });
     if (!ok) return;
 
-    setMutatingId(sub.id);
+    setMutatingId(customer.userId);
     try {
       const { error } = await supabase.rpc('reset_user_trial_eligibility', {
-        p_user_id: sub.user_id,
+        p_user_id: customer.userId,
       });
       if (error) throw new Error(error.message);
-      onNotice?.({
-        type: 'success',
-        text: `Reset one-time free trial eligibility for ${sub.user_name}.`,
-      });
+      notify('success', `Reset free trial eligibility for ${customer.name}.`);
+      setManageCustomer(null);
       await loadData();
     } catch (err) {
-      onNotice?.({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Failed to reset trial eligibility.',
-      });
+      notify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'Failed to reset trial eligibility.'
+      );
     } finally {
       setMutatingId(null);
     }
   };
 
-  const handleSaveModal = async (payload: {
-    plan_id: string | null;
-    status: SubscriptionStatus;
-    ends_at: string | null;
-    entitlements_snapshot: PlanEntitlements;
-    custom_overrides: PlanEntitlementsOverride;
-    admin_notes: string | null;
+  const handleSaveVipLimits = async (payload: {
+    subId: string;
+    hasOverrides: boolean;
+    overridesJson: Record<string, unknown>;
+    overrideExpiresAt: string | null;
+    adminNote: string | null;
   }) => {
-    if (!editingSub) return;
+    if (!manageCustomer) return;
     setIsSavingModal(true);
     try {
-      const { error } = await guardWrite(supabase
-        .from('user_subscriptions')
-        .update({
-          plan_id: payload.plan_id,
-          status: payload.status,
-          ends_at: payload.ends_at,
-          expires_at: payload.ends_at,
-          entitlements_snapshot: payload.entitlements_snapshot,
-          custom_overrides: payload.custom_overrides,
-          entitlement_overrides: payload.custom_overrides,
-          admin_notes: payload.admin_notes,
-          override_reason: payload.admin_notes,
-        })
-        .eq('id', editingSub.id).select(), 'User subscriptions');
+      const updateBody: Record<string, unknown> = {
+        custom_overrides: payload.overridesJson,
+        entitlement_overrides: payload.overridesJson,
+        override_expires_at: payload.overrideExpiresAt,
+        admin_notes: payload.adminNote,
+        override_reason: payload.adminNote,
+        updated_at: new Date().toISOString(),
+      };
 
+      const { error } = await guardWrite(
+        supabase
+          .from('user_subscriptions')
+          .update(updateBody)
+          .eq('id', payload.subId)
+          .select(),
+        'User subscriptions'
+      );
       if (error) throw new Error(error.message);
 
-      onNotice?.({
-        type: 'success',
-        text: `Saved subscription & entitlement overrides for ${editingSub.user_name}.`,
-      });
-      setEditingSub(null);
+      await sendCustomerNotification(
+        manageCustomer.userId,
+        payload.hasOverrides
+          ? 'Custom Account Limits Updated'
+          : 'Account Limits Reset to Plan Defaults',
+        payload.hasOverrides
+          ? 'Your account now has updated custom limits enabled by the platform team.'
+          : 'Your account limits now follow your standard active plan.'
+      );
+
+      notify(
+        'success',
+        `Saved custom limits for ${manageCustomer.name}.`
+      );
+      setManageCustomer(null);
       await loadData();
     } catch (err) {
-      onNotice?.({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Failed to update subscriber record.',
-      });
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Failed to save custom limits.'
+      );
     } finally {
       setIsSavingModal(false);
     }
@@ -955,445 +1680,360 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     >
       {dialog}
 
-      {editingSub && (
-        <SubscriberEditModal
-          key={`sub-modal-${editingSub.id}-${modalSeq}`}
-          open={Boolean(editingSub)}
-          subscriber={editingSub}
-          plans={plans}
+      {manageCustomer && (
+        <CustomerManageModal
+          key={`manage-${manageCustomer.userId}-${modalSeq}`}
+          open={Boolean(manageCustomer)}
+          customer={manageCustomer}
           saving={isSavingModal}
-          onClose={() => setEditingSub(null)}
-          onSave={handleSaveModal}
+          onClose={() => setManageCustomer(null)}
+          onSwitchBasePlan={() => {
+            const target = manageCustomer;
+            setManageCustomer(null);
+            openAssignModal(target, 'base');
+          }}
+          onAttachAddon={() => {
+            const target = manageCustomer;
+            setManageCustomer(null);
+            openAssignModal(target, 'addon');
+          }}
+          onExtendDays={(sub, days) =>
+            void handleExtendDays(manageCustomer, sub, days)
+          }
+          onToggleSuspend={(sub, nextSuspended) =>
+            void handleToggleSuspend(manageCustomer, sub, nextSuspended)
+          }
+          onResetTrial={() => void handleResetTrial(manageCustomer)}
+          onSaveLimits={handleSaveVipLimits}
         />
       )}
 
       <ManualSubscriptionModal
-        isOpen={Boolean(assignTargetUser)}
+        isOpen={assignModalOpen}
         targetUser={assignTargetUser}
-        onClose={() => setAssignTargetUser(null)}
+        initialMode={assignModalMode}
+        allowUserPicker={!assignTargetUser}
+        onClose={() => {
+          setAssignModalOpen(false);
+          setAssignTargetUser(null);
+        }}
         onAssigned={() => void loadData()}
         onNotice={onNotice}
       />
 
-      {/* Header & Controls */}
+      {/* Top KPI Strip: 2-col mobile / 5-col desktop */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
+        {[
+          {
+            label: 'Paid Base Plans',
+            value: kpis.paidBase,
+            tone: 'text-emerald-600 dark:text-emerald-400',
+          },
+          {
+            label: 'Active Trials',
+            value: kpis.activeTrials,
+            tone: 'text-sky-600 dark:text-sky-400',
+          },
+          {
+            label: 'Stackable Add-Ons',
+            value: kpis.stackableAddons,
+            tone: 'text-indigo-600 dark:text-indigo-400',
+          },
+          {
+            label: 'Expiring in ≤ 3 Days',
+            value: kpis.expiringSoon,
+            tone: 'text-amber-600 dark:text-amber-400',
+          },
+          {
+            label: 'Suspended / Expired',
+            value: kpis.suspendedOrExpired,
+            tone: 'text-rose-600 dark:text-rose-400',
+          },
+        ].map((kpi) => (
+          <div
+            key={kpi.label}
+            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-2.5"
+          >
+            <p className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] truncate">
+              {kpi.label}
+            </p>
+            <p
+              className={`mt-0.5 text-xl font-extrabold tabular-nums ${kpi.tone}`}
+            >
+              {kpi.value}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      {/* Header, Search, Filter Pills & Primary CTA */}
       <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <UserCheck className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-              <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                Subscribers, Renewals &amp; Per-Customer Entitlement Overrides
+              <h2 className="text-sm font-extrabold text-[var(--ps-text)]">
+                Subscribers &amp; VIP Limits
               </h2>
+              <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--ps-text-muted)]">
+                {filteredCustomers.length} customer
+                {filteredCustomers.length === 1 ? '' : 's'}
+              </span>
             </div>
-            <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
-              Manage active, pending, suspended, or expired customer
-              subscriptions, extend validity dates, switch plans, or apply
-              granular <code className="font-mono">custom_overrides</code>{' '}
-              inside the validated modal.
+            <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
+              View each customer’s Base Plan, stacked Add-Ons, and custom VIP limits in one place.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={isLoading}
-            className="inline-flex min-h-[44px] items-center gap-1.5 self-start rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
-            />
-            <span>Refresh</span>
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={isLoading}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              data-testid="subscribers-assign-cta"
+              onClick={() => openAssignModal(null, 'base')}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Assign Plan / Add-On</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
-          <div className="relative flex-1 max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+        {/* Search + Wrapping Filter Pills */}
+        <div className="flex flex-col gap-2.5">
+          <div className="relative max-w-md w-full">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
             <input
-              type="text"
+              type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search subscriber name, email, or plan..."
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+              placeholder="Search customer name, email, phone, or plan…"
+              className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {STATUS_FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setStatusFilter(f.id)}
-                className={`inline-flex min-h-[44px] shrink-0 items-center rounded-xl px-3.5 text-xs font-semibold cursor-pointer ${
-                  statusFilter === f.id
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CUSTOMER_FILTERS.map((f) => {
+              const active = statusFilter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setStatusFilter(f.id)}
+                  className={`inline-flex h-8 items-center whitespace-nowrap rounded-full border px-3 text-xs font-semibold transition cursor-pointer ${
+                    active
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300">
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-medium text-rose-700 dark:text-rose-300">
           {errorMsg}
         </div>
       )}
 
-      {/* Subscribers List */}
+      {/* Grouped Customer Cards */}
       {isLoading ? (
         <SubscribersSkeleton />
-      ) : filteredRows.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center text-xs text-[var(--ps-text-muted)]">
-          No matching subscriptions found.
+      ) : filteredCustomers.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2">
+          <p className="text-xs font-semibold text-[var(--ps-text)]">
+            No matching subscribers found.
+          </p>
+          <p className="text-[11px] text-[var(--ps-text-muted)]">
+            Try clearing a filter or assign a new Base Plan or Add-On above.
+          </p>
         </div>
       ) : (
-        <>
-          {/* Mobile Stacked Cards */}
-          <div className="space-y-3 md:hidden">
-            {filteredRows.map((sub) => {
-              const hasOverrides =
-                sub.custom_overrides &&
-                Object.keys(sub.custom_overrides).length > 0;
-              const isBusy = mutatingId === sub.id;
-              const remainingLabel = formatRemainingDays(sub.ends_at, sub.status);
-              const isActiveOrTrialing =
-                sub.status === 'active' || sub.status === 'trialing';
-              return (
-                <div
-                  key={sub.id}
-                  className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-[var(--ps-text)] truncate">
-                        {sub.user_name}
-                      </div>
-                      <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                        {sub.user_email} · {sub.user_role}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {remainingLabel && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text)]">
-                          <Clock className="h-3 w-3 text-sky-600 dark:text-sky-400" />
-                          <span>{remainingLabel}</span>
-                        </span>
-                      )}
-                      <span
-                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase ${statusBadgeStyle(sub.status)}`}
-                      >
-                        {sub.status}
-                      </span>
-                    </div>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          {filteredCustomers.map((customer) => {
+            const pill = statusPillMeta(customer.primaryStatus);
+            const baseSub = customer.baseSub;
+            const isBusy =
+              mutatingId === customer.userId ||
+              (baseSub && mutatingId === baseSub.id);
+
+            return (
+              <article
+                key={customer.userId}
+                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col gap-3"
+              >
+                {/* Header: Customer Info + Status + Days Left */}
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                      {customer.name}
+                    </h3>
+                    <p className="text-[11px] text-[var(--ps-text-muted)] truncate mt-0.5">
+                      {[customer.email, customer.phone]
+                        .filter(Boolean)
+                        .join(' · ') || 'No contact on file'}
+                    </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div>
-                      <span className="font-semibold text-[var(--ps-text)]">
-                        {sub.plan_title}
-                      </span>
-                      {hasOverrides && (
-                        <span className="ml-1.5 rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
-                          Custom Overrides
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {customer.daysRemaining !== null && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-mono text-[10.5px] font-bold tabular-nums text-[var(--ps-text)]">
+                        <Clock className="h-3 w-3 text-[var(--ps-accent)]" />
+                        <span>
+                          {customer.daysRemaining <= 0
+                            ? 'Expires today'
+                            : `${customer.daysRemaining}d left`}
                         </span>
-                      )}
-                    </div>
-                    <span className="font-mono text-[11px] tabular-nums text-[var(--ps-text-muted)]">
-                      Ends: {formatDateShort(sub.ends_at)}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold ${pill.cls}`}
+                    >
+                      {pill.label}
                     </span>
                   </div>
+                </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {sub.status === 'trialing' ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleQuickExtendDays(sub, 7, true)}
-                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 text-xs font-semibold text-sky-700 dark:text-sky-300 disabled:opacity-50 cursor-pointer"
-                        >
-                          <CalendarPlus className="h-3.5 w-3.5" />
-                          <span>+7d Trial</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleQuickStatusChange(sub, 'active')}
-                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 disabled:opacity-50 cursor-pointer"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>Convert Active</span>
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleQuickExtendDays(sub, 30, false)}
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] disabled:opacity-50 cursor-pointer"
-                      >
-                        <CalendarPlus className="h-3.5 w-3.5 text-emerald-600" />
-                        <span>+30d</span>
-                      </button>
-                    )}
+                {/* Active Base Plan Row */}
+                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                      <span className="text-xs font-bold text-[var(--ps-text)] truncate">
+                        {baseSub ? baseSub.plan_title : 'Default Free Tier'}
+                      </span>
+                      {baseSub && (
+                        <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                          {baseSub.plan_billing_cycle}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5">
+                      {baseSub
+                        ? `Valid until ${formatDateShort(baseSub.ends_at)}`
+                        : 'No paid Base Plan active'}
+                    </p>
+                  </div>
 
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      disabled={isBusy}
-                      onClick={() =>
-                        void handleQuickStatusChange(
-                          sub,
-                          isActiveOrTrialing ? 'suspended' : 'active'
-                        )
-                      }
-                      className={`inline-flex min-h-[44px] items-center justify-center rounded-xl border px-3 text-xs font-semibold disabled:opacity-50 cursor-pointer ${
-                        isActiveOrTrialing
-                          ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                          : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      }`}
+                      disabled={Boolean(isBusy)}
+                      onClick={() => openAssignModal(customer, 'addon')}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 disabled:opacity-50 cursor-pointer"
                     >
-                      {isActiveOrTrialing ? 'Suspend' : 'Activate'}
+                      <Layers className="h-3.5 w-3.5" />
+                      <span>+ Add-On</span>
                     </button>
-
-                    {sub.user_trial_used_at && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleResetTrialEligibility(sub)}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] disabled:opacity-50 cursor-pointer"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span>Reset Trial</span>
-                      </button>
-                    )}
-
                     <button
                       type="button"
-                      onClick={() =>
-                        setAssignTargetUser({
-                          id: sub.user_id,
-                          name: sub.user_name,
-                          email: sub.user_email,
-                          role: sub.user_role,
-                          currentPlanTitle: sub.plan_title,
-                          currentPlanEndsAt: sub.ends_at,
-                          currentStatus: sub.status,
-                        })
-                      }
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
-                    >
-                      <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      <span>Assign Plan</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openManageModal(sub)}
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                      disabled={Boolean(isBusy)}
+                      onClick={() => openManageCustomer(customer)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer"
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" />
-                      <span>Overrides</span>
+                      <span>Manage</span>
                     </button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
 
-          {/* Desktop Table */}
-          <div className="hidden overflow-x-auto rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] md:block">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                <tr>
-                  <th className="px-4 py-3">Subscriber</th>
-                  <th className="px-4 py-3">Plan &amp; Overrides</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Validity</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--ps-border)]">
-                {filteredRows.map((sub) => {
-                  const hasOverrides =
-                    sub.custom_overrides &&
-                    Object.keys(sub.custom_overrides).length > 0;
-                  const isBusy = mutatingId === sub.id;
-                  const remainingLabel = formatRemainingDays(sub.ends_at, sub.status);
-                  const isActiveOrTrialing =
-                    sub.status === 'active' || sub.status === 'trialing';
-                  return (
-                    <tr
-                      key={sub.id}
-                      className="hover:bg-[var(--ps-surface-alt)]/50"
-                    >
-                      <td className="px-4 py-3">
-                        <div className="font-bold text-[var(--ps-text)]">
-                          {sub.user_name}
-                        </div>
-                        <div className="text-[11px] text-[var(--ps-text-muted)]">
-                          {sub.user_email} ·{' '}
-                          <span className="font-mono">{sub.user_role}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-[var(--ps-text)]">
-                          {sub.plan_title}
-                        </div>
-                        {hasOverrides ? (
-                          <span className="mt-0.5 inline-block rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
-                            Per-Customer Overrides Active
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-[var(--ps-text-muted)]">
-                            Standard plan snapshot
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase ${statusBadgeStyle(sub.status)}`}
-                          >
-                            {sub.status}
-                          </span>
-                          {remainingLabel && (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ps-text)]">
-                              <Clock className="h-3 w-3 text-sky-600 dark:text-sky-400" />
-                              <span>{remainingLabel}</span>
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-[11px] tabular-nums text-[var(--ps-text-muted)]">
-                        <div>Ends: {formatDateShort(sub.ends_at)}</div>
-                        <div className="text-[10px] opacity-75">
-                          Start: {formatDateShort(sub.starts_at)}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
-                          {sub.status === 'trialing' ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void handleQuickExtendDays(sub, 7, true)
-                                }
-                                title="Extend trial by +7 days"
-                                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-sky-500/35 bg-sky-500/10 px-2.5 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:text-sky-300 cursor-pointer"
+                {/* Attached Stackable Add-Ons Nested Underneath */}
+                {customer.activeAddons.length > 0 && (
+                  <div className="space-y-1.5 pl-2 border-l-2 border-indigo-500/35">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                      Attached Add-Ons ({customer.activeAddons.length})
+                    </p>
+                    {customer.activeAddons.map((addon) => {
+                      const addonDays = getDaysRemaining(addon.ends_at);
+                      const isCoTermed = Boolean(addon.parent_subscription_id);
+                      const addonBusy = mutatingId === addon.id;
+                      return (
+                        <div
+                          key={addon.id}
+                          className="rounded-xl border border-indigo-500/20 bg-indigo-500/[0.04] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-[var(--ps-text)] truncate">
+                                {addon.plan_title}
+                              </span>
+                              {addon.stack_quantity > 1 && (
+                                <span className="rounded-md bg-indigo-600 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white">
+                                  ×{addon.stack_quantity}
+                                </span>
+                              )}
+                              <span
+                                className={`rounded-full border px-2 py-0.25 text-[10px] font-semibold ${
+                                  isCoTermed
+                                    ? 'border-indigo-500/30 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
+                                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                }`}
                               >
-                                <CalendarPlus className="h-3.5 w-3.5" />
-                                <span>+7d Trial</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void handleQuickStatusChange(sub, 'active')
-                                }
-                                title="Convert trial to paid active subscription"
-                                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300 cursor-pointer"
-                              >
-                                <Sparkles className="h-3.5 w-3.5" />
-                                <span>Convert</span>
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleQuickExtendDays(sub, 30, false)
-                              }
-                              title="Renew +30 days & activate"
-                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
-                            >
-                              <CalendarPlus className="h-3.5 w-3.5 text-emerald-600" />
-                              <span>+30d</span>
-                            </button>
-                          )}
-
-                          {isActiveOrTrialing ? (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleQuickStatusChange(sub, 'suspended')
-                              }
-                              title="Soft-freeze back to Default Free Tier"
-                              className="inline-flex min-h-[44px] items-center rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300 cursor-pointer"
-                            >
-                              Suspend
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleQuickStatusChange(sub, 'active')
-                              }
-                              className="inline-flex min-h-[44px] items-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300 cursor-pointer"
-                            >
-                              Activate
-                            </button>
-                          )}
-
-                          {sub.user_trial_used_at && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleResetTrialEligibility(sub)
-                              }
-                              title="Reset one-time free trial eligibility (clears profiles.trial_used_at)"
-                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] disabled:opacity-50 cursor-pointer"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              <span>Reset Trial</span>
-                            </button>
-                          )}
+                                {isCoTermed
+                                  ? 'Co-Termed with Base'
+                                  : addonDays !== null
+                                    ? `Fixed · ${Math.max(0, addonDays)}d left`
+                                    : 'Fixed Term'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5 truncate">
+                              {summarizeAddonDelta(addon)}
+                            </p>
+                          </div>
 
                           <button
                             type="button"
+                            disabled={addonBusy}
                             onClick={() =>
-                              setAssignTargetUser({
-                                id: sub.user_id,
-                                name: sub.user_name,
-                                email: sub.user_email,
-                                role: sub.user_role,
-                                currentPlanTitle: sub.plan_title,
-                                currentPlanEndsAt: sub.ends_at,
-                                currentStatus: sub.status,
-                              })
+                              void handleCancelAddon(customer, addon)
                             }
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                            aria-label={`Cancel ${addon.plan_title}`}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 disabled:opacity-50 cursor-pointer shrink-0"
                           >
-                            <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                            <span>Assign Plan</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openManageModal(sub)}
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
-                          >
-                            <SlidersHorizontal className="h-3.5 w-3.5" />
-                            <span>Overrides</span>
+                            <Trash2 className="h-3 w-3" />
+                            <span>Cancel</span>
                           </button>
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* VIP Custom Limits Pill */}
+                {customer.vipSummaryChips.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-purple-500/35 bg-purple-500/12 px-2.5 py-0.5 text-[10.5px] font-bold text-purple-700 dark:text-purple-300">
+                      <Sparkles className="h-3 w-3" />
+                      <span>
+                        VIP Limits: {customer.vipSummaryChips.join(' · ')}
+                        {customer.vipExpiresAt
+                          ? ` · Until ${formatDayMonth(customer.vipExpiresAt)}`
+                          : ''}
+                      </span>
+                    </span>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
       )}
     </section>
   );
 }
+
+export default SubscribersManager;

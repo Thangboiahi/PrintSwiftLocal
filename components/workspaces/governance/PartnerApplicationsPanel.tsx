@@ -198,6 +198,29 @@ function getStatusBadge(status: PartnerApplicationStatus): {
   }
 }
 
+const KYC_DOC_TYPE_LABELS: Record<string, string> = {
+  gov_id: 'Government ID',
+  aadhaar: 'Aadhaar Card',
+  pan_card: 'PAN Card',
+  driving_license: 'Driving License',
+  vehicle_rc: 'Vehicle Registration (RC)',
+  vehicle_photo: 'Vehicle Photo',
+  storefront_photo: 'Storefront Photo',
+  trade_license: 'Trade License',
+  gst_certificate: 'GST Certificate',
+  selfie: 'Applicant Photo',
+  address_proof: 'Address Proof',
+  document: 'Verification Document',
+};
+
+function formatKycDocLabel(label: string, docType: string): string {
+  const cleanLabel = label.trim();
+  const key = (cleanLabel || docType).trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (KYC_DOC_TYPE_LABELS[key]) return KYC_DOC_TYPE_LABELS[key];
+  if (cleanLabel && !cleanLabel.includes('_')) return cleanLabel;
+  return formatDbEnumLabel(cleanLabel || docType, 'Verification Document');
+}
+
 function normalizeKycDocs(raw: unknown): KycDocumentEntry[] {
   if (!Array.isArray(raw)) return [];
   const out: KycDocumentEntry[] = [];
@@ -206,9 +229,11 @@ function normalizeKycDocs(raw: unknown): KycDocumentEntry[] {
     const obj = item as Record<string, unknown>;
     const storagePath = String(obj.storage_path || '').trim();
     if (!storagePath) continue;
+    const rawDocType = String(obj.doc_type || 'document');
+    const rawLabel = String(obj.label || rawDocType || 'Verification Document');
     out.push({
-      doc_type: String(obj.doc_type || 'document'),
-      label: String(obj.label || obj.doc_type || 'KYC Document'),
+      doc_type: rawDocType,
+      label: formatKycDocLabel(rawLabel, rawDocType),
       storage_path: storagePath,
       bucket_id: obj.bucket_id ? String(obj.bucket_id) : 'kyc-documents',
       uploaded_at: obj.uploaded_at ? String(obj.uploaded_at) : undefined,
@@ -259,6 +284,10 @@ export function PartnerApplicationsPanel({
   const [selectedApp, setSelectedApp] =
     useState<PartnerApplicationRecord | null>(null);
   const [reviewerNotes, setReviewerNotes] = useState('');
+  const [startingPlanId, setStartingPlanId] = useState<string>('none');
+  const [startingPlanOptions, setStartingPlanOptions] = useState<
+    Array<{ id: string; title: string; priceInr: number; durationDays: number }>
+  >([]);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   const [previewLoadingPath, setPreviewLoadingPath] = useState<string | null>(
@@ -386,15 +415,36 @@ export function PartnerApplicationsPanel({
             .in('user_id', applicantIds)
             .in('status', ['active', 'trialing'])
             .order('updated_at', { ascending: false }),
-          supabase.from('subscription_plans').select('id, title, name'),
+          supabase
+            .from('subscription_plans')
+            .select('id, title, name, is_addon, is_active, is_default_free, price_inr, duration_days')
+            .order('price_inr', { ascending: true }),
         ]);
         const titleById = new Map<string, string>();
+        const basePlansList: Array<{
+          id: string;
+          title: string;
+          priceInr: number;
+          durationDays: number;
+        }> = [];
         for (const p of (planRows ?? []) as Array<Record<string, unknown>>) {
-          titleById.set(
-            String(p.id),
-            String(p.title || p.name || 'Active Plan').trim()
-          );
+          const id = String(p.id);
+          const title = String(p.title || p.name || 'Active Plan').trim();
+          titleById.set(id, title);
+          if (
+            p.is_active !== false &&
+            p.is_addon !== true &&
+            p.is_default_free !== true
+          ) {
+            basePlansList.push({
+              id,
+              title,
+              priceInr: Math.max(0, Number(p.price_inr ?? 0)),
+              durationDays: Math.max(1, Number(p.duration_days ?? 30)),
+            });
+          }
         }
+        setStartingPlanOptions(basePlansList);
         const nextMap: Record<
           string,
           { planTitle: string; endsAt: string | null; status: string }
@@ -479,6 +529,7 @@ export function PartnerApplicationsPanel({
   const handleOpenDetail = (app: PartnerApplicationRecord) => {
     setSelectedApp(app);
     setReviewerNotes(app.reviewer_notes || '');
+    setStartingPlanId('none');
     setActivePreview(null);
   };
 
@@ -487,7 +538,7 @@ export function PartnerApplicationsPanel({
     doc: KycDocumentEntry
   ) => {
     setPreviewLoadingPath(doc.storage_path);
-    setStatus('syncing', 'Generating secure 120s preview…');
+    setStatus('syncing', 'Opening private document preview…');
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -532,12 +583,12 @@ export function PartnerApplicationsPanel({
         expiresInSeconds: payload.expiresInSeconds ?? 120,
         isPdf,
       });
-      setStatus('success', 'Private KYC preview ready (expires in 120s)');
+      setStatus('success', 'Private document preview ready (expires in 2 mins)');
     } catch {
-      setStatus('error', 'Network error while fetching KYC preview.');
+      setStatus('error', 'Network error while opening document preview.');
       onNotice?.({
         type: 'error',
-        text: 'Network error while fetching KYC preview.',
+        text: 'Network error while opening document preview.',
       });
     } finally {
       setPreviewLoadingPath(null);
@@ -679,16 +730,51 @@ export function PartnerApplicationsPanel({
         return;
       }
 
+      // If a starting plan was chosen on approval, assign it cleanly via the manual subscription API
+      let startingPlanNote = '';
+      if (
+        nextStatus === 'approved' &&
+        isSuperAdmin &&
+        startingPlanId &&
+        startingPlanId !== 'none' &&
+        selectedApp.applicant_id
+      ) {
+        const chosenPlan = startingPlanOptions.find(
+          (p) => p.id === startingPlanId
+        );
+        try {
+          const assignRes = await fetch('/api/admin/subscriptions/assign', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              targetUserId: selectedApp.applicant_id,
+              planId: startingPlanId,
+              assignmentMode: 'partner_trial',
+              durationDays: chosenPlan?.durationDays ?? 30,
+              reason: `Partner onboarding starting plan (${selectedApp.application_code})`,
+            }),
+          });
+          if (assignRes.ok) {
+            startingPlanNote = chosenPlan
+              ? ` Starting plan "${chosenPlan.title}" assigned.`
+              : ' Starting plan assigned.';
+          }
+        } catch {
+          // Approval already succeeded; admin can assign plan from the Account Plan Strip
+        }
+      }
+
       const successMsg =
         nextStatus === 'approved'
-          ? `${selectedApp.application_code} approved! Partner role & onboarding notification dispatched.`
+          ? `${selectedApp.application_code} approved! Partner access unlocked.${startingPlanNote}`
           : nextStatus === 'rejected'
-            ? `${selectedApp.application_code} rejected & permanently deleted (${payload.deletedFilesCount ?? 0} file(s) purged). Applicant notified.`
+            ? `${selectedApp.application_code} rejected & removed (${payload.deletedFilesCount ?? 0} file(s) cleared). Applicant notified.`
             : `${selectedApp.application_code} updated to ${getStatusBadge(nextStatus).label}.`;
 
       setStatus('success', successMsg);
       onNotice?.({ type: 'success', text: successMsg });
       setSelectedApp(null);
+      setStartingPlanId('none');
       setActivePreview(null);
       await fetchApplications();
     } catch (err) {
@@ -717,14 +803,14 @@ export function PartnerApplicationsPanel({
               </h3>
             </div>
             <p className="text-xs text-[var(--ps-text-muted)] mt-0.5">
-              Manual KYC verification desk with private 120-second signed document previews and direct WhatsApp/Phone callback tools.
+              Review partner applications, view private verification documents, and contact applicants directly.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void fetchApplications()}
             disabled={isLoading}
-            className="min-h-[44px] px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] inline-flex items-center gap-1.5 hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 cursor-pointer shrink-0"
+            className="h-8 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] inline-flex items-center gap-1.5 hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 cursor-pointer shrink-0"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -789,7 +875,7 @@ export function PartnerApplicationsPanel({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search code, applicant, phone, business, vehicle reg, referral…"
               data-testid="partner-apps-search-input"
-              className="w-full min-h-[44px] h-11 pl-9 pr-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              className="w-full h-9 pl-9 pr-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
             />
           </div>
 
@@ -815,7 +901,7 @@ export function PartnerApplicationsPanel({
                   key={opt.id}
                   type="button"
                   onClick={() => setStatusFilter(opt.id)}
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                  className={`h-8 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                     active
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
                       : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
@@ -835,7 +921,7 @@ export function PartnerApplicationsPanel({
                   key={opt.id}
                   type="button"
                   onClick={() => setTrackFilter(opt.id)}
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                  className={`h-8 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                     active
                       ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-600 dark:border-sky-600'
                       : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
@@ -987,20 +1073,18 @@ export function PartnerApplicationsPanel({
                       )}
                     </div>
 
-                    {/* Row 3: Callback info + Primary Action pinned inside card */}
-                    <div className="pt-2 border-t border-[var(--ps-border)]/70 flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0 text-[11px] text-[var(--ps-text-muted)]">
-                        <span className="font-mono font-semibold text-[var(--ps-text)] block truncate">
-                          {app.phone}
+                    {/* Account Plan Strip on Approved Partner Cards */}
+                    {isSuperAdmin && app.status === 'approved' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-1.5 text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text)] min-w-0 truncate">
+                          <Crown className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span className="truncate">
+                            {partnerPlanMap[app.applicant_id]
+                              ? `Active: ${partnerPlanMap[app.applicant_id].planTitle}`
+                              : 'Default Free Tier'}
+                          </span>
                         </span>
-                        <span className="text-[10px]">
-                          {app.preferred_contact === 'whatsapp' ? 'WhatsApp' : 'Phone'} · ₹
-                          {app.registration_fee_inr}
-                          {app.fee_acknowledged ? ' ✓' : ''}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {isSuperAdmin && app.applicant_id && (
+                        {app.applicant_id && (
                           <button
                             type="button"
                             onClick={() => {
@@ -1015,7 +1099,43 @@ export function PartnerApplicationsPanel({
                               });
                             }}
                             data-testid={`assign-plan-partner-mobile-${app.application_code}`}
-                            className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer shrink-0"
+                            className="h-7 px-2.5 rounded-lg border border-emerald-500/35 bg-[var(--ps-surface)] text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer shrink-0"
+                          >
+                            Assign Plan
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Row 3: Callback info + Primary Action pinned inside card */}
+                    <div className="pt-2 border-t border-[var(--ps-border)]/70 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 text-[11px] text-[var(--ps-text-muted)]">
+                        <span className="font-mono font-semibold text-[var(--ps-text)] block truncate">
+                          {app.phone}
+                        </span>
+                        <span className="text-[10px]">
+                          {app.preferred_contact === 'whatsapp' ? 'WhatsApp' : 'Phone'} · ₹
+                          {app.registration_fee_inr}
+                          {app.fee_acknowledged ? ' ✓' : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isSuperAdmin && app.status !== 'approved' && app.applicant_id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const activePlan = partnerPlanMap[app.applicant_id];
+                              setAssignTargetUser({
+                                id: app.applicant_id,
+                                name: app.full_name,
+                                email: app.business_name || app.phone,
+                                currentPlanTitle: activePlan?.planTitle ?? null,
+                                currentPlanEndsAt: activePlan?.endsAt ?? null,
+                                currentStatus: activePlan?.status ?? null,
+                              });
+                            }}
+                            data-testid={`assign-plan-partner-mobile-${app.application_code}`}
+                            className="h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center justify-center gap-1 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer shrink-0"
                           >
                             <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
                             <span>Assign Plan</span>
@@ -1025,7 +1145,7 @@ export function PartnerApplicationsPanel({
                           type="button"
                           onClick={() => handleOpenDetail(app)}
                           data-testid={`review-partner-app-mobile-${app.application_code}`}
-                          className="min-h-[44px] px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 cursor-pointer shrink-0"
+                          className="h-8 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 cursor-pointer shrink-0"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>Inspect</span>
@@ -1202,7 +1322,7 @@ export function PartnerApplicationsPanel({
                                 });
                               }}
                               data-testid={`assign-plan-partner-${app.application_code}`}
-                              className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center gap-1.5 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                              className="h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center gap-1 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
                             >
                               <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
                               <span>Assign Plan</span>
@@ -1212,7 +1332,7 @@ export function PartnerApplicationsPanel({
                             type="button"
                             onClick={() => handleOpenDetail(app)}
                             data-testid={`review-partner-app-${app.application_code}`}
-                            className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 cursor-pointer"
+                            className="h-8 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1 hover:opacity-95 cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" />
                             <span>Inspect</span>
@@ -1243,11 +1363,11 @@ export function PartnerApplicationsPanel({
           }}
         >
           <div
-            className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+            className="w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Sticky Modal Header */}
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3">
+            {/* Pinned Modal Header */}
+            <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs font-extrabold text-[var(--ps-accent)]">
@@ -1268,13 +1388,57 @@ export function PartnerApplicationsPanel({
                 type="button"
                 onClick={closeDetailModal}
                 aria-label="Close application modal"
-                className="h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer shrink-0"
+                className="h-8 w-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 space-y-4">
+            {/* Scrollable Middle Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
+              {/* Post-Approval Account Plan Strip */}
+              {isSuperAdmin && selectedApp.status === 'approved' && (
+                <div
+                  data-testid="partner-modal-account-plan-strip"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2.5 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Crown className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Account Plan
+                      </p>
+                      <p className="font-bold text-[var(--ps-text)] truncate">
+                        {partnerPlanMap[selectedApp.applicant_id]
+                          ? `Active: ${partnerPlanMap[selectedApp.applicant_id].planTitle}`
+                          : 'Default Free Tier'}
+                      </p>
+                    </div>
+                  </div>
+                  {selectedApp.applicant_id && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const activePlan =
+                          partnerPlanMap[selectedApp.applicant_id];
+                        setAssignTargetUser({
+                          id: selectedApp.applicant_id,
+                          name: selectedApp.full_name,
+                          email: selectedApp.business_name || selectedApp.phone,
+                          currentPlanTitle: activePlan?.planTitle ?? null,
+                          currentPlanEndsAt: activePlan?.endsAt ?? null,
+                          currentStatus: activePlan?.status ?? null,
+                        });
+                      }}
+                      data-testid="partner-modal-assign-plan-btn"
+                      className="h-8 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 cursor-pointer shrink-0"
+                    >
+                      <Crown className="w-3.5 h-3.5" />
+                      <span>Assign Plan</span>
+                    </button>
+                  )}
+                </div>
+              )}
               {/* Highlighted Preferred Callback Bar */}
               {(() => {
                 const hubName =
@@ -1462,13 +1626,13 @@ export function PartnerApplicationsPanel({
                   </div>
                   <span className="text-[10px] font-semibold text-[var(--ps-text-muted)] inline-flex items-center gap-1">
                     <Lock className="w-3 h-3" />
-                    120s Signed URLs Only
+                    Private · Link expires in 2 mins
                   </span>
                 </div>
 
                 {selectedApp.kyc_documents.length === 0 ? (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
-                    No KYC files attached to this application yet.
+                    No verification files attached to this application yet.
                   </p>
                 ) : (
                   <div className="space-y-1.5">
@@ -1482,14 +1646,9 @@ export function PartnerApplicationsPanel({
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <FileText className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-[var(--ps-text)] truncate">
-                                {doc.label}
-                              </p>
-                              <p className="text-[10px] text-[var(--ps-text-muted)] font-mono truncate">
-                                {doc.doc_type}
-                              </p>
-                            </div>
+                            <p className="text-xs font-bold text-[var(--ps-text)] truncate">
+                              {doc.label}
+                            </p>
                           </div>
                           <button
                             type="button"
@@ -1498,7 +1657,7 @@ export function PartnerApplicationsPanel({
                               void handlePreviewKycDoc(selectedApp, doc)
                             }
                             data-testid={`preview-kyc-doc-${doc.doc_type}`}
-                            className="h-7 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[11px] font-bold inline-flex items-center gap-1 hover:opacity-95 disabled:opacity-60 cursor-pointer shrink-0"
+                            className="h-8 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1 hover:opacity-95 disabled:opacity-60 cursor-pointer shrink-0"
                           >
                             {isLoadingDoc ? (
                               <Loader2 className="w-3 h-3 animate-spin" />
@@ -1556,15 +1715,48 @@ export function PartnerApplicationsPanel({
                     )}
                     <p className="text-[10px] text-[var(--ps-text-muted)] flex items-center gap-1">
                       <Clock className="w-3 h-3" />
-                      Temporary signed link auto-expires in{' '}
-                      {activePreview.expiresInSeconds}s. KYC assets auto-purge 30 days after final decision.
+                      Private link expires in 2 minutes. Uploaded documents are automatically removed 30 days after a decision.
                     </p>
                   </div>
                 )}
               </div>
 
-              {/* Reviewer Notes & Decision Actions */}
-              <div className="space-y-2.5">
+              {/* Optional Starting Plan selector (Superadmin, pre-approval) */}
+              {isSuperAdmin &&
+                selectedApp.status !== 'approved' &&
+                startingPlanOptions.length > 0 && (
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                      <span className="text-xs font-bold text-[var(--ps-text)]">
+                        Optional Starting Plan (Applied on Approval)
+                      </span>
+                    </div>
+                    <CustomSelectModal
+                      value={startingPlanId}
+                      onChange={setStartingPlanId}
+                      label="Starting Plan"
+                      hideLabel
+                      placeholder="Default Free Tier (no paid plan)"
+                      testId="partner-approve-starting-plan-select"
+                      options={[
+                        {
+                          value: 'none',
+                          label: 'Default Free Tier (No Paid Plan)',
+                        },
+                        ...startingPlanOptions.map((p) => ({
+                          value: p.id,
+                          label: `${p.title} — ₹${p.priceInr.toLocaleString('en-IN')}/${p.durationDays}d`,
+                        })),
+                      ]}
+                    />
+                  </div>
+                )}
+            </div>
+
+            {/* Sticky Bottom Action Bar (Never Clips Off-Screen) */}
+            <div className="shrink-0 border-t border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3 space-y-2.5">
+              <div className="space-y-1">
                 <label
                   htmlFor="partner-reviewer-notes"
                   className="block text-xs font-bold text-[var(--ps-text)]"
@@ -1576,62 +1768,62 @@ export function PartnerApplicationsPanel({
                 </label>
                 <textarea
                   id="partner-reviewer-notes"
-                  rows={3}
+                  rows={2}
                   value={reviewerNotes}
                   onChange={(e) => setReviewerNotes(e.target.value)}
-                  placeholder="e.g., Called applicant on WhatsApp, Aadhaar and RC verified cleanly — approved for Churachandpur fleet."
-                  className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                  placeholder="e.g., Called applicant on WhatsApp, documents verified cleanly."
+                  className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-1.5 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
                 />
+              </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={isSubmittingReview}
-                    onClick={() => void handleReviewAction('approved')}
-                    data-testid="partner-app-approve-btn"
-                    className="h-9 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                  >
-                    {isSubmittingReview ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    )}
-                    <span>Verify &amp; Approve</span>
-                  </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingReview}
+                  onClick={() => void handleReviewAction('approved')}
+                  data-testid="partner-app-approve-btn"
+                  className="h-8 sm:h-9 px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {isSubmittingReview ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>Verify &amp; Approve</span>
+                </button>
 
-                  <button
-                    type="button"
-                    disabled={isSubmittingReview}
-                    onClick={() => void handleReviewAction('under_review')}
-                    data-testid="partner-app-under-review-btn"
-                    className="h-9 px-3 rounded-xl border border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-sky-500/20 disabled:opacity-60 cursor-pointer"
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Mark Under Review</span>
-                  </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingReview}
+                  onClick={() => void handleReviewAction('under_review')}
+                  data-testid="partner-app-under-review-btn"
+                  className="h-8 sm:h-9 px-3 rounded-lg border border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-sky-500/20 disabled:opacity-60 cursor-pointer"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Under Review</span>
+                </button>
 
-                  <button
-                    type="button"
-                    disabled={isSubmittingReview}
-                    onClick={() => void handleReviewAction('changes_requested')}
-                    data-testid="partner-app-request-changes-btn"
-                    className="h-9 px-3 rounded-xl border border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-amber-500/20 disabled:opacity-60 cursor-pointer"
-                  >
-                    <AlertCircle className="w-3.5 h-3.5" />
-                    <span>Request Changes</span>
-                  </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingReview}
+                  onClick={() => void handleReviewAction('changes_requested')}
+                  data-testid="partner-app-request-changes-btn"
+                  className="h-8 sm:h-9 px-3 rounded-lg border border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-amber-500/20 disabled:opacity-60 cursor-pointer"
+                >
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  <span>Request Changes</span>
+                </button>
 
-                  <button
-                    type="button"
-                    disabled={isSubmittingReview}
-                    onClick={() => void handleReviewAction('rejected')}
-                    data-testid="partner-app-reject-btn"
-                    className="h-9 px-3 rounded-xl border border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-rose-500/20 disabled:opacity-60 cursor-pointer"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    <span>Reject</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={isSubmittingReview}
+                  onClick={() => void handleReviewAction('rejected')}
+                  data-testid="partner-app-reject-btn"
+                  className="h-8 sm:h-9 px-3 rounded-lg border border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-rose-500/20 disabled:opacity-60 cursor-pointer"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>Reject</span>
+                </button>
               </div>
             </div>
           </div>

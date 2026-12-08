@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -135,6 +136,12 @@ const TYPE_STYLES: Record<
 };
 
 export function GlobalAnnouncementBar() {
+  const pathname = usePathname() || '';
+  const isWorkspaceChromeRoute =
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/') ||
+    pathname === '/workspace' ||
+    pathname.startsWith('/workspace/');
   const { announcements, identity } = useAppConfig();
   const activeTargetContext = useActiveTargetContext();
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
@@ -249,7 +256,7 @@ export function GlobalAnnouncementBar() {
     return () => observer.disconnect();
   }, [currentMessage, current?.id]);
 
-  if (visibleCount === 0 || !current || !currentMessage) {
+  if (isWorkspaceChromeRoute || visibleCount === 0 || !current || !currentMessage) {
     return null;
   }
 

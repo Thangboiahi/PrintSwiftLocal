@@ -315,20 +315,18 @@ export function ListingReviewsPanel({
         <div>
           <h3 className="text-sm font-bold text-[var(--ps-text)] flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[var(--ps-accent)]" />
-            Listing Verification &amp; Media Approval Queue
+            Listing Verification &amp; Photo Approvals
           </h3>
           <p className="text-xs text-[var(--ps-text-muted)]">
-            Approving promotes pending 14-day media into permanent storage.
-            Rejecting hard-deletes unapproved Storage objects and notifies the
-            owner.
+            Approving publishes the listing and keeps its photos live. Rejecting removes unapproved photos and notifies the owner.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setStatusFilter('queue')}
-            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+            className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
               statusFilter === 'queue'
                 ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                 : 'bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text-muted)]'
@@ -339,7 +337,7 @@ export function ListingReviewsPanel({
           <button
             type="button"
             onClick={() => setStatusFilter('all_unverified')}
-            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+            className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
               statusFilter === 'all_unverified'
                 ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                 : 'bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text-muted)]'
@@ -351,7 +349,7 @@ export function ListingReviewsPanel({
             type="button"
             onClick={() => void loadQueue()}
             disabled={loading}
-            className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)] text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
+            className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)] text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
@@ -436,7 +434,7 @@ export function ListingReviewsPanel({
                             href={`/explore?listing=${encodeURIComponent(item.id)}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)] transition-colors"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:border-[var(--ps-accent)] transition-colors"
                           >
                             <span>Inspect on Explore</span>
                             <ExternalLink className="w-3.5 h-3.5" />
@@ -448,7 +446,7 @@ export function ListingReviewsPanel({
                               onClick={() =>
                                 setPreviewListing(toPreviewListing(item))
                               }
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
                             >
                               <Eye className="w-3.5 h-3.5" />
                               <span>Preview Draft</span>
@@ -470,7 +468,7 @@ export function ListingReviewsPanel({
                                   lifecycleStatus: item.lifecycle_status,
                                 })
                               }
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
                             >
                               <MapPin className="w-3.5 h-3.5" />
                               <span>Inspect Pin</span>
@@ -493,18 +491,18 @@ export function ListingReviewsPanel({
                         [item.id]: e.target.value,
                       }));
                     }}
-                    placeholder="Reviewer note (required for Request Changes / Reject)..."
-                    className={`min-h-[44px] flex-1 px-3 py-2 rounded-xl bg-[var(--ps-bg)] border text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] ${
+                    placeholder="Reviewer note (required for Request Changes or Reject)..."
+                    className={`h-8 sm:h-9 flex-1 px-3 rounded-lg bg-[var(--ps-bg)] border text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)] ${
                       noteErrorId === item.id
                         ? 'border-rose-500 ring-1 ring-rose-500/40'
                         : 'border-[var(--ps-border)]'
                     }`}
                   />
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => requestModerationAction(item, 'approve')}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+                      className="h-8 sm:h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Approve
@@ -514,7 +512,7 @@ export function ListingReviewsPanel({
                       onClick={() =>
                         requestModerationAction(item, 'request_changes')
                       }
-                      className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold cursor-pointer"
+                      className="h-8 sm:h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold cursor-pointer"
                     >
                       <AlertTriangle className="w-3.5 h-3.5" />
                       Request Changes
@@ -522,10 +520,10 @@ export function ListingReviewsPanel({
                     <button
                       type="button"
                       onClick={() => requestModerationAction(item, 'reject')}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
+                      className="h-8 sm:h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
                     >
                       <XCircle className="w-3.5 h-3.5" />
-                      Reject &amp; Purge Media
+                      Reject
                     </button>
                   </div>
                 </div>
@@ -548,26 +546,26 @@ export function ListingReviewsPanel({
           pendingConfirm?.action === 'approve'
             ? `Approve "${pendingConfirm.item.title}"?`
             : pendingConfirm?.action === 'reject'
-            ? `Reject "${pendingConfirm?.item.title}" & Purge Pending Media?`
+            ? `Reject "${pendingConfirm?.item.title}"?`
             : `Request Changes for "${pendingConfirm?.item.title}"?`
         }
         description={
           pendingConfirm?.action === 'approve'
-            ? 'Sets listing verified & published and promotes its temporary 14-day media uploads into permanent storage.'
+            ? 'Publishes this listing as verified and keeps all uploaded photos live.'
             : pendingConfirm?.action === 'reject'
-            ? 'Hard-deletes unapproved uploaded files from Supabase Storage & media_assets, scrubs URLs, and notifies the owner.'
+            ? 'Removes unapproved photos, moves the listing back to draft, and notifies the owner.'
             : 'Sends your feedback note to the listing owner so they can update and resubmit.'
         }
         caution={
           pendingConfirm?.action === 'reject'
-            ? 'Pending media files will be permanently deleted from Storage.'
+            ? 'Unapproved photos will be permanently removed.'
             : undefined
         }
         impactSummary={
           pendingConfirm
             ? [
                 `Listing: ${pendingConfirm.item.title}`,
-                `Vertical: ${(pendingConfirm.item.listing_vertical || 'general').replace(/_/g, ' ')} · ${pendingConfirm.item.locality}`,
+                `Business Type: ${formatDbEnumLabel(pendingConfirm.item.listing_vertical, 'General')} · ${pendingConfirm.item.locality}`,
                 ...(notesById[pendingConfirm.item.id]?.trim()
                   ? [`Reviewer note: "${notesById[pendingConfirm.item.id].trim()}"`]
                   : []),
@@ -578,7 +576,7 @@ export function ListingReviewsPanel({
           pendingConfirm?.action === 'approve'
             ? 'Confirm Approval'
             : pendingConfirm?.action === 'reject'
-            ? 'Confirm Reject & Delete Media'
+            ? 'Confirm Reject'
             : 'Send Request'
         }
         loading={isProcessing}

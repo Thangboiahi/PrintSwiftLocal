@@ -481,8 +481,8 @@ export function OfficialAssetsTab({ onNotify }: OfficialAssetsTabProps) {
       title: `Designate "${picked?.title || 'Listing'}" as ${meta.label}?`,
       description:
         activeAssetType === 'official_print_hub'
-          ? 'Links this listing as the Official First-Party DD oodle Print Hub for this service hub (syncing both official flags) and defaults safely to Pre-Launch Preview mode until you toggle live ordering ON.'
-          : `Tags this listing as an Official First-Party DD oodle ${meta.label} linked to ${selectedHubObj?.name || 'this hub'}.`,
+          ? 'Promotes this published listing as the official DD oodle Print Hub for this service hub, starting safely in Pre-Launch Preview mode until you switch online ordering ON.'
+          : `Tags this listing as an Official DD oodle ${meta.label} linked to ${selectedHubObj?.name || 'this hub'}.`,
       confirmLabel: 'Designate Official Asset',
       variant: 'info',
     });
@@ -1060,10 +1060,9 @@ export function OfficialAssetsTab({ onNotify }: OfficialAssetsTabProps) {
                 </span>
               </div>
               <p className="text-xs text-[var(--ps-text-muted)]">
-                Promote an already-published listing in{' '}
-                <strong>{selectedHubObj?.name || 'the selected hub'}</strong> to
-                Official First-Party DD oodle Print status. Both official flags
-                stay strictly synchronized.
+                Promotes an existing published listing in{' '}
+                <strong>{selectedHubObj?.name || 'the selected hub'}</strong> as
+                the official DD oodle Print Hub.
               </p>
             </div>
 
@@ -1323,7 +1322,7 @@ export function OfficialAssetsTab({ onNotify }: OfficialAssetsTabProps) {
               ? `Save changes to "${editorDraft.title.trim()}"?`
               : `Publish "${editorDraft.title.trim()}" as Official Asset?`
           }
-          confirmSubmitDescription="Updates the verified first-party DD oodle record in Supabase immediately."
+          confirmSubmitDescription="Updates this official DD oodle hub listing right away."
           isSubmitting={editorSaving}
           maxWidthClassName="max-w-3xl"
           onSubmit={handleSaveOfficialAsset}

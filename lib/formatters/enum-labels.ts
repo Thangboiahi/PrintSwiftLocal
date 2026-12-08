@@ -66,6 +66,7 @@ const GENERAL_ENUM_LABELS: Record<string, string> = {
   verified: 'Verified',
   verified_demo: 'Verified',
   unverified: 'Unverified',
+  unverified_sample: 'Unverified',
   community_submitted: 'Community Submitted',
 
   // Partner tracks & roles

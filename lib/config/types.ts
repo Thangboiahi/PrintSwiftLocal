@@ -59,6 +59,7 @@ export interface ModuleSwitchItem {
 
 export interface OperationsConfig {
   hide_sample_data: boolean;
+  enable_demo_login?: boolean;
   geofence: {
     center_lat: number;
     center_lng: number;
@@ -527,6 +528,7 @@ export const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
 
 export const DEFAULT_OPERATIONS_CONFIG: OperationsConfig = {
   hide_sample_data: false,
+  enable_demo_login: true,
   geofence: {
     center_lat: 24.3333,
     center_lng: 93.6833,
@@ -908,8 +910,15 @@ export function normalizeOperationsConfig(
         ? legacyHideObj.enabled
         : DEFAULT_OPERATIONS_CONFIG.hide_sample_data;
 
+  const enableDemoLogin = hideSampleData
+    ? false
+    : typeof obj.enable_demo_login === 'boolean'
+      ? obj.enable_demo_login
+      : true;
+
   return {
     hide_sample_data: hideSampleData,
+    enable_demo_login: enableDemoLogin,
     geofence: {
       center_lat: asNum(
         geo.center_lat,

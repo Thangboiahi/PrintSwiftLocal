@@ -55,6 +55,13 @@ import {
   type OfficeAndContactConfig,
   type OperationsConfig,
 } from '@/lib/config/types';
+import {
+  CONSOLIDATED_VERTICAL_SWITCHES,
+  applyVerticalPauseMessage,
+  applyVerticalSwitchToggle,
+  getVerticalPauseMessage,
+  isVerticalEnabled,
+} from '@/lib/config/service-switches';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useAuth } from '@/lib/store';
 import { updateAppSetting } from '@/lib/supabase/admin';
@@ -82,70 +89,7 @@ export interface PlatformSettingsConsoleProps {
   featureFlagsNonce?: number;
 }
 
-type ModuleSwitchKey = keyof OperationsConfig['module_switches'];
 type LegalEditorTab = 'terms_md' | 'privacy_md' | 'refund_policy_md';
-
-const MODULE_META: Array<{
-  key: ModuleSwitchKey;
-  title: string;
-  desc: string;
-}> = [
-  {
-    key: 'explore',
-    title: 'Explore Directory & Map',
-    desc: 'District places, businesses, schools, churches & interactive map.',
-  },
-  {
-    key: 'marketplace',
-    title: 'Local Marketplace',
-    desc: 'Peer-to-peer listings, shop storefronts, and local classifieds.',
-  },
-  {
-    key: 'bulletin',
-    title: 'Community Bulletin',
-    desc: 'District announcements, events, job postings, and paid promos.',
-  },
-  {
-    key: 'pick_n_drop',
-    title: 'Pick N Drop Courier',
-    desc: 'On-demand parcel, passenger rides, and LPG cylinder dispatch.',
-  },
-  {
-    key: 'vehicle_bookings',
-    title: 'Vehicle Rentals & Bookings',
-    desc: 'Bolero, taxi, inter-city seat & full-vehicle scheduling.',
-  },
-  {
-    key: 'print_orders',
-    title: 'Print & Digital Ordering',
-    desc: 'Online PDF/photo printing, custom digital quotes, and Official DD oodle Print.',
-  },
-  {
-    key: 'booking_venues',
-    title: 'Venue & Turf Bookings',
-    desc: 'Instant turf slot booking, event hall reservations, and hourly/daily rentals.',
-  },
-  {
-    key: 'hotel_stays',
-    title: 'Hotels & Homestays',
-    desc: 'Multi-unit nightly room inventory, check-in OTPs, and hospitality bookings.',
-  },
-  {
-    key: 'shop_orders',
-    title: 'Shop Catalogue Orders',
-    desc: 'Local storefront ordering, counter pickup, and Pick N Drop shop delivery.',
-  },
-  {
-    key: 'food_orders',
-    title: 'Restaurants & Food Orders',
-    desc: 'Digital menus, takeaway, hot-food Pick N Drop delivery, and table reservations.',
-  },
-  {
-    key: 'real_estate',
-    title: 'Real Estate & Properties',
-    desc: 'Property listings, Patta/Site verification, 30-day freshness, and site visits.',
-  },
-];
 
 const GROUPED_PLATFORM_KEYS = new Set([
   'app_identity',
@@ -372,12 +316,15 @@ export function PlatformSettingsConsole({
 
   const moduleSummary = useMemo(() => {
     const norm = normalizeOperationsConfig(operations);
-    const paused = MODULE_META.filter((m) => !norm.module_switches[m.key]?.enabled);
+    const paused = CONSOLIDATED_VERTICAL_SWITCHES.filter(
+      (v) => !isVerticalEnabled(norm, v)
+    );
     return {
-      total: MODULE_META.length,
-      liveCount: MODULE_META.length - paused.length,
+      total: CONSOLIDATED_VERTICAL_SWITCHES.length,
+      liveCount: CONSOLIDATED_VERTICAL_SWITCHES.length - paused.length,
       paused,
       hideSample: norm.hide_sample_data,
+      enableDemoLogin: norm.enable_demo_login !== false && !norm.hide_sample_data,
       geofence: norm.geofence,
       placeholders: norm.search_placeholders,
       trending: norm.trending_suggestions,
@@ -396,7 +343,7 @@ export function PlatformSettingsConsole({
     }).length;
   }, [announcements]);
 
-  // Allow compact Superadmin top utility pill to deep-link directly into Modal 4 (Feature Flags & Production Lock)
+  // Allow compact Superadmin top utility pill to deep-link directly into Modal 4 (Launch Mode & Service Switches)
   useEffect(() => {
     if (!initialOpenFeatureFlags) return;
     setOpsDraft(normalizeOperationsConfig(operations));
@@ -417,18 +364,18 @@ export function PlatformSettingsConsole({
     });
   }, [rawAppRows, showAllRawKeys]);
 
-  // Quick toggle for Production Launch Mode
+  // Quick toggle for Live Launch Mode
   const handleQuickToggleProductionMode = async () => {
     if (togglingProdMode) return;
     const nextHide = !moduleSummary.hideSample;
     const ok = await confirm({
       title: nextHide
-        ? 'Enable Production Launch Mode?'
-        : 'Disable Production Mode (Show Samples)?',
+        ? 'Switch to Live Launch Mode?'
+        : 'Switch to Staging / Demo Mode?',
       description: nextHide
-        ? 'Hides all [SAMPLE] records across Explore, Marketplace, and Bulletin globally.'
-        : 'Restores visibility of any [SAMPLE]-prefixed records for testing.',
-      confirmLabel: nextHide ? 'Enable Production Mode' : 'Switch to Staging',
+        ? 'Hides all sample listings, test records, and demo login accounts across the app.'
+        : 'Shows sample preview records again for staging and testing.',
+      confirmLabel: nextHide ? 'Enable Live Launch' : 'Switch to Staging',
       variant: 'warning',
     });
     if (!ok) return;
@@ -438,25 +385,26 @@ export function PlatformSettingsConsole({
       const nextOps: OperationsConfig = {
         ...normalizeOperationsConfig(operations),
         hide_sample_data: nextHide,
+        enable_demo_login: nextHide ? false : operations.enable_demo_login ?? true,
       };
       const [flagRes, appRes] = await Promise.all([
         updateHideSampleDataFlag(nextHide, user?.id || null),
         updateAppSetting('show_sample_data', !nextHide),
       ]);
-      if (!flagRes.ok) throw new Error(flagRes.error || 'Failed to update hide_sample_data.');
-      if (!appRes.ok) throw new Error(appRes.error || 'Failed to sync app_settings.show_sample_data.');
+      if (!flagRes.ok) throw new Error(flagRes.error || 'Failed to update launch mode.');
+      if (!appRes.ok) throw new Error(appRes.error || 'Failed to sync launch visibility.');
 
       await persistPlatformSetting(
         'operations_config',
         nextOps,
         nextHide
-          ? 'Production Launch Mode enabled globally.'
-          : 'Staging mode enabled ([SAMPLE] visibility restored).'
+          ? 'Live Launch Mode enabled — sample data and demo logins are hidden.'
+          : 'Staging / Demo Mode enabled.'
       );
     } catch (err) {
       notify(
         'error',
-        err instanceof Error ? err.message : 'Unable to toggle Production Mode.'
+        err instanceof Error ? err.message : 'Unable to update Launch Mode.'
       );
     } finally {
       setTogglingProdMode(false);
@@ -1100,7 +1048,7 @@ export function PlatformSettingsConsole({
           </div>
         </article>
 
-        {/* Card 3: Feature Flags, Production Mode & Maintenance */}
+        {/* Card 3: Launch Mode & Service Switches */}
         <article className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-3">
@@ -1114,10 +1062,10 @@ export function PlatformSettingsConsole({
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                    Feature Flags &amp; Maintenance Mode
+                    Launch Mode &amp; Service Switches
                   </h3>
                   <p className="text-[11px] text-[var(--ps-text-muted)]">
-                    Production sample-data lock &amp; per-module kill switches
+                    Control sample data, demo login accounts &amp; live services
                   </p>
                 </div>
               </div>
@@ -1127,7 +1075,7 @@ export function PlatformSettingsConsole({
                 aria-checked={moduleSummary.hideSample}
                 disabled={togglingProdMode}
                 onClick={() => void handleQuickToggleProductionMode()}
-                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-60 ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-60 ${
                   moduleSummary.hideSample
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -1138,28 +1086,34 @@ export function PlatformSettingsConsole({
                 ) : (
                   <Power className="h-3.5 w-3.5" />
                 )}
-                <span>{moduleSummary.hideSample ? 'Prod: ON' : 'Staging'}</span>
+                <span>{moduleSummary.hideSample ? 'Live Launch' : 'Staging'}</span>
               </button>
             </div>
 
             <div className="flex flex-wrap gap-1.5 text-[11px]">
               <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-3 w-3" />
-                {moduleSummary.liveCount} / {moduleSummary.total} Modules Live
+                {moduleSummary.liveCount} / {moduleSummary.total} Services Live
+              </span>
+              <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[var(--ps-text-muted)]">
+                Demo Logins:{' '}
+                <strong className="text-[var(--ps-text)]">
+                  {moduleSummary.enableDemoLogin ? 'Shown' : 'Hidden'}
+                </strong>
               </span>
               {moduleSummary.paused.length > 0 ? (
                 moduleSummary.paused.map((mod) => (
                   <span
-                    key={mod.key}
+                    key={mod.id}
                     className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 font-semibold text-rose-700 dark:text-rose-300"
                   >
                     <ShieldAlert className="h-3 w-3" />
-                    Paused: {mod.title}
+                    Paused: {mod.shortTitle}
                   </span>
                 ))
               ) : (
                 <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[var(--ps-text-muted)]">
-                  No active module pauses
+                  All services running normally
                 </span>
               )}
             </div>
@@ -1170,10 +1124,10 @@ export function PlatformSettingsConsole({
               type="button"
               onClick={openSwitchesModal}
               data-testid="edit-module-switches-card-btn"
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
             >
               <Pencil className="h-3.5 w-3.5" />
-              <span>Edit Module Kill Switches</span>
+              <span>Manage Service Switches</span>
             </button>
           </div>
         </article>
@@ -1909,23 +1863,23 @@ export function PlatformSettingsConsole({
         </div>
       </FormModal>
 
-      {/* MODAL 4: Module Kill Switches & Feature Flags */}
+      {/* MODAL 4: Launch Mode & Service Switches */}
       <FormModal
         isOpen={switchesModalOpen}
         onClose={() => setSwitchesModalOpen(false)}
-        title="Feature Flags, Production Lock & Kill Switches"
-        subtitle="Lock out sample data in Production or pause any vertical during maintenance."
+        title="Launch Mode & Service Switches"
+        subtitle="Switch between Live Launch and Staging Mode, manage demo login visibility, or pause any service temporarily."
         isDirty={opsDirty}
         isValid={true}
-        confirmSubmitTitle="Save Feature Flags & Kill Switches?"
-        confirmSubmitDescription="Changes to Production sample-data lock and module availability take effect immediately across public loaders."
+        confirmSubmitTitle="Save Launch Mode & Service Switches?"
+        confirmSubmitDescription="Changes to Launch Mode, demo login visibility, and paused services take effect immediately across the app."
         maxWidthClassName="max-w-2xl"
         onSubmit={handleSaveSwitches}
         isSubmitting={savingTarget === 'switches'}
-        submitLabel="Save Feature Flags"
+        submitLabel="Save Service Switches"
       >
         <div className="space-y-3">
-          {/* Production Sample-Data Lock Toggle */}
+          {/* Launch Mode Toggle */}
           <div
             className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
               opsDraft.hide_sample_data
@@ -1940,12 +1894,12 @@ export function PlatformSettingsConsole({
                 ) : (
                   <EyeOff className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 )}
-                <span>Production Sample-Data Lock (hide_sample_data)</span>
+                <span>Launch Mode (Hide Sample &amp; Test Data)</span>
               </div>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
                 {opsDraft.hide_sample_data
-                  ? 'Locked ON: All [SAMPLE] records are strictly suppressed across public loaders, Explore, Marketplace, and Bulletin.'
-                  : 'Staging: [SAMPLE]-prefixed records remain visible if present in Supabase. Enable before public launch.'}
+                  ? 'Live Launch: All sample listings, test records, and demo login accounts are hidden from visitors.'
+                  : 'Staging / Demo Mode: Sample preview records remain visible for testing. Turn ON before public launch.'}
               </p>
             </div>
             <button
@@ -1954,12 +1908,16 @@ export function PlatformSettingsConsole({
               aria-checked={opsDraft.hide_sample_data}
               data-testid="modal-production-lock-switch"
               onClick={() =>
-                setOpsDraft((prev) => ({
-                  ...prev,
-                  hide_sample_data: !prev.hide_sample_data,
-                }))
+                setOpsDraft((prev) => {
+                  const nextLive = !prev.hide_sample_data;
+                  return {
+                    ...prev,
+                    hide_sample_data: nextLive,
+                    enable_demo_login: nextLive ? false : prev.enable_demo_login ?? true,
+                  };
+                })
               }
-              className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
                 opsDraft.hide_sample_data
                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'border border-amber-500/45 bg-[var(--ps-surface)] text-amber-800 dark:text-amber-300'
@@ -1967,78 +1925,116 @@ export function PlatformSettingsConsole({
             >
               <Power className="h-3.5 w-3.5" />
               <span>
-                {opsDraft.hide_sample_data ? 'Production Locked' : 'Staging · Sample Allowed'}
+                {opsDraft.hide_sample_data ? 'Live Launch' : 'Staging / Demo Mode'}
               </span>
             </button>
           </div>
 
-          {MODULE_META.map((mod) => {
-            const sw = opsDraft.module_switches[mod.key];
-            return (
-              <div
-                key={mod.key}
-                className={`space-y-2 rounded-xl border p-3 ${
-                  sw.enabled
-                    ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
-                    : 'border-rose-500/40 bg-rose-500/10'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[var(--ps-text)]">
-                      {mod.title}
-                    </p>
-                    <p className="text-[11px] text-[var(--ps-text-muted)]">
-                      {mod.desc}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={sw.enabled}
-                    onClick={() =>
-                      setOpsDraft((prev) => ({
-                        ...prev,
-                        module_switches: {
-                          ...prev.module_switches,
-                          [mod.key]: {
-                            ...prev.module_switches[mod.key],
-                            enabled: !prev.module_switches[mod.key].enabled,
-                          },
-                        },
-                      }))
-                    }
-                    className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
-                      sw.enabled
-                        ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-rose-600 text-white hover:bg-rose-700'
-                    }`}
-                  >
-                    <Power className="h-3.5 w-3.5" />
-                    <span>{sw.enabled ? 'Live' : 'Paused'}</span>
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  value={sw.pause_message}
-                  onChange={(e) =>
-                    setOpsDraft((prev) => ({
-                      ...prev,
-                      module_switches: {
-                        ...prev.module_switches,
-                        [mod.key]: {
-                          ...prev.module_switches[mod.key],
-                          pause_message: e.target.value,
-                        },
-                      },
-                    }))
-                  }
-                  placeholder={`Optional maintenance message when ${mod.title} is paused…`}
-                  className="min-h-[40px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
-                />
+          {/* Companion Toggle: Demo Login Accounts on Sign-In */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
+              opsDraft.hide_sample_data
+                ? 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 opacity-75'
+                : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+            }`}
+          >
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
+                <KeyRound className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Show Demo Login Accounts on Sign-In</span>
               </div>
-            );
-          })}
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                {opsDraft.hide_sample_data
+                  ? 'Automatically turned OFF while Live Launch Mode is active.'
+                  : 'Shows the quick-fill test account selector on the Sign-In screen so reviewers can test each role easily.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!opsDraft.hide_sample_data && opsDraft.enable_demo_login !== false}
+              disabled={opsDraft.hide_sample_data}
+              data-testid="modal-demo-login-switch"
+              onClick={() =>
+                setOpsDraft((prev) => ({
+                  ...prev,
+                  enable_demo_login: !(prev.enable_demo_login !== false),
+                }))
+              }
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition ${
+                opsDraft.hide_sample_data
+                  ? 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] cursor-not-allowed'
+                  : opsDraft.enable_demo_login !== false
+                    ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 cursor-pointer'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] cursor-pointer'
+              }`}
+            >
+              <Power className="h-3.5 w-3.5" />
+              <span>
+                {!opsDraft.hide_sample_data && opsDraft.enable_demo_login !== false
+                  ? 'Shown'
+                  : 'Hidden'}
+              </span>
+            </button>
+          </div>
+
+          {/* 7 Consolidated Platform Verticals */}
+          <div className="space-y-2 pt-1">
+            {CONSOLIDATED_VERTICAL_SWITCHES.map((vertical) => {
+              const enabled = isVerticalEnabled(opsDraft, vertical);
+              const pauseMsg = getVerticalPauseMessage(opsDraft, vertical);
+              return (
+                <div
+                  key={vertical.id}
+                  className={`space-y-2 rounded-xl border p-3 ${
+                    enabled
+                      ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+                      : 'border-rose-500/40 bg-rose-500/10'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-[var(--ps-text)]">
+                        {vertical.title}
+                      </p>
+                      <p className="text-[11px] text-[var(--ps-text-muted)]">
+                        {vertical.description}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      onClick={() =>
+                        setOpsDraft((prev) =>
+                          applyVerticalSwitchToggle(prev, vertical, !enabled)
+                        )
+                      }
+                      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
+                        enabled
+                          ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-rose-600 text-white hover:bg-rose-700'
+                      }`}
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                      <span>{enabled ? 'Live' : 'Paused'}</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={pauseMsg}
+                    onChange={(e) =>
+                      setOpsDraft((prev) =>
+                        applyVerticalPauseMessage(prev, vertical, e.target.value)
+                      )
+                    }
+                    placeholder="Optional pause message for visitors..."
+                    className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
       </FormModal>
 

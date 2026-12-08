@@ -203,6 +203,8 @@ export function normalizeListingPrintProfile(
     color_a4: Boolean(rawCaps.color_a4),
     duplex: Boolean(rawCaps.duplex),
     a3_large: Boolean(rawCaps.a3_large),
+    legal_paper: Boolean(rawCaps.legal_paper),
+    booklet_printing: Boolean(rawCaps.booklet_printing),
     spiral_binding: Boolean(rawCaps.spiral_binding),
     lamination: Boolean(rawCaps.lamination),
     custom_digital_jobs: Boolean(rawCaps.custom_digital_jobs),

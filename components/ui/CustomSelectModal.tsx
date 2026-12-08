@@ -63,12 +63,14 @@ export function CustomSelectModal({
     if (!isOpen) return;
     const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        ev.preventDefault();
         ev.stopPropagation();
+        ev.stopImmediatePropagation();
         setIsOpen(false);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [isOpen]);
 
   const handleSelectOption = (nextValue: string) => {
@@ -119,7 +121,7 @@ export function CustomSelectModal({
         />
       </button>
 
-      {/* Pass V13-A: Universal Centered Modal (Portaled to document.body at z-[98], backdrop z-[97]) */}
+      {/* Universal Centered Modal (Portaled to document.body at z-[1200] backdrop / z-[1210] dialog — strictly above AuthModal & all drawers) */}
       {isMounted &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -139,7 +141,7 @@ export function CustomSelectModal({
                 onPointerDown={(e) => e.stopPropagation()}
                 data-testid={testId ? `${testId}-backdrop` : 'custom-select-backdrop'}
                 onWheel={(e) => e.preventDefault()}
-                className="fixed inset-0 z-[130] pointer-events-auto flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 touch-none overscroll-none"
+                className="fixed inset-0 z-[1200] pointer-events-auto flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 touch-none overscroll-none"
               >
                 <motion.div
                   role="dialog"
@@ -156,7 +158,7 @@ export function CustomSelectModal({
                   onMouseDown={(e) => e.stopPropagation()}
                   onPointerDown={(e) => e.stopPropagation()}
                   onWheel={(e) => e.stopPropagation()}
-                  className="relative z-[131] pointer-events-auto w-full max-w-sm max-h-[80dvh] overflow-hidden bg-[var(--ps-surface)] text-[var(--ps-text)] rounded-2xl shadow-2xl border border-[var(--ps-border)] flex flex-col"
+                  className="relative z-[1210] pointer-events-auto w-full max-w-sm max-h-[80dvh] overflow-hidden bg-[var(--ps-surface)] text-[var(--ps-text)] rounded-2xl shadow-2xl border border-[var(--ps-border)] flex flex-col"
                 >
               {/* Sticky Header */}
               <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] shrink-0">

@@ -20,17 +20,34 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
+  BadgeCheck,
+  Building2,
+  Clock,
+  CreditCard,
   Eye,
+  FileWarning,
+  Flag,
   IndianRupee,
+  Layers,
   MapPin,
   MousePointerClick,
+  Package,
   RefreshCw,
-  ShieldAlert,
+  Rocket,
   ShieldCheck,
+  Sliders,
   Sparkles,
+  Store,
+  Ticket,
   TrendingUp,
+  Truck,
+  UserCheck,
 } from 'lucide-react';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import {
+  CONSOLIDATED_VERTICAL_SWITCHES,
+  isVerticalEnabled,
+} from '@/lib/config/service-switches';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 
 type WindowDays = 7 | 30 | 90;
@@ -119,8 +136,41 @@ interface CommandCenterMetricsPayload {
   };
 }
 
+interface LiveOpsSnapshot {
+  pendingPartnerKyc: number;
+  pendingListings: number;
+  pendingManualUpi: number;
+  openReportsDisputes: number;
+  pendingBusinessClaims: number;
+  expiringSubsSoon: number;
+  activePaidBasePlans: number;
+  activeStackableAddons: number;
+  livePayPerPasses: number;
+  activeStorefronts: number;
+  pausedPlanLimitStorefronts: number;
+  activePickNDropOrders: number;
+  totalVerifiedPartners: number;
+}
+
+const EMPTY_OPS_SNAPSHOT: LiveOpsSnapshot = {
+  pendingPartnerKyc: 0,
+  pendingListings: 0,
+  pendingManualUpi: 0,
+  openReportsDisputes: 0,
+  pendingBusinessClaims: 0,
+  expiringSubsSoon: 0,
+  activePaidBasePlans: 0,
+  activeStackableAddons: 0,
+  livePayPerPasses: 0,
+  activeStorefronts: 0,
+  pausedPlanLimitStorefronts: 0,
+  activePickNDropOrders: 0,
+  totalVerifiedPartners: 0,
+};
+
 export interface CommandCenterOverviewProps {
   onNavigate: (tab: string, subView?: string) => void;
+  onOpenServiceSwitches?: () => void;
   localPendingCounts?: {
     listings?: number;
     verifications?: number;
@@ -208,22 +258,173 @@ function buildFallbackMetrics(
   };
 }
 
+async function fetchLiveOpsSnapshot(
+  localPendingCounts?: CommandCenterOverviewProps['localPendingCounts']
+): Promise<LiveOpsSnapshot> {
+  if (!isSupabaseConfigured()) {
+    return {
+      ...EMPTY_OPS_SNAPSHOT,
+      pendingListings: localPendingCounts?.listings ?? 0,
+      openReportsDisputes: localPendingCounts?.moderation ?? 0,
+      activeStorefronts: localPendingCounts?.totalListings ?? 0,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const threeDaysIso = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+
+  const [
+    pendingPartnersRes,
+    approvedPartnersRes,
+    pendingListingsRes,
+    activeStorefrontsRes,
+    pausedPlanLimitRes,
+    pendingClaimsRes,
+    pendingPaymentIntentsRes,
+    pendingPayPerRes,
+    livePayPerRes,
+    activeOrdersRes,
+    activeSubsRes,
+    plansRes,
+  ] = await Promise.allSettled([
+    supabase
+      .from('partner_applications')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'pending'),
+    supabase
+      .from('partner_applications')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'approved'),
+    supabase
+      .from('listings')
+      .select('id', { count: 'exact', head: true })
+      .in('status', ['pending', 'pending_verification', 'submitted']),
+    supabase
+      .from('listings')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'published')
+      .or('lifecycle_status.is.null,lifecycle_status.in.(active,draining)'),
+    supabase
+      .from('listings')
+      .select('id', { count: 'exact', head: true })
+      .eq('lifecycle_status', 'plan_paused'),
+    supabase
+      .from('listing_claim_requests')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'pending'),
+    supabase
+      .from('payment_intents')
+      .select('id', { count: 'exact', head: true })
+      .in('status', ['pending_manual_review', 'submitted']),
+    supabase
+      .from('pay_per_orders')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'pending_manual_review'),
+    supabase
+      .from('pay_per_orders')
+      .select('id', { count: 'exact', head: true })
+      .in('status', ['active', 'paid'])
+      .or(`expires_at.is.null,expires_at.gt.${nowIso}`),
+    supabase
+      .from('delivery_orders')
+      .select('id', { count: 'exact', head: true })
+      .not('status', 'in', '(delivered,completed,cancelled,expired)'),
+    supabase
+      .from('user_subscriptions')
+      .select('id, plan_id, status, expires_at, ends_at')
+      .eq('status', 'active')
+      .limit(500),
+    supabase
+      .from('subscription_plans')
+      .select('id, is_addon, is_default_free, price_inr')
+      .limit(200),
+  ]);
+
+  const readCount = (
+    res: PromiseSettledResult<{ count: number | null; error: unknown }>
+  ): number => {
+    if (res.status !== 'fulfilled' || res.value.error) return 0;
+    return res.value.count ?? 0;
+  };
+
+  const planMetaMap = new Map<
+    string,
+    { isAddon: boolean; isDefaultFree: boolean; priceInr: number }
+  >();
+  if (plansRes.status === 'fulfilled' && Array.isArray(plansRes.value.data)) {
+    for (const row of plansRes.value.data as Record<string, unknown>[]) {
+      const id = String(row.id || '');
+      if (!id) continue;
+      planMetaMap.set(id, {
+        isAddon: Boolean(row.is_addon),
+        isDefaultFree: Boolean(row.is_default_free),
+        priceInr: Number(row.price_inr) || 0,
+      });
+    }
+  }
+
+  let activePaidBasePlans = 0;
+  let activeStackableAddons = 0;
+  let expiringSubsSoon = 0;
+  const nowMs = Date.now();
+  const threeDaysMs = Date.parse(threeDaysIso);
+
+  if (activeSubsRes.status === 'fulfilled' && Array.isArray(activeSubsRes.value.data)) {
+    for (const sub of activeSubsRes.value.data as Record<string, unknown>[]) {
+      const endRaw = (sub.expires_at ?? sub.ends_at) as string | null | undefined;
+      const endMs = endRaw ? Date.parse(endRaw) : null;
+      if (endMs !== null && !Number.isNaN(endMs) && endMs <= nowMs) {
+        continue;
+      }
+      if (endMs !== null && !Number.isNaN(endMs) && endMs <= threeDaysMs) {
+        expiringSubsSoon += 1;
+      }
+      const planMeta = planMetaMap.get(String(sub.plan_id || ''));
+      if (planMeta?.isAddon) {
+        activeStackableAddons += 1;
+      } else if (planMeta && !planMeta.isDefaultFree && planMeta.priceInr > 0) {
+        activePaidBasePlans += 1;
+      }
+    }
+  }
+
+  return {
+    pendingPartnerKyc: readCount(pendingPartnersRes),
+    pendingListings: Math.max(
+      readCount(pendingListingsRes),
+      localPendingCounts?.listings ?? 0
+    ),
+    pendingManualUpi:
+      readCount(pendingPaymentIntentsRes) + readCount(pendingPayPerRes),
+    openReportsDisputes: localPendingCounts?.moderation ?? 0,
+    pendingBusinessClaims: readCount(pendingClaimsRes),
+    expiringSubsSoon,
+    activePaidBasePlans,
+    activeStackableAddons,
+    livePayPerPasses: readCount(livePayPerRes),
+    activeStorefronts: readCount(activeStorefrontsRes),
+    pausedPlanLimitStorefronts: readCount(pausedPlanLimitRes),
+    activePickNDropOrders: readCount(activeOrdersRes),
+    totalVerifiedPartners: readCount(approvedPartnersRes),
+  };
+}
+
 export function CommandCenterOverview({
   onNavigate,
+  onOpenServiceSwitches,
   localPendingCounts,
 }: CommandCenterOverviewProps) {
+  const { operations, paymentConfig } = useAppConfig();
   const [windowDays, setWindowDays] = useState<WindowDays>(30);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [metrics, setMetrics] = useState<CommandCenterMetricsPayload | null>(null);
+  const [opsSnapshot, setOpsSnapshot] = useState<LiveOpsSnapshot>(EMPTY_OPS_SNAPSHOT);
   const [rpcNotice, setRpcNotice] = useState<string | null>(null);
 
   const localPendingCountsRef = useRef(localPendingCounts);
   localPendingCountsRef.current = localPendingCounts;
   const hasLoadedOnceRef = useRef(false);
-
-  const demoAuthEnabled =
-    String(process.env.NEXT_PUBLIC_ENABLE_DEMO_AUTH || '').toLowerCase() === 'true';
 
   const loadMetrics = useCallback(
     async (days: WindowDays, isManualRefresh = false) => {
@@ -236,9 +437,7 @@ export function CommandCenterOverview({
 
       if (!isSupabaseConfigured()) {
         setMetrics(buildFallbackMetrics(days, localPendingCountsRef.current));
-        setRpcNotice(
-          'Live analytics unavailable in offline demo mode. Showing local queue summary.'
-        );
+        setOpsSnapshot(await fetchLiveOpsSnapshot(localPendingCountsRef.current));
         hasLoadedOnceRef.current = true;
         setLoading(false);
         setRefreshing(false);
@@ -246,26 +445,29 @@ export function CommandCenterOverview({
       }
 
       try {
-        const { data, error } = await supabase.rpc('get_command_center_metrics', {
-          p_days: days,
-        });
+        const [rpcResult, liveSnapshot] = await Promise.all([
+          supabase.rpc('get_command_center_metrics', { p_days: days }),
+          fetchLiveOpsSnapshot(localPendingCountsRef.current),
+        ]);
 
-        if (error || !data || typeof data !== 'object') {
+        setOpsSnapshot(liveSnapshot);
+
+        if (
+          rpcResult.error ||
+          !rpcResult.data ||
+          typeof rpcResult.data !== 'object'
+        ) {
           setMetrics(buildFallbackMetrics(days, localPendingCountsRef.current));
           setRpcNotice(
-            error?.message?.includes('get_command_center_metrics')
-              ? 'Run SQL migration 20261125_pass_v15f_command_center_telemetry.sql to activate live telemetry charts.'
-              : error?.message || 'Unable to load telemetry metrics right now.'
+            'Traffic charts are temporarily unavailable. Live operational counters above are up to date.'
           );
         } else {
-          setMetrics(data as CommandCenterMetricsPayload);
+          setMetrics(rpcResult.data as CommandCenterMetricsPayload);
         }
-      } catch (err) {
+      } catch {
         setMetrics(buildFallbackMetrics(days, localPendingCountsRef.current));
         setRpcNotice(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load Command Center telemetry.'
+          'Unable to load traffic charts right now. Tap Refresh to try again.'
         );
       } finally {
         hasLoadedOnceRef.current = true;
@@ -292,6 +494,41 @@ export function CommandCenterOverview({
     () => metrics ?? buildFallbackMetrics(windowDays, localPendingCounts),
     [metrics, windowDays, localPendingCounts]
   );
+
+  const pendingCounts = useMemo(() => {
+    const partnerKyc = Math.max(
+      opsSnapshot.pendingPartnerKyc,
+      effective.summary.pending_queues.partner_applications
+    );
+    const listings = Math.max(
+      opsSnapshot.pendingListings,
+      effective.summary.pending_queues.listings
+    );
+    const manualUpi = Math.max(
+      opsSnapshot.pendingManualUpi,
+      effective.system_health.pending_manual_payments
+    );
+    const reportsDisputes = Math.max(
+      opsSnapshot.openReportsDisputes,
+      effective.summary.pending_queues.civic_reports +
+        effective.summary.pending_queues.escrow_disputes
+    );
+    return {
+      partnerKyc,
+      listings,
+      manualUpi,
+      reportsDisputes,
+      claims: opsSnapshot.pendingBusinessClaims,
+      expiringSubs: opsSnapshot.expiringSubsSoon,
+      total:
+        partnerKyc +
+        listings +
+        manualUpi +
+        reportsDisputes +
+        opsSnapshot.pendingBusinessClaims +
+        opsSnapshot.expiringSubsSoon,
+    };
+  }, [opsSnapshot, effective]);
 
   const featureTotal = useMemo(
     () =>
@@ -331,22 +568,85 @@ export function CommandCenterOverview({
       pillarTotals.marketplace_leads >
     0;
 
+  const paymentModeLabel =
+    paymentConfig.payment_mode === 'manual_only'
+      ? 'Manual UPI'
+      : paymentConfig.payment_mode === 'dual'
+        ? 'Manual UPI + Razorpay'
+        : 'Razorpay Online';
+
+  const attentionItems = useMemo(
+    () => [
+      {
+        id: 'partner_kyc',
+        label: 'Pending Partner KYC',
+        count: pendingCounts.partnerKyc,
+        icon: UserCheck,
+        onClick: () => onNavigate('partner_applications'),
+      },
+      {
+        id: 'listings_media',
+        label: 'Pending Listings & Media',
+        count: pendingCounts.listings,
+        icon: Store,
+        onClick: () => onNavigate('listings'),
+      },
+      {
+        id: 'manual_upi',
+        label: 'Pending Manual UPI Proofs',
+        count: pendingCounts.manualUpi,
+        icon: CreditCard,
+        onClick: () => onNavigate('escrow_disputes'),
+      },
+      {
+        id: 'reports_disputes',
+        label: 'Open Reports & Disputes',
+        count: pendingCounts.reportsDisputes,
+        icon: Flag,
+        onClick: () => onNavigate('moderation_civic'),
+      },
+      {
+        id: 'business_claims',
+        label: 'Pending Business Claims',
+        count: pendingCounts.claims,
+        icon: Building2,
+        onClick: () => onNavigate('claims'),
+      },
+      {
+        id: 'expiring_subs',
+        label: 'Subscriptions Expiring (≤ 3d)',
+        count: pendingCounts.expiringSubs,
+        icon: Clock,
+        onClick: () => onNavigate('subscribers'),
+      },
+    ],
+    [pendingCounts, onNavigate]
+  );
+
+  const liveVerticalCount = useMemo(
+    () =>
+      CONSOLIDATED_VERTICAL_SWITCHES.filter((v) =>
+        isVerticalEnabled(operations, v)
+      ).length,
+    [operations]
+  );
+
   return (
     <div
       data-testid="superadmin-command-center-overview"
-      className="space-y-6"
+      className="space-y-5"
     >
-      {/* Top Bar: Window Selector + Refresh */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3.5">
+      {/* Top Bar: Title + Window Selector + Refresh */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
             <h2 className="text-base font-bold text-[var(--ps-text)]">
-              Platform Command Centre
+              Command Overview
             </h2>
           </div>
           <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-            Live webapp telemetry, operational transaction pillars, conversion funnel, and pending queues.
+            Pending approvals, active subscriptions, storefronts, service status, and traffic trends.
           </p>
         </div>
 
@@ -354,7 +654,7 @@ export function CommandCenterOverview({
           <div
             role="group"
             aria-label="Analytics time range"
-            className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
+            className="inline-flex rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5"
           >
             {([7, 30, 90] as WindowDays[]).map((days) => {
               const active = windowDays === days;
@@ -364,9 +664,9 @@ export function CommandCenterOverview({
                   type="button"
                   onClick={() => setWindowDays(days)}
                   aria-pressed={active}
-                  className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`h-8 rounded-md px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-sm'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
                       : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                   }`}
                 >
@@ -380,7 +680,7 @@ export function CommandCenterOverview({
             type="button"
             onClick={() => void loadMetrics(windowDays, true)}
             disabled={refreshing}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-60 transition-colors cursor-pointer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-60 transition-colors cursor-pointer"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
@@ -391,12 +691,362 @@ export function CommandCenterOverview({
         </div>
       </div>
 
+      {/* 1. ACTION-FIRST: NEEDS ATTENTION STRIP */}
+      <section
+        data-testid="command-center-needs-attention"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileWarning
+              className={`h-4 w-4 shrink-0 ${
+                pendingCounts.total > 0
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
+              }`}
+              aria-hidden="true"
+            />
+            <h3 className="text-sm font-bold text-[var(--ps-text)]">
+              Needs Attention
+            </h3>
+            <span
+              className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                pendingCounts.total > 0
+                  ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {pendingCounts.total > 0 ? `${pendingCounts.total} open` : 'All clear'}
+            </span>
+          </div>
+          <p className="text-[11px] text-[var(--ps-text-muted)]">
+            Tap any queue to review immediately
+          </p>
+        </div>
+
+        {loading ? (
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="dd-shimmer h-16 rounded-xl border border-[var(--ps-border)]"
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
+            {attentionItems.map((item) => {
+              const Icon = item.icon;
+              const hasPending = item.count > 0;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={item.onClick}
+                  data-testid={`attention-card-${item.id}`}
+                  className={`group flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                    hasPending
+                      ? 'border-amber-500/40 bg-amber-500/[0.06] hover:border-amber-500'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] hover:border-[var(--ps-accent)]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <Icon
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          hasPending
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-[var(--ps-text-muted)]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-[11px] font-semibold text-[var(--ps-text-muted)] group-hover:text-[var(--ps-text)]">
+                        {item.label}
+                      </span>
+                    </div>
+                    <div className="font-mono text-lg font-extrabold leading-tight text-[var(--ps-text)]">
+                      {item.count}
+                    </div>
+                  </div>
+                  <ArrowRight
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--ps-accent)]"
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 2. CONSOLIDATED PLATFORM KPI GRID (2-col mobile / 4-col desktop) */}
+      {loading ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {Array.from({ length: 8 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-2.5"
+            >
+              <div className="dd-shimmer h-3.5 w-24 rounded" />
+              <div className="dd-shimmer h-7 w-20 rounded" />
+              <div className="dd-shimmer h-3 w-32 rounded" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div
+          data-testid="command-center-kpi-grid"
+          className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+        >
+          {/* Active Paid Base Plans */}
+          <button
+            type="button"
+            onClick={() => onNavigate('subscribers')}
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+              <span className="truncate">Active Paid Base Plans</span>
+              <Layers className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
+              {formatCompact(opsSnapshot.activePaidBasePlans)}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+              Active paid member plans
+            </div>
+          </button>
+
+          {/* Active Stackable Add-Ons */}
+          <button
+            type="button"
+            onClick={() => onNavigate('subscribers')}
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+              <span className="truncate">Active Stackable Add-Ons</span>
+              <Package className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
+              {formatCompact(opsSnapshot.activeStackableAddons)}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+              Boost &amp; capacity add-on packs
+            </div>
+          </button>
+
+          {/* Live Pay-Per Passes */}
+          <button
+            type="button"
+            onClick={() => onNavigate('pay_per_monetization')}
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+              <span className="truncate">Live Pay-Per Passes</span>
+              <Ticket className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
+              {formatCompact(opsSnapshot.livePayPerPasses)}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+              Active single-post &amp; boost passes
+            </div>
+          </button>
+
+          {/* Active Storefronts */}
+          <button
+            type="button"
+            onClick={() => onNavigate('listings')}
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+              <span className="truncate">Active Storefronts</span>
+              <Store className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
+              {formatCompact(opsSnapshot.activeStorefronts)}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[var(--ps-text-muted)]">
+              <span>Live published listings</span>
+              {opsSnapshot.pausedPlanLimitStorefronts > 0 && (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                  Paused — Plan Limit: {opsSnapshot.pausedPlanLimitStorefronts}
+                </span>
+              )}
+            </div>
+          </button>
+
+          {/* Active Pick N Drop Orders */}
+          <button
+            type="button"
+            onClick={() => onNavigate('escrow_disputes')}
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+              <span className="truncate">Active Pick N Drop Orders</span>
+              <Truck className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
+              {formatCompact(opsSnapshot.activePickNDropOrders)}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+              Deliveries &amp; rides in progress
+            </div>
+          </button>
+
+          {/* Total Verified Partners */}
+          <button
+            type="button"
+            onClick={() => onNavigate('partner_applications')}
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+              <span className="truncate">Total Verified Partners</span>
+              <BadgeCheck className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
+              {formatCompact(opsSnapshot.totalVerifiedPartners)}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+              Approved merchants, hosts &amp; riders
+            </div>
+          </button>
+
+          {/* Visits & Clicks */}
+          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+              <span className="truncate">Visits ({windowDays}d)</span>
+              <Eye className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
+              {formatCompact(effective.summary.visits)}
+            </div>
+            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)]">
+              <MousePointerClick className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {formatCompact(effective.summary.clicks)} clicks · {formatCompact(effective.summary.leads_whatsapp)} leads
+              </span>
+            </div>
+          </div>
+
+          {/* Verified Payments */}
+          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+              <span className="truncate">Verified Payments ({windowDays}d)</span>
+              <IndianRupee className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
+              ₹{formatInr(effective.summary.verified_escrow_inr)}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+              {formatCompact(effective.summary.active_bookings_transactions)} orders &amp; bookings
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. SYSTEM HEALTH & LAUNCH MODE CARD */}
+      <section
+        data-testid="command-center-system-health-strip"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3.5"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-[var(--ps-text)]">
+                System Health &amp; Launch Mode
+              </h3>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                  operations.hide_sample_data
+                    ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                <Rocket className="h-3 w-3 shrink-0" aria-hidden="true" />
+                {operations.hide_sample_data ? 'Live Launch' : 'Staging / Demo'}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ps-text)]">
+                <CreditCard className="h-3 w-3 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+                {paymentModeLabel}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                  effective.system_health.pod_pending_purge_count > 0
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                    : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                }`}
+              >
+                <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                48h Auto-Cleanup:{' '}
+                {effective.system_health.pod_pending_purge_count === 0
+                  ? 'Clear'
+                  : `${effective.system_health.pod_pending_purge_count} due`}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--ps-text-muted)]">
+              {liveVerticalCount} of {CONSOLIDATED_VERTICAL_SWITCHES.length} platform services are live for visitors.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="overview-manage-service-switches-btn"
+              onClick={() =>
+                onOpenServiceSwitches
+                  ? onOpenServiceSwitches()
+                  : onNavigate('hubs_brand')
+              }
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 transition-opacity cursor-pointer"
+            >
+              <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Manage Service Switches</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('system_health')}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+            >
+              <span>System Health</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* Live Status Pills for all 7 Consolidated Verticals */}
+        <div className="flex flex-wrap gap-1.5 border-t border-[var(--ps-border)] pt-3">
+          {CONSOLIDATED_VERTICAL_SWITCHES.map((vertical) => {
+            const live = isVerticalEnabled(operations, vertical);
+            return (
+              <span
+                key={vertical.id}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  live
+                    ? 'border-emerald-500/30 bg-emerald-500/8 text-[var(--ps-text)]'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                    live ? 'bg-emerald-500' : 'bg-rose-500'
+                  }`}
+                />
+                <span>{vertical.shortTitle}</span>
+                <span className="text-[10px] font-bold uppercase opacity-75">
+                  {live ? 'Live' : 'Paused'}
+                </span>
+              </span>
+            );
+          })}
+        </div>
+      </section>
+
       {rpcNotice && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200"
         >
-          <div className="flex items-start gap-2.5 min-w-0">
+          <div className="flex items-start gap-2 min-w-0">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{rpcNotice}</span>
           </div>
@@ -404,7 +1054,7 @@ export function CommandCenterOverview({
             type="button"
             onClick={() => void loadMetrics(windowDays, true)}
             disabled={refreshing}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-600/30 bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-60 cursor-pointer shrink-0"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-600/30 bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-60 cursor-pointer shrink-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Retry</span>
@@ -412,115 +1062,7 @@ export function CommandCenterOverview({
         </div>
       )}
 
-      {/* 1. LIVE KPI CARDS */}
-      {loading ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-            >
-              <div className="dd-shimmer h-3.5 w-24 rounded" />
-              <div className="dd-shimmer h-8 w-28 rounded" />
-              <div className="dd-shimmer h-3 w-36 rounded" />
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {/* Visits */}
-          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
-            <div className="flex items-center justify-between text-xs font-semibold text-[var(--ps-text-muted)]">
-              <span>Visits ({windowDays}d)</span>
-              <Eye className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
-            </div>
-            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
-              {formatCompact(effective.summary.visits)}
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-              {formatCompact(effective.summary.unique_sessions)} anonymous sessions
-            </div>
-          </div>
-
-          {/* Feature Clicks & Leads */}
-          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
-            <div className="flex items-center justify-between text-xs font-semibold text-[var(--ps-text-muted)]">
-              <span>Clicks &amp; Leads</span>
-              <MousePointerClick className="h-4 w-4 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-            </div>
-            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
-              {formatCompact(effective.summary.clicks)}
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-              {formatCompact(effective.summary.leads_whatsapp)} WhatsApp &amp; enquiry leads
-            </div>
-          </div>
-
-          {/* Transactions & Verified Escrow */}
-          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
-            <div className="flex items-center justify-between text-xs font-semibold text-[var(--ps-text-muted)]">
-              <span>Verified Escrow &amp; Tx</span>
-              <IndianRupee className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            </div>
-            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
-              ₹{formatInr(effective.summary.verified_escrow_inr)}
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
-              {formatCompact(effective.summary.active_bookings_transactions)} orders &amp; bookings in {windowDays}d
-            </div>
-          </div>
-
-          {/* Pending Moderation Queues */}
-          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
-            <div className="flex items-center justify-between text-xs font-semibold text-[var(--ps-text-muted)]">
-              <span>Pending Queues</span>
-              <ShieldAlert
-                className={`h-4 w-4 ${
-                  effective.summary.pending_queues.total > 0
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-emerald-600 dark:text-emerald-400'
-                }`}
-                aria-hidden="true"
-              />
-            </div>
-            <div className="mt-2 font-mono text-2xl font-bold text-[var(--ps-text)]">
-              {effective.summary.pending_queues.total}
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => onNavigate('listings')}
-                className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[10px] font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-              >
-                Listings: {effective.summary.pending_queues.listings}
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('partner_applications')}
-                className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[10px] font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-              >
-                Partners: {effective.summary.pending_queues.partner_applications}
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('escrow_disputes')}
-                className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[10px] font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-              >
-                Escrow: {effective.summary.pending_queues.escrow_disputes}
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('bulletins')}
-                className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[10px] font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-              >
-                Bulletins: {effective.summary.pending_queues.bulletins}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 2. CHARTS ROW 1: Daily Traffic AreaChart + Pillar Breakdown Stacked BarChart */}
+      {/* 4. CHARTS ROW 1: Daily Traffic AreaChart + Pillar Breakdown Stacked BarChart */}
       {loading ? (
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
           <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4">
@@ -550,7 +1092,7 @@ export function CommandCenterOverview({
 
             {effective.daily_series.length === 0 ? (
               <div className="flex h-[240px] items-center justify-center rounded-xl border border-dashed border-[var(--ps-border)] text-xs text-[var(--ps-text-muted)]">
-                No telemetry series yet for this window.
+                No traffic recorded yet for this window.
               </div>
             ) : (
               <div className="h-[250px] w-full min-w-0">
@@ -610,27 +1152,27 @@ export function CommandCenterOverview({
 
             {!hasDailyTraffic && effective.daily_series.length > 0 && (
               <p className="mt-2 text-[11px] text-[var(--ps-text-muted)]">
-                Telemetry stream is active — metrics populate automatically as visitors browse and tap shortcuts.
+                Activity tracking is live — charts fill in automatically as visitors browse and tap shortcuts.
               </p>
             )}
           </section>
 
-          {/* Stacked BarChart: Transactions & Activity by Pillar */}
+          {/* Stacked BarChart: Transactions & Activity by Service */}
           <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5">
             <div className="flex items-center justify-between gap-2 mb-4">
               <div>
                 <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                  Transactions &amp; Activity by Pillar
+                  Orders &amp; Activity by Service
                 </h3>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Pick N Drop ({pillarTotals.pick_n_drop}) · Vehicles ({pillarTotals.vehicles}) · Subs/Bulletins ({pillarTotals.subscriptions_bulletins}) · Marketplace ({pillarTotals.marketplace_leads})
+                  Pick N Drop ({pillarTotals.pick_n_drop}) · Vehicles ({pillarTotals.vehicles}) · Plans &amp; Bulletins ({pillarTotals.subscriptions_bulletins}) · Shops &amp; Leads ({pillarTotals.marketplace_leads})
                 </p>
               </div>
             </div>
 
             {effective.pillar_breakdown.daily.length === 0 ? (
               <div className="flex h-[240px] items-center justify-center rounded-xl border border-dashed border-[var(--ps-border)] text-xs text-[var(--ps-text-muted)]">
-                No pillar transactions recorded in this window.
+                No service orders recorded in this window.
               </div>
             ) : (
               <div className="h-[250px] w-full min-w-0">
@@ -666,19 +1208,19 @@ export function CommandCenterOverview({
                     />
                     <Bar
                       dataKey="vehicles"
-                      name="Vehicles"
+                      name="Vehicles & Buses"
                       stackId="pillar"
                       fill="#0D9488"
                     />
                     <Bar
                       dataKey="subscriptions_bulletins"
-                      name="Subs / Bulletins"
+                      name="Plans & Bulletins"
                       stackId="pillar"
                       fill="#D97706"
                     />
                     <Bar
                       dataKey="marketplace_leads"
-                      name="Marketplace Leads"
+                      name="Shops & Leads"
                       stackId="pillar"
                       fill="#7C3AED"
                       radius={[4, 4, 0, 0]}
@@ -697,23 +1239,22 @@ export function CommandCenterOverview({
         </div>
       )}
 
-      {/* 3. CHARTS ROW 2: Feature Distribution Donut + Conversion Funnel */}
+      {/* 5. CHARTS ROW 2: Feature Distribution Donut + Conversion Funnel */}
       {!loading && (
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-          {/* Donut Chart: Traffic & Click Distribution across Webapp Features */}
           <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5">
             <div className="mb-4">
               <h3 className="text-sm font-bold text-[var(--ps-text)]">
-                Feature Traffic Distribution
+                Feature Traffic Share
               </h3>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Share of events across Home, Explore, Pick N Drop, Vehicles, Marketplace &amp; Bulletins
+                Where visitors spend time across Home, Explore, Pick N Drop, Bookings, Shops &amp; Bulletins
               </p>
             </div>
 
             {effective.feature_distribution.length === 0 ? (
               <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-[var(--ps-border)] text-xs text-[var(--ps-text-muted)]">
-                Feature distribution will appear once visitor events are recorded.
+                Feature breakdown will appear once visitor activity is recorded.
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-center">
@@ -785,7 +1326,6 @@ export function CommandCenterOverview({
             )}
           </section>
 
-          {/* Horizontal Bar Chart: Conversion Funnel */}
           <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5">
             <div className="mb-4">
               <h3 className="text-sm font-bold text-[var(--ps-text)]">
@@ -835,7 +1375,7 @@ export function CommandCenterOverview({
         </div>
       )}
 
-      {/* 4. TOP SHORTCUTS & TOP LOCALITIES */}
+      {/* 6. TOP SHORTCUTS & TOP LOCALITIES */}
       {!loading && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5">
@@ -849,7 +1389,7 @@ export function CommandCenterOverview({
               <button
                 type="button"
                 onClick={() => onNavigate('homepage_builder')}
-                className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                className="inline-flex h-8 items-center gap-1 text-xs font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
               >
                 Edit Shortcuts
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -900,8 +1440,8 @@ export function CommandCenterOverview({
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate('homepage_builder')}
-                className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                onClick={() => onNavigate('hubs_logistics')}
+                className="inline-flex h-8 items-center gap-1 text-xs font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
               >
                 Manage Hubs
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -910,7 +1450,7 @@ export function CommandCenterOverview({
 
             {effective.top_localities.length === 0 ? (
               <p className="text-xs text-[var(--ps-text-muted)] py-4">
-                Locality activity will appear as users tap neighbourhood chips and listings.
+                Locality activity will appear as visitors tap neighbourhood chips and listings.
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -943,61 +1483,6 @@ export function CommandCenterOverview({
           </section>
         </div>
       )}
-
-      {/* 5. COMPACT SYSTEM HEALTH STRIP */}
-      <section
-        data-testid="command-center-system-health-strip"
-        className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3.5"
-      >
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold ${
-              demoAuthEnabled
-                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-            }`}
-          >
-            {demoAuthEnabled ? (
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span>
-              Demo Auth: {demoAuthEnabled ? 'ENABLED (Disable for Prod)' : 'Disabled'}
-            </span>
-          </span>
-
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 font-semibold text-[var(--ps-text)]">
-            <span>Pending Approvals:</span>
-            <span className="font-mono">{effective.summary.pending_queues.total}</span>
-          </span>
-
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold ${
-              effective.system_health.pod_pending_purge_count > 0
-                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-            }`}
-          >
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              48h POD Purge:{' '}
-              {effective.system_health.pod_pending_purge_count === 0
-                ? 'Clear'
-                : `${effective.system_health.pod_pending_purge_count} overdue`}
-            </span>
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('system_health')}
-          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
-        >
-          <span>Open System Health</span>
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </section>
     </div>
   );
 }

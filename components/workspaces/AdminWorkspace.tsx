@@ -119,6 +119,13 @@ const AdminBulletinManager = dynamic(
     ),
   { ssr: false, loading: AdminSubTabSkeleton }
 );
+const AdminListingsManager = dynamic(
+  () =>
+    import('@/components/workspaces/superadmin/AdminListingsManager').then(
+      (m) => m.AdminListingsManager
+    ),
+  { ssr: false, loading: AdminSubTabSkeleton }
+);
 const MasterControlConsole = dynamic(
   () =>
     import('@/components/workspaces/MasterControlConsole').then(
@@ -412,7 +419,7 @@ function SuperAdminGovernanceSection({
           type: 'error',
           text:
             res.error ||
-            `Failed to update ${user.name}'s role in Supabase profiles.`,
+            `Failed to update ${user.name}'s account role.`,
         });
       }
     },
@@ -430,20 +437,20 @@ function SuperAdminGovernanceSection({
       if (!canManageSettings) {
         onNotice({
           type: 'error',
-          text: 'RLS Restriction: Only Super Admins (role = super_admin) can alter global platform settings.',
+          text: 'Only Super Admins can change global platform settings.',
         });
         return;
       }
 
       const ok = await confirmGov({
         title: nextVal
-          ? 'Show [SAMPLE] Demo Listings Publicly?'
-          : 'Hide All [SAMPLE] Demo Listings?',
+          ? 'Show Sample Listings Publicly?'
+          : 'Hide All Sample Listings?',
         description: nextVal
           ? `Makes ${sampleListingsCount} sample listing(s) visible across the public directory and discovery map.`
           : `Hides ${sampleListingsCount} sample listing(s) from public visitors and search results.`,
         caution:
-          'Changes the global public.app_settings.show_sample_data flag immediately for all users.',
+          'Updates sample listing visibility immediately for all visitors.',
         impactSummary: [
           `Affected listings: ${sampleListingsCount} of ${listingsCount}`,
           `Target state: ${nextVal ? 'Visible (Demo Mode)' : 'Hidden (Production Clean)'}`,
@@ -464,15 +471,15 @@ function SuperAdminGovernanceSection({
         onNotice({
           type: 'success',
           text: nextVal
-            ? 'Platform Setting Updated: [SAMPLE] demo listings are now visible on the public map.'
-            : 'Platform Setting Updated: Hidden all [SAMPLE] demo listings from the public map.',
+            ? 'Platform setting updated: sample listings are now visible on the public map.'
+            : 'Platform setting updated: hidden all sample listings from the public map.',
         });
       } else {
         onNotice({
           type: 'info',
           text: nextVal
-            ? 'Applied locally: [SAMPLE] demo listings enabled (Supabase RLS sync pending).'
-            : 'Applied locally: [SAMPLE] demo listings hidden from the public map.',
+            ? 'Applied locally: sample listings enabled (server sync pending).'
+            : 'Applied locally: sample listings hidden from the public map.',
         });
       }
     },
@@ -701,7 +708,6 @@ export default function AdminWorkspace({
     listings,
     areaUnit,
     changeListingStatus,
-    bulkUpdateListingStatus,
     importListingsBatch,
     updateListingCoordinates,
     verificationRequests,
@@ -799,8 +805,18 @@ export default function AdminWorkspace({
 
   const [activeTab, setActiveTab] = useState<AdminTab>('command');
   const [moderationSubView, setModerationSubView] = useState<
-    'verification' | 'listing_reviews' | 'moderation' | 'civic'
+    | 'verification'
+    | 'listing_issues'
+    | 'review_reports'
+    | 'manager_approvals'
+    | 'listing_reviews'
+    | 'moderation'
+    | 'civic'
   >('verification');
+  const [reportCounts, setReportCounts] = useState<{
+    pendingIssues: number;
+    pendingReviews: number;
+  }>({ pendingIssues: 0, pendingReviews: 0 });
   const [escrowSubView, setEscrowSubView] = useState<
     'pick_n_drop' | 'payments_queue' | 'print_settlements'
   >('pick_n_drop');
@@ -1059,6 +1075,41 @@ export default function AdminWorkspace({
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [bootstrapNonce, setBootstrapNonce] = useState(0);
 
+  // Refresh open report counts when Approvals & Reports tab is active
+  useEffect(() => {
+    if (activeTab !== 'moderation_civic' || !isSupabaseConfigured()) return;
+    let active = true;
+    void (async () => {
+      try {
+        const [issuesRes, reviewsRes] = await Promise.allSettled([
+          supabase
+            .from('listing_issue_reports')
+            .select('id', { count: 'exact', head: true })
+            .eq('status', 'pending'),
+          supabase
+            .from('review_reports')
+            .select('id', { count: 'exact', head: true })
+            .eq('status', 'pending'),
+        ]);
+        if (!active) return;
+        const pendingIssues =
+          issuesRes.status === 'fulfilled' && !issuesRes.value.error
+            ? Number(issuesRes.value.count || 0)
+            : 0;
+        const pendingReviews =
+          reviewsRes.status === 'fulfilled' && !reviewsRes.value.error
+            ? Number(reviewsRes.value.count || 0)
+            : 0;
+        setReportCounts({ pendingIssues, pendingReviews });
+      } catch {
+        // non-blocking count preview
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [activeTab, bootstrapNonce]);
+
   // Fetch listings and profiles from Supabase to populate the Admin Verification Queue & User Management Table
   useEffect(() => {
     let active = true;
@@ -1276,7 +1327,7 @@ export default function AdminWorkspace({
         } else {
           setAdminNotice({
             type: 'info',
-            text: `Preview ready for "${file.name}": ${parsed.validListings.length} valid row(s), ${parsed.errors.length} validation warning(s). Review below before writing to Supabase.`,
+            text: `Preview ready for "${file.name}": ${parsed.validListings.length} valid row(s), ${parsed.errors.length} validation warning(s). Review below before importing.`,
           });
         }
       } catch (err) {
@@ -1301,16 +1352,16 @@ export default function AdminWorkspace({
     }
 
     const ok = await confirmModeration({
-      title: `Import ${pendingCsvImport.validListings.length} Listing(s) into Supabase?`,
-      description: `Write ${pendingCsvImport.validListings.length} validated row(s) from "${pendingCsvImport.fileName}" directly into public.listings.`,
+      title: `Import ${pendingCsvImport.validListings.length} Listing(s) into Directory?`,
+      description: `Add ${pendingCsvImport.validListings.length} validated row(s) from "${pendingCsvImport.fileName}" directly to the live directory.`,
       caution:
         pendingCsvImport.errors.length > 0
-          ? `${pendingCsvImport.errors.length} invalid row(s) will be skipped. Verify the preview rows before committing.`
-          : 'This action creates new listing records in Supabase immediately.',
+          ? `${pendingCsvImport.errors.length} invalid row(s) will be skipped. Verify the preview rows before importing.`
+          : 'This creates new listing records immediately.',
       impactSummary: [
         `File: ${pendingCsvImport.fileName}`,
-        `Valid rows to write: ${pendingCsvImport.validListings.length}`,
-        `Validation errors skipped: ${pendingCsvImport.errors.length}`,
+        `Valid rows to import: ${pendingCsvImport.validListings.length}`,
+        `Validation warnings skipped: ${pendingCsvImport.errors.length}`,
       ],
       confirmLabel: `Import ${pendingCsvImport.validListings.length} Row(s)`,
       variant: 'warning',
@@ -1544,19 +1595,19 @@ export default function AdminWorkspace({
               : `Request Changes for "${targetListing?.title || 'Listing'}"?`,
         description:
           mappedReviewAction === 'approve'
-            ? 'Approving sets the listing verified & published and promotes its pending 14-day media into permanent storage.'
+            ? 'Approving marks this listing as verified and publishes it to the live directory.'
             : mappedReviewAction === 'reject'
-              ? 'Rejecting hard-deletes unapproved uploaded files from Supabase Storage & media_assets, scrubs URLs, and notifies the owner.'
-              : 'Moves listing back to changes_requested and notifies the owner with your required correction note.',
+              ? 'Rejecting removes unapproved uploaded media and sends your rejection note to the owner.'
+              : 'Moves this listing to Changes Requested and sends your correction note to the owner.',
         caution:
           mappedReviewAction === 'reject'
-            ? 'This permanently removes unapproved media files from Storage.'
+            ? 'Unapproved media files will be permanently removed.'
             : mappedReviewAction === 'request_changes'
-              ? 'Listing stays hidden from public discovery until the owner resubmits.'
+              ? 'The listing stays hidden until the owner updates and resubmits it.'
               : undefined,
         impactSummary: [
-          `Listing: ${targetListing?.title || listingId}`,
-          `Target status: ${mappedReviewAction === 'approve' ? 'published' : mappedReviewAction === 'reject' ? 'rejected / draft' : 'changes_requested'}`,
+          `Listing: ${targetListing?.title || 'Selected listing'}`,
+          `Target status: ${mappedReviewAction === 'approve' ? 'Published' : mappedReviewAction === 'reject' ? 'Rejected' : 'Changes Requested'}`,
           ...(trimmedDecisionNote ? [`Note: ${trimmedDecisionNote}`] : []),
         ],
         confirmLabel: action,
@@ -1793,148 +1844,6 @@ export default function AdminWorkspace({
     [canManageUsers, currentUser.adminRole, updateUserRoleOrStatus, setAdminNotice]
   );
 
-  // Columns for Master Listing Administration
-  const masterListingColumns = useMemo<DataColumn<Listing>[]>(
-    () => [
-      {
-        id: 'title',
-        header: 'Listing Title',
-        accessor: (r) => r.title,
-        render: (r) => (
-          <div>
-            <div className="font-semibold text-[var(--ps-text)]">{r.title}</div>
-            <div className="text-xs text-[var(--ps-text-muted)]">
-              {r.locality} • Owner: {r.ownerName}
-            </div>
-          </div>
-        ),
-      },
-      {
-        id: 'category',
-        header: 'Category',
-        accessor: (r) => CATEGORY_LABELS[r.category],
-      },
-      {
-        id: 'status',
-        header: 'Status',
-        accessor: (r) => r.status,
-        render: (r) => (
-          <CustomSelectModal
-            value={r.status}
-            disabled={!canManageListings}
-            placeholder="Status"
-            className="min-w-[150px]"
-            onChange={(nextVal) => {
-              const next = nextVal as ListingStatus;
-              const res = changeListingStatus(r.id, next);
-              setAdminNotice({
-                type: res.ok ? 'success' : 'error',
-                text: res.message,
-              });
-            }}
-            options={[
-              { value: 'published', label: 'Published' },
-              { value: 'draft', label: 'Draft' },
-              { value: 'submitted', label: 'Submitted' },
-              { value: 'pending_verification', label: 'Pending Verification' },
-              { value: 'changes_requested', label: 'Changes Requested' },
-              { value: 'suspended', label: 'Suspended' },
-              { value: 'archived', label: 'Archived' },
-            ]}
-          />
-        ),
-      },
-      {
-        id: 'verification',
-        header: 'Verification Badge',
-        accessor: (r) => formatDbEnumLabel(r.verificationStatus, 'Unverified'),
-        render: (r) => (
-          <span className="rounded bg-[var(--ps-surface-alt)] px-2 py-0.5 text-xs font-medium">
-            {formatDbEnumLabel(r.verificationStatus, 'Unverified')}
-          </span>
-        ),
-      },
-      {
-        id: 'panoramaCheck',
-        header: '360° Tour Media',
-        accessor: (r) =>
-          r.category === 'real_estate'
-            ? (r.realEstateDetails?.panoramas?.length || 0) > 0
-              ? '360° Included'
-              : 'Optional (None)'
-            : 'N/A',
-        render: (r) =>
-          r.category === 'real_estate' ? (
-            (r.realEstateDetails?.panoramas?.length || 0) > 0 ? (
-              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                ✓ {r.realEstateDetails?.panoramas.length}× 2:1 Equirectangular
-              </span>
-            ) : (
-              <span className="text-xs font-medium text-[var(--ps-text-muted)]">
-                Optional (No 360° uploaded)
-              </span>
-            )
-          ) : (
-            <span className="text-xs text-[var(--ps-text-muted)]">
-              Not Required
-            </span>
-          ),
-      },
-      {
-        id: 'actions',
-        header: 'Inspect',
-        accessor: (r) => r.id,
-        align: 'right',
-        render: (r) => {
-          const isPubliclyActive =
-            r.status === 'published' &&
-            (!r.lifecycle_status || r.lifecycle_status === 'active');
-          return (
-            <div className="flex flex-wrap justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={() => setPreviewListing(r)}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-              >
-                <Eye className="h-3.5 w-3.5" />
-                <span>{isPubliclyActive ? 'Preview' : 'Preview Draft'}</span>
-              </button>
-              {isPubliclyActive ? (
-                <button
-                  type="button"
-                  data-testid={`admin-locate-on-map-${r.id}`}
-                  aria-label={`Inspect ${r.title} on Explore`}
-                  onClick={() => onOpenListingOnMap(r.id)}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                >
-                  <span>Inspect on Explore</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-testid={`admin-inspect-pin-${r.id}`}
-                  aria-label={`Inspect pin for ${r.title}`}
-                  onClick={() => setInspectPinListing(r)}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                >
-                  <MapPin className="h-3.5 w-3.5" />
-                  <span>Inspect Pin</span>
-                </button>
-              )}
-            </div>
-          );
-        },
-      },
-    ],
-    [
-      canManageListings,
-      changeListingStatus,
-      onOpenListingOnMap,
-      setAdminNotice,
-    ]
-  );
-
   // Columns for Admin Verification Queue DataTable
   const verificationQueueColumns = useMemo<DataColumn<Listing>[]>(
     () => [
@@ -1947,7 +1856,7 @@ export default function AdminWorkspace({
           <div>
             <div className="font-bold text-[var(--ps-text)]">{item.title}</div>
             <div className="text-xs text-[var(--ps-text-muted)]">
-              {item.locality} • ID: <span className="font-mono">{item.id}</span>
+              {item.locality}
             </div>
           </div>
         ),
@@ -1990,7 +1899,7 @@ export default function AdminWorkspace({
             <button
               type="button"
               onClick={() => setPreviewListing(item)}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
               <Eye className="h-3.5 w-3.5" />
               <span>Preview Draft</span>
@@ -1998,7 +1907,7 @@ export default function AdminWorkspace({
             <button
               type="button"
               onClick={() => setInspectPinListing(item)}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
               <MapPin className="h-3.5 w-3.5" />
               <span>Inspect Pin</span>
@@ -2143,10 +2052,10 @@ export default function AdminWorkspace({
         className="hidden"
       />
 
-      {/* v30a Compact Direct-to-Controls Utility Bar */}
+      {/* v30a Compact Direct-to-Controls Utility Bar (Tablet/Desktop md+ — mobile lives inside SuperadminNavShell) */}
       <div
         data-testid="superadmin-compact-utility-bar"
-        className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1.5"
+        className="hidden md:flex mb-3 flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1.5"
       >
         {/* Left: Subtle Shield Role/Capabilities Popover Trigger */}
         <div ref={rolePopoverRef} className="relative flex items-center gap-2 min-w-0">
@@ -2157,7 +2066,7 @@ export default function AdminWorkspace({
             aria-haspopup="dialog"
             onClick={() => setRoleScopePopoverOpen((prev) => !prev)}
             title="View role scope & least-privilege permissions"
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
               activeRolePermissions.length === 0
                 ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
                 : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
@@ -2185,7 +2094,7 @@ export default function AdminWorkspace({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="font-bold text-[var(--ps-text)]">
-                    Least-Privilege Role Scope ({currentUser.adminRole || 'super_admin'})
+                    Role Access Scope ({(currentUser.adminRole || 'super_admin').replace(/_/g, ' ')})
                   </p>
                   <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
                     {currentUser.adminRole
@@ -2236,8 +2145,8 @@ export default function AdminWorkspace({
                   setMonetizationOpenGatewayDrawer(true);
                   setMonetizationGatewayDrawerNonce((n) => n + 1);
                 }}
-                title="Open Monetization & Billing → Payment Policies"
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                title="Open Payment Policies"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 <span>{paymentModeChipLabel}</span>
@@ -2253,8 +2162,8 @@ export default function AdminWorkspace({
                   setSystemOpenFeatureFlags(true);
                   setSystemFeatureFlagsNonce((n) => n + 1);
                 }}
-                title="Open System & Support → Feature Flags"
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                title="Open Launch Mode & Service Switches"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
                   operations.hide_sample_data
                     ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500'
                     : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:border-amber-500'
@@ -2266,9 +2175,7 @@ export default function AdminWorkspace({
                   }`}
                 />
                 <span>
-                  {operations.hide_sample_data
-                    ? 'Production Locked'
-                    : 'Staging · Sample Allowed'}
+                  {operations.hide_sample_data ? 'Live Launch' : 'Staging / Demo'}
                 </span>
               </button>
             </>
@@ -2276,17 +2183,15 @@ export default function AdminWorkspace({
             <>
               <span
                 data-testid="admin-payment-mode-pill"
-                className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text-muted)]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text-muted)]"
               >
                 {paymentModeChipLabel}
               </span>
               <span
                 data-testid="admin-environment-lock-pill"
-                className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text-muted)]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text-muted)]"
               >
-                {operations.hide_sample_data
-                  ? 'Production Locked'
-                  : 'Staging · Sample Allowed'}
+                {operations.hide_sample_data ? 'Live Launch' : 'Staging / Demo'}
               </span>
             </>
           )}
@@ -2319,6 +2224,64 @@ export default function AdminWorkspace({
       <SuperadminNavShell
         activeId={activeTab}
         onSelect={(id) => setActiveTab(id as AdminTab)}
+        mobileStatusBar={
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text)]">
+              <Shield className="h-3 w-3 text-[var(--ps-accent)]" />
+              {adminRoleDisplay === 'super_admin'
+                ? 'Super Admin'
+                : adminRoleDisplay.replace(/_/g, ' ')}
+            </span>
+            {isSuperAdminExclusive ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('system_support');
+                    setSystemSupportSubView('settings');
+                    setSystemSupportSubTabNonce((n) => n + 1);
+                    setSystemOpenFeatureFlags(true);
+                    setSystemFeatureFlagsNonce((n) => n + 1);
+                  }}
+                  className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10px] font-bold cursor-pointer ${
+                    operations.hide_sample_data
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      operations.hide_sample_data ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  {operations.hide_sample_data ? 'Live' : 'Staging'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('monetization_billing');
+                    setMonetizationSubView('payment_policies');
+                    setMonetizationSubTabNonce((n) => n + 1);
+                    setMonetizationOpenGatewayDrawer(true);
+                    setMonetizationGatewayDrawerNonce((n) => n + 1);
+                  }}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[10px] font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+                >
+                  {paymentModeChipLabel}
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                  {operations.hide_sample_data ? 'Live' : 'Staging'}
+                </span>
+                <span className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                  {paymentModeChipLabel}
+                </span>
+              </>
+            )}
+          </div>
+        }
         groups={
           [
             {
@@ -2495,6 +2458,17 @@ export default function AdminWorkspace({
       {activeTab === 'command' && (
         <div className="space-y-6">
           <CommandCenterOverview
+            onOpenServiceSwitches={
+              isSuperAdminExclusive
+                ? () => {
+                    setActiveTab('system_support');
+                    setSystemSupportSubView('settings');
+                    setSystemSupportSubTabNonce((n) => n + 1);
+                    setSystemOpenFeatureFlags(true);
+                    setSystemFeatureFlagsNonce((n) => n + 1);
+                  }
+                : undefined
+            }
             onNavigate={(tab, subView) => {
               if (tab === 'system_health' || tab === 'audit_logs') {
                 setActiveTab('system_support');
@@ -2645,10 +2619,9 @@ export default function AdminWorkspace({
         </div>
       )}
 
-      {/* OPERATIONS: LISTINGS QUEUE & REVIEWS */}
+      {/* OPERATIONS: LISTINGS DIRECTORY & REVIEWS */}
       {activeTab === 'listings' && (
         <div className="space-y-4">
-          <ModerationReportsPanel />
           {isSuperAdminExclusive && (
             <>
               <div className="md:hidden">
@@ -2661,9 +2634,9 @@ export default function AdminWorkspace({
                   hideLabel
                   placeholder="Select listings view"
                   options={[
-                    { value: 'master', label: 'Listing Master Table' },
+                    { value: 'master', label: 'All Listings' },
                     { value: 'vehicles', label: 'Fleet & Vehicles' },
-                    { value: 'reviews', label: 'Pending Media & Listing Reviews' },
+                    { value: 'reviews', label: 'Media & Content Reviews' },
                   ]}
                 />
               </div>
@@ -2673,9 +2646,9 @@ export default function AdminWorkspace({
                   activeId={listingsSubView}
                   onSelect={setListingsSubView}
                   items={[
-                    { id: 'master', label: 'Listing Master Table' },
+                    { id: 'master', label: 'All Listings' },
                     { id: 'vehicles', label: 'Fleet & Vehicles' },
-                    { id: 'reviews', label: 'Pending Media & Listing Reviews' },
+                    { id: 'reviews', label: 'Media & Content Reviews' },
                   ]}
                 />
               </div>
@@ -2692,383 +2665,245 @@ export default function AdminWorkspace({
           ) : listingsSubView === 'vehicles' && isSuperAdminExclusive ? (
             <VehicleListingsModerationPanel onNotice={setAdminNotice} />
           ) : (
-            <DataTable
-              title="Master Listing Administration"
-              subtitle="Filter, inspect, or perform bulk status changes across all listings. Real-estate listings without a valid 360° equirectangular panorama are automatically blocked from publication."
-              data={combinedListings}
-              columns={masterListingColumns}
-              rowKey={(r) => r.id}
-              exportFilename="printswift-master-listings"
-              renderMobileCard={(r) => {
-                const isPubliclyActive =
-                  r.status === 'published' &&
-                  (!r.lifecycle_status || r.lifecycle_status === 'active');
-                return (
-                  <div className="space-y-3">
-                    {/* Row 1: Title + Status Badge */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
-                          {r.title}
-                        </div>
-                        <div className="text-xs text-[var(--ps-text-muted)] mt-0.5">
-                          {r.locality} · Owner: {r.ownerName}
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
-                          isPubliclyActive
-                            ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                            : 'border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                        }`}
-                      >
-                        {formatDbEnumLabel(r.status, 'Draft')}
-                      </span>
-                    </div>
+            <AdminListingsManager
+              listings={combinedListings}
+              canManageListings={canManageListings}
+              onChangeListingStatus={changeListingStatus}
+              onPreviewListing={setPreviewListing}
+              onInspectPin={setInspectPinListing}
+              onOpenOnExplore={onOpenListingOnMap}
+              onNotice={setAdminNotice}
+            />
+          )}
+        </div>
+      )}
 
-                    {/* Row 2: Metadata Chips */}
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
-                        {CATEGORY_LABELS[r.category] ||
-                          formatDbEnumLabel(r.category, 'General')}
-                      </span>
-                      <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-medium text-[var(--ps-text-muted)]">
-                        {formatDbEnumLabel(r.verificationStatus, 'Unverified')}
-                      </span>
-                      {r.category === 'real_estate' && (
-                        <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-medium text-[var(--ps-text-muted)]">
-                          {(r.realEstateDetails?.panoramas?.length || 0) > 0
-                            ? `360° (${r.realEstateDetails?.panoramas.length})`
-                            : 'No 360°'}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Row 3: Status Selector + Primary Actions */}
-                    <div className="flex flex-col gap-2 pt-2 border-t border-[var(--ps-border)]/70">
-                      <CustomSelectModal
-                        value={r.status}
-                        disabled={!canManageListings}
-                        label={`Status for ${r.title}`}
-                        hideLabel
-                        placeholder="Status"
-                        className="w-full"
-                        onChange={(nextVal) => {
-                          const next = nextVal as ListingStatus;
-                          const res = changeListingStatus(r.id, next);
-                          setAdminNotice({
-                            type: res.ok ? 'success' : 'error',
-                            text: res.message,
-                          });
-                        }}
-                        options={[
-                          { value: 'published', label: 'Published' },
-                          { value: 'draft', label: 'Draft' },
-                          { value: 'submitted', label: 'Submitted' },
-                          {
-                            value: 'pending_verification',
-                            label: 'Pending Verification',
-                          },
-                          {
-                            value: 'changes_requested',
-                            label: 'Changes Requested',
-                          },
-                          { value: 'suspended', label: 'Suspended' },
-                          { value: 'archived', label: 'Archived' },
-                        ]}
-                      />
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewListing(r)}
-                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>
-                            {isPubliclyActive ? 'Preview' : 'Preview Draft'}
-                          </span>
-                        </button>
-                        {isPubliclyActive ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenListingOnMap(r.id)}
-                            className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
-                          >
-                            <span>Inspect on Explore</span>
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setInspectPinListing(r)}
-                            className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                          >
-                            <MapPin className="h-3.5 w-3.5" />
-                            <span>Inspect Pin</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              }}
-              bulkActions={
-                canManageListings
+      {/* OPERATIONS: APPROVALS & REPORTS SUB-SWITCHER */}
+      {activeTab === 'moderation_civic' && (
+        <div className="mb-4 flex flex-wrap items-center gap-1.5">
+          {(
+            (
+              [
+                {
+                  id: 'verification',
+                  label: 'Pending Listings',
+                  count: verificationQueueListings.length,
+                },
+                {
+                  id: 'listing_issues',
+                  label: 'Listing Issues',
+                  count: reportCounts.pendingIssues,
+                },
+                {
+                  id: 'review_reports',
+                  label: 'Review Reports',
+                  count: reportCounts.pendingReviews,
+                },
+                ...(isSuperAdminExclusive
                   ? [
                       {
-                        label: 'Bulk Publish',
+                        id: 'manager_approvals' as const,
+                        label: 'Manager Approvals',
+                        count: verificationRequests.filter(
+                          (r) => r.status === 'pending'
+                        ).length,
+                      },
+                    ]
+                  : []),
+                {
+                  id: 'civic',
+                  label: 'Public & Civic Desk',
+                  count: 0,
+                },
+              ] as Array<{
+                id:
+                  | 'verification'
+                  | 'listing_issues'
+                  | 'review_reports'
+                  | 'manager_approvals'
+                  | 'civic';
+                label: string;
+                count: number;
+              }>
+            )
+          ).map((pill) => {
+            const normalizedCurrent =
+              moderationSubView === 'moderation'
+                ? 'verification'
+                : moderationSubView === 'listing_reviews'
+                  ? 'manager_approvals'
+                  : moderationSubView;
+            const isActive = normalizedCurrent === pill.id;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setModerationSubView(pill.id)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition cursor-pointer ${
+                  isActive
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <span>{pill.label}</span>
+                {pill.count > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.25 text-[10px] font-bold tabular-nums ${
+                      isActive
+                        ? 'bg-white/20 text-[var(--ps-accent-fg)]'
+                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {pill.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* APPROVALS & REPORTS: LISTING ISSUES SUB-VIEW */}
+      {activeTab === 'moderation_civic' &&
+        moderationSubView === 'listing_issues' && (
+          <ModerationReportsPanel
+            controlledSubTab="listing_issues"
+            hideSubTabs
+            onCountsChange={setReportCounts}
+          />
+        )}
+
+      {/* APPROVALS & REPORTS: REVIEW REPORTS SUB-VIEW */}
+      {activeTab === 'moderation_civic' &&
+        moderationSubView === 'review_reports' && (
+          <ModerationReportsPanel
+            controlledSubTab="review_reports"
+            hideSubTabs
+            onCountsChange={setReportCounts}
+          />
+        )}
+
+      {/* APPROVALS & REPORTS: MANAGER APPROVALS & MEDIA REVIEWS SUB-VIEW */}
+      {activeTab === 'moderation_civic' &&
+        (moderationSubView === 'manager_approvals' ||
+          moderationSubView === 'listing_reviews') &&
+        isSuperAdminExclusive && (
+          <div className="space-y-5">
+            <MasterControlConsole
+              controlledSubTab="listing_reviews"
+              hideChrome={true}
+              serverVerifiedSuperAdmin={isSuperAdminExclusive}
+              onNotice={setAdminNotice}
+            />
+            {verificationRequests.length > 0 && (
+              <DataTable
+                title="Verification Evidence Requests"
+                subtitle="Review submitted business verification evidence and notify owners of your decision."
+                data={verificationRequests}
+                columns={verificationRequestColumns}
+                rowKey={(req) => req.id}
+                searchPlaceholder="Search evidence requests..."
+                emptyMessage="No verification evidence requests right now."
+              />
+            )}
+          </div>
+        )}
+
+      {/* APPROVALS & REPORTS: PENDING LISTINGS QUEUE */}
+      {activeTab === 'moderation_civic' &&
+        (moderationSubView === 'verification' ||
+          moderationSubView === 'moderation') && (
+          <div className="space-y-6">
+            <DataTable
+              title="Pending Listings"
+              subtitle="Listings awaiting review before going live. Preview the draft, inspect its map pin, or approve, request changes, or reject."
+              data={verificationQueueListings}
+              columns={verificationQueueColumns}
+              rowKey={(item) => item.id}
+              searchPlaceholder="Search pending listings..."
+              exportFilename="ddoodle-pending-listings"
+              emptyMessage="No listings are currently waiting for review."
+              renderMobileCard={(item) => (
+                <div className="space-y-3">
+                  {/* Row 1: Title + Status Badge */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
+                        {item.title}
+                      </div>
+                      <div className="text-xs text-[var(--ps-text-muted)] mt-0.5">
+                        {item.locality} · {item.ownerName}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                      {formatDbEnumLabel(item.status, 'Pending')}
+                    </span>
+                  </div>
+
+                  {/* Row 2: Metadata Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-semibold text-[var(--ps-accent)]">
+                      {CATEGORY_LABELS[item.category] ||
+                        formatDbEnumLabel(item.category, 'General')}
+                    </span>
+                  </div>
+
+                  {/* Row 3: Primary Actions */}
+                  <div className="flex flex-col gap-2 pt-2 border-t border-[var(--ps-border)]/70">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewListing(item)}
+                        className="flex-1 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Preview Draft</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInspectPinListing(item)}
+                        className="flex-1 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
+                      >
+                        <MapPin className="h-3.5 w-3.5" />
+                        <span>Inspect Pin</span>
+                      </button>
+                    </div>
+                    <div className="flex justify-end">
+                      <ModerationControls
+                        listingId={item.id}
+                        disabled={!canManageVerification && !canManageListings}
+                        onModerate={handleModerateListing}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+              bulkActions={
+                canManageVerification || canManageListings
+                  ? [
+                      {
+                        label: 'Approve Selected',
                         onClick: (ids) => {
-                          void (async () => {
-                            const ok = await confirmModeration({
-                              title: `Bulk Publish ${ids.length} Listing(s)?`,
-                              description: `Set ${ids.length} selected listing(s) to published status. Real-estate listings missing a 360° panorama remain automatically blocked.`,
-                              impactSummary: [`Selected rows: ${ids.length}`],
-                              confirmLabel: 'Publish Selected',
-                              variant: 'warning',
-                            });
-                            if (!ok) return;
-                            const res = bulkUpdateListingStatus(ids, 'published');
-                            setAdminNotice({
-                              type: res.permissionDenied
-                                ? 'error'
-                                : res.blocked > 0
-                                  ? 'info'
-                                  : 'success',
-                              text:
-                                res.message ||
-                                `Published ${res.updated} listings (${res.blocked} real-estate items blocked due to missing 360° panorama).`,
-                            });
-                          })();
+                          ids.forEach((id) => {
+                            void handleModerateListing(id, 'published', 'Approve');
+                          });
                         },
                       },
                       {
-                        label: 'Bulk Request Changes',
-                        onClick: (ids) => {
-                          void (async () => {
-                            const ok = await confirmModeration({
-                              title: `Request Changes on ${ids.length} Listing(s)?`,
-                              description: `Move ${ids.length} selected listing(s) to changes_requested so owners update them before publication.`,
-                              impactSummary: [`Selected rows: ${ids.length}`],
-                              confirmLabel: 'Request Changes',
-                              variant: 'warning',
-                            });
-                            if (!ok) return;
-                            const res = bulkUpdateListingStatus(
-                              ids,
-                              'changes_requested'
-                            );
-                            setAdminNotice({
-                              type: res.permissionDenied ? 'error' : 'info',
-                              text:
-                                res.message ||
-                                `Marked ${res.updated} listings as Changes Requested.`,
-                            });
-                          })();
-                        },
-                      },
-                      {
-                        label: 'Bulk Suspend',
+                        label: 'Reject Selected',
                         variant: 'danger',
                         onClick: (ids) => {
-                          void (async () => {
-                            const ok = await confirmModeration({
-                              title: `Suspend ${ids.length} Listing(s)?`,
-                              description: `Immediately suspend ${ids.length} selected listing(s) and hide them from public discovery.`,
-                              caution:
-                                'Suspended listings disappear from public search and map pins until reinstated.',
-                              impactSummary: [`Selected rows: ${ids.length}`],
-                              confirmLabel: 'Suspend Selected',
-                              variant: 'danger',
-                            });
-                            if (!ok) return;
-                            const res = bulkUpdateListingStatus(ids, 'suspended');
-                            setAdminNotice({
-                              type: res.permissionDenied ? 'error' : 'info',
-                              text:
-                                res.message || `Suspended ${res.updated} listings.`,
-                            });
-                          })();
+                          ids.forEach((id) => {
+                            void handleModerateListing(id, 'rejected', 'Reject');
+                          });
                         },
                       },
                     ]
                   : undefined
               }
             />
-          )}
-        </div>
-      )}
-
-      {/* OPERATIONS: APPROVALS & REVIEWS SUB-SWITCHER */}
-      {activeTab === 'moderation_civic' && (
-        <div className="mb-4">
-          <div className="md:hidden">
-            <CustomSelectModal
-              value={moderationSubView === 'moderation' ? 'verification' : moderationSubView}
-              onChange={(val) =>
-                setModerationSubView(
-                  val as 'verification' | 'listing_reviews' | 'civic'
-                )
-              }
-              label="Approvals & Reviews Queue"
-              hideLabel
-              placeholder="Select queue"
-              options={[
-                {
-                  value: 'verification',
-                  label: `Pending Listings (${verificationQueueListings.length})`,
-                },
-                ...(isSuperAdminExclusive
-                  ? [
-                      {
-                        value: 'listing_reviews',
-                        label: 'Media & Content Reviews',
-                      },
-                    ]
-                  : []),
-                { value: 'civic', label: 'Public & Civic Desk' },
-              ]}
-            />
           </div>
-          <div className="hidden md:block">
-            <ScrollableTabRail
-              ariaLabel="Approvals and reviews queues"
-              activeId={moderationSubView === 'moderation' ? 'verification' : moderationSubView}
-              onSelect={(next) =>
-                setModerationSubView(
-                  next as 'verification' | 'listing_reviews' | 'civic'
-                )
-              }
-              items={[
-                {
-                  id: 'verification',
-                  label: 'Pending Listings',
-                  badge: verificationQueueListings.length,
-                },
-                ...(isSuperAdminExclusive
-                  ? ([
-                      {
-                        id: 'listing_reviews',
-                        label: 'Media & Content Reviews',
-                      },
-                    ] as const)
-                  : ([] as const)),
-                { id: 'civic', label: 'Public & Civic Desk' },
-              ]}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* MEDIA & CONTENT REVIEWS SUB-VIEW */}
-      {activeTab === 'moderation_civic' &&
-        moderationSubView === 'listing_reviews' &&
-        isSuperAdminExclusive && (
-          <MasterControlConsole
-            controlledSubTab="listing_reviews"
-            hideChrome={true}
-            serverVerifiedSuperAdmin={isSuperAdminExclusive}
-            onNotice={setAdminNotice}
-          />
         )}
-
-      {/* VERIFICATION CENTRE SUB-VIEW */}
-      {activeTab === 'moderation_civic' &&
-        moderationSubView !== 'civic' &&
-        moderationSubView !== 'listing_reviews' && (
-        <div className="space-y-6">
-          <DataTable
-            title={`Verification Queue (${verificationQueueListings.length})`}
-            subtitle="Listings awaiting administrative moderation (pending_verification / submitted). Use row controls or bulk actions to Approve or Reject."
-            data={verificationQueueListings}
-            columns={verificationQueueColumns}
-            rowKey={(item) => item.id}
-            searchPlaceholder="Search pending listings..."
-            exportFilename="printswift-verification-queue"
-            emptyMessage="No listings are currently pending moderation in the Verification Queue."
-            renderMobileCard={(item) => (
-              <div className="space-y-3">
-                {/* Row 1: Title + Status Badge */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
-                      {item.title}
-                    </div>
-                    <div className="text-xs text-[var(--ps-text-muted)] mt-0.5">
-                      {item.locality} · Owner: {item.ownerName}
-                    </div>
-                  </div>
-                  <span className="shrink-0 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                    {formatDbEnumLabel(item.status, 'Pending')}
-                  </span>
-                </div>
-
-                {/* Row 2: Metadata Chips */}
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-semibold text-[var(--ps-accent)]">
-                    {CATEGORY_LABELS[item.category] ||
-                      formatDbEnumLabel(item.category, 'General')}
-                  </span>
-                  <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 font-mono text-[10px] text-[var(--ps-text-muted)]">
-                    ID: {item.id.slice(0, 8)}
-                  </span>
-                </div>
-
-                {/* Row 3: Primary Actions */}
-                <div className="flex flex-col gap-2 pt-2 border-t border-[var(--ps-border)]/70">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewListing(item)}
-                      className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>Preview Draft</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInspectPinListing(item)}
-                      className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
-                    >
-                      <MapPin className="h-3.5 w-3.5" />
-                      <span>Inspect Pin</span>
-                    </button>
-                  </div>
-                  <div className="flex justify-end">
-                    <ModerationControls
-                      listingId={item.id}
-                      disabled={!canManageVerification && !canManageListings}
-                      onModerate={handleModerateListing}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-            bulkActions={
-              canManageVerification || canManageListings
-                ? [
-                    {
-                      label: 'Bulk Approve (Publish)',
-                      onClick: (ids) => {
-                        ids.forEach((id) => {
-                          void handleModerateListing(id, 'published', 'Approve');
-                        });
-                      },
-                    },
-                    {
-                      label: 'Bulk Reject',
-                      variant: 'danger',
-                      onClick: (ids) => {
-                        ids.forEach((id) => {
-                          void handleModerateListing(id, 'rejected', 'Reject');
-                        });
-                      },
-                    },
-                  ]
-                : undefined
-            }
-          />
-        </div>
-      )}
 
       {/* PLATFORM BUILDERS: TAB 3 — TAXONOMY & FIELDS (v29c) */}
       {activeTab === 'categories_icons' && (
@@ -3090,7 +2925,7 @@ export default function AdminWorkspace({
         />
       )}
 
-      {/* OPERATIONS: BULLETINS & SUBSCRIPTION PLANS */}
+      {/* OPERATIONS: BULLETINS MODERATION */}
       {activeTab === 'bulletins' &&
         ['admin', 'super_admin'].includes(
           String(adminRoleDisplay || '').toLowerCase()
@@ -3111,7 +2946,7 @@ export default function AdminWorkspace({
         />
       )}
 
-      {/* OPERATIONS: ESCROW & DISPUTES */}
+      {/* OPERATIONS: TREASURY & DISPUTES */}
       {activeTab === 'escrow_disputes' &&
         ['admin', 'super_admin'].includes(
           String(adminRoleDisplay || '').toLowerCase()
@@ -3125,11 +2960,11 @@ export default function AdminWorkspace({
                     val as 'pick_n_drop' | 'payments_queue' | 'print_settlements'
                   )
                 }
-                label="Escrow & Disputes Queue"
+                label="Treasury & Disputes Queue"
                 hideLabel
-                placeholder="Select escrow queue"
+                placeholder="Select treasury queue"
                 options={[
-                  { value: 'pick_n_drop', label: 'Pick N Drop, Fleet & Escrow' },
+                  { value: 'pick_n_drop', label: 'Pick N Drop & Fleet Desk' },
                   ...(isSuperAdminExclusive
                     ? [
                         {
@@ -3141,7 +2976,7 @@ export default function AdminWorkspace({
                         },
                         {
                           value: 'print_settlements',
-                          label: 'Escrow Settlements & Vault',
+                          label: 'Payout Settlements & Vault',
                         },
                       ]
                     : []),
@@ -3150,11 +2985,11 @@ export default function AdminWorkspace({
             </div>
             <div className="hidden md:block">
               <ScrollableTabRail
-                ariaLabel="Escrow and settlements views"
+                ariaLabel="Treasury and settlements views"
                 activeId={escrowSubView}
                 onSelect={setEscrowSubView}
                 items={[
-                  { id: 'pick_n_drop', label: 'Pick N Drop, Fleet & Escrow' },
+                  { id: 'pick_n_drop', label: 'Pick N Drop & Fleet Desk' },
                   ...(isSuperAdminExclusive
                     ? ([
                         {
@@ -3167,7 +3002,7 @@ export default function AdminWorkspace({
                         },
                         {
                           id: 'print_settlements',
-                          label: 'Escrow Settlements & Vault',
+                          label: 'Payout Settlements & Vault',
                         },
                       ] as const)
                     : ([] as const)),
@@ -3370,14 +3205,14 @@ export default function AdminWorkspace({
                 </h2>
               </div>
               <p className="text-xs text-[var(--ps-text-muted)]">
-                Bulk-export all {combinedListings.length} district listings for offline spreadsheet review, or import verified CSV rows directly into Supabase.
+                Bulk-export all {combinedListings.length} district listings for offline spreadsheet review, or import verified CSV rows directly into the live directory.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
               >
                 <Download className="h-4 w-4 text-[var(--ps-accent)]" />
                 <span>Export {combinedListings.length} Listings (CSV)</span>
@@ -3386,7 +3221,7 @@ export default function AdminWorkspace({
                 type="button"
                 disabled={isImportingCsv || !canManageListings}
                 onClick={() => csvFileInputRef.current?.click()}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-55 cursor-pointer"
+                className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-55 cursor-pointer"
               >
                 {isImportingCsv ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -3439,7 +3274,7 @@ export default function AdminWorkspace({
                     </h3>
                   </div>
                   <p className="text-xs text-[var(--ps-text-muted)]">
-                    Review parsed row counts and validation warnings before committing writes to Supabase.
+                    Review parsed row counts and validation warnings before importing into the live directory.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -3447,7 +3282,7 @@ export default function AdminWorkspace({
                     type="button"
                     disabled={isImportingCsv}
                     onClick={() => setPendingCsvImport(null)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
                     <span>Discard Preview</span>

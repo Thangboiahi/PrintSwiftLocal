@@ -88,6 +88,8 @@ export interface PrintCapabilities {
   color_a4: boolean;
   duplex: boolean;
   a3_large: boolean;
+  legal_paper?: boolean;
+  booklet_printing?: boolean;
   spiral_binding: boolean;
   lamination: boolean;
   custom_digital_jobs: boolean;

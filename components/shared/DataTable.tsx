@@ -251,7 +251,7 @@ export function DataTable<T>({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto min-w-0">
-            <span className="inline-flex items-center rounded-md bg-[var(--ps-surface-alt)] px-2 py-1 text-[11px] font-semibold text-[var(--ps-text-muted)] tabular-nums shrink-0">
+            <span className="hidden md:inline-flex items-center rounded-md bg-[var(--ps-surface-alt)] px-2 py-1 text-[11px] font-semibold text-[var(--ps-text-muted)] tabular-nums shrink-0">
               {filteredData.length !== data.length
                 ? `${filteredData.length} of ${data.length}`
                 : `${filteredData.length}`}{' '}

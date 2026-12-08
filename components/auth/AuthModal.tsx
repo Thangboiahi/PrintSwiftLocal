@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -21,6 +21,7 @@ import {
   supabase,
 } from '@/lib/supabase/client';
 import { toast } from '@/components/ui/ToastProvider';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import {
   isRestrictedOrAuthRoute,
   syncAuthenticatedProfileRole,
@@ -31,7 +32,7 @@ import {
   getPasswordStrength,
   mapSupabaseAuthError,
 } from '@/lib/validators';
-import { TestRoleShortcuts } from '@/components/auth/TestRoleShortcuts';
+import { DemoAccountSelector } from '@/components/auth/DemoAccountSelector';
 import { useModalLock } from '@/hooks/useModalLock';
 import { useHydrated } from '@/hooks/useHydrated';
 import { GoogleGIcon } from '@/components/ui/GoogleGIcon';
@@ -58,9 +59,31 @@ export function AuthModal({
   const pathname = usePathname() || '';
   const isStandaloneAuthPage =
     Boolean(standalone) || pathname === '/login' || pathname === '/signup';
-  useModalLock(modalOpen && !isStandaloneAuthPage, onClose);
+  const isCustomSelectPortalOpen = () =>
+    typeof document !== 'undefined' &&
+    Boolean(document.querySelector('[data-custom-select-portal="true"]'));
+
+  const handleSafeClose = () => {
+    if (isCustomSelectPortalOpen()) return;
+    onClose();
+  };
+
+  useModalLock(modalOpen && !isStandaloneAuthPage, handleSafeClose);
   const router = useRouter();
   const isRestrictedOrAuth = isRestrictedOrAuthRoute(pathname);
+
+  useEffect(() => {
+    if (!modalOpen || isStandaloneAuthPage || typeof window === 'undefined') {
+      return;
+    }
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      if (isCustomSelectPortalOpen()) return;
+      onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [modalOpen, isStandaloneAuthPage, onClose]);
 
   const [view, setView] = useState<AuthView>(initialView);
   const [nextPath, setNextPath] = useState<string>('/');
@@ -82,6 +105,9 @@ export function AuthModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  const { operations } = useAppConfig();
+  const submitBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const fullNameId = useId();
   const emailId = useId();
@@ -419,8 +445,17 @@ export function AuthModal({
       aria-modal="true"
       aria-labelledby="dd-auth-modal-title"
       data-testid="auth-modal"
+      onClick={(e) => {
+        if (isStandaloneAuthPage) return;
+        if (e.target !== e.currentTarget) return;
+        if (isCustomSelectPortalOpen()) return;
+        onClose();
+      }}
     >
-      <div className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl my-auto">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl my-auto"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-5 py-4">
           <div className="min-w-0">
@@ -715,6 +750,7 @@ export function AuthModal({
             )}
 
             <button
+              ref={submitBtnRef}
               type="submit"
               disabled={isSubmitting || isGoogleLoading}
               data-testid="auth-email-submit-btn"
@@ -735,25 +771,28 @@ export function AuthModal({
             </button>
           </form>
 
-          {/* Phase 44 Demo Auth Lock — Strictly opt-in via NEXT_PUBLIC_ENABLE_DEMO_AUTH === 'true' */}
-          {demoAuthAllowed && view === 'login' && (
-            <div className="pt-2 border-t border-[var(--ps-border)]">
-              <TestRoleShortcuts
-                compact
-                onPrefillCredentials={(prefillEmail, prefillPassword) => {
-                  setEmail(prefillEmail);
-                  setPassword(prefillPassword);
-                }}
-                onNotice={(type, msg) => {
-                  if (type === 'error') setErrorMessage(msg);
-                  else setInfoMessage(msg);
-                }}
-                onSignedIn={() => {
-                  onClose();
-                }}
-              />
-            </div>
-          )}
+          {/* Demo Mode Quick-Fill Selector — Client-mounted only & auto-hidden in Live Launch Mode */}
+          {hydrated &&
+            view === 'login' &&
+            !operations.hide_sample_data &&
+            (demoAuthAllowed || operations.enable_demo_login !== false) && (
+              <div className="pt-2 border-t border-[var(--ps-border)]">
+                <DemoAccountSelector
+                  selectedEmail={email}
+                  onSelectPersona={({ email: prefillEmail, password: prefillPassword }) => {
+                    setEmail(prefillEmail);
+                    setPassword(prefillPassword);
+                    setErrorMessage(null);
+                    setInfoMessage(null);
+                    setTouched({});
+                    setSubmitAttempted(false);
+                    window.requestAnimationFrame(() => {
+                      submitBtnRef.current?.focus();
+                    });
+                  }}
+                />
+              </div>
+            )}
         </div>
       </div>
     </div>

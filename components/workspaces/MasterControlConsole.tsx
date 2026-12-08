@@ -443,63 +443,80 @@ export function MasterControlConsole({
       {!hideChrome && (
         <>
           {/* Compact Mobile-First Header Strip */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-4">
-            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400">
-                <Crown className="h-4 w-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <h2 className="text-base sm:text-lg font-bold leading-snug break-words text-[var(--ps-text)]">
-                    Master Control Console
-                  </h2>
-                  <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--ps-text-muted)] shrink-0">
-                    {paymentConfig.payment_mode === 'manual_only'
-                      ? 'Full Manual UPI'
-                      : paymentConfig.payment_mode === 'dual'
-                        ? 'Dual Mode'
-                        : 'Razorpay Only'}
-                  </span>
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 sm:p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400">
+                  <Crown className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 </div>
-                <p className="mt-0.5 text-xs text-[var(--ps-text-muted)] line-clamp-2 sm:line-clamp-none">
-                  Live app-wide CMS, Razorpay/Manual gateway switch, pricing,
-                  taxonomy &amp; kill switches.
-                </p>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h2 className="text-sm sm:text-base font-bold leading-tight truncate text-[var(--ps-text)]">
+                      Master Control
+                    </h2>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${
+                        operations.hide_sample_data
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          operations.hide_sample_data ? 'bg-emerald-500' : 'bg-amber-500'
+                        }`}
+                      />
+                      {operations.hide_sample_data ? 'Live' : 'Staging'}
+                    </span>
+                    <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] shrink-0">
+                      {paymentConfig.payment_mode === 'manual_only'
+                        ? 'Manual UPI'
+                        : paymentConfig.payment_mode === 'dual'
+                          ? 'UPI + Razorpay'
+                          : 'Razorpay'}
+                    </span>
+                  </div>
+                  <p className="hidden sm:block mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                    App-wide content, payment modes, plans, categories &amp; service switches.
+                  </p>
+                </div>
               </div>
+
+              <button
+                type="button"
+                disabled={isRefreshing || configLoading}
+                onClick={() => void handleRefreshGlobal()}
+                aria-label="Refresh live settings"
+                className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    isRefreshing || configLoading ? 'animate-spin' : ''
+                  }`}
+                />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
             </div>
 
-            <button
-              type="button"
-              disabled={isRefreshing || configLoading}
-              onClick={() => void handleRefreshGlobal()}
-              className="inline-flex h-8 sm:h-9 w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] transition hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 cursor-pointer"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${
-                  isRefreshing || configLoading ? 'animate-spin' : ''
-                }`}
+            {/* Mobile (< md): Integrated Single Section Picker */}
+            <div className="md:hidden">
+              <CustomSelectModal
+                value={activeSubTab}
+                onChange={(val) => {
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('dd:console-nav-interact'));
+                  }
+                  setActiveSubTab(val as MasterControlSubTab);
+                }}
+                label="Master Control Section"
+                hideLabel
+                placeholder="Select section"
+                options={SUB_TABS.map((tab) => ({
+                  value: tab.id,
+                  label: tab.label,
+                }))}
               />
-              <span>Sync Live Config</span>
-            </button>
-          </div>
-
-          {/* Mobile (< md): Single Compact Section Picker */}
-          <div className="md:hidden">
-            <CustomSelectModal
-              value={activeSubTab}
-              onChange={(val) => {
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(new CustomEvent('dd:console-nav-interact'));
-                }
-                setActiveSubTab(val as MasterControlSubTab);
-              }}
-              label="Master Control Section"
-              placeholder="Select section"
-              options={SUB_TABS.map((tab) => ({
-                value: tab.id,
-                label: tab.label,
-              }))}
-            />
+            </div>
           </div>
 
           {/* Desktop/Tablet (md+): Compact Horizontally Scrollable Sub-Tabs */}
