@@ -26,15 +26,12 @@ export interface DevTestAccount {
 }
 
 /**
- * Phase 44b: `process.env.NODE_ENV` is inlined at build time, so in production bundles this
- * folds to `''` and the minifier drops the dev password (and the NEXT_PUBLIC lookup) entirely.
- * Production seeding uses the server-only `DEV_TEST_PASSWORD` in the seed API route instead.
+ * Client bundles never embed demo passwords. Demo credentials are served
+ * exclusively via server-gated `GET /api/dev/demo-accounts` using `SIM_PASSWORD`.
  */
 const IS_PRODUCTION_BUILD = process.env.NODE_ENV === 'production';
 
-export const DEV_TEST_DEFAULT_PASSWORD: string = IS_PRODUCTION_BUILD
-  ? ''
-  : process.env.NEXT_PUBLIC_DEV_TEST_PASSWORD || 'DDoodleTest#2026!';
+export const DEV_TEST_DEFAULT_PASSWORD = '';
 
 /**
  * Phase 44 / 44b Demo Auth Lock:

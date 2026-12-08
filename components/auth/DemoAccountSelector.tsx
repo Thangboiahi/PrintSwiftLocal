@@ -1,12 +1,15 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FlaskConical } from 'lucide-react';
-import { CustomSelectModal, type CustomSelectOption } from '@/components/ui/CustomSelectModal';
+import {
+  CustomSelectModal,
+  type CustomSelectOption,
+} from '@/components/ui/CustomSelectModal';
 import { toast } from '@/components/ui/ToastProvider';
 import { useHydrated } from '@/hooks/useHydrated';
 
-interface SeededDemoPersona {
+interface DemoAccountItem {
   id: string;
   roleBadge: string;
   name: string;
@@ -15,100 +18,11 @@ interface SeededDemoPersona {
   summary: string;
 }
 
-const DEMO_FALLBACK_PASSWORD =
-  process.env.NEXT_PUBLIC_DEV_TEST_PASSWORD || 'LamkaSim#2026!';
-
-// Live seeded @sim.ddoodle.in pilot accounts (docs/reports/v37_sim_manifest.json)
-const SEEDED_PILOT_PERSONAS: SeededDemoPersona[] = [
-  {
-    id: 'customer',
-    roleBadge: 'Customer',
-    name: 'Lamka Customer',
-    email: 'customer.lamka@sim.ddoodle.in',
-    group: 'Public',
-    summary: 'Browse directory, shop, food, print, bookings & Pick N Drop',
-  },
-  {
-    id: 'owner_shop',
-    roleBadge: 'Shop Owner',
-    name: 'Dorcas Mart',
-    email: 'owner.shoppro@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Retail storefront, inventory, Counter POS & orders',
-  },
-  {
-    id: 'owner_cafe',
-    roleBadge: 'Café Owner',
-    name: 'Zion Café',
-    email: 'owner.cafe@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Food menu, kitchen orders & table bookings',
-  },
-  {
-    id: 'owner_print',
-    roleBadge: 'Print Shop Owner',
-    name: 'Lamka QuickPrint',
-    email: 'owner.print@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Document print queue, custom quotes & pickup handovers',
-  },
-  {
-    id: 'owner_turf',
-    roleBadge: 'Turf / Venue Owner',
-    name: 'Elim Arena',
-    email: 'owner.turf@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Hourly slot calendar, advance deposits & check-in verification',
-  },
-  {
-    id: 'owner_bus',
-    roleBadge: 'Travel Operator',
-    name: 'Lamka Express',
-    email: 'owner.bus@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Inter-city routes, seat layouts & boarding verification',
-  },
-  {
-    id: 'agent_re',
-    roleBadge: 'Real Estate Agent',
-    name: 'Bible Hill Estates',
-    email: 'agent.realestate@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Plot boundaries, 360° views & property visit requests',
-  },
-  {
-    id: 'owner_free',
-    roleBadge: 'Free Tier Owner',
-    name: 'Ngaihte General Stores',
-    email: 'owner.free@sim.ddoodle.in',
-    group: 'Business Owners',
-    summary: 'Default Free Tier merchant account for upgrade testing',
-  },
-  {
-    id: 'staff_shop',
-    roleBadge: 'Delegated Staff',
-    name: 'Dorcas Counter Staff',
-    email: 'staff.shop@sim.ddoodle.in',
-    group: 'Staff & Logistics',
-    summary: 'Counter operator with delegated storefront permissions',
-  },
-  {
-    id: 'driver_pnd',
-    roleBadge: 'Pick N Drop Driver',
-    name: 'Lamka Delivery Rider',
-    email: 'driver.pnd@sim.ddoodle.in',
-    group: 'Staff & Logistics',
-    summary: 'Verified two-wheeler driver for parcel & ride dispatch',
-  },
-  {
-    id: 'mediator',
-    roleBadge: 'Dispatch Mediator',
-    name: 'Lamka Hub Mediator',
-    email: 'mediator.lamka@sim.ddoodle.in',
-    group: 'Staff & Logistics',
-    summary: 'Hub dispatch coordinator & manual payment verification desk',
-  },
-];
+interface DemoAccountsApiResponse {
+  enabled: boolean;
+  password: string | null;
+  accounts: DemoAccountItem[];
+}
 
 export interface DemoAccountSelectorProps {
   selectedEmail?: string;
@@ -125,27 +39,64 @@ export function DemoAccountSelector({
   onSelectPersona,
 }: DemoAccountSelectorProps) {
   const hydrated = useHydrated();
+  const [enabled, setEnabled] = useState(false);
+  const [accounts, setAccounts] = useState<DemoAccountItem[]>([]);
+  const [demoPassword, setDemoPassword] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+
+    fetch('/api/dev/demo-accounts', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: DemoAccountsApiResponse | null) => {
+        if (cancelled || !payload || !payload.enabled || !payload.password) {
+          if (!cancelled) {
+            setEnabled(false);
+            setAccounts([]);
+            setDemoPassword(null);
+          }
+          return;
+        }
+        setAccounts(Array.isArray(payload.accounts) ? payload.accounts : []);
+        setDemoPassword(payload.password);
+        setEnabled(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEnabled(false);
+          setAccounts([]);
+          setDemoPassword(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated]);
 
   const selectedPersona = useMemo(
     () =>
-      SEEDED_PILOT_PERSONAS.find(
+      accounts.find(
         (p) => p.email.toLowerCase() === selectedEmail.trim().toLowerCase()
       ) ?? null,
-    [selectedEmail]
+    [accounts, selectedEmail]
   );
 
   const selectOptions = useMemo<CustomSelectOption[]>(
     () =>
-      SEEDED_PILOT_PERSONAS.map((acc) => ({
+      accounts.map((acc) => ({
         value: acc.email,
         label: `${acc.roleBadge} — ${acc.name}`,
         triggerLabel: `${acc.roleBadge} — ${acc.name}`,
         description: `${acc.email} · ${acc.summary}`,
       })),
-    []
+    [accounts]
   );
 
-  if (!hydrated) return null;
+  if (!hydrated || !enabled || !demoPassword || accounts.length === 0) {
+    return null;
+  }
 
   return (
     <div
@@ -170,11 +121,11 @@ export function DemoAccountSelector({
       <CustomSelectModal
         value={selectedPersona?.email || ''}
         onChange={(val) => {
-          const found = SEEDED_PILOT_PERSONAS.find((p) => p.email === val);
-          if (!found) return;
+          const found = accounts.find((p) => p.email === val);
+          if (!found || !demoPassword) return;
           onSelectPersona({
             email: found.email,
-            password: DEMO_FALLBACK_PASSWORD,
+            password: demoPassword,
             label: found.name,
             roleBadge: found.roleBadge,
           });

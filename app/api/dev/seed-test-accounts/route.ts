@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import {
   DEV_TEST_ACCOUNTS,
-  DEV_TEST_DEFAULT_PASSWORD,
   ENABLE_DEV_ROLE_SHORTCUTS,
 } from '@/lib/auth/dev-test-accounts';
 
@@ -83,14 +82,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Phase 44b: production bundles strip the shared demo password, so production seeding uses
-  // the server-only DEV_TEST_PASSWORD (dev builds fall back to the shared dev default).
+  // Single canonical staging/dev demo password (server-only SIM_PASSWORD)
   const seedPassword = normalizeEnvValue(
-    process.env.DEV_TEST_PASSWORD || DEV_TEST_DEFAULT_PASSWORD
+    process.env.SIM_PASSWORD || 'LamkaSim#2026!'
   );
   if (!seedPassword) {
     return NextResponse.json(
-      { error: 'Set the server-only DEV_TEST_PASSWORD env var to seed demo accounts in production.' },
+      { error: 'Set the server-only SIM_PASSWORD env var to seed demo accounts.' },
       { status: 400 }
     );
   }
