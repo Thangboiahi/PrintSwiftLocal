@@ -88,6 +88,8 @@ export interface CommerceListingOption {
   hubId?: string | null;
   hub_id?: string | null;
   listing_vertical?: string | null;
+  ownerId?: string | null;
+  owner_id?: string | null;
 }
 
 export interface OwnerCommerceManagerProps {

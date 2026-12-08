@@ -952,6 +952,9 @@ export function PropertyEditorModal({
       whatsapp,
       coordinates,
       mode,
+      youtubeUrls,
+      propertyYoutubeEntitled,
+      maxPropertyYoutubeVideos,
     ]
   );
 

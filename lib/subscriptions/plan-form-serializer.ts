@@ -1063,8 +1063,6 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       max_360_views: { value: 2, unlimited: false },
       allow_listing_youtube: true,
       max_youtube_videos_per_listing: { value: 2, unlimited: false },
-      allow_listing_youtube: true,
-      max_youtube_videos_per_listing: { value: 2, unlimited: false },
       online_payment: true,
       shop_basket_checkout: true,
       max_marketplace_items: { value: 250, unlimited: false },

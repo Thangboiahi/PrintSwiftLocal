@@ -3872,7 +3872,7 @@ export function ListingEditorModal({
                 maxVideos={maxYoutubeVideosQuota}
                 entitled={ownerYoutubeEntitled}
                 entitlementLoading={ownerCaps.isLoading}
-                disabled={isSaving}
+                disabled={isSubmitting}
               />
 
               {/* Compact Visitor Preview: Primary CTA + Secondary Hybrid Capability Badges */}

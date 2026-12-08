@@ -34,6 +34,7 @@ import {
   Trophy,
   Truck,
   Wrench,
+  Youtube,
 } from 'lucide-react';
 import { EnquiryForm } from '@/components/discovery/EnquiryForm';
 import { ReviewSection } from '@/components/discovery/ReviewSection';
@@ -53,6 +54,7 @@ import {
   type ListingProvenanceTier,
 } from '@/components/listing/PrintServiceCard';
 import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
+import { YouTubeFacadePlayer } from '@/components/media/YouTubeFacadePlayer';
 import { Breadcrumbs } from '@/components/navigation/Breadcrumbs';
 import { PageSubNavPill } from '@/components/navigation/PageSubNavPill';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
@@ -107,8 +109,14 @@ import { CATEGORY_LABELS, PROPERTY_TYPE_LABELS } from '@/lib/rules';
 import {
   DEFAULT_LISTING_PUBLIC_CAPABILITIES,
   fetchListingPublicCapabilities,
+  resolveListingPublicYouTubeEntitlement,
   type ListingPublicCapabilities,
+  type ListingPublicYouTubeEntitlement,
 } from '@/lib/subscriptions/public-capabilities';
+import {
+  extractValidYouTubeUrls,
+  normalizeYouTubeUrl,
+} from '@/lib/media/youtube';
 import { fetchListingById } from '@/lib/supabase/listings';
 import { resolveListingRootKey } from '@/lib/taxonomy/categories';
 import type { PropertyType } from '@/lib/types';
@@ -398,6 +406,10 @@ export default async function ListingDetailPage({
   let publicCapabilities: ListingPublicCapabilities =
     DEFAULT_LISTING_PUBLIC_CAPABILITIES;
   let hasPublicCapabilitiesRpc = false;
+  let youtubeEntitlement: ListingPublicYouTubeEntitlement = {
+    canShowYouTube: false,
+    maxVideos: 0,
+  };
   let ownerBulletins: Array<{
     id: string;
     title: string;
@@ -468,6 +480,7 @@ export default async function ListingDetailPage({
         realEstateProfileRes,
         hubSwitchesRes,
         publicCapabilitiesRes,
+        youtubeEntitlementRes,
         ownerBulletinsRes,
         relatedMarketplaceRes,
         nearbyListingsRes,
@@ -566,6 +579,12 @@ export default async function ListingDetailPage({
               .maybeSingle()
           : Promise.resolve({ data: null }),
         fetchListingPublicCapabilities(supabaseRead, listing.id),
+        resolveListingPublicYouTubeEntitlement(supabaseRead, {
+          listingId: listing.id,
+          ownerId: listing.ownerId,
+          officialAssetType: listing.official_asset_type,
+          paidUntil: listing.paid_until,
+        }),
         supabaseRead
           .from('bulletins')
           .select('id, title, category, excerpt, created_at')
@@ -586,6 +605,7 @@ export default async function ListingDetailPage({
       verticalDataLoaded = true;
       publicCapabilities = publicCapabilitiesRes.capabilities;
       hasPublicCapabilitiesRpc = publicCapabilitiesRes.fromRpc;
+      youtubeEntitlement = youtubeEntitlementRes;
 
       if (Array.isArray(ownerBulletinsRes.data)) {
         ownerBulletins = (
@@ -726,6 +746,11 @@ export default async function ListingDetailPage({
               Number.isFinite(Number(row.stock_quantity))
                 ? Number(row.stock_quantity)
                 : null,
+            youtube_url:
+              youtubeEntitlement.canShowYouTube &&
+              typeof row.youtube_url === 'string'
+                ? normalizeYouTubeUrl(row.youtube_url)
+                : null,
           }));
       }
       hasActiveShopEntitlement = shopEntitlementRes.data === true;
@@ -741,9 +766,17 @@ export default async function ListingDetailPage({
         });
       }
       if (Array.isArray(restaurantMenuRes.data)) {
-        restaurantMenuItems = restaurantMenuRes.data.map((row) =>
-          normalizeMenuItemRow(row as Record<string, unknown>)
-        );
+        restaurantMenuItems = restaurantMenuRes.data.map((row) => {
+          const normalized = normalizeMenuItemRow(
+            row as Record<string, unknown>
+          );
+          return {
+            ...normalized,
+            youtube_url: youtubeEntitlement.canShowYouTube
+              ? normalizeYouTubeUrl(normalized.youtube_url)
+              : null,
+          };
+        });
       }
       hasActiveRestaurantEntitlement = restaurantEntitlementRes.data === true;
 
@@ -1411,6 +1444,7 @@ export default async function ListingDetailPage({
         }
         isTemporarilyClosed={tempClosedState.isTemporarilyClosed}
         temporaryClosedLabel={tempClosedState.badgeLabel}
+        canShowYouTube={youtubeEntitlement.canShowYouTube}
       />
     )}
     {isRestaurantFoodVertical && restaurantProfile && (
@@ -1442,6 +1476,7 @@ export default async function ListingDetailPage({
         }
         isTemporarilyClosed={tempClosedState.isTemporarilyClosed}
         temporaryClosedLabel={tempClosedState.badgeLabel}
+        canShowYouTube={youtubeEntitlement.canShowYouTube}
       />
     )}
 
@@ -1604,6 +1639,10 @@ export default async function ListingDetailPage({
     </>
   );
 
+  const validYoutubeUrls = youtubeEntitlement.canShowYouTube
+    ? extractValidYouTubeUrls(listing.youtube_urls, youtubeEntitlement.maxVideos)
+    : [];
+
   const aboutPanelNode = (
     <>
     {listing.description && (
@@ -1615,6 +1654,29 @@ export default async function ListingDetailPage({
         <RichTextDisplay
           html={listing.description}
           className="text-sm leading-relaxed text-[var(--ps-text)]"
+        />
+      </section>
+    )}
+
+    {youtubeEntitlement.canShowYouTube && validYoutubeUrls.length > 0 && (
+      <section
+        data-testid="detail-section-youtube-videos"
+        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--ps-text)]">
+            <Youtube className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <span>Showcase Videos</span>
+          </h2>
+          {validYoutubeUrls.length > 1 && (
+            <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
+              {validYoutubeUrls.length} videos
+            </span>
+          )}
+        </div>
+        <YouTubeFacadePlayer
+          urls={validYoutubeUrls}
+          title={listing.title}
         />
       </section>
     )}
