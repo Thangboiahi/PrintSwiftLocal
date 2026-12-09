@@ -119,14 +119,24 @@ const CANONICAL_CATEGORIES = [
     summaryLabel: 'Public Transport',
   },
   {
-    canonicalDept: 'community_religious',
+    canonicalDept: 'religious_worship',
     dbDepartmentType: 'community_religious',
-    slug: 'community_institutions',
-    displayName: 'Community Institutions',
+    slug: 'churches_places_of_worship',
+    displayName: 'Churches & Places of Worship',
+    iconKey: 'church',
+    accentColor: '#6366F1',
+    sortOrder: 80,
+    summaryLabel: 'Churches & Worship',
+  },
+  {
+    canonicalDept: 'community_hall',
+    dbDepartmentType: 'community_religious',
+    slug: 'community_halls_grounds',
+    displayName: 'Community Halls & Grounds',
     iconKey: 'building-2',
     accentColor: '#0D9488',
-    sortOrder: 80,
-    summaryLabel: 'Community',
+    sortOrder: 85,
+    summaryLabel: 'Community Halls',
   },
 ];
 
@@ -451,7 +461,7 @@ const CURATED_LAMKA_RECORDS = [
   },
   {
     title: 'Peace Ground / Tuibong Public Ground',
-    canonicalDept: 'community_religious',
+    canonicalDept: 'community_hall',
     fallbackLocality: 'Tuibong',
     address: 'Peace Ground, Tuibong, Churachandpur, Manipur 795128',
     lat: 24.3496,
@@ -529,8 +539,11 @@ function mapOsmTagsToDepartment(tags = {}) {
   ) {
     return 'utility_power_water';
   }
-  if (amenity === 'community_centre' || amenity === 'place_of_worship') {
-    return 'community_religious';
+  if (amenity === 'place_of_worship') {
+    return 'religious_worship';
+  }
+  if (amenity === 'community_centre') {
+    return 'community_hall';
   }
   if (
     amenity === 'townhall' ||

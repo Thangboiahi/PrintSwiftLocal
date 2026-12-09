@@ -26,7 +26,8 @@ const DEPARTMENT_TO_CATEGORY_SLUGS: Record<CanonicalCivicDepartmentKey, string[]
   utility_power_water: ['power_water_utilities', 'utilities_power_water'],
   public_transport_hub: ['public_transport_stands', 'community_public_places'],
   bank_post: ['banks_post_offices', 'government_offices', 'govt_civic_offices'],
-  community_religious: ['community_institutions', 'community_public_places'],
+  religious_worship: ['churches_places_of_worship', 'community_institutions', 'community_public_places'],
+  community_hall: ['community_halls_grounds', 'community_institutions', 'community_public_places'],
 };
 
 interface CivicActor {
@@ -124,6 +125,58 @@ async function canActorManageCivicHub(
     .maybeSingle();
 
   return Boolean(hmRow?.id);
+}
+
+async function canActorManageAnyCivicHub(
+  supabaseAdmin: SupabaseClient,
+  actor: CivicActor
+): Promise<boolean> {
+  if (actor.isVerifiedSuper) return true;
+  const { data: hmRow } = await supabaseAdmin
+    .from('hub_managers')
+    .select('id')
+    .eq('profile_id', actor.userId)
+    .eq('is_active', true)
+    .limit(1)
+    .maybeSingle();
+  return Boolean(hmRow?.id);
+}
+
+interface HydratedPublisherUser {
+  id: string;
+  full_name: string | null;
+  username: string | null;
+  phone: string | null;
+  avatar_url: string | null;
+}
+
+async function hydratePublishersByIds(
+  supabaseAdmin: SupabaseClient,
+  ids: string[]
+): Promise<Map<string, HydratedPublisherUser>> {
+  const uniqueIds = Array.from(
+    new Set(ids.filter((id) => typeof id === 'string' && UUID_REGEX.test(id)))
+  );
+  const map = new Map<string, HydratedPublisherUser>();
+  if (uniqueIds.length === 0) return map;
+
+  const { data } = await supabaseAdmin
+    .from('profiles')
+    .select('id, full_name, username, phone, avatar_url')
+    .in('id', uniqueIds);
+
+  for (const row of (data || []) as Array<Record<string, unknown>>) {
+    const id = String(row.id || '');
+    if (!id) continue;
+    map.set(id, {
+      id,
+      full_name: typeof row.full_name === 'string' ? row.full_name : null,
+      username: typeof row.username === 'string' ? row.username : null,
+      phone: typeof row.phone === 'string' ? row.phone : null,
+      avatar_url: typeof row.avatar_url === 'string' ? row.avatar_url : null,
+    });
+  }
+  return map;
 }
 
 function sanitizeHelplines(raw: unknown): CivicHelpline[] {
@@ -275,9 +328,38 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const allPublisherIds: string[] = [];
+    for (const p of profilesRes.data || []) {
+      const rawIds = (p as Record<string, unknown>).authorized_publisher_ids;
+      if (Array.isArray(rawIds)) {
+        for (const id of rawIds) {
+          if (typeof id === 'string' && UUID_REGEX.test(id)) {
+            allPublisherIds.push(id);
+          }
+        }
+      }
+    }
+    const publisherMap = await hydratePublishersByIds(
+      supabaseAdmin,
+      allPublisherIds
+    );
+
     const profileMap = new Map<string, Record<string, unknown>>();
     for (const p of profilesRes.data || []) {
-      profileMap.set(String(p.listing_id), p as Record<string, unknown>);
+      const rec = p as Record<string, unknown>;
+      const rawIds = Array.isArray(rec.authorized_publisher_ids)
+        ? (rec.authorized_publisher_ids as unknown[]).filter(
+            (id): id is string => typeof id === 'string' && UUID_REGEX.test(id)
+          )
+        : [];
+      const authorizedPublishers = rawIds
+        .map((id) => publisherMap.get(id))
+        .filter((u): u is HydratedPublisherUser => Boolean(u));
+      profileMap.set(String(rec.listing_id), {
+        ...rec,
+        authorized_publisher_ids: rawIds,
+        authorized_publishers: authorizedPublishers,
+      });
     }
 
     const listingTitleMap = new Map<string, string>();
@@ -1021,10 +1103,360 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // -------------------------------------------------------------------------
+    // ACTION 5: lookup_publisher_user (Search registered users by @username or phone)
+    // -------------------------------------------------------------------------
+    if (action === 'lookup_publisher_user') {
+      const hubId = String(body.hubId || body.hub_id || '').trim();
+      const allowed = hubId && UUID_REGEX.test(hubId)
+        ? await canActorManageCivicHub(supabaseAdmin, actor, hubId)
+        : await canActorManageAnyCivicHub(supabaseAdmin, actor);
+
+      if (!allowed) {
+        return NextResponse.json(
+          { error: 'Forbidden: Hub Manager or Super-Admin privileges required.' },
+          { status: 403 }
+        );
+      }
+
+      const rawQuery = String(body.query || '').trim().slice(0, 80);
+      const stripped = rawQuery.replace(/^@+/, '').trim();
+      const digits = stripped.replace(/\D/g, '');
+      if (stripped.length < 2) {
+        return NextResponse.json(
+          { error: 'Enter at least 2 characters of a @username, name, or phone number.' },
+          { status: 400 }
+        );
+      }
+
+      const safeTerm = stripped.replace(/[%_,()]/g, '');
+      const orFilters = [
+        `username.ilike.%${safeTerm}%`,
+        `full_name.ilike.%${safeTerm}%`,
+      ];
+      if (digits.length >= 4) {
+        orFilters.push(`phone.ilike.%${digits}%`);
+      } else {
+        orFilters.push(`phone.ilike.%${safeTerm}%`);
+      }
+
+      const { data: matchedUsers, error: searchErr } = await supabaseAdmin
+        .from('profiles')
+        .select('id, full_name, username, phone, avatar_url')
+        .or(orFilters.join(','))
+        .limit(8);
+
+      if (searchErr) {
+        return NextResponse.json(
+          { error: `Failed to search users: ${searchErr.message}` },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        users: (matchedUsers || []).map((u) => ({
+          id: String(u.id),
+          full_name: typeof u.full_name === 'string' ? u.full_name : null,
+          username: typeof u.username === 'string' ? u.username : null,
+          phone: typeof u.phone === 'string' ? u.phone : null,
+          avatar_url: typeof u.avatar_url === 'string' ? u.avatar_url : null,
+        })),
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // ACTION 6: link_civic_publisher (Authorize representative to post free notices)
+    // -------------------------------------------------------------------------
+    if (action === 'link_civic_publisher') {
+      const listingId = String(body.listingId || body.listing_id || '').trim();
+      const targetUserId = String(body.userId || body.user_id || '').trim();
+      if (!UUID_REGEX.test(listingId) || !UUID_REGEX.test(targetUserId)) {
+        return NextResponse.json(
+          { error: 'Valid listingId and userId are required.' },
+          { status: 400 }
+        );
+      }
+
+      const { data: listingRow, error: listErr } = await supabaseAdmin
+        .from('listings')
+        .select('id, hub_id, title, is_civic_record, listing_vertical')
+        .eq('id', listingId)
+        .maybeSingle();
+
+      if (listErr) {
+        return NextResponse.json(
+          { error: `Failed to load civic listing: ${listErr.message}` },
+          { status: 500 }
+        );
+      }
+      if (
+        !listingRow ||
+        (!listingRow.is_civic_record && listingRow.listing_vertical !== 'public_civic')
+      ) {
+        return NextResponse.json(
+          { error: 'Target civic institution record not found.' },
+          { status: 404 }
+        );
+      }
+
+      const { data: profileRow, error: profFetchErr } = await supabaseAdmin
+        .from('listing_civic_profiles')
+        .select('listing_id, hub_id, authorized_publisher_ids')
+        .eq('listing_id', listingId)
+        .maybeSingle();
+
+      if (profFetchErr) {
+        return NextResponse.json(
+          { error: `Failed to read institutional reps: ${profFetchErr.message}` },
+          { status: 500 }
+        );
+      }
+
+      const targetHubId = String(profileRow?.hub_id || listingRow.hub_id || '');
+      const allowed = await canActorManageCivicHub(supabaseAdmin, actor, targetHubId);
+      if (!allowed) {
+        return NextResponse.json(
+          { error: 'Forbidden: You do not have civic management privileges for this hub.' },
+          { status: 403 }
+        );
+      }
+
+      const { data: targetUser, error: userErr } = await supabaseAdmin
+        .from('profiles')
+        .select('id, full_name, username, phone, avatar_url')
+        .eq('id', targetUserId)
+        .maybeSingle();
+
+      if (userErr || !targetUser) {
+        return NextResponse.json(
+          { error: 'Selected user profile does not exist.' },
+          { status: 404 }
+        );
+      }
+
+      const existingIds = Array.isArray(profileRow?.authorized_publisher_ids)
+        ? (profileRow.authorized_publisher_ids as unknown[]).filter(
+            (id): id is string => typeof id === 'string' && UUID_REGEX.test(id)
+          )
+        : [];
+      const nextIds = Array.from(new Set([...existingIds, targetUserId]));
+
+      if (profileRow) {
+        const { error: updErr } = await supabaseAdmin
+          .from('listing_civic_profiles')
+          .update({
+            authorized_publisher_ids: nextIds,
+            updated_at: nowIso,
+          })
+          .eq('listing_id', listingId);
+
+        if (updErr) {
+          return NextResponse.json(
+            { error: `Failed to link representative: ${updErr.message}` },
+            { status: 500 }
+          );
+        }
+      } else {
+        const { error: insErr } = await supabaseAdmin
+          .from('listing_civic_profiles')
+          .insert({
+            listing_id: listingId,
+            hub_id: targetHubId,
+            department_type: 'government_office',
+            authorized_publisher_ids: nextIds,
+            updated_at: nowIso,
+          });
+        if (insErr) {
+          return NextResponse.json(
+            { error: `Failed to link representative: ${insErr.message}` },
+            { status: 500 }
+          );
+        }
+      }
+
+      // Grant complimentary civic_institution_free subscription only if user holds no active paid/trial plan
+      try {
+        const [{ data: freePlan }, { data: existingSubs }] = await Promise.all([
+          supabaseAdmin
+            .from('subscription_plans')
+            .select('id, slug')
+            .eq('slug', 'civic_institution_free')
+            .maybeSingle(),
+          supabaseAdmin
+            .from('user_subscriptions')
+            .select('id, plan_id, status, subscription_plans(slug, is_default_free)')
+            .eq('user_id', targetUserId)
+            .in('status', ['active', 'trialing']),
+        ]);
+
+        if (freePlan?.id) {
+          const activeSubs = (existingSubs || []) as Array<{
+            plan_id?: string | null;
+            subscription_plans?:
+              | { slug?: string | null; is_default_free?: boolean | null }
+              | Array<{ slug?: string | null; is_default_free?: boolean | null }>
+              | null;
+          }>;
+          const hasPaidOrExistingFree = activeSubs.some((sub) => {
+            const p = Array.isArray(sub.subscription_plans)
+              ? sub.subscription_plans[0]
+              : sub.subscription_plans;
+            return (
+              sub.plan_id === freePlan.id ||
+              p?.slug === 'civic_institution_free' ||
+              p?.is_default_free === false
+            );
+          });
+
+          if (!hasPaidOrExistingFree) {
+            await supabaseAdmin.from('user_subscriptions').insert({
+              user_id: targetUserId,
+              plan_id: freePlan.id,
+              status: 'active',
+              starts_at: nowIso,
+              ends_at: null,
+            });
+          }
+        }
+      } catch {
+        // Non-fatal: authorized_publisher_ids grants institutional desk access even without subscription row
+      }
+
+      // Notify user so they can jump straight to Advertiser Desk
+      try {
+        await supabaseAdmin.from('notifications').insert({
+          user_id: targetUserId,
+          title: 'Official Institutional Publisher Access Granted',
+          message: `You have been authorized to post official notices for ${String(listingRow.title || 'this institution')} for free (₹0). Open your Advertiser Desk to compose.`,
+          type: 'system',
+          action_url: '/workspace/advertiser',
+          is_read: false,
+        });
+      } catch {
+        // Non-fatal
+      }
+
+      const pubMap = await hydratePublishersByIds(supabaseAdmin, nextIds);
+      const authorizedPublishers = nextIds
+        .map((id) => pubMap.get(id))
+        .filter((u): u is HydratedPublisherUser => Boolean(u));
+
+      return NextResponse.json({
+        ok: true,
+        authorized_publisher_ids: nextIds,
+        authorized_publishers: authorizedPublishers,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // ACTION 7: revoke_civic_publisher (Remove representative authorization)
+    // -------------------------------------------------------------------------
+    if (action === 'revoke_civic_publisher') {
+      const listingId = String(body.listingId || body.listing_id || '').trim();
+      const targetUserId = String(body.userId || body.user_id || '').trim();
+      if (!UUID_REGEX.test(listingId) || !UUID_REGEX.test(targetUserId)) {
+        return NextResponse.json(
+          { error: 'Valid listingId and userId are required.' },
+          { status: 400 }
+        );
+      }
+
+      const { data: profileRow, error: profErr } = await supabaseAdmin
+        .from('listing_civic_profiles')
+        .select('listing_id, hub_id, authorized_publisher_ids')
+        .eq('listing_id', listingId)
+        .maybeSingle();
+
+      if (profErr) {
+        return NextResponse.json(
+          { error: `Failed to load institutional reps: ${profErr.message}` },
+          { status: 500 }
+        );
+      }
+      if (!profileRow) {
+        return NextResponse.json(
+          { error: 'Civic profile not found.' },
+          { status: 404 }
+        );
+      }
+
+      const allowed = await canActorManageCivicHub(
+        supabaseAdmin,
+        actor,
+        String(profileRow.hub_id || '')
+      );
+      if (!allowed) {
+        return NextResponse.json(
+          { error: 'Forbidden: You do not have civic management privileges for this hub.' },
+          { status: 403 }
+        );
+      }
+
+      const existingIds = Array.isArray(profileRow.authorized_publisher_ids)
+        ? (profileRow.authorized_publisher_ids as unknown[]).filter(
+            (id): id is string => typeof id === 'string' && UUID_REGEX.test(id)
+          )
+        : [];
+      const nextIds = existingIds.filter((id) => id !== targetUserId);
+
+      const { error: updErr } = await supabaseAdmin
+        .from('listing_civic_profiles')
+        .update({
+          authorized_publisher_ids: nextIds,
+          updated_at: nowIso,
+        })
+        .eq('listing_id', listingId);
+
+      if (updErr) {
+        return NextResponse.json(
+          { error: `Failed to revoke representative: ${updErr.message}` },
+          { status: 500 }
+        );
+      }
+
+      // Cancel complimentary civic_institution_free subscription if no linked institutions remain
+      try {
+        const [{ count: remainingLinks }, { data: freePlan }] = await Promise.all([
+          supabaseAdmin
+            .from('listing_civic_profiles')
+            .select('listing_id', { count: 'exact', head: true })
+            .contains('authorized_publisher_ids', [targetUserId]),
+          supabaseAdmin
+            .from('subscription_plans')
+            .select('id')
+            .eq('slug', 'civic_institution_free')
+            .maybeSingle(),
+        ]);
+
+        if ((remainingLinks ?? 0) === 0 && freePlan?.id) {
+          await supabaseAdmin
+            .from('user_subscriptions')
+            .update({ status: 'cancelled' })
+            .eq('user_id', targetUserId)
+            .eq('plan_id', freePlan.id)
+            .eq('status', 'active');
+        }
+      } catch {
+        // Non-fatal
+      }
+
+      const pubMap = await hydratePublishersByIds(supabaseAdmin, nextIds);
+      const authorizedPublishers = nextIds
+        .map((id) => pubMap.get(id))
+        .filter((u): u is HydratedPublisherUser => Boolean(u));
+
+      return NextResponse.json({
+        ok: true,
+        authorized_publisher_ids: nextIds,
+        authorized_publishers: authorizedPublishers,
+      });
+    }
+
     return NextResponse.json(
       {
         error:
-          'Unsupported action. Expected "upsert_civic_listing", "update_live_alert", "review_correction", or "archive_civic_listing".',
+          'Unsupported action. Expected "upsert_civic_listing", "update_live_alert", "review_correction", "archive_civic_listing", "lookup_publisher_user", "link_civic_publisher", or "revoke_civic_publisher".',
       },
       { status: 400 }
     );

@@ -5,6 +5,7 @@ import {
   Building2,
   Bus,
   CalendarDays,
+  Church,
   GraduationCap,
   HeartPulse,
   Home,
@@ -13,7 +14,6 @@ import {
   ShieldAlert,
   ShoppingBag,
   Trophy,
-  Users,
   UtensilsCrossed,
   Zap,
 } from 'lucide-react';
@@ -115,27 +115,39 @@ export const CIVIC_DEPARTMENT_PIN_THEME: Record<
     badgeClass:
       'bg-orange-500/12 text-orange-700 dark:text-orange-300 border-orange-500/30',
   },
-  community_religious: {
-    key: 'community_religious',
-    label: CANONICAL_CIVIC_DEPARTMENT_META.community_religious.label,
-    shortLabel: CANONICAL_CIVIC_DEPARTMENT_META.community_religious.shortLabel,
-    iconKey: 'users',
-    icon: Users,
-    colorHex: '#475569',
+  religious_worship: {
+    key: 'religious_worship',
+    label: CANONICAL_CIVIC_DEPARTMENT_META.religious_worship.label,
+    shortLabel: CANONICAL_CIVIC_DEPARTMENT_META.religious_worship.shortLabel,
+    iconKey: 'church',
+    icon: Church,
+    colorHex: '#6366f1',
     badgeClass:
-      'bg-slate-500/12 text-slate-700 dark:text-slate-300 border-slate-500/30',
+      'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
+  },
+  community_hall: {
+    key: 'community_hall',
+    label: CANONICAL_CIVIC_DEPARTMENT_META.community_hall.label,
+    shortLabel: CANONICAL_CIVIC_DEPARTMENT_META.community_hall.shortLabel,
+    iconKey: 'building-2',
+    icon: Building2,
+    colorHex: '#0d9488',
+    badgeClass:
+      'bg-teal-500/12 text-teal-700 dark:text-teal-300 border-teal-500/30',
   },
 };
 
 export function getCanonicalCivicDepartmentVisual(
   dbDepartmentType: unknown,
   verticalSummary?: Record<string, unknown> | null,
-  subcategory?: string | null
+  subcategory?: string | null,
+  title?: string | null
 ): CivicDepartmentPinTheme {
   const key = resolveCanonicalCivicDepartmentKey(
     dbDepartmentType,
     verticalSummary,
-    subcategory
+    subcategory,
+    title
   );
   return CIVIC_DEPARTMENT_PIN_THEME[key];
 }
@@ -241,7 +253,8 @@ export function resolveListingBadgeIcon(
     ? getCanonicalCivicDepartmentVisual(
         summary.department_type,
         summary,
-        listing.subcategory || listing.publicPlaceDetails?.placeType || null
+        listing.subcategory || listing.publicPlaceDetails?.placeType || null,
+        listing.title || null
       )
     : null;
 

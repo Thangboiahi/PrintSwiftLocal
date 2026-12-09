@@ -1990,6 +1990,11 @@ export function PartnerOnboardingClient({
                         <p className="text-[11.5px] leading-relaxed text-[var(--ps-text-muted)]">
                           {cfg.subtitle}
                         </p>
+                        {trackId === 'advertiser' && (
+                          <p className="text-[11px] font-medium leading-snug text-emerald-700 dark:text-emerald-300">
+                            Representing a school, church, or government office? Contact your local Hub Manager for a free verified institutional publishing account.
+                          </p>
+                        )}
                       </div>
                       <div className="text-[11px] font-bold text-[var(--ps-accent)] flex items-center gap-1">
                         <span>{active ? 'Selected Track' : 'Select Track'}</span>

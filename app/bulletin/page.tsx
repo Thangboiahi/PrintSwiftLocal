@@ -115,7 +115,16 @@ interface LinkedListingRef {
   booking_enabled?: boolean | null;
   booking_mode?: string | null;
   listing_vertical?: string | null;
+  is_civic_record?: boolean | null;
   owner_id?: string | null;
+}
+
+function isOfficialCivicLink(listing?: LinkedListingRef | null): boolean {
+  return Boolean(
+    listing &&
+      (listing.is_civic_record === true ||
+        listing.listing_vertical === 'public_civic')
+  );
 }
 
 interface LinkedProductRef {
@@ -859,7 +868,7 @@ export default function BulletinPage() {
           listingIds.length > 0
             ? supabase
                 .from('listings')
-                .select('id, title, locality, booking_enabled, booking_mode, listing_vertical, owner_id')
+                .select('id, title, locality, booking_enabled, booking_mode, listing_vertical, is_civic_record, owner_id')
                 .in('id', listingIds)
                 .then(({ data: rows }) =>
                   new Map(
@@ -969,7 +978,7 @@ export default function BulletinPage() {
       const { data, error } = await supabase
         .from('bulletins')
         .select(
-          'id, content_json, contact_channels, image_urls, youtube_video_id, linked_listing_id, listings:linked_listing_id(id, title, locality, booking_enabled, booking_mode, listing_vertical)'
+          'id, content_json, contact_channels, image_urls, youtube_video_id, linked_listing_id, listings:linked_listing_id(id, title, locality, booking_enabled, booking_mode, listing_vertical, is_civic_record)'
         )
         .eq('id', item.id)
         .maybeSingle();
@@ -1556,6 +1565,17 @@ export default function BulletinPage() {
                           <CatIcon className="w-3 h-3" aria-hidden="true" />
                           <span>{catMeta.label}</span>
                         </span>
+                        {isOfficialCivicLink(item.linkedListing) && (
+                          <span
+                            data-testid={`bulletin-official-institution-badge-${item.id}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold tracking-wide max-w-[210px]"
+                          >
+                            <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span className="truncate">
+                              Official · {item.linkedListing?.title || 'Institution'}
+                            </span>
+                          </span>
+                        )}
                         {isRegionalOrGlobal && (
                           <span
                             data-testid={`bulletin-regional-badge-${item.id}`}
@@ -1636,6 +1656,7 @@ export default function BulletinPage() {
                       item.linked_url) && (() => {
                       const hasProduct = Boolean(item.linked_product_id);
                       const hasListing = Boolean(item.linked_listing_id);
+                      const isCivicInstitution = isOfficialCivicLink(item.linkedListing);
                       const ctaHref = hasProduct
                         ? item.linkedProduct?.listing_id || item.linked_listing_id
                           ? `/listing/${encodeURIComponent(
@@ -1650,19 +1671,28 @@ export default function BulletinPage() {
                               item.linkedProduct?.title || item.title
                             )}`
                         : hasListing
-                          ? `/listing/${encodeURIComponent(
-                              item.linked_listing_id || ''
-                            )}`
+                          ? isCivicInstitution
+                            ? `/explore?civic=${encodeURIComponent(
+                                item.linked_listing_id || ''
+                              )}`
+                            : `/listing/${encodeURIComponent(
+                                item.linked_listing_id || ''
+                              )}`
                           : item.linked_url || '/explore';
                       const ctaLabel = hasProduct
                         ? 'View Product →'
                         : hasListing
-                          ? 'View Listing →'
+                          ? isCivicInstitution
+                            ? 'View on Map →'
+                            : 'View Listing →'
                           : 'View Offer →';
                       const chipTitle = hasProduct
                         ? item.linkedProduct?.title || 'Featured Product'
                         : hasListing
-                          ? item.linkedListing?.title || 'Verified Local Storefront'
+                          ? item.linkedListing?.title ||
+                            (isCivicInstitution
+                              ? 'Official Public Institution'
+                              : 'Verified Local Storefront')
                           : item.title;
                       const chipSub = hasProduct
                         ? item.linkedProduct?.price != null
@@ -1815,13 +1845,21 @@ export default function BulletinPage() {
                     <div className="flex items-center gap-2 shrink-0">
                       {item.linked_listing_id && (
                         <Link
-                          href={`/listing/${encodeURIComponent(item.linked_listing_id)}`}
+                          href={
+                            isOfficialCivicLink(item.linkedListing)
+                              ? `/explore?civic=${encodeURIComponent(item.linked_listing_id)}`
+                              : `/listing/${encodeURIComponent(item.linked_listing_id)}`
+                          }
                           onClick={(e) => e.stopPropagation()}
                           data-testid={`bulletin-card-linked-listing-${item.id}`}
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[10px] font-semibold text-[var(--ps-accent)] hover:border-[var(--ps-accent)] transition-colors whitespace-nowrap"
                         >
                           <Store className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>Listing</span>
+                          <span>
+                            {isOfficialCivicLink(item.linkedListing)
+                              ? 'Institution'
+                              : 'Listing'}
+                          </span>
                         </Link>
                       )}
                       {expiryLabel && (
@@ -1943,6 +1981,17 @@ export default function BulletinPage() {
                         </span>
                       );
                     })()}
+                    {isOfficialCivicLink(activeBulletin.linkedListing) && (
+                      <span
+                        data-testid="bulletin-modal-official-institution-badge"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold tracking-wide"
+                      >
+                        <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>
+                          Official · {activeBulletin.linkedListing?.title || 'Institution'}
+                        </span>
+                      </span>
+                    )}
                     {(Boolean(activeBulletin.is_global) ||
                       (Array.isArray(activeBulletin.target_hub_ids) &&
                         activeBulletin.target_hub_ids.length > 1)) && (
@@ -2115,6 +2164,9 @@ export default function BulletinPage() {
                   activeBulletin.linked_url) && (() => {
                   const hasProduct = Boolean(activeBulletin.linked_product_id);
                   const hasListing = Boolean(activeBulletin.linked_listing_id);
+                  const isCivicInstitution = isOfficialCivicLink(
+                    activeBulletin.linkedListing
+                  );
                   const ctaHref = hasProduct
                     ? activeBulletin.linkedProduct?.listing_id ||
                       activeBulletin.linked_listing_id
@@ -2131,14 +2183,20 @@ export default function BulletinPage() {
                             activeBulletin.title
                         )}`
                     : hasListing
-                      ? `/listing/${encodeURIComponent(
-                          activeBulletin.linked_listing_id || ''
-                        )}`
+                      ? isCivicInstitution
+                        ? `/explore?civic=${encodeURIComponent(
+                            activeBulletin.linked_listing_id || ''
+                          )}`
+                        : `/listing/${encodeURIComponent(
+                            activeBulletin.linked_listing_id || ''
+                          )}`
                       : activeBulletin.linked_url || '/explore';
                   const ctaLabel = hasProduct
                     ? 'View Product →'
                     : hasListing
-                      ? 'View Listing →'
+                      ? isCivicInstitution
+                        ? 'View Institution on Map →'
+                        : 'View Listing →'
                       : 'View Offer →';
                   return (
                     <div className="rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)]/35 p-3 flex flex-wrap items-center justify-between gap-2">
@@ -2306,10 +2364,20 @@ export default function BulletinPage() {
                             }
                           : undefined
                       }
-                      listingVertical="bulletin"
-                      exploreHrefOverride={`/listing/${encodeURIComponent(
-                        activeBulletin.linkedListing.id
-                      )}`}
+                      listingVertical={
+                        isOfficialCivicLink(activeBulletin.linkedListing)
+                          ? 'public_civic'
+                          : 'bulletin'
+                      }
+                      exploreHrefOverride={
+                        isOfficialCivicLink(activeBulletin.linkedListing)
+                          ? `/explore?civic=${encodeURIComponent(
+                              activeBulletin.linkedListing.id
+                            )}`
+                          : `/listing/${encodeURIComponent(
+                              activeBulletin.linkedListing.id
+                            )}`
+                      }
                       compact
                     />
                   </div>

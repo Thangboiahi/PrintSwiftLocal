@@ -94,17 +94,33 @@ const DEPARTMENT_META: Record<
     iconTone:
       'bg-orange-600/12 text-orange-700 border-orange-500/25 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30',
   },
-  community_religious: {
+  religious_worship: {
     badgeTone:
-      'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
+      'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/60',
     iconTone:
-      'bg-slate-600/12 text-slate-700 border-slate-500/25 dark:bg-slate-500/15 dark:text-slate-300 dark:border-slate-500/30',
+      'bg-indigo-600/12 text-indigo-700 border-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30',
+  },
+  community_hall: {
+    badgeTone:
+      'bg-teal-50 text-teal-800 border-teal-200/80 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800/60',
+    iconTone:
+      'bg-teal-600/12 text-teal-700 border-teal-500/25 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30',
   },
 };
 
 function sanitizeDialHref(phone: string): string {
   const cleaned = phone.replace(/[^+\d]/g, '');
   return cleaned ? `tel:${cleaned}` : '#';
+}
+
+function isRealDialablePhone(phone: string | null | undefined): boolean {
+  if (!phone || typeof phone !== 'string') return false;
+  const trimmed = phone.trim();
+  if (!trimmed || /^(n\/a|na|none|null|nil|-+|—+)$/i.test(trimmed)) {
+    return false;
+  }
+  const digitsOnly = trimmed.replace(/\D/g, '');
+  return digitsOnly.length >= 3;
 }
 
 export function CivicMapCard({
@@ -124,12 +140,14 @@ export function CivicMapCard({
   const deptKey = resolveCanonicalCivicDepartmentKey(
     summary.department_type,
     summary as Record<string, unknown>,
-    item.subcategory || item.publicPlaceDetails?.placeType || null
+    item.subcategory || item.publicPlaceDetails?.placeType || null,
+    item.title
   );
   const deptVisual = getCanonicalCivicDepartmentVisual(
     summary.department_type,
     summary as Record<string, unknown>,
-    item.subcategory || item.publicPlaceDetails?.placeType || null
+    item.subcategory || item.publicPlaceDetails?.placeType || null,
+    item.title
   );
   const deptTones = DEPARTMENT_META[deptKey];
   const dept = {
@@ -145,10 +163,14 @@ export function CivicMapCard({
   const hasActiveAlert = Boolean(summary.has_active_alert);
   const helplineCount = Number(summary.helpline_count || 0);
   const checklistCount = Number(summary.checklist_count || 0);
-  const primaryPhone =
-    (typeof summary.primary_phone === 'string' && summary.primary_phone.trim()) ||
-    item.contactPhone?.trim() ||
-    '';
+  const summaryPhone =
+    typeof summary.primary_phone === 'string' ? summary.primary_phone.trim() : '';
+  const contactPhone = item.contactPhone?.trim() || '';
+  const primaryPhone = isRealDialablePhone(summaryPhone)
+    ? summaryPhone
+    : isRealDialablePhone(contactPhone)
+      ? contactPhone
+      : '';
 
   const { isSaved: isUnifiedSaved, toggleSave: toggleUnifiedSave } =
     useSavedInterests();
@@ -360,7 +382,7 @@ export function CivicMapCard({
           </button>
         </div>
 
-        {primaryPhone ? (
+        {primaryPhone && sanitizeDialHref(primaryPhone) !== '#' ? (
           <a
             href={sanitizeDialHref(primaryPhone)}
             onClick={(e) => e.stopPropagation()}

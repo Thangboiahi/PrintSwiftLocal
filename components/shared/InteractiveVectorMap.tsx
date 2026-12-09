@@ -11,7 +11,6 @@ import {
   PenTool,
   Plus,
   Printer,
-  RotateCcw,
   ShieldCheck,
   ShoppingBag,
   UtensilsCrossed,
@@ -91,20 +90,6 @@ const LOCALITY_LABELS: Array<{
   { name: 'PEARSONMUN', lat: 24.3225, lng: 93.6865 },
   { name: 'LANVA', lat: 24.3165, lng: 93.6985 },
   { name: 'ZENHANG LAMKA', lat: 24.3355, lng: 93.7045 },
-];
-
-const BASE_MAP_SAMPLE_POIS: Array<{
-  id: string;
-  label: string;
-  lat: number;
-  lng: number;
-  kind: 'poi' | 'transit' | 'emergency' | 'sports' | 'worship';
-}> = [
-  { id: 'poi-1', label: 'District Hospital Gate', lat: 24.3362, lng: 93.6991, kind: 'emergency' },
-  { id: 'poi-2', label: 'Tedim Bus Stand', lat: 24.3318, lng: 93.6968, kind: 'transit' },
-  { id: 'poi-3', label: 'Public Ground', lat: 24.3388, lng: 93.7002, kind: 'sports' },
-  { id: 'poi-4', label: 'Community Chapel', lat: 24.3282, lng: 93.7024, kind: 'worship' },
-  { id: 'poi-5', label: 'Town Post Office', lat: 24.3348, lng: 93.6942, kind: 'poi' },
 ];
 
 export interface ClusterNode {
@@ -722,40 +707,6 @@ export function InteractiveVectorMap({
           strokeLinejoin="round"
         />
 
-        {/* Muted Base-Map Google Points of Interest (Subordinate to PrintSwift markers) */}
-        {mapStyle !== 'satellite' &&
-          BASE_MAP_SAMPLE_POIS.map((poi) => {
-            const pos = latLngToSvg(poi);
-            const pinFill =
-              poi.kind === 'emergency'
-                ? theme.emergencyPinFill
-                : theme.poiPinFill;
-            return (
-              <g key={poi.id} opacity="0.72">
-                <circle
-                  cx={pos.x}
-                  cy={pos.y}
-                  r="4.5"
-                  fill={pinFill}
-                  stroke={theme.poiPinOutline}
-                  strokeWidth="1.2"
-                />
-                <text
-                  x={pos.x + 8}
-                  y={pos.y + 3}
-                  fill={theme.poiTextFill}
-                  stroke={theme.backgroundColor}
-                  strokeWidth="2"
-                  paintOrder="stroke"
-                  fontSize="9.5"
-                  fontWeight="500"
-                >
-                  {poi.label}
-                </text>
-              </g>
-            );
-          })}
-
         {/* political.city & political.neighborhood Labels */}
         {mapStyle !== 'satellite' &&
           LOCALITY_LABELS.map((loc) => {
@@ -996,10 +947,10 @@ export function InteractiveVectorMap({
               aria-label={`Select property ${item.title}: ${displayPrice} · ${areaText}`}
               className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border-2 shadow-md text-[10px] font-extrabold tracking-tight whitespace-nowrap cursor-pointer transition-all duration-150 ${
                 isSelected
-                  ? 'z-45 bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
+                  ? 'z-[999] bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
                   : isHovered
-                    ? 'z-40 bg-white text-slate-950 border-violet-600 scale-110 ring-2 ring-violet-500/70 shadow-xl'
-                    : 'z-25 bg-violet-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-violet-600 hover:scale-110 hover:z-40'
+                    ? 'z-[500] bg-white text-slate-950 border-violet-600 scale-110 ring-2 ring-violet-500/70 shadow-xl'
+                    : 'z-[200] bg-violet-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-violet-600 hover:scale-110 hover:z-[500]'
               }`}
             >
               {!priceText && <Home className="w-2.5 h-2.5 shrink-0" />}
@@ -1039,7 +990,7 @@ export function InteractiveVectorMap({
                 }}
                 title={`${shape.label}${shape.description ? ` — ${shape.description}` : ''}`}
                 aria-label={`Custom map point: ${shape.label}`}
-                className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md border-2 shadow-lg flex items-center gap-1 text-[10px] font-bold transition-transform z-30 ${
+                className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md border-2 shadow-lg flex items-center gap-1 text-[10px] font-bold transition-transform z-[250] ${
                   isSel
                     ? 'bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/60'
                     : 'bg-teal-600 text-white border-white hover:scale-110'
@@ -1084,7 +1035,7 @@ export function InteractiveVectorMap({
               }}
               title={`Cluster of ${cluster.items.length} sample listings`}
               aria-label={`Cluster of ${cluster.items.length} sample listings`}
-              className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[var(--ps-surface)] text-[var(--ps-text)] border-2 border-[var(--ps-accent)] ring-2 ring-[var(--ps-accent)]/25 shadow-lg flex items-center justify-center text-xs font-bold tabular-nums z-30 hover:scale-110 active:scale-95 transition-transform cursor-pointer"
+              className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[var(--ps-surface)] text-[var(--ps-text)] border-2 border-[var(--ps-accent)] ring-2 ring-[var(--ps-accent)]/25 shadow-lg flex items-center justify-center text-xs font-bold tabular-nums z-[250] hover:scale-110 active:scale-95 transition-transform cursor-pointer"
             >
               {cluster.items.length}
             </button>
@@ -1174,12 +1125,12 @@ export function InteractiveVectorMap({
                 aria-label={`Select real estate map marker for ${item.title}`}
                 className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-md transition-all duration-150 flex items-center justify-center gap-1 font-extrabold text-[10px] tracking-tight whitespace-nowrap px-2 py-0.5 ${
                   isSelected
-                    ? 'z-45 bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/70 shadow-xl'
+                    ? 'z-[999] bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/70 shadow-xl'
                     : isHovered
-                      ? 'z-40 bg-slate-950 text-white border-violet-400 scale-110 ring-2 ring-violet-400/70 shadow-xl'
+                      ? 'z-[500] bg-slate-950 text-white border-violet-400 scale-110 ring-2 ring-violet-400/70 shadow-xl'
                       : isRealEstateBoosted
-                        ? 'z-30 bg-violet-600 text-white border-amber-300 ring-2 ring-amber-400/80 hover:bg-violet-700 hover:scale-110 hover:z-40'
-                        : 'z-25 bg-violet-600 text-white border-white hover:bg-violet-700 hover:scale-110 hover:z-40'
+                        ? 'z-[250] bg-violet-600 text-white border-amber-300 ring-2 ring-amber-400/80 hover:bg-violet-700 hover:scale-110 hover:z-[500]'
+                        : 'z-[200] bg-violet-600 text-white border-white hover:bg-violet-700 hover:scale-110 hover:z-[500]'
                 }`}
               >
                 <Home className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -1214,10 +1165,10 @@ export function InteractiveVectorMap({
                 aria-label={`Select map marker for ${item.title}`}
                 className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-0.5 rounded-full border-2 shadow-md transition-all duration-150 flex items-center justify-center font-extrabold text-[10px] tracking-tight whitespace-nowrap ${
                   isSelected
-                    ? 'z-45 bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
+                    ? 'z-[999] bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
                     : isHovered
-                      ? 'z-40 bg-white text-slate-950 border-slate-950 scale-110 ring-2 ring-emerald-500/70 shadow-xl'
-                      : 'z-25 bg-emerald-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-slate-950 hover:scale-110 hover:z-40'
+                      ? 'z-[500] bg-white text-slate-950 border-slate-950 scale-110 ring-2 ring-emerald-500/70 shadow-xl'
+                      : 'z-[200] bg-emerald-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-slate-950 hover:scale-110 hover:z-[500]'
                 }`}
               >
                 <span>{priceBubbleText}</span>
@@ -1279,10 +1230,10 @@ export function InteractiveVectorMap({
                   hotelMinRate !== null ? 'px-2 py-0.5' : 'w-7 h-7'
                 } ${
                   isSelected
-                    ? 'z-45 bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/70 shadow-xl'
+                    ? 'z-[999] bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/70 shadow-xl'
                     : isHovered
-                      ? 'z-40 bg-slate-950 text-white border-indigo-400 scale-110 ring-2 ring-indigo-400/70 shadow-xl'
-                      : 'z-25 bg-indigo-600 text-white border-white hover:bg-indigo-700 hover:scale-110 hover:z-40'
+                      ? 'z-[500] bg-slate-950 text-white border-indigo-400 scale-110 ring-2 ring-indigo-400/70 shadow-xl'
+                      : 'z-[200] bg-indigo-600 text-white border-white hover:bg-indigo-700 hover:scale-110 hover:z-[500]'
                 }`}
               >
                 <BedDouble className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -1371,16 +1322,16 @@ export function InteractiveVectorMap({
               aria-label={`Select map marker for ${item.title}`}
               className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-lg transition-transform flex items-center justify-center font-bold ${
                 isSelected
-                  ? 'w-9 h-9 z-40 scale-125 ring-4 ring-amber-400/70 text-[11px]'
+                  ? 'w-9 h-9 z-[999] scale-125 ring-4 ring-amber-400/70 text-[11px]'
                   : isHovered
-                    ? 'w-8 h-8 z-30 scale-125 ring-2 ring-white text-[10px]'
+                    ? 'w-8 h-8 z-[500] scale-125 ring-2 ring-white text-[10px]'
                     : isCivicPin
-                      ? 'w-7 h-7 z-25 ring-2 ring-slate-400/70 hover:scale-125 text-[10px]'
+                      ? 'w-7 h-7 z-[200] ring-2 ring-slate-400/70 hover:scale-125 text-[10px]'
                       : isBookingVenuePin
-                        ? 'w-7 h-7 z-25 ring-2 ring-emerald-400/70 hover:scale-125 text-[10px]'
+                        ? 'w-7 h-7 z-[200] ring-2 ring-emerald-400/70 hover:scale-125 text-[10px]'
                         : isOfficialPrintSwift
-                          ? 'w-7 h-7 z-25 ring-2 ring-amber-400/90 hover:scale-125 text-[10px]'
-                          : 'w-6 h-6 z-20 hover:scale-125 text-[9px]'
+                          ? 'w-7 h-7 z-[200] ring-2 ring-amber-400/90 hover:scale-125 text-[10px]'
+                          : 'w-6 h-6 z-[150] hover:scale-125 text-[9px]'
               }`}
             >
               <BadgeIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1478,14 +1429,6 @@ export function InteractiveVectorMap({
             className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--ps-surface-alt)] text-[var(--ps-text)]"
           >
             <Minus className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => updateCamera(CHURACHANDPUR_SAMPLE_CENTER, 14)}
-            aria-label="Reset map center"
-            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--ps-surface-alt)] text-[var(--ps-text)]"
-          >
-            <RotateCcw className="w-3 h-3" />
           </button>
         </div>
       )}

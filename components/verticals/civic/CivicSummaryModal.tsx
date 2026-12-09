@@ -70,6 +70,16 @@ function sanitizeTelHref(phone: string): string {
   return cleaned ? `tel:${cleaned}` : '#';
 }
 
+function isRealDialablePhone(phone: string | null | undefined): boolean {
+  if (!phone || typeof phone !== 'string') return false;
+  const trimmed = phone.trim();
+  if (!trimmed || /^(n\/a|na|none|null|nil|-+|—+)$/i.test(trimmed)) {
+    return false;
+  }
+  const digitsOnly = trimmed.replace(/\D/g, '');
+  return digitsOnly.length >= 3;
+}
+
 function buildCivicWaHref(
   phone: string,
   listing: Listing,
@@ -216,7 +226,8 @@ export function CivicSummaryModal({
   const deptVisual = getCanonicalCivicDepartmentVisual(
     deptType,
     listing.vertical_summary as Record<string, unknown> | undefined,
-    listing.subcategory || listing.publicPlaceDetails?.placeType || null
+    listing.subcategory || listing.publicPlaceDetails?.placeType || null,
+    listing.title
   );
   const DeptIcon = deptVisual.icon;
 
@@ -242,12 +253,21 @@ export function CivicSummaryModal({
       Array.isArray(profile.helplines) &&
       profile.helplines.length > 0
     ) {
-      return profile.helplines;
+      const valid = profile.helplines.filter((line) =>
+        isRealDialablePhone(line.phone)
+      );
+      if (valid.length > 0) return valid;
     }
-    const fallbackPhone =
-      (typeof listing.vertical_summary?.primary_phone === 'string' &&
-        listing.vertical_summary.primary_phone.trim()) ||
-      listing.contactPhone?.trim();
+    const candidateSummary =
+      typeof listing.vertical_summary?.primary_phone === 'string'
+        ? listing.vertical_summary.primary_phone.trim()
+        : '';
+    const candidateContact = listing.contactPhone?.trim() || '';
+    const fallbackPhone = isRealDialablePhone(candidateSummary)
+      ? candidateSummary
+      : isRealDialablePhone(candidateContact)
+        ? candidateContact
+        : '';
     if (fallbackPhone) {
       return [
         {

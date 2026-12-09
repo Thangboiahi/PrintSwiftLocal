@@ -53,9 +53,11 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
+  Minus,
   Navigation,
   Package,
   PanelRightOpen,
+  Plus,
   Printer,
   RotateCcw,
   Search,
@@ -9592,28 +9594,67 @@ export function DiscoveryWorkspace({
               className="relative w-full pointer-events-none"
             >
               {(isHidden || isFullscreenMap) && (
-                <div
-                  data-testid="floating-minimized-logo"
-                  style={
-                    isFullscreenMap
-                      ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
-                      : undefined
-                  }
-                  className="absolute left-2.5 top-2.5 z-20 pointer-events-auto h-9 flex items-center"
-                >
-                  <BrandStatusLogo
-                    hideTextOnIdle
-                    asButton
-                    onClick={() => {
-                      if (isFullscreenMap) {
-                        setIsFullscreenMap(false);
-                        onFullscreenMapChange?.(false);
-                      }
-                      handleSetHeaderVisible(true, true);
-                    }}
-                    className="h-9 min-w-9 p-0.5 rounded-full shadow-md bg-[var(--ps-surface)]/95 backdrop-blur-md border border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:scale-105 transition-all"
-                  />
-                </div>
+                <>
+                  <div
+                    data-testid="floating-minimized-logo"
+                    style={
+                      isFullscreenMap
+                        ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
+                        : undefined
+                    }
+                    className="absolute left-2.5 top-2.5 z-20 pointer-events-auto h-9 flex items-center"
+                  >
+                    <BrandStatusLogo
+                      hideTextOnIdle
+                      asButton
+                      onClick={() => {
+                        if (isFullscreenMap) {
+                          setIsFullscreenMap(false);
+                          onFullscreenMapChange?.(false);
+                        }
+                        handleSetHeaderVisible(true, true);
+                      }}
+                      className="h-9 min-w-9 p-0.5 rounded-full shadow-md bg-[var(--ps-surface)]/95 backdrop-blur-md border border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:scale-105 transition-all"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showCivicPins}
+                    data-testid="map-overlay-public-govt-pill"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={() => setShowCivicPins((prev) => !prev)}
+                    style={
+                      isFullscreenMap
+                        ? {
+                            top: 'calc(max(10px, env(safe-area-inset-top, 10px)) + 48px)',
+                          }
+                        : undefined
+                    }
+                    className={`pointer-events-auto absolute left-[60px] top-14 z-[28] h-8 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 border shadow-md backdrop-blur-md transition-colors cursor-pointer ${
+                      showCivicPins
+                        ? 'bg-slate-800/95 text-white border-slate-700 dark:bg-teal-700/95 dark:border-teal-600'
+                        : 'bg-[var(--ps-surface)]/92 text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    <Landmark className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>Public &amp; Govt</span>
+                    <span
+                      className={`rounded px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                        showCivicPins
+                          ? 'bg-white/15 text-white'
+                          : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                      }`}
+                    >
+                      {showCivicPins ? 'ON' : 'OFF'}
+                      {totalCivicPinsCount > 0
+                        ? ` · ${totalCivicPinsCount}`
+                        : ''}
+                    </span>
+                  </button>
+                </>
               )}
 
               {isPickNDropOpen ? (
@@ -9811,30 +9852,9 @@ export function DiscoveryWorkspace({
               drawnShapesCount={drawnShapes.length}
               isFullscreenMap={isFullscreenMap}
               onToggleFullscreenMap={toggleFullscreenMap}
-              onRecenter={() => {
-                const targetCenter = effectiveDefaultCenter;
-                const defaultB = computeDefaultViewportBounds(
-                  targetCenter,
-                  14
-                );
-                suppressNextCameraMoveRef.current = true;
-                setRecenterTrigger((c) => c + 1);
-                setMapCenter(targetCenter);
-                setCurrentMapCenter(targetCenter);
-                setMapZoomLevel(14);
-                setLiveViewportBounds(defaultB);
-                setAppliedViewportBounds(defaultB);
-                appliedBoundsRef.current = defaultB;
-                setAppliedMapZoom(14);
-                appliedZoomRef.current = 14;
-                setHasCameraMoved(false);
-                setSearchScope('map_area');
-              }}
               onLocateMe={handleLocateMe}
               isLocating={isLocating}
               hasCustomDefaultCenter={Boolean(customDefaultCenter)}
-              showCivicPins={showCivicPins}
-              onToggleCivicPins={() => setShowCivicPins((prev) => !prev)}
               verifiedBoostedOnly={verifiedBoostedOnly}
               onToggleVerifiedBoostedOnly={() =>
                 setVerifiedBoostedOnly((prev) => !prev)
@@ -9872,42 +9892,6 @@ export function DiscoveryWorkspace({
                   handleSelectListing(sorted[0].id);
                   handleCenterOnListing(sorted[0]);
                 }
-              }}
-              onZoomIn={() => {
-                if (cameraDebounceRef.current) {
-                  clearTimeout(cameraDebounceRef.current);
-                  cameraDebounceRef.current = null;
-                }
-                suppressNextCameraMoveRef.current = true;
-                const nextZ = Math.min(18, Number((mapZoomLevel + 1).toFixed(1)));
-                const nextB = computeDefaultViewportBounds(mapCenter, nextZ);
-                setMapZoomLevel(nextZ);
-                setLiveViewportBounds(nextB);
-                setHasCameraMoved(true);
-                setZoomCommand({ targetZoom: nextZ, seq: Date.now() });
-                evaluateAutoSearchOnIdle({
-                  center: mapCenter,
-                  zoom: nextZ,
-                  bounds: nextB,
-                });
-              }}
-              onZoomOut={() => {
-                if (cameraDebounceRef.current) {
-                  clearTimeout(cameraDebounceRef.current);
-                  cameraDebounceRef.current = null;
-                }
-                suppressNextCameraMoveRef.current = true;
-                const nextZ = Math.max(10, Number((mapZoomLevel - 1).toFixed(1)));
-                const nextB = computeDefaultViewportBounds(mapCenter, nextZ);
-                setMapZoomLevel(nextZ);
-                setLiveViewportBounds(nextB);
-                setHasCameraMoved(true);
-                setZoomCommand({ targetZoom: nextZ, seq: Date.now() });
-                evaluateAutoSearchOnIdle({
-                  center: mapCenter,
-                  zoom: nextZ,
-                  bounds: nextB,
-                });
               }}
               mobileBottomOffsetClass={mobileToolbarBottomOffsetClass}
               mobileSheetState={mobileSheetState}
@@ -9951,7 +9935,7 @@ export function DiscoveryWorkspace({
               }}
             />
 
-            {/* Pass V7: Unified Fixed Top-Left Map Utility Stack (Fullscreen + My Location GPS + Recenter Hub) */}
+            {/* Pass V7 + v40-M3: Unified Fixed Top-Left Map Utility Stack (Fullscreen + Zoom In/Out + My Location GPS + Recenter Hub) */}
             <div
               data-testid="map-top-right-utility-stack"
               onPointerDown={(e) => e.stopPropagation()}
@@ -9967,7 +9951,7 @@ export function DiscoveryWorkspace({
                 isHidden || isFullscreenMap ? 'top-14' : 'top-3'
               } z-[28] w-10 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 backdrop-blur-md shadow-lg flex flex-col items-center divide-y divide-[var(--ps-border)]/70 overflow-hidden transition-[top] duration-300 ease-out`}
             >
-              {/* 1. Top Button: Fullscreen / Exit Fullscreen */}
+              {/* 1. Fullscreen / Exit Fullscreen */}
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -9985,7 +9969,7 @@ export function DiscoveryWorkspace({
                 }
                 aria-pressed={isFullscreenMap}
                 data-testid="map-extracted-fullscreen-btn"
-                className="w-10 h-10 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
+                className="w-10 h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
               >
                 {isFullscreenMap ? (
                   <Minimize2 className="w-4 h-4" aria-hidden="true" />
@@ -9994,7 +9978,69 @@ export function DiscoveryWorkspace({
                 )}
               </button>
 
-              {/* 2. Middle Button: My Location (GPS) */}
+              {/* 2. Zoom In (+) */}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  if (cameraDebounceRef.current) {
+                    clearTimeout(cameraDebounceRef.current);
+                    cameraDebounceRef.current = null;
+                  }
+                  suppressNextCameraMoveRef.current = true;
+                  const nextZ = Math.min(18, Number((mapZoomLevel + 1).toFixed(1)));
+                  const nextB = computeDefaultViewportBounds(mapCenter, nextZ);
+                  setMapZoomLevel(nextZ);
+                  setLiveViewportBounds(nextB);
+                  setHasCameraMoved(true);
+                  setZoomCommand({ targetZoom: nextZ, seq: Date.now() });
+                  evaluateAutoSearchOnIdle({
+                    center: mapCenter,
+                    zoom: nextZ,
+                    bounds: nextB,
+                  });
+                }}
+                title="Zoom in"
+                aria-label="Zoom in"
+                data-testid="map-toolbar-zoom-in-btn"
+                className="w-10 h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              {/* 3. Zoom Out (−) */}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  if (cameraDebounceRef.current) {
+                    clearTimeout(cameraDebounceRef.current);
+                    cameraDebounceRef.current = null;
+                  }
+                  suppressNextCameraMoveRef.current = true;
+                  const nextZ = Math.max(10, Number((mapZoomLevel - 1).toFixed(1)));
+                  const nextB = computeDefaultViewportBounds(mapCenter, nextZ);
+                  setMapZoomLevel(nextZ);
+                  setLiveViewportBounds(nextB);
+                  setHasCameraMoved(true);
+                  setZoomCommand({ targetZoom: nextZ, seq: Date.now() });
+                  evaluateAutoSearchOnIdle({
+                    center: mapCenter,
+                    zoom: nextZ,
+                    bounds: nextB,
+                  });
+                }}
+                title="Zoom out"
+                aria-label="Zoom out"
+                data-testid="map-toolbar-zoom-out-btn"
+                className="w-10 h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
+              >
+                <Minus className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              {/* 4. My Location (GPS) */}
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -10004,7 +10050,7 @@ export function DiscoveryWorkspace({
                 title="My Location (GPS)"
                 aria-label="Center map on my current GPS location"
                 data-testid="map-top-right-locate-btn"
-                className={`w-10 h-10 flex items-center justify-center transition-colors cursor-pointer ${
+                className={`w-10 h-9 flex items-center justify-center transition-colors cursor-pointer ${
                   isLocating
                     ? 'text-[var(--ps-accent)] bg-[var(--ps-accent)]/10 animate-pulse'
                     : userLocation
@@ -10018,7 +10064,7 @@ export function DiscoveryWorkspace({
                 />
               </button>
 
-              {/* 3. Bottom Button: Recenter Hub / Reset Bounds */}
+              {/* 5. Recenter Hub / Reset Bounds */}
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -10045,7 +10091,7 @@ export function DiscoveryWorkspace({
                 title={`Recenter map on ${activeHubName}`}
                 aria-label={`Recenter map on ${activeHubName}`}
                 data-testid="map-top-right-recenter-btn"
-                className="w-10 h-10 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
+                className="w-10 h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
               >
                 <Compass className="w-4 h-4" aria-hidden="true" />
               </button>

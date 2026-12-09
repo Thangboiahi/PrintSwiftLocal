@@ -104,9 +104,17 @@ export interface SharedBulletinQuotaState {
   availablePasses: number;
 }
 
+export interface LinkedCivicInstitutionSummary {
+  id: string;
+  title: string;
+  locality?: string | null;
+  department_type?: string | null;
+}
+
 export interface SharedBulletinManagerProps {
   mode: 'advertiser' | 'owner' | 'staff';
   listings?: Listing[];
+  linkedCivicInstitutions?: LinkedCivicInstitutionSummary[];
   externalComposerOpen?: boolean;
   onExternalComposerClose?: () => void;
   onDataChanged?: () => void;
@@ -133,6 +141,7 @@ const EMPTY_LISTINGS: Listing[] = [];
 export function SharedBulletinManager({
   mode,
   listings = EMPTY_LISTINGS,
+  linkedCivicInstitutions,
   externalComposerOpen = false,
   onExternalComposerClose,
   onDataChanged,
@@ -145,6 +154,9 @@ export function SharedBulletinManager({
   const [bulletins, setBulletins] = useState<SharedBulletinRow[]>([]);
   const [ownedListings, setOwnedListings] = useState<
     Array<{ id: string; title: string; locality?: string | null }>
+  >([]);
+  const [selfLinkedInstitutions, setSelfLinkedInstitutions] = useState<
+    LinkedCivicInstitutionSummary[]
   >([]);
   const [quota, setQuota] = useState<SharedBulletinQuotaState>({
     planId: '',
@@ -200,6 +212,8 @@ export function SharedBulletinManager({
     onDataChangedRef.current = onDataChanged;
   }, [onDataChanged]);
 
+  const hasPassedInstitutions = Boolean(linkedCivicInstitutions);
+
   const loadBulletinData = useCallback(async () => {
     const fetchId = ++activeFetchIdRef.current;
 
@@ -218,7 +232,7 @@ export function SharedBulletinManager({
 
     try {
       const passedListings = listingsRef.current;
-      const [bulRes, summaryRes, passesRes, ownListingsRes] =
+      const [bulRes, summaryRes, passesRes, ownListingsRes, civicRepRes] =
         await Promise.allSettled([
           supabase
             .from('bulletins')
@@ -250,6 +264,12 @@ export function SharedBulletinManager({
                 .in('status', ['published', 'approved'])
                 .order('created_at', { ascending: false })
                 .limit(30),
+          hasPassedInstitutions
+            ? Promise.resolve({ data: null, error: null })
+            : supabase
+                .from('listing_civic_profiles')
+                .select('listing_id, department_type, listings!inner(id, title, locality)')
+                .contains('authorized_publisher_ids', [userId]),
         ]);
 
       if (fetchId !== activeFetchIdRef.current) return;
@@ -324,6 +344,33 @@ export function SharedBulletinManager({
             locality?: string | null;
           }>
         );
+      }
+
+      if (
+        !hasPassedInstitutions &&
+        civicRepRes.status === 'fulfilled' &&
+        !civicRepRes.value.error &&
+        Array.isArray(civicRepRes.value.data)
+      ) {
+        const mappedInst: LinkedCivicInstitutionSummary[] = [];
+        for (const r of civicRepRes.value.data as Array<Record<string, unknown>>) {
+          const joined = Array.isArray(r.listings)
+            ? (r.listings[0] as Record<string, unknown> | undefined)
+            : (r.listings as Record<string, unknown> | null);
+          const id = String(joined?.id || r.listing_id || '');
+          const instTitle = String(joined?.title || '').trim();
+          if (id && instTitle) {
+            mappedInst.push({
+              id,
+              title: instTitle,
+              locality:
+                typeof joined?.locality === 'string' ? joined.locality : null,
+              department_type:
+                typeof r.department_type === 'string' ? r.department_type : null,
+            });
+          }
+        }
+        setSelfLinkedInstitutions(mappedInst);
       }
 
       const passCount =
@@ -466,7 +513,7 @@ export function SharedBulletinManager({
         setIsRefreshing(false);
       }
     }
-  }, [userId]);
+  }, [userId, hasPassedInstitutions]);
 
   useEffect(() => {
     let active = true;
@@ -490,6 +537,9 @@ export function SharedBulletinManager({
     }
   }, [externalComposerOpen]);
 
+  const resolvedLinkedInstitutions =
+    linkedCivicInstitutions ?? selfLinkedInstitutions;
+
   const listingTitleById = useMemo(() => {
     const map = new Map<string, string>();
     for (const l of listings) {
@@ -498,8 +548,11 @@ export function SharedBulletinManager({
     for (const l of ownedListings) {
       if (l.id && l.title) map.set(l.id, l.title);
     }
+    for (const inst of resolvedLinkedInstitutions) {
+      if (inst.id && inst.title) map.set(inst.id, inst.title);
+    }
     return map;
-  }, [listings, ownedListings]);
+  }, [listings, ownedListings, resolvedLinkedInstitutions]);
 
   const nowMs = Date.now();
 
@@ -736,23 +789,46 @@ export function SharedBulletinManager({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--ps-accent)]">
               <Crown className="h-3.5 w-3.5" />
-              <span>{quota.planName}</span>
+              <span>
+                {resolvedLinkedInstitutions.length > 0 && quota.monthlyLimit === 0
+                  ? 'Official Institutional Access (Free · ₹0)'
+                  : quota.planName}
+              </span>
             </span>
             {quota.isTrial && (
               <span className="rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
                 Free Trial Active
               </span>
             )}
-            {quota.autoVerifyBulletins && (
+            {(quota.autoVerifyBulletins || resolvedLinkedInstitutions.length > 0) && (
               <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                 <ShieldCheck className="h-3 w-3" />
-                <span>Auto-Verified Notices</span>
+                <span>
+                  {resolvedLinkedInstitutions.length > 0 && !quota.autoVerifyBulletins
+                    ? 'Institutional Rep'
+                    : 'Auto-Verified Notices'}
+                </span>
               </span>
             )}
             <span className="text-[11px] text-[var(--ps-text-muted)]">
-              Up to {isPrivileged ? 8 : quota.maxImagesPerPost} image
-              {(isPrivileged ? 8 : quota.maxImagesPerPost) === 1 ? '' : 's'}/post
-              {isPrivileged || quota.allowYoutube
+              Up to{' '}
+              {isPrivileged
+                ? 8
+                : resolvedLinkedInstitutions.length > 0
+                  ? Math.max(6, quota.maxImagesPerPost)
+                  : quota.maxImagesPerPost}{' '}
+              image
+              {(isPrivileged
+                ? 8
+                : resolvedLinkedInstitutions.length > 0
+                  ? Math.max(6, quota.maxImagesPerPost)
+                  : quota.maxImagesPerPost) === 1
+                ? ''
+                : 's'}
+              /post
+              {isPrivileged ||
+              quota.allowYoutube ||
+              resolvedLinkedInstitutions.length > 0
                 ? ' · YouTube video notices enabled'
                 : ' · YouTube embeds require plan upgrade'}
             </span>
@@ -760,9 +836,11 @@ export function SharedBulletinManager({
           <p className="text-xs text-[var(--ps-text-muted)]">
             {isPrivileged
               ? 'Unlimited administrative bulletin publishing across all local hubs.'
-              : quota.monthlyLimit > 0
-                ? `Included in ${quota.planName} · ${monthlyRemaining} of ${quota.monthlyLimit} monthly posts left · up to ${quota.activeLimit} active at once.`
-                : 'No monthly bulletin quota on your current plan — publish anytime with a Pay-Per Notice pass or upgrade to an Advertiser / Business plan.'}
+              : resolvedLinkedInstitutions.length > 0 && quota.monthlyLimit === 0
+                ? `Representing ${resolvedLinkedInstitutions.map((i) => i.title).join(', ')} — submit official bulletins for free (₹0) with Hub Manager review.`
+                : quota.monthlyLimit > 0
+                  ? `Included in ${quota.planName} · ${monthlyRemaining} of ${quota.monthlyLimit} monthly posts left · up to ${quota.activeLimit} active at once.`
+                  : 'No monthly bulletin quota on your current plan — publish anytime with a Pay-Per Notice pass or upgrade to an Advertiser / Business plan.'}
           </p>
         </div>
 

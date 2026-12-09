@@ -13,6 +13,7 @@ import {
   Bus,
   Check,
   CheckCircle2,
+  Church,
   Clock,
   Edit3,
   Eye,
@@ -23,17 +24,25 @@ import {
   Landmark,
   Loader2,
   MapPin,
+  Megaphone,
   Phone,
   Plus,
   RefreshCw,
   Save,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UserPlus,
+  Users,
   X,
   XCircle,
   Zap,
 } from 'lucide-react';
+import {
+  BulletinComposerModal,
+  type PrelinkedCivicInstitution,
+} from '@/components/bulletin/BulletinComposerModal';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
@@ -58,6 +67,7 @@ import {
   CANONICAL_CIVIC_DEPARTMENT_KEYS,
   CANONICAL_CIVIC_DEPARTMENT_META,
   type CanonicalCivicDepartmentKey,
+  type CivicAuthorizedPublisherSummary,
   type CivicCorrectionIssueType,
   type CivicCorrectionReport,
   type CivicDocumentChecklist,
@@ -158,7 +168,8 @@ const DEPARTMENT_LABELS: Record<CanonicalCivicDepartmentKey, string> = {
   utility_power_water: CANONICAL_CIVIC_DEPARTMENT_META.utility_power_water.shortLabel,
   public_transport_hub: CANONICAL_CIVIC_DEPARTMENT_META.public_transport_hub.shortLabel,
   bank_post: CANONICAL_CIVIC_DEPARTMENT_META.bank_post.shortLabel,
-  community_religious: CANONICAL_CIVIC_DEPARTMENT_META.community_religious.shortLabel,
+  religious_worship: CANONICAL_CIVIC_DEPARTMENT_META.religious_worship.shortLabel,
+  community_hall: CANONICAL_CIVIC_DEPARTMENT_META.community_hall.shortLabel,
 };
 
 const DEPARTMENT_BADGE_STYLES: Record<CanonicalCivicDepartmentKey, string> = {
@@ -174,7 +185,9 @@ const DEPARTMENT_BADGE_STYLES: Record<CanonicalCivicDepartmentKey, string> = {
     'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
   bank_post:
     'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  community_religious:
+  religious_worship:
+    'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+  community_hall:
     'border-teal-500/35 bg-teal-500/10 text-teal-700 dark:text-teal-300',
   education_public:
     'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
@@ -187,7 +200,8 @@ const DEPARTMENT_ICONS: Record<CanonicalCivicDepartmentKey, typeof Landmark> = {
   utility_power_water: Zap,
   public_transport_hub: Bus,
   bank_post: Banknote,
-  community_religious: Building2,
+  religious_worship: Church,
+  community_hall: Building2,
   education_public: GraduationCap,
 };
 
@@ -264,7 +278,8 @@ function buildPreviewListing(row: ManagedCivicListing): Listing {
   const canonicalDept = resolveCanonicalCivicDepartmentKey(
     row.civic_profile?.department_type || row.vertical_summary?.department_type,
     row.vertical_summary || null,
-    row.subcategory
+    row.subcategory,
+    row.title
   );
 
   return {
@@ -398,6 +413,19 @@ export function CivicDirectoryManager({
     useState<ManagedCivicListing | null>(null);
   const [archivingId, setArchivingId] = useState<string | null>(null);
 
+  const [bulletinTarget, setBulletinTarget] =
+    useState<PrelinkedCivicInstitution | null>(null);
+  const [repsTarget, setRepsTarget] = useState<ManagedCivicListing | null>(
+    null
+  );
+  const [repSearchQuery, setRepSearchQuery] = useState('');
+  const [repSearchResults, setRepSearchResults] = useState<
+    CivicAuthorizedPublisherSummary[]
+  >([]);
+  const [isSearchingReps, setIsSearchingReps] = useState(false);
+  const [isMutatingRepId, setIsMutatingRepId] = useState<string | null>(null);
+  const [repModalError, setRepModalError] = useState<string | null>(null);
+
   useModalLock(isEditModalOpen, () => {
     if (!isSavingRecord) {
       setIsEditModalOpen(false);
@@ -410,11 +438,18 @@ export function CivicDirectoryManager({
   useModalLock(Boolean(reviewTarget), () => {
     if (!isSubmittingReview) setReviewTarget(null);
   });
+  useModalLock(Boolean(repsTarget), () => {
+    if (!isMutatingRepId) setRepsTarget(null);
+  });
 
   useEffect(() => {
-    if (!isEditModalOpen && !alertTarget && !reviewTarget) return;
+    if (!isEditModalOpen && !alertTarget && !reviewTarget && !repsTarget) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (repsTarget && !isMutatingRepId) {
+        setRepsTarget(null);
+        return;
+      }
       if (reviewTarget && !isSubmittingReview) {
         setReviewTarget(null);
         return;
@@ -437,6 +472,8 @@ export function CivicDirectoryManager({
     isSavingAlert,
     reviewTarget,
     isSubmittingReview,
+    repsTarget,
+    isMutatingRepId,
   ]);
 
   // Live Platform Builder Categories under `public_civic` / `public_govt_services`
@@ -629,7 +666,8 @@ export function CivicDirectoryManager({
       const dept = resolveCanonicalCivicDepartmentKey(
         profile?.department_type || item.vertical_summary?.department_type,
         item.vertical_summary || null,
-        item.subcategory
+        item.subcategory,
+        item.title
       );
 
       if (deptFilter !== 'all' && dept !== deptFilter) return false;
@@ -729,7 +767,8 @@ export function CivicDirectoryManager({
       const canonicalDept = resolveCanonicalCivicDepartmentKey(
         profile?.department_type || row.vertical_summary?.department_type,
         row.vertical_summary || null,
-        row.subcategory
+        row.subcategory,
+        row.title
       );
       const matchedCat =
         (row.category_id &&
@@ -1360,7 +1399,7 @@ export function CivicDirectoryManager({
             </div>
           </WorkspaceTableToolbar>
 
-          <ResponsiveTableScroll minWidthClass="min-w-[920px]">
+          <ResponsiveTableScroll minWidthClass="min-w-[1080px]">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
@@ -1400,7 +1439,8 @@ export function CivicDirectoryManager({
                       profile?.department_type ||
                         row.vertical_summary?.department_type,
                       row.vertical_summary || null,
-                      row.subcategory
+                      row.subcategory,
+                      row.title
                     );
                     const DeptIcon = DEPARTMENT_ICONS[dept] || Landmark;
                     const helplines = Array.isArray(profile?.helplines)
@@ -1532,7 +1572,48 @@ export function CivicDirectoryManager({
                         </td>
 
                         <td className="px-3 py-2.5 align-top">
-                          <div className="flex items-center justify-end gap-1.5">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBulletinTarget({
+                                  id: row.id,
+                                  title: row.title,
+                                  locality: row.locality,
+                                  departmentType: dept,
+                                  isPrivilegedDirectPost: true,
+                                })
+                              }
+                              data-testid={`civic-post-bulletin-btn-${row.id}`}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                              title="Publish free official institutional bulletin"
+                            >
+                              <Megaphone className="h-3 w-3" />
+                              <span>Post Bulletin</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRepsTarget(row);
+                                setRepSearchQuery('');
+                                setRepSearchResults([]);
+                                setRepModalError(null);
+                              }}
+                              data-testid={`civic-reps-btn-${row.id}`}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                              title="Manage authorized bulletin representatives"
+                            >
+                              <Users className="h-3 w-3 text-sky-500" />
+                              <span>
+                                Reps (
+                                {Array.isArray(profile?.authorized_publisher_ids)
+                                  ? profile.authorized_publisher_ids.length
+                                  : 0}
+                                )
+                              </span>
+                            </button>
+
                             <button
                               type="button"
                               onClick={() => handleOpenEditModal(row)}
@@ -2759,6 +2840,423 @@ export function CivicDirectoryManager({
           onClose={() => setPreviewTarget(null)}
         />
       )}
+
+      {/* =====================================================================
+          MODAL 5: OFFICIAL INSTITUTIONAL BULLETIN COMPOSER (LANE A)
+          ===================================================================== */}
+      <BulletinComposerModal
+        isOpen={Boolean(bulletinTarget)}
+        onClose={() => setBulletinTarget(null)}
+        prelinkedCivicInstitution={bulletinTarget}
+        onPublished={() => {
+          setBulletinTarget(null);
+        }}
+      />
+
+      {/* =====================================================================
+          MODAL 6: AUTHORIZED INSTITUTIONAL REPS MANAGER (LANE B, z-[90])
+          ===================================================================== */}
+      {isHydrated &&
+        createPortal(
+          <AnimatePresence>
+            {repsTarget && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => {
+                  if (!isMutatingRepId) setRepsTarget(null);
+                }}
+                className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overscroll-contain"
+              >
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Authorized Institutional Bulletin Representatives"
+                  initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, y: 10 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex max-h-[88dvh] w-full max-w-lg flex-col rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overflow-hidden overscroll-contain"
+                >
+                  <div className="flex items-start justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3 shrink-0">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-extrabold flex items-center gap-1.5">
+                        <Users className="h-4 w-4 text-sky-500 shrink-0" />
+                        <span>Authorized Bulletin Representatives</span>
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)] truncate">
+                        {repsTarget.title} — Reps post free official notices (₹0) for review.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(isMutatingRepId)}
+                      onClick={() => setRepsTarget(null)}
+                      aria-label="Close representatives dialog"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4">
+                    {repModalError && (
+                      <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                        {repModalError}
+                      </div>
+                    )}
+
+                    {/* Search registered user */}
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const q = repSearchQuery.trim();
+                        if (q.length < 2) {
+                          setRepModalError(
+                            'Enter at least 2 characters of a @username, full name, or phone number.'
+                          );
+                          return;
+                        }
+                        setRepModalError(null);
+                        setIsSearchingReps(true);
+                        try {
+                          const headers = await getAuthHeaders();
+                          const res = await fetch('/api/civic/manage', {
+                            method: 'POST',
+                            headers,
+                            body: JSON.stringify({
+                              action: 'lookup_publisher_user',
+                              hubId: repsTarget.hub_id,
+                              query: q,
+                            }),
+                          });
+                          const data = await res.json();
+                          if (!res.ok) {
+                            throw new Error(
+                              data?.error || 'Could not search registered users.'
+                            );
+                          }
+                          setRepSearchResults(
+                            Array.isArray(data.users)
+                              ? (data.users as CivicAuthorizedPublisherSummary[])
+                              : []
+                          );
+                        } catch (err) {
+                          setRepModalError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Unable to search users.'
+                          );
+                        } finally {
+                          setIsSearchingReps(false);
+                        }
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+                        <input
+                          type="text"
+                          value={repSearchQuery}
+                          onChange={(e) => setRepSearchQuery(e.target.value)}
+                          placeholder="Search by @username, name, or phone…"
+                          className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-8 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={isSearchingReps}
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3 text-xs font-bold text-[var(--btn-primary-fg)] disabled:opacity-60 cursor-pointer"
+                      >
+                        {isSearchingReps ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Search className="h-3.5 w-3.5" />
+                        )}
+                        <span>Search</span>
+                      </button>
+                    </form>
+
+                    {/* Search Results */}
+                    {repSearchResults.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Matching Registered Users
+                        </div>
+                        <div className="space-y-1.5">
+                          {repSearchResults.map((candidate) => {
+                            const existingIds =
+                              repsTarget.civic_profile?.authorized_publisher_ids || [];
+                            const isAlreadyLinked = existingIds.includes(candidate.id);
+                            return (
+                              <div
+                                key={candidate.id}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-bold text-[var(--ps-text)] truncate">
+                                    {candidate.full_name || 'Registered User'}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                                    {candidate.username
+                                      ? `@${candidate.username.replace(/^@/, '')}`
+                                      : ''}
+                                    {candidate.username && candidate.phone ? ' · ' : ''}
+                                    {candidate.phone || ''}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isAlreadyLinked || isMutatingRepId === candidate.id
+                                  }
+                                  onClick={async () => {
+                                    setRepModalError(null);
+                                    setIsMutatingRepId(candidate.id);
+                                    try {
+                                      const headers = await getAuthHeaders();
+                                      const res = await fetch('/api/civic/manage', {
+                                        method: 'POST',
+                                        headers,
+                                        body: JSON.stringify({
+                                          action: 'link_civic_publisher',
+                                          listingId: repsTarget.id,
+                                          userId: candidate.id,
+                                        }),
+                                      });
+                                      const data = await res.json();
+                                      if (!res.ok) {
+                                        throw new Error(
+                                          data?.error || 'Could not link representative.'
+                                        );
+                                      }
+                                      const nextIds = Array.isArray(
+                                        data.authorized_publisher_ids
+                                      )
+                                        ? (data.authorized_publisher_ids as string[])
+                                        : [];
+                                      const nextPubs = Array.isArray(
+                                        data.authorized_publishers
+                                      )
+                                        ? (data.authorized_publishers as CivicAuthorizedPublisherSummary[])
+                                        : [];
+                                      setRepsTarget((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              civic_profile: prev.civic_profile
+                                                ? {
+                                                    ...prev.civic_profile,
+                                                    authorized_publisher_ids: nextIds,
+                                                    authorized_publishers: nextPubs,
+                                                  }
+                                                : null,
+                                            }
+                                          : null
+                                      );
+                                      setCivicListings((prev) =>
+                                        prev.map((item) =>
+                                          item.id === repsTarget.id && item.civic_profile
+                                            ? {
+                                                ...item,
+                                                civic_profile: {
+                                                  ...item.civic_profile,
+                                                  authorized_publisher_ids: nextIds,
+                                                  authorized_publishers: nextPubs,
+                                                },
+                                              }
+                                            : item
+                                        )
+                                      );
+                                      toast.success(
+                                        `Linked ${candidate.full_name || 'representative'} to ${repsTarget.title}.`
+                                      );
+                                    } catch (err) {
+                                      setRepModalError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Could not link user.'
+                                      );
+                                    } finally {
+                                      setIsMutatingRepId(null);
+                                    }
+                                  }}
+                                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {isMutatingRepId === candidate.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <UserPlus className="h-3 w-3" />
+                                  )}
+                                  <span>{isAlreadyLinked ? 'Linked' : 'Link Rep'}</span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Currently Linked Representatives */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Currently Authorized (
+                        {Array.isArray(
+                          repsTarget.civic_profile?.authorized_publisher_ids
+                        )
+                          ? repsTarget.civic_profile.authorized_publisher_ids.length
+                          : 0}
+                        )
+                      </div>
+                      {(() => {
+                        const linkedList: CivicAuthorizedPublisherSummary[] =
+                          Array.isArray(
+                            repsTarget.civic_profile?.authorized_publishers
+                          ) && repsTarget.civic_profile.authorized_publishers.length > 0
+                            ? repsTarget.civic_profile.authorized_publishers
+                            : (
+                                repsTarget.civic_profile
+                                  ?.authorized_publisher_ids || []
+                              ).map((id) => ({
+                                id,
+                                full_name: `User ${id.slice(0, 8)}`,
+                                username: null,
+                                phone: null,
+                              }));
+
+                        if (linkedList.length === 0) {
+                          return (
+                            <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-4 text-center text-xs text-[var(--ps-text-muted)]">
+                              No authorized representatives linked yet. Search above to assign a staff member, pastor, principal, or clerk.
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="space-y-1.5">
+                            {linkedList.map((rep) => (
+                              <div
+                                key={rep.id}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-bold text-[var(--ps-text)] truncate">
+                                    {rep.full_name || 'Authorized Rep'}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                                    {rep.username
+                                      ? `@${rep.username.replace(/^@/, '')}`
+                                      : ''}
+                                    {rep.username && rep.phone ? ' · ' : ''}
+                                    {rep.phone || 'Verified Representative'}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={isMutatingRepId === rep.id}
+                                  onClick={async () => {
+                                    const ok = await confirm({
+                                      title: 'Revoke Institutional Access?',
+                                      description: `Remove ${rep.full_name || 'this user'} as an authorized bulletin representative for ${repsTarget.title}?`,
+                                      confirmLabel: 'Revoke Access',
+                                      cancelLabel: 'Keep Rep',
+                                      variant: 'danger',
+                                    });
+                                    if (!ok) return;
+                                    setRepModalError(null);
+                                    setIsMutatingRepId(rep.id);
+                                    try {
+                                      const headers = await getAuthHeaders();
+                                      const res = await fetch('/api/civic/manage', {
+                                        method: 'POST',
+                                        headers,
+                                        body: JSON.stringify({
+                                          action: 'revoke_civic_publisher',
+                                          listingId: repsTarget.id,
+                                          userId: rep.id,
+                                        }),
+                                      });
+                                      const data = await res.json();
+                                      if (!res.ok) {
+                                        throw new Error(
+                                          data?.error || 'Could not revoke representative.'
+                                        );
+                                      }
+                                      const nextIds = Array.isArray(
+                                        data.authorized_publisher_ids
+                                      )
+                                        ? (data.authorized_publisher_ids as string[])
+                                        : [];
+                                      const nextPubs = Array.isArray(
+                                        data.authorized_publishers
+                                      )
+                                        ? (data.authorized_publishers as CivicAuthorizedPublisherSummary[])
+                                        : [];
+                                      setRepsTarget((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              civic_profile: prev.civic_profile
+                                                ? {
+                                                    ...prev.civic_profile,
+                                                    authorized_publisher_ids: nextIds,
+                                                    authorized_publishers: nextPubs,
+                                                  }
+                                                : null,
+                                            }
+                                          : null
+                                      );
+                                      setCivicListings((prev) =>
+                                        prev.map((item) =>
+                                          item.id === repsTarget.id && item.civic_profile
+                                            ? {
+                                                ...item,
+                                                civic_profile: {
+                                                  ...item.civic_profile,
+                                                  authorized_publisher_ids: nextIds,
+                                                  authorized_publishers: nextPubs,
+                                                },
+                                              }
+                                            : item
+                                        )
+                                      );
+                                      toast.success(
+                                        `Revoked institutional access for ${rep.full_name || 'representative'}.`
+                                      );
+                                    } catch (err) {
+                                      setRepModalError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Could not revoke access.'
+                                      );
+                                    } finally {
+                                      setIsMutatingRepId(null);
+                                    }
+                                  }}
+                                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {isMutatingRepId === rep.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="h-3 w-3" />
+                                  )}
+                                  <span>Revoke</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
       {confirmDialog}
     </div>

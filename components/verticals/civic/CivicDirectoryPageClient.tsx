@@ -79,9 +79,15 @@ const QUERY_CATEGORY_ALIASES: Record<string, CanonicalCivicDepartmentKey> = {
   public_transport_stands: 'public_transport_hub',
   bank_post: 'bank_post',
   banks_post_offices: 'bank_post',
-  community_religious: 'community_religious',
-  community: 'community_religious',
-  community_institutions: 'community_religious',
+  religious_worship: 'religious_worship',
+  churches_places_of_worship: 'religious_worship',
+  church: 'religious_worship',
+  worship: 'religious_worship',
+  community_hall: 'community_hall',
+  community_halls_grounds: 'community_hall',
+  community_religious: 'community_hall',
+  community: 'community_hall',
+  community_institutions: 'community_hall',
 };
 
 function resolveEntryDepartmentKey(
@@ -91,7 +97,8 @@ function resolveEntryDepartmentKey(
     entry.profile?.department_type ??
       entry.listing.vertical_summary?.department_type,
     (entry.listing.vertical_summary || null) as Record<string, unknown> | null,
-    entry.listing.subcategory
+    entry.listing.subcategory,
+    entry.listing.title
   );
 }
 
@@ -114,7 +121,8 @@ function mapCivicRowToListing(
   const canonicalKey = resolveCanonicalCivicDepartmentKey(
     profile.department_type,
     existingSummary,
-    subcategory
+    subcategory,
+    typeof row.title === 'string' ? row.title : null
   );
   const resolvedPhone = String(
     row.contact_phone || row.phone || primaryHelpline?.phone || ''

@@ -55,6 +55,7 @@ import {
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useAuth } from '@/lib/auth';
+import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { LatLngPoint } from '@/lib/types';
 import {
@@ -101,6 +102,14 @@ export interface EditableBulletinRecord {
   venue_lng?: number | null;
 }
 
+export interface PrelinkedCivicInstitution {
+  id: string;
+  title: string;
+  locality?: string | null;
+  departmentType?: string | null;
+  isPrivilegedDirectPost?: boolean;
+}
+
 export interface BulletinComposerModalProps {
   isOpen?: boolean;
   open?: boolean;
@@ -109,6 +118,7 @@ export interface BulletinComposerModalProps {
   initialMode?: 'compose' | 'plans';
   workspaceMode?: 'advertiser' | 'owner' | 'staff';
   editingBulletin?: EditableBulletinRecord | null;
+  prelinkedCivicInstitution?: PrelinkedCivicInstitution | null;
 }
 
 interface SubscriptionPlanRow {
@@ -323,11 +333,13 @@ export function BulletinComposerModal({
   onPublished,
   initialMode = 'compose',
   editingBulletin = null,
+  prelinkedCivicInstitution = null,
 }: BulletinComposerModalProps) {
   const isMounted = useHydrated();
   const isOpen = Boolean(isOpenProp ?? openProp);
   const { activeHub } = useAppConfig();
   const { user, role } = useAuth();
+  const showToast = useToastNotice();
   const resolvedHubId =
     activeHub?.id && HUB_UUID_RE.test(activeHub.id) ? activeHub.id : null;
   const isAdmin = role === 'admin' || role === 'super_admin';
@@ -348,6 +360,10 @@ export function BulletinComposerModal({
   const [availablePasses, setAvailablePasses] = useState(0);
   const [isTrialEligible, setIsTrialEligible] = useState(false);
   const [userListings, setUserListings] = useState<OwnerListingOption[]>([]);
+  const [linkedCivicInstitutions, setLinkedCivicInstitutions] = useState<
+    PrelinkedCivicInstitution[]
+  >([]);
+  const [officialInstitutionId, setOfficialInstitutionId] = useState('');
 
   // Composer form fields
   const [title, setTitle] = useState('');
@@ -370,6 +386,10 @@ export function BulletinComposerModal({
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const stagedFlyers = useStagedMedia({ preset: 'gallery', maxFiles: 8 });
+  const clearStagedFlyersRef = useRef(stagedFlyers.clearAll);
+  useEffect(() => {
+    clearStagedFlyersRef.current = stagedFlyers.clearAll;
+  }, [stagedFlyers.clearAll]);
   const isUploadingImage = stagedFlyers.isUploading;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -403,7 +423,7 @@ export function BulletinComposerModal({
 
     const resetForm = () => {
       if (cancelled) return;
-      stagedFlyers.clearAll();
+      clearStagedFlyersRef.current();
       const nextMode = editingBulletin ? 'compose' : initialMode;
       setMode(nextMode);
       setFeedback(null);
@@ -482,34 +502,36 @@ export function BulletinComposerModal({
       const defaultExp = new Date(Date.now() + 14 * 86400000)
         .toISOString()
         .slice(0, 10);
+      const prelinkedId = prelinkedCivicInstitution?.id || '';
+      setOfficialInstitutionId(prelinkedId);
       setTitle('');
-      setCategory('announcement');
+      setCategory(prelinkedId ? 'notice' : 'announcement');
       setBodyText('');
       setImageUrls([]);
       setYoutubeUrlInput('');
       setContactPhone(userPhone ? normalizePhoneToE164(userPhone) : '');
       setContactWhatsapp('');
       setContactWebsite('');
-      setLinkedListingId('');
+      setLinkedListingId(prelinkedId);
       setExpiresAtDate(defaultExp);
       setIncludeVenuePin(false);
-      setVenueLabel('');
+      setVenueLabel(prelinkedCivicInstitution?.title || '');
       setVenueCoords(CHURACHANDPUR_FALLBACK_CENTER);
 
       setInitialSnapshot(
         JSON.stringify({
           title: '',
-          category: 'announcement',
+          category: prelinkedId ? 'notice' : 'announcement',
           bodyText: '',
           imageUrls: [],
           youtubeUrlInput: '',
           contactPhone: userPhone ? normalizePhoneToE164(userPhone) : '',
           contactWhatsapp: '',
           contactWebsite: '',
-          linkedListingId: '',
+          linkedListingId: prelinkedId,
           expiresAtDate: defaultExp,
           includeVenuePin: false,
-          venueLabel: '',
+          venueLabel: prelinkedCivicInstitution?.title || '',
           venueCoords: CHURACHANDPUR_FALLBACK_CENTER,
         })
       );
@@ -520,7 +542,14 @@ export function BulletinComposerModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, initialMode, editingBulletin, userPhone, stagedFlyers.clearAll]);
+  }, [
+    isOpen,
+    initialMode,
+    editingBulletin,
+    userPhone,
+    prelinkedCivicInstitution?.id,
+    prelinkedCivicInstitution?.title,
+  ]);
 
   // Hydrate subscription quota, plans, passes, and owner listings
   const loadComposerMeta = useCallback(async () => {
@@ -557,7 +586,7 @@ export function BulletinComposerModal({
         return;
       }
 
-      const [plansRes, summaryRes, passesRes, listingsRes] =
+      const [plansRes, summaryRes, passesRes, listingsRes, civicInstRes] =
         await Promise.allSettled([
           plansReq,
           supabase.rpc('get_advertiser_workspace_summary'),
@@ -574,6 +603,10 @@ export function BulletinComposerModal({
             .in('status', ['published', 'approved'])
             .order('created_at', { ascending: false })
             .limit(20),
+          supabase
+            .from('listing_civic_profiles')
+            .select('listing_id, department_type, listings!inner(id, title, locality)')
+            .contains('authorized_publisher_ids', [user.id]),
         ]);
 
       if (plansRes.status === 'fulfilled' && Array.isArray(plansRes.value.data)) {
@@ -594,6 +627,49 @@ export function BulletinComposerModal({
         Array.isArray(listingsRes.value.data)
       ) {
         setUserListings(listingsRes.value.data as OwnerListingOption[]);
+      }
+
+      const instList: PrelinkedCivicInstitution[] = [];
+      const seenInstIds = new Set<string>();
+      if (prelinkedCivicInstitution?.id) {
+        seenInstIds.add(prelinkedCivicInstitution.id);
+        instList.push(prelinkedCivicInstitution);
+      }
+      if (
+        civicInstRes.status === 'fulfilled' &&
+        !civicInstRes.value.error &&
+        Array.isArray(civicInstRes.value.data)
+      ) {
+        for (const rawRow of civicInstRes.value.data as Array<Record<string, unknown>>) {
+          const joined = Array.isArray(rawRow.listings)
+            ? (rawRow.listings[0] as Record<string, unknown> | undefined)
+            : (rawRow.listings as Record<string, unknown> | null);
+          const id = String(joined?.id || rawRow.listing_id || '');
+          const instTitle = String(joined?.title || '').trim();
+          if (!id || !instTitle || seenInstIds.has(id)) continue;
+          seenInstIds.add(id);
+          instList.push({
+            id,
+            title: instTitle,
+            locality:
+              typeof joined?.locality === 'string' ? joined.locality : null,
+            departmentType:
+              typeof rawRow.department_type === 'string'
+                ? rawRow.department_type
+                : null,
+          });
+        }
+      }
+      setLinkedCivicInstitutions(instList);
+      if (prelinkedCivicInstitution?.id) {
+        setOfficialInstitutionId(prelinkedCivicInstitution.id);
+      } else if (!editingBulletin && instList.length > 0) {
+        setOfficialInstitutionId((prev) => prev || instList[0].id);
+      } else if (editingBulletin?.linked_listing_id) {
+        const match = instList.find(
+          (i) => i.id === editingBulletin.linked_listing_id
+        );
+        if (match) setOfficialInstitutionId(match.id);
       }
 
       if (
@@ -734,7 +810,7 @@ export function BulletinComposerModal({
     } finally {
       setIsLoadingMeta(false);
     }
-  }, [isOpen, user]);
+  }, [isOpen, user, prelinkedCivicInstitution, editingBulletin]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -749,8 +825,27 @@ export function BulletinComposerModal({
     };
   }, [isOpen, loadComposerMeta]);
 
-  // Derived entitlements & remaining quota
   const isPrivileged = Boolean(isAdmin || isSuperAdmin);
+
+  const activeOfficialInstitution = useMemo(() => {
+    if (!officialInstitutionId) return null;
+    return (
+      linkedCivicInstitutions.find((i) => i.id === officialInstitutionId) ||
+      (prelinkedCivicInstitution?.id === officialInstitutionId
+        ? prelinkedCivicInstitution
+        : null)
+    );
+  }, [officialInstitutionId, linkedCivicInstitutions, prelinkedCivicInstitution]);
+
+  const isOfficialInstitutionPost = Boolean(activeOfficialInstitution);
+  const isDirectInstitutionalPublish = Boolean(
+    activeOfficialInstitution?.isPrivilegedDirectPost ||
+      prelinkedCivicInstitution?.isPrivilegedDirectPost ||
+      isPrivileged ||
+      role === 'hub_manager'
+  );
+
+  // Derived entitlements & remaining quota
   const monthlyLimit = isPrivileged ? null : activeSub?.max_monthly_posts ?? 0;
   const activeLimit = isPrivileged ? null : activeSub?.max_active_bulletins ?? 0;
 
@@ -761,12 +856,14 @@ export function BulletinComposerModal({
 
   const hasPlanQuotaToPublish =
     isPrivileged ||
+    isOfficialInstitutionPost ||
     ((monthlyLimit === null || monthlyUsed < monthlyLimit) &&
       (activeLimit === null || activeUsed < activeLimit) &&
       (monthlyLimit === null || monthlyLimit > 0));
 
   const canPublishDirectly = hasPlanQuotaToPublish || availablePasses > 0;
-  const requiresPayPerPublish = !isEditing && !canPublishDirectly;
+  const requiresPayPerPublish =
+    !isEditing && !isOfficialInstitutionPost && !canPublishDirectly;
 
   const rawPlanMaxImages = Math.max(
     0,
@@ -774,13 +871,18 @@ export function BulletinComposerModal({
   );
   const maxImagesAllowed = isPrivileged
     ? 8
-    : requiresPayPerPublish
-      ? Math.max(3, rawPlanMaxImages)
-      : rawPlanMaxImages;
+    : isOfficialInstitutionPost
+      ? Math.max(6, rawPlanMaxImages)
+      : requiresPayPerPublish
+        ? Math.max(3, rawPlanMaxImages)
+        : rawPlanMaxImages;
 
-  // Allow YouTube if privileged, plan includes YouTube, or publishing via Pay-Per (which offers YouTube boost)
+  // Allow YouTube if privileged, official institutional post, plan includes YouTube, or publishing via Pay-Per
   const allowYouTubeInput =
-    isPrivileged || Boolean(activeSub?.allow_youtube) || requiresPayPerPublish;
+    isPrivileged ||
+    isOfficialInstitutionPost ||
+    Boolean(activeSub?.allow_youtube) ||
+    requiresPayPerPublish;
 
   const youtubeParsed = useMemo(
     () => parseStrictYouTubeInput(youtubeUrlInput),
@@ -1037,6 +1139,10 @@ export function BulletinComposerModal({
         ? new Date(`${expiresAtDate}T23:59:59+05:30`).toISOString()
         : new Date(Date.now() + 14 * 86400000).toISOString();
 
+      const resolvedLinkedListingId = activeOfficialInstitution
+        ? activeOfficialInstitution.id
+        : linkedListingId || null;
+
       const basePayload: Record<string, unknown> = {
         title: title.trim(),
         category,
@@ -1045,7 +1151,7 @@ export function BulletinComposerModal({
         image_urls: finalImageUrls,
         youtube_video_id: youtubeParsed.videoId,
         contact_channels: contactChannels,
-        linked_listing_id: linkedListingId || null,
+        linked_listing_id: resolvedLinkedListingId,
         expires_at: expiresIso,
       };
 
@@ -1091,7 +1197,11 @@ export function BulletinComposerModal({
       }
 
       // Create new bulletin
-      const nextStatus = requiresPayPerPublish ? 'pending_payment' : 'published';
+      const nextStatus = requiresPayPerPublish
+        ? 'pending_payment'
+        : isOfficialInstitutionPost && !isDirectInstitutionalPublish
+          ? 'pending_review'
+          : 'published';
       const hubTargetingFields: Record<string, unknown> = resolvedHubId
         ? {
             hub_id: resolvedHubId,
@@ -1102,6 +1212,9 @@ export function BulletinComposerModal({
         ...basePayload,
         ...venueColumns,
         ...hubTargetingFields,
+        ...(isOfficialInstitutionPost && isDirectInstitutionalPublish
+          ? { is_verified: true }
+          : {}),
         author_id: user.id,
         status: nextStatus,
       };
@@ -1133,7 +1246,7 @@ export function BulletinComposerModal({
       }
       if (
         insertRes.error &&
-        requiresPayPerPublish &&
+        (requiresPayPerPublish || nextStatus === 'pending_review') &&
         /status/i.test(insertRes.error.message)
       ) {
         const retryRow = {
@@ -1167,12 +1280,28 @@ export function BulletinComposerModal({
         return;
       }
 
-      // Phase I-1: Ensure follower bell-notification fan-out runs on publish
-      void supabase
-        .rpc('notify_followers_on_bulletin_publish', {
-          p_bulletin_id: String(insertRes.data.id),
-        })
-        .then(() => undefined);
+      if (nextStatus === 'published') {
+        // Phase I-1: Ensure follower bell-notification fan-out runs on publish
+        void supabase
+          .rpc('notify_followers_on_bulletin_publish', {
+            p_bulletin_id: String(insertRes.data.id),
+          })
+          .then(() => undefined);
+      }
+
+      if (isOfficialInstitutionPost && nextStatus === 'pending_review') {
+        showToast({
+          title: 'Official Notice Submitted',
+          text: 'Submitted for Hub Manager approval.',
+          type: 'success',
+        });
+      } else if (isOfficialInstitutionPost) {
+        showToast({
+          title: 'Official Notice Published',
+          text: `Published live for ${activeOfficialInstitution?.title || 'institution'}.`,
+          type: 'success',
+        });
+      }
 
       onPublished?.();
       onClose();
@@ -1316,11 +1445,15 @@ export function BulletinComposerModal({
   ];
 
   const composeCautions = [
-    requiresPayPerPublish
-      ? 'Your current plan quota is exhausted — submitting saves this notice and opens Pay-Per checkout immediately so it goes live once verified.'
-      : activeSub?.auto_verify_bulletins
-        ? 'Auto-Verified via Plan is enabled — your notice publishes directly with a Verified badge.'
-        : 'Notices without plan auto-verification may undergo community moderation review.',
+    isOfficialInstitutionPost
+      ? isDirectInstitutionalPublish
+        ? 'Publishing directly as an Official Institutional Notice (₹0 free) with up to 6 photos and YouTube embed.'
+        : 'Free institutional submission (₹0) — your notice will be sent for Hub Manager approval before appearing live.'
+      : requiresPayPerPublish
+        ? 'Your current plan quota is exhausted — submitting saves this notice and opens Pay-Per checkout immediately so it goes live once verified.'
+        : activeSub?.auto_verify_bulletins
+          ? 'Auto-Verified via Plan is enabled — your notice publishes directly with a Verified badge.'
+          : 'Notices without plan auto-verification may undergo community moderation review.',
   ];
 
   if (!isOpen) return null;
@@ -1331,11 +1464,19 @@ export function BulletinComposerModal({
         <FormModal
           isOpen={isOpen}
           onClose={onClose}
-          title={isEditing ? 'Edit Bulletin Notice' : 'Publish Community Bulletin'}
+          title={
+            isEditing
+              ? 'Edit Bulletin Notice'
+              : isOfficialInstitutionPost
+                ? 'Official Institutional Notice'
+                : 'Publish Community Bulletin'
+          }
           subtitle={
             isEditing
               ? 'Update your notice details, contact channels, YouTube embed, or event venue.'
-              : 'Share local announcements, jobs, events, or promotions on the Churachandpur Bulletin board.'
+              : isOfficialInstitutionPost
+                ? `Post a free verified notice on behalf of ${activeOfficialInstitution?.title}.`
+                : 'Share local announcements, jobs, events, or promotions on the Churachandpur Bulletin board.'
           }
           hints={composeHints}
           cautions={composeCautions}
@@ -1348,27 +1489,42 @@ export function BulletinComposerModal({
           submitLabel={
             isEditing
               ? 'Save Bulletin Changes'
-              : requiresPayPerPublish
-                ? 'Save & Pay-Per Publish'
-                : 'Publish Bulletin'
+              : isOfficialInstitutionPost
+                ? isDirectInstitutionalPublish
+                  ? 'Publish Official Notice'
+                  : 'Submit for Approval'
+                : requiresPayPerPublish
+                  ? 'Save & Pay-Per Publish'
+                  : 'Publish Bulletin'
           }
           confirmSubmitTitle={
             isEditing
               ? 'Save Bulletin Updates?'
-              : requiresPayPerPublish
-                ? 'Save Notice & Open Pay-Per Checkout?'
-                : 'Publish Bulletin Now?'
+              : isOfficialInstitutionPost
+                ? isDirectInstitutionalPublish
+                  ? 'Publish Official Institutional Notice?'
+                  : 'Submit for Hub Manager Approval?'
+                : requiresPayPerPublish
+                  ? 'Save Notice & Open Pay-Per Checkout?'
+                  : 'Publish Bulletin Now?'
           }
           confirmSubmitDescription={
             isEditing
               ? 'Your updated bulletin details will reflect immediately on the live board.'
-              : requiresPayPerPublish
-                ? 'Your notice will be saved cleanly as pending payment, then Pay-Per Checkout will open so you can choose a 3–30 day visibility slab.'
-                : 'Your bulletin will be posted under your active plan quota.'
+              : isOfficialInstitutionPost
+                ? isDirectInstitutionalPublish
+                  ? `This notice will publish immediately under "${activeOfficialInstitution?.title}" for ₹0.`
+                  : `Your notice for "${activeOfficialInstitution?.title}" will be submitted for Hub Manager approval at ₹0.`
+                : requiresPayPerPublish
+                  ? 'Your notice will be saved cleanly as pending payment, then Pay-Per Checkout will open so you can choose a 3–30 day visibility slab.'
+                  : 'Your bulletin will be posted under your active plan quota.'
           }
           confirmSubmitImpact={[
             `Title: ${title.trim() || 'Untitled'}`,
             `Category: ${BULLETIN_CATEGORY_OPTIONS.find((c) => c.value === category)?.label || category}`,
+            ...(isOfficialInstitutionPost && activeOfficialInstitution
+              ? [`Institution: ${activeOfficialInstitution.title} (Free · ₹0)`]
+              : []),
             youtubeParsed.videoId
               ? `YouTube Video ID: ${youtubeParsed.videoId}`
               : 'No video attached',
@@ -1380,7 +1536,7 @@ export function BulletinComposerModal({
           <div className="space-y-4">
             {/* Mode toggle & Monetization Quota Banner */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              {!isEditing && (
+              {!isEditing && !isOfficialInstitutionPost && (
                 <div className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-1">
                   <button
                     type="button"
@@ -1399,17 +1555,73 @@ export function BulletinComposerModal({
                 </div>
               )}
 
-              {activeSub?.auto_verify_bulletins && (
+              {(activeSub?.auto_verify_bulletins || isOfficialInstitutionPost) && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>Auto-Verified via Plan</span>
+                  <span>
+                    {isOfficialInstitutionPost
+                      ? 'Official Institutional Access'
+                      : 'Auto-Verified via Plan'}
+                  </span>
                 </span>
               )}
             </div>
 
-            {/* Plan Quota vs Pay-Per Status Banner */}
+            {/* Official Institution Picker (Shown for Hub Managers direct post or linked representatives) */}
+            {linkedCivicInstitutions.length > 0 && !isEditing && (
+              <div>
+                <CustomSelectModal
+                  id="bulletin-official-institution"
+                  label="Official Institution"
+                  value={officialInstitutionId}
+                  disabled={Boolean(prelinkedCivicInstitution?.isPrivilegedDirectPost)}
+                  onChange={(val) => {
+                    setOfficialInstitutionId(val);
+                    setLinkedListingId(val || '');
+                  }}
+                  options={[
+                    ...(prelinkedCivicInstitution?.isPrivilegedDirectPost
+                      ? []
+                      : [
+                          {
+                            value: '',
+                            label: 'None (Personal / Commercial Notice)',
+                            description: 'Publish under your personal Advertiser quota',
+                          },
+                        ]),
+                    ...linkedCivicInstitutions.map((inst) => ({
+                      value: inst.id,
+                      label: `${inst.title}${inst.locality ? ` · ${inst.locality}` : ''}`,
+                      description: 'Official Institutional Notice (Free · ₹0)',
+                    })),
+                  ]}
+                  placeholder="Select official institution…"
+                  testId="bulletin-official-institution-select"
+                />
+              </div>
+            )}
+
+            {/* Plan Quota vs Official Institution vs Pay-Per Status Banner */}
             {isLoadingMeta ? (
               <div className="dd-shimmer h-14 w-full rounded-xl" />
+            ) : isOfficialInstitutionPost && activeOfficialInstitution ? (
+              <div
+                data-testid="bulletin-composer-official-banner"
+                className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-xs flex items-start gap-2.5 text-[var(--ps-text)]"
+              >
+                <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-emerald-800 dark:text-emerald-200">
+                    Official Institutional Notice (Free · ₹0) —{' '}
+                    {activeOfficialInstitution.title}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                    {isDirectInstitutionalPublish
+                      ? 'Up to 6 photos & YouTube embeds included free. Publishes directly to the public board.'
+                      : 'Up to 6 photos & YouTube embeds included free. Sent to your Hub Manager for quick approval before going live.'}
+                  </p>
+                </div>
+              </div>
             ) : (
               <div
                 data-testid="bulletin-composer-quota-banner"
@@ -1835,8 +2047,8 @@ export function BulletinComposerModal({
               </div>
             </div>
 
-            {/* Linked Business Listing (Optional) — CustomSelectModal (ZERO native select); shown ONLY when user owns >= 1 active listing */}
-            {userListings.length > 0 && (
+            {/* Linked Business Listing (Optional) — shown ONLY when user owns >= 1 listing and not posting for an official institution */}
+            {userListings.length > 0 && !isOfficialInstitutionPost && (
               <div>
                 <CustomSelectModal
                   id="bulletin-linked-listing"

@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BarChart3,
   Briefcase,
+  Building2,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -169,6 +170,14 @@ export function AdvertiserWorkspace() {
     []
   );
   const [passHistory, setPassHistory] = useState<PayPerPassHistoryRow[]>([]);
+  const [linkedInstitutions, setLinkedInstitutions] = useState<
+    Array<{
+      id: string;
+      title: string;
+      locality?: string | null;
+      department_type?: string | null;
+    }>
+  >([]);
 
   // Plan checkout / trial state
   const [startingTrialPlanId, setStartingTrialPlanId] = useState<string | null>(
@@ -209,6 +218,7 @@ export function AdvertiserWorkspace() {
         bulletinsRes,
         ownedListingsRes,
         partnerAppsRes,
+        linkedCivicInstRes,
       ] = await Promise.allSettled([
         supabase.rpc('get_advertiser_workspace_summary'),
         supabase
@@ -259,7 +269,43 @@ export function AdvertiserWorkspace() {
           .select('application_type')
           .eq('applicant_id', user.id)
           .eq('status', 'approved'),
+        supabase
+          .from('listing_civic_profiles')
+          .select('listing_id, department_type, listings!inner(id, title, locality)')
+          .contains('authorized_publisher_ids', [user.id]),
       ]);
+
+      // Linked Civic Institutions (Authorized Free Representative)
+      const nextInsts: Array<{
+        id: string;
+        title: string;
+        locality?: string | null;
+        department_type?: string | null;
+      }> = [];
+      if (
+        linkedCivicInstRes.status === 'fulfilled' &&
+        !linkedCivicInstRes.value.error &&
+        Array.isArray(linkedCivicInstRes.value.data)
+      ) {
+        for (const r of linkedCivicInstRes.value.data as Array<Record<string, unknown>>) {
+          const joined = Array.isArray(r.listings)
+            ? (r.listings[0] as Record<string, unknown> | undefined)
+            : (r.listings as Record<string, unknown> | null);
+          const id = String(joined?.id || r.listing_id || '');
+          const instTitle = String(joined?.title || '').trim();
+          if (id && instTitle) {
+            nextInsts.push({
+              id,
+              title: instTitle,
+              locality:
+                typeof joined?.locality === 'string' ? joined.locality : null,
+              department_type:
+                typeof r.department_type === 'string' ? r.department_type : null,
+            });
+          }
+        }
+      }
+      setLinkedInstitutions(nextInsts);
 
       // 1. Check whether user already holds the Owner hat (to hide cross-track card)
       const ownedCount =
@@ -901,9 +947,15 @@ export function AdvertiserWorkspace() {
           <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-2 text-xs">
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                Active Plan
+                {linkedInstitutions.length > 0 && activeSub.is_default_free
+                  ? 'Institutional Access'
+                  : 'Active Plan'}
               </span>
-              {activeSub.is_trial ? (
+              {linkedInstitutions.length > 0 && activeSub.is_default_free ? (
+                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  Free · ₹0
+                </span>
+              ) : activeSub.is_trial ? (
                 <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
                   Trial
                 </span>
@@ -914,12 +966,16 @@ export function AdvertiserWorkspace() {
               ) : null}
             </div>
             <div className="font-extrabold text-[var(--ps-text)] truncate">
-              {activeSub.plan_name}
+              {linkedInstitutions.length > 0 && activeSub.is_default_free
+                ? 'Official Institutional Rep'
+                : activeSub.plan_name}
             </div>
             <div className="text-[11px] text-[var(--ps-text-muted)]">
-              {isPrivileged
-                ? 'Unlimited monthly & active quota'
-                : `${monthlyRemaining ?? 0} of ${quota.monthly_limit} monthly left · ${activeRemaining ?? 0} active free`}
+              {linkedInstitutions.length > 0 && activeSub.is_default_free
+                ? `${linkedInstitutions.length} linked institution${linkedInstitutions.length === 1 ? '' : 's'} · 6 photos & YouTube`
+                : isPrivileged
+                  ? 'Unlimited monthly & active quota'
+                  : `${monthlyRemaining ?? 0} of ${quota.monthly_limit} monthly left · ${activeRemaining ?? 0} active free`}
             </div>
             <Link
               href="/pricing?role=advertiser"
@@ -981,6 +1037,43 @@ export function AdvertiserWorkspace() {
               data-testid="advertiser-section-overview"
               className="space-y-4"
             >
+              {/* Linked Institutional Representative Banner */}
+              {linkedInstitutions.length > 0 && (
+                <div
+                  data-testid="advertiser-linked-institutions-banner"
+                  className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                      <Building2 className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800 dark:text-emerald-200">
+                          <ShieldCheck className="h-3 w-3" />
+                          <span>Verified Institutional Representative (Free · ₹0)</span>
+                        </span>
+                      </div>
+                      <h3 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
+                        Representing:{' '}
+                        {linkedInstitutions.map((i) => i.title).join(', ')}
+                      </h3>
+                      <p className="text-xs text-[var(--ps-text-muted)]">
+                        You can submit official bulletins with up to 6 photos and YouTube embeds at zero cost. Notices go live once approved by your Hub Manager.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={triggerPublishBulletin}
+                    className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Post Official Notice</span>
+                  </button>
+                </div>
+              )}
+
               {/* Live Plan / Trial Banner Card */}
               <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-2xs space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -988,7 +1081,11 @@ export function AdvertiserWorkspace() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ps-accent-soft)] px-2.5 py-0.5 text-[11px] font-extrabold text-[var(--ps-accent)]">
                         <Crown className="h-3.5 w-3.5" />
-                        <span>{activeSub.plan_name}</span>
+                        <span>
+                          {linkedInstitutions.length > 0 && activeSub.is_default_free
+                            ? 'Official Institutional Access'
+                            : activeSub.plan_name}
+                        </span>
                       </span>
                       {activeSub.is_trial && (
                         <span className="rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
@@ -1020,7 +1117,9 @@ export function AdvertiserWorkspace() {
                     </h2>
                     <p className="text-xs text-[var(--ps-text-muted)]">
                       {activeSub.is_default_free
-                        ? 'You are on the Default Free Tier. Activate an Advertiser plan or publish single notices anytime with Pay-Per passes.'
+                        ? linkedInstitutions.length > 0
+                          ? 'Your account holds Verified Institutional Publisher privileges for free official notices. You can also purchase commercial Advertiser plans or Pay-Per passes anytime.'
+                          : 'You are on the Default Free Tier. Activate an Advertiser plan or publish single notices anytime with Pay-Per passes.'
                         : `Your ${activeSub.plan_name} includes up to ${quota.monthly_limit} monthly notices, ${quota.active_limit} simultaneous active notices, and up to ${quota.max_images_per_post} images per notice.`}
                     </p>
                   </div>
@@ -1287,6 +1386,7 @@ export function AdvertiserWorkspace() {
             <div data-testid="advertiser-section-bulletins">
               <SharedBulletinManager
                 mode="advertiser"
+                linkedCivicInstitutions={linkedInstitutions}
                 externalComposerOpen={openComposerRequest}
                 onExternalComposerClose={handleExternalComposerClose}
                 onDataChanged={handleBulletinsDataChanged}

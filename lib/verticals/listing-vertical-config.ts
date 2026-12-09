@@ -214,7 +214,8 @@ const CIVIC_DEPARTMENT_EYEBROWS: Record<string, string> = {
   government_office: 'Government Office',
   utility_power_water: 'Power & Water Utility',
   public_transport_hub: 'Transport Hub',
-  community_religious: 'Community & Religious',
+  religious_worship: 'Church & Place of Worship',
+  community_hall: 'Community Hall & Ground',
   education_public: 'Public Education',
 };
 

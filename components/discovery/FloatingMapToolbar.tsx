@@ -22,13 +22,11 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
-  Minus,
   Moon,
   Move,
   Package,
   Palette,
   PenTool,
-  Plus,
   Printer,
   Ruler,
   ShoppingBag,
@@ -145,16 +143,11 @@ interface FloatingMapToolbarProps {
   drawnShapesCount: number;
   isFullscreenMap: boolean;
   onToggleFullscreenMap: () => void;
-  onRecenter: () => void;
   onLocateMe: () => void;
   isLocating?: boolean;
   hasCustomDefaultCenter?: boolean;
-  onZoomIn: () => void;
-  onZoomOut: () => void;
   mobileBottomOffsetClass?: string;
   mobileSheetState?: MobileSheetState;
-  showCivicPins?: boolean;
-  onToggleCivicPins?: () => void;
   verifiedBoostedOnly?: boolean;
   onToggleVerifiedBoostedOnly?: () => void;
   selectedVertical?: string;
@@ -192,12 +185,9 @@ export function FloatingMapToolbar({
   drawnShapesCount,
   isFullscreenMap,
   onToggleFullscreenMap,
-  onRecenter,
   onLocateMe,
   isLocating = false,
   hasCustomDefaultCenter = false,
-  onZoomIn,
-  onZoomOut,
   mobileSheetState = 'partial',
   isMobileLandscape = false,
   isSplitScreen = false,
@@ -208,8 +198,6 @@ export function FloatingMapToolbar({
   onPositionChange,
   isPickNDropOpen = false,
   onTogglePickNDrop,
-  showCivicPins = true,
-  onToggleCivicPins,
   verifiedBoostedOnly = false,
   onToggleVerifiedBoostedOnly,
   selectedVertical = 'all',
@@ -1084,47 +1072,6 @@ export function FloatingMapToolbar({
             >
               <Info className={toolbarIconClass} />
             </button>
-
-            {!simpleMode && (
-              <>
-                {/* Divider */}
-                <div
-                  className={
-                    isHorizontalLayout
-                      ? 'w-px h-4 bg-[var(--ps-border)] mx-0.5 shrink-0'
-                      : forceCompactMobileRow
-                        ? 'w-px h-4 mx-0.5 lg:w-4 lg:h-px lg:mx-0 lg:my-0.5 bg-[var(--ps-border)] shrink-0'
-                        : 'h-px w-4 bg-[var(--ps-border)] my-0.5 shrink-0'
-                  }
-                />
-
-                {/* Zoom In */}
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={onZoomIn}
-                  title="Zoom in"
-                  aria-label="Zoom in"
-                  data-testid="map-toolbar-zoom-in-btn"
-                  className={`${btnSizeClass} text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]`}
-                >
-                  <Plus className={toolbarIconClass} />
-                </button>
-
-                {/* Zoom Out */}
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={onZoomOut}
-                  title="Zoom out"
-                  aria-label="Zoom out"
-                  data-testid="map-toolbar-zoom-out-btn"
-                  className={`${btnSizeClass} text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]`}
-                >
-                  <Minus className={toolbarIconClass} />
-                </button>
-              </>
-            )}
           </div>
 
           {/* ZONE 3: Pinned Collapse Chevron (STRICTLY outside scrollable region so always visible) */}
@@ -1386,39 +1333,14 @@ export function FloatingMapToolbar({
             );
           })}
 
-          {(onToggleCivicPins || onToggleVerifiedBoostedOnly) && (
+          {(onToggleVerifiedBoostedOnly ||
+            onToggleHideOtherVerticalPins ||
+            onToggleHideAllListingPins ||
+            onToggleShowCustomUserMarkers) && (
             <div className="pt-2 mt-1.5 border-t border-[var(--ps-border)] space-y-1">
               <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                 Pin Layers
               </div>
-              {onToggleCivicPins && (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={showCivicPins}
-                  data-testid="map-layer-civic-toggle"
-                  onClick={onToggleCivicPins}
-                  className={`w-full h-8 px-2.5 rounded-xl text-left font-semibold flex items-center justify-between transition-colors cursor-pointer ${
-                    showCivicPins
-                      ? 'bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] border border-[var(--ps-accent)]/35'
-                      : 'text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)]'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Landmark className="w-3.5 h-3.5 shrink-0" />
-                    <span>Public &amp; Govt</span>
-                  </span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                      showCivicPins
-                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-                    }`}
-                  >
-                    {showCivicPins ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-              )}
               {onToggleVerifiedBoostedOnly && (
                 <button
                   type="button"

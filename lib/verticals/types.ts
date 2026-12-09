@@ -35,7 +35,8 @@ export const CANONICAL_CIVIC_DEPARTMENT_KEYS = [
   'utility_power_water',
   'public_transport_hub',
   'bank_post',
-  'community_religious',
+  'religious_worship',
+  'community_hall',
 ] as const;
 
 export type CanonicalCivicDepartmentKey =
@@ -110,13 +111,21 @@ export const CANONICAL_CIVIC_DEPARTMENT_META: Record<
     categorySlug: 'banks_post_offices',
     subcategoryLabel: 'Banks & Post Offices',
   },
-  community_religious: {
-    key: 'community_religious',
+  religious_worship: {
+    key: 'religious_worship',
     dbDepartmentType: 'community_religious',
-    label: 'Community Halls & Institutions',
-    shortLabel: 'Community Institutions',
-    categorySlug: 'community_institutions',
-    subcategoryLabel: 'Community Institutions',
+    label: 'Churches & Places of Worship',
+    shortLabel: 'Churches & Worship',
+    categorySlug: 'churches_places_of_worship',
+    subcategoryLabel: 'Churches & Places of Worship',
+  },
+  community_hall: {
+    key: 'community_hall',
+    dbDepartmentType: 'community_religious',
+    label: 'Community Halls & Public Grounds',
+    shortLabel: 'Community Halls & Grounds',
+    categorySlug: 'community_halls_grounds',
+    subcategoryLabel: 'Community Halls & Grounds',
   },
 };
 
@@ -134,6 +143,24 @@ export function normalizeCivicDepartmentKey(
     return 'bank_post';
   }
   if (
+    val === 'religious_worship' ||
+    val === 'churches_places_of_worship' ||
+    val === 'church' ||
+    val === 'worship' ||
+    val === 'place_of_worship'
+  ) {
+    return 'religious_worship';
+  }
+  if (
+    val === 'community_hall' ||
+    val === 'community_halls_grounds' ||
+    val === 'community_religious' ||
+    val === 'community' ||
+    val === 'community_institutions'
+  ) {
+    return 'community_hall';
+  }
+  if (
     (CANONICAL_CIVIC_DEPARTMENT_KEYS as readonly string[]).includes(val)
   ) {
     return val as CanonicalCivicDepartmentKey;
@@ -146,10 +173,14 @@ export function toDbCivicDepartmentType(raw: unknown): CivicDepartmentType {
   return CANONICAL_CIVIC_DEPARTMENT_META[canonical].dbDepartmentType;
 }
 
+const WORSHIP_KEYWORD_RE =
+  /\b(church|chapel|temple|mosque|parish|worship|cathedral|synagogue|gurudwara|ebcc|baptist|presbyterian|pentecostal|catholic|shrine|mission)\b/i;
+
 export function resolveCanonicalCivicDepartmentKey(
   dbDepartmentType: unknown,
   verticalSummary?: Record<string, unknown> | null,
-  subcategory?: string | null
+  subcategory?: string | null,
+  title?: string | null
 ): CanonicalCivicDepartmentKey {
   const summaryKey = verticalSummary?.civic_department_key;
   if (typeof summaryKey === 'string' && summaryKey.trim()) {
@@ -162,6 +193,24 @@ export function resolveCanonicalCivicDepartmentKey(
     subLower.includes('atm')
   ) {
     return 'bank_post';
+  }
+  if (WORSHIP_KEYWORD_RE.test(subLower)) {
+    return 'religious_worship';
+  }
+  if (
+    subLower.includes('community hall') ||
+    subLower.includes('public ground') ||
+    subLower.includes('community centre') ||
+    subLower.includes('community center')
+  ) {
+    return 'community_hall';
+  }
+  const dbDeptStr = String(dbDepartmentType || '').trim().toLowerCase();
+  if (dbDeptStr === 'community_religious') {
+    if (title && WORSHIP_KEYWORD_RE.test(title)) {
+      return 'religious_worship';
+    }
+    return 'community_hall';
   }
   return normalizeCivicDepartmentKey(dbDepartmentType);
 }
@@ -226,6 +275,14 @@ export interface CivicDocumentChecklist {
   processing_time?: string | null;
 }
 
+export interface CivicAuthorizedPublisherSummary {
+  id: string;
+  full_name: string | null;
+  username: string | null;
+  phone: string | null;
+  avatar_url?: string | null;
+}
+
 export interface ListingCivicProfile {
   listing_id: string;
   hub_id: string;
@@ -241,6 +298,8 @@ export interface ListingCivicProfile {
   show_nearby_print_helper: boolean;
   last_verified_at: string | null;
   last_verified_by: string | null;
+  authorized_publisher_ids?: string[] | null;
+  authorized_publishers?: CivicAuthorizedPublisherSummary[];
   created_at?: string;
   updated_at?: string;
 }

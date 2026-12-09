@@ -334,6 +334,7 @@ export async function resolveServerWorkspaceContext(
     advertiserBulletinsRes,
     partnerAppsRes,
     activeSubsRes,
+    linkedCivicRes,
   ] = await withAuthTimeout(
     Promise.allSettled([
       activeClient
@@ -359,8 +360,13 @@ export async function resolveServerWorkspaceContext(
         .eq('user_id', user.id)
         .in('status', ['active', 'trialing'])
         .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`),
+      activeClient
+        .from('listing_civic_profiles')
+        .select('listing_id', { count: 'exact', head: true })
+        .contains('authorized_publisher_ids', [user.id]),
     ]),
     [
+      { status: 'rejected', reason: 'timeout' },
       { status: 'rejected', reason: 'timeout' },
       { status: 'rejected', reason: 'timeout' },
       { status: 'rejected', reason: 'timeout' },
@@ -372,6 +378,7 @@ export async function resolveServerWorkspaceContext(
       PromiseSettledResult<{ count: number | null; error: unknown }>,
       PromiseSettledResult<{ data: unknown; error: unknown }>,
       PromiseSettledResult<{ data: unknown; error: unknown }>,
+      PromiseSettledResult<{ count: number | null; error: unknown }>,
     ],
     defaultTimeoutMs
   );
@@ -476,6 +483,10 @@ export async function resolveServerWorkspaceContext(
   const bulletinsCount =
     advertiserBulletinsRes.status === 'fulfilled'
       ? Number(advertiserBulletinsRes.value.count ?? 0)
+      : 0;
+  const linkedCivicCount =
+    linkedCivicRes.status === 'fulfilled' && !linkedCivicRes.value.error
+      ? Number(linkedCivicRes.value.count ?? 0)
       : 0;
 
   const approvedPartnerTracks = new Set<string>();
@@ -601,6 +612,7 @@ export async function resolveServerWorkspaceContext(
       hasApprovedAdvertiserPartner ||
       hasActiveAdvertiserSubscription ||
       bulletinsCount > 0 ||
+      linkedCivicCount > 0 ||
       isEffectiveAdmin
     ) {
       authorizedHats.push('advertiser');

@@ -184,6 +184,7 @@ interface OperationalHatsSummary {
   has_active_advertiser_sub?: boolean;
   has_active_owner_sub?: boolean;
   authored_bulletins_count?: number;
+  has_linked_civic_institution?: boolean;
 }
 
 const DESKTOP_PUBLIC_NAV_ITEMS: Array<{
@@ -783,7 +784,7 @@ export function Header({
       }
       try {
         const nowIso = new Date().toISOString();
-        const [hatsRes, appsRes, subsRes, bulRes] = await Promise.allSettled([
+        const [hatsRes, appsRes, subsRes, bulRes, civicRepRes] = await Promise.allSettled([
           supabase.rpc('get_user_operational_hats', {
             p_user_id: activeUserId,
           }),
@@ -804,6 +805,10 @@ export function Header({
             .from('bulletins')
             .select('id', { count: 'exact', head: true })
             .eq('author_id', activeUserId),
+          supabase
+            .from('listing_civic_profiles')
+            .select('listing_id', { count: 'exact', head: true })
+            .contains('authorized_publisher_ids', [activeUserId]),
         ]);
         if (!active) return;
 
@@ -889,6 +894,10 @@ export function Header({
 
         const authoredBulletinsCount =
           bulRes.status === 'fulfilled' ? Number(bulRes.value.count ?? 0) : 0;
+        const hasLinkedCivicInstitution =
+          civicRepRes.status === 'fulfilled' && !civicRepRes.value.error
+            ? Number(civicRepRes.value.count ?? 0) > 0
+            : false;
 
         hatsCacheUserRef.current = cacheKey;
         setOperationalHats({
@@ -912,6 +921,7 @@ export function Header({
           has_active_advertiser_sub: hasActiveAdvertiserSub,
           has_active_owner_sub: hasActiveOwnerSub,
           authored_bulletins_count: authoredBulletinsCount,
+          has_linked_civic_institution: hasLinkedCivicInstitution,
         });
       } catch {
         // Non-blocking fallback to effectiveRole
@@ -963,6 +973,7 @@ export function Header({
       effectiveRole === 'advertiser' ||
       Boolean(operationalHats?.has_approved_advertiser_app) ||
       Boolean(operationalHats?.has_active_advertiser_sub) ||
+      Boolean(operationalHats?.has_linked_civic_institution) ||
       (operationalHats?.authored_bulletins_count ?? 0) > 0 ||
       hasMasterControlHat);
   const hasMediatorHat =
