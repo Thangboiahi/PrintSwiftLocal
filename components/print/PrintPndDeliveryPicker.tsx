@@ -572,9 +572,11 @@ export function PrintPndDeliveryPicker({
       <div className="relative h-52 sm:h-60 w-full overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)]">
         {apiKeyAvailable ? (
           <GoogleMap
+            key={`pnd-picker-${mapId}-${effectiveCloudConfig.variant}`}
             id={`pnd-picker-${mapId}`}
             defaultCenter={dropoffCoords}
             defaultZoom={15}
+            mapTypeId={effectiveCloudConfig.mapTypeId}
             styles={effectiveCloudConfig.clientStyles}
             backgroundColor={effectiveCloudConfig.backgroundColor}
             gestureHandling="greedy"

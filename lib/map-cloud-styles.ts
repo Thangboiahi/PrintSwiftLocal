@@ -496,7 +496,7 @@ export function resolveCloudMapConfiguration(params: {
 
   const isFallbackDemoMapId = effectiveMapId === DEFAULT_FALLBACK_MAP_ID;
   const clientStyles = getDDoodleMapStyles(variant);
-  const useClientStyles = isFallbackDemoMapId && mapTypeId === 'roadmap';
+  const useClientStyles = mapTypeId === 'roadmap';
 
   return {
     mapId: effectiveMapId,

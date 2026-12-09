@@ -1,29 +1,34 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
-  Ambulance,
   Clock,
-  Flame,
   HeartPulse,
   Landmark,
   MapPin,
+  MessageCircle,
   Phone,
-  PhoneCall,
   RefreshCw,
   Search,
-  ShieldAlert,
   WifiOff,
   X,
 } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { ExploreListSkeleton } from '@/components/shared/Skeletons';
+import { DynamicLucideIcon } from '@/components/ui/DynamicLucideIcon';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { CivicMapCard } from '@/components/verticals/civic/CivicMapCard';
 import { CivicSummaryModal } from '@/components/verticals/civic/CivicSummaryModal';
+import {
+  collectCategorySubtree,
+  DEFAULT_CIVIC_QUICK_DIALS,
+  normalizeCivicQuickDials,
+  type CivicQuickDialItem,
+  type NestedCategoryNode,
+} from '@/lib/config/types';
 import {
   formatLocalityBreadcrumb,
   matchesLocalityFilter,
@@ -40,6 +45,7 @@ import {
 import { useAppStore } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
+import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
 import {
   CANONICAL_CIVIC_DEPARTMENT_KEYS,
   normalizeCivicDepartmentKey,
@@ -49,31 +55,26 @@ import {
   type ListingCivicProfile,
 } from '@/lib/verticals/types';
 
-type CivicFilterKey = 'all' | CanonicalCivicDepartmentKey;
-
 interface CivicDirectoryEntry {
   listing: Listing;
   profile: ListingCivicProfile | null;
 }
 
-const EMERGENCY_QUICK_DIALS = [
-  { label: '112 Emergency', dial: '112', icon: PhoneCall, urgent: true },
-  { label: '100 Police', dial: '100', icon: ShieldAlert, urgent: false },
-  { label: '101 Fire', dial: '101', icon: Flame, urgent: false },
-  { label: '108 Ambulance', dial: '108', icon: Ambulance, urgent: false },
-] as const;
-
-const QUERY_CATEGORY_ALIASES: Record<string, CanonicalCivicDepartmentKey> = {
+const SLUG_TO_CANONICAL_DEPT: Record<string, CanonicalCivicDepartmentKey> = {
   emergency_medical: 'emergency_medical',
   hospitals_emergency: 'emergency_medical',
+  emergency_hospitals: 'emergency_medical',
   police_fire: 'police_fire',
+  police_fire_rescue: 'police_fire',
   government_office: 'government_office',
   government_offices: 'government_office',
+  govt_civic_offices: 'government_office',
   education_public: 'education_public',
   public_education: 'education_public',
   schools_colleges: 'education_public',
   utility_power_water: 'utility_power_water',
   power_water_utilities: 'utility_power_water',
+  utilities_power_water: 'utility_power_water',
   public_transport_hub: 'public_transport_hub',
   public_transport: 'public_transport_hub',
   public_transport_stands: 'public_transport_hub',
@@ -89,6 +90,60 @@ const QUERY_CATEGORY_ALIASES: Record<string, CanonicalCivicDepartmentKey> = {
   community: 'community_hall',
   community_institutions: 'community_hall',
 };
+
+const QUERY_ALIASES_TO_L2_SLUG: Record<string, string> = {
+  emergency_medical: 'hospitals_emergency',
+  hospitals_emergency: 'hospitals_emergency',
+  emergency_hospitals: 'hospitals_emergency',
+  police_fire: 'police_fire',
+  government_office: 'government_offices',
+  government_offices: 'government_offices',
+  education_public: 'schools_colleges',
+  public_education: 'schools_colleges',
+  schools_colleges: 'schools_colleges',
+  utility_power_water: 'power_water_utilities',
+  power_water_utilities: 'power_water_utilities',
+  public_transport_hub: 'public_transport_stands',
+  public_transport: 'public_transport_stands',
+  public_transport_stands: 'public_transport_stands',
+  bank_post: 'banks_post_offices',
+  banks_post_offices: 'banks_post_offices',
+  religious_worship: 'churches_places_of_worship',
+  churches_places_of_worship: 'churches_places_of_worship',
+  church: 'churches',
+  worship: 'churches_places_of_worship',
+  community_hall: 'community_halls_grounds',
+  community_halls_grounds: 'community_halls_grounds',
+  community_religious: 'community_halls_grounds',
+  community: 'community_halls_grounds',
+  community_institutions: 'community_halls_grounds',
+};
+
+function buildFallbackCivicL2Nodes(): NestedCategoryNode[] {
+  return CANONICAL_CIVIC_DEPARTMENT_KEYS.map((deptKey, idx) => {
+    const theme = CIVIC_DEPARTMENT_PIN_THEME[deptKey];
+    const slug = QUERY_ALIASES_TO_L2_SLUG[deptKey] || deptKey;
+    return {
+      id: `fallback-civic-${deptKey}`,
+      entity_type: 'listing',
+      root_key: 'public_civic',
+      parent_id: 'fallback-civic-root',
+      depth: 2,
+      path_ids: ['fallback-civic-root', `fallback-civic-${deptKey}`],
+      is_system_root: false,
+      slug,
+      display_name: theme.shortLabel,
+      description: null,
+      icon: theme.iconKey,
+      color_hex: theme.colorHex,
+      icon_key: theme.iconKey,
+      accent_color: theme.colorHex,
+      sort_order: (idx + 1) * 10,
+      is_active: true,
+      children: [],
+    };
+  });
+}
 
 function resolveEntryDepartmentKey(
   entry: CivicDirectoryEntry
@@ -252,7 +307,8 @@ function hydrateOfflineCivicRecords(
 
 export function CivicDirectoryPageClient() {
   const router = useRouter();
-  const { activeHub, hubLocalities } = useAppConfig();
+  const { activeHub, hubLocalities, categoriesFlat, categoriesByEntity } =
+    useAppConfig();
   const activeHubId = activeHub?.id || '';
   const activeHubName = activeHub?.name || 'Churachandpur';
   const activeHubSlug = activeHub?.slug || 'churachandpur';
@@ -261,18 +317,183 @@ export function CivicDirectoryPageClient() {
   const { isSaved, toggleSave } = useSavedInterests();
 
   const [entries, setEntries] = useState<CivicDirectoryEntry[]>([]);
+  const [offlineQuickDials, setOfflineQuickDials] = useState<
+    CivicQuickDialItem[] | null
+  >(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [isServingOfflineCache, setIsServingOfflineCache] =
     useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [departmentFilter, setDepartmentFilter] =
-    useState<CivicFilterKey>('all');
+  const [selectedL2Id, setSelectedL2Id] = useState<string>('all');
+  const [selectedL3Id, setSelectedL3Id] = useState<string>('all');
   const [selectedLocality, setSelectedLocality] = useState<string>('all');
   const [only24x7, setOnly24x7] = useState<boolean>(false);
   const [selectedEntry, setSelectedEntry] =
     useState<CivicDirectoryEntry | null>(null);
+  const hydratedQueryRef = useRef(false);
+
+  // Build active dynamic L2/L3 civic category hierarchy from Platform Builder
+  const { l2Categories, l3ByParentId, categoryById, categoryBySlug, deprecatedCivicIds } =
+    useMemo(() => {
+      const flatListings = (categoriesFlat || []).filter(
+        (n) => n.entity_type === 'listing'
+      );
+      const idMap = new Map<string, NestedCategoryNode>();
+      const slugMap = new Map<string, NestedCategoryNode>();
+      for (const node of flatListings) {
+        idMap.set(node.id, node);
+        slugMap.set(node.slug.toLowerCase(), node);
+      }
+
+      const civicRoot =
+        (categoriesByEntity?.listing || []).find(
+          (n) => n.root_key === 'public_civic' || n.slug === 'public_civic'
+        ) ||
+        flatListings.find(
+          (n) => n.slug === 'public_civic' || n.root_key === 'public_civic'
+        ) ||
+        null;
+
+      const legacyUmbrellaNode = flatListings.find(
+        (n) => n.slug === 'public_govt_services'
+      );
+      const deprecatedIds = new Set<string>();
+      if (civicRoot?.id) deprecatedIds.add(civicRoot.id);
+      if (legacyUmbrellaNode?.id) deprecatedIds.add(legacyUmbrellaNode.id);
+
+      const activeTreeChildren = (civicRoot?.children || []).filter(
+        (c) => c.is_active !== false
+      );
+
+      let rawL2: NestedCategoryNode[] = [];
+      if (activeTreeChildren.length > 0) {
+        if (
+          activeTreeChildren.length === 1 &&
+          activeTreeChildren[0].slug === 'public_govt_services' &&
+          (activeTreeChildren[0].children || []).some(
+            (gc) => gc.is_active !== false
+          )
+        ) {
+          // Legacy 3-level umbrella fallback if DB seeder has not flattened L2 yet
+          rawL2 = (activeTreeChildren[0].children || []).filter(
+            (gc) => gc.is_active !== false
+          );
+        } else {
+          rawL2 = activeTreeChildren.filter(
+            (c) => c.slug !== 'public_govt_services'
+          );
+        }
+      } else {
+        rawL2 = flatListings.filter(
+          (n) =>
+            n.is_active !== false &&
+            !n.is_system_root &&
+            n.slug !== 'public_govt_services' &&
+            n.root_key === 'public_civic' &&
+            n.depth === 2
+        );
+      }
+
+      const sortedL2 =
+        rawL2.length > 0
+          ? [...rawL2].sort(
+              (a, b) =>
+                a.sort_order - b.sort_order ||
+                a.display_name.localeCompare(b.display_name)
+            )
+          : buildFallbackCivicL2Nodes();
+
+      const l3Map = new Map<string, NestedCategoryNode[]>();
+      for (const l2 of sortedL2) {
+        const directChildren = (l2.children || []).filter(
+          (c) => c.is_active !== false
+        );
+        const kids =
+          directChildren.length > 0
+            ? [...directChildren].sort(
+                (a, b) =>
+                  a.sort_order - b.sort_order ||
+                  a.display_name.localeCompare(b.display_name)
+              )
+            : flatListings
+                .filter(
+                  (n) => n.is_active !== false && n.parent_id === l2.id
+                )
+                .sort(
+                  (a, b) =>
+                    a.sort_order - b.sort_order ||
+                    a.display_name.localeCompare(b.display_name)
+                );
+        l3Map.set(l2.id, kids);
+      }
+
+      return {
+        l2Categories: sortedL2,
+        l3ByParentId: l3Map,
+        categoryById: idMap,
+        categoryBySlug: slugMap,
+        deprecatedCivicIds: deprecatedIds,
+      };
+    }, [categoriesByEntity, categoriesFlat]);
+
+  const subtreeIdsByNodeId = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    const allNodes = [...l2Categories];
+    for (const kids of l3ByParentId.values()) {
+      allNodes.push(...kids);
+    }
+    for (const node of allNodes) {
+      if (node.id.startsWith('fallback-civic-')) {
+        map.set(node.id, new Set([node.id]));
+        continue;
+      }
+      const sub = collectCategorySubtree(categoriesFlat || [], node.id, 'listing');
+      map.set(node.id, new Set(sub.ids.length > 0 ? sub.ids : [node.id]));
+    }
+    return map;
+  }, [l2Categories, l3ByParentId, categoriesFlat]);
+
+  const doesEntryMatchCategoryNode = useCallback(
+    (entry: CivicDirectoryEntry, node: NestedCategoryNode): boolean => {
+      const catId = entry.listing.category_id;
+      const subtreeIds = subtreeIdsByNodeId.get(node.id);
+      if (catId && subtreeIds && subtreeIds.has(catId)) {
+        return true;
+      }
+
+      // If listing points to a known DIFFERENT active non-deprecated civic node in the tree,
+      // let subtree membership remain authoritative (prevents cross-category bleed).
+      if (
+        catId &&
+        !deprecatedCivicIds.has(catId) &&
+        categoryById.has(catId) &&
+        categoryById.get(catId)?.is_active !== false
+      ) {
+        return false;
+      }
+
+      // Fallback for offline/unlinked entries without specific L2/L3 category_id:
+      const nodeSlugLower = node.slug.toLowerCase();
+      const entryDeptKey = resolveEntryDepartmentKey(entry);
+      const nodeDeptKey = SLUG_TO_CANONICAL_DEPT[nodeSlugLower];
+      if (node.depth <= 2 || node.id.startsWith('fallback-civic-')) {
+        return nodeDeptKey ? entryDeptKey === nodeDeptKey : false;
+      }
+
+      // L3 fallback heuristic when unlinked
+      const summarySlug = String(
+        entry.listing.vertical_summary?.category_slug || ''
+      )
+        .trim()
+        .toLowerCase();
+      if (summarySlug && summarySlug === nodeSlugLower) return true;
+      const subLower = (entry.listing.subcategory || '').trim().toLowerCase();
+      return subLower === node.display_name.toLowerCase();
+    },
+    [subtreeIdsByNodeId, deprecatedCivicIds, categoryById]
+  );
 
   const loadCivicDirectory = useCallback(async () => {
     setIsLoading(true);
@@ -283,6 +504,9 @@ export function CivicDirectoryPageClient() {
         setEntries(
           hydrateOfflineCivicRecords(cached.items, activeHubId || activeHubSlug)
         );
+        if (Array.isArray(cached.quickDials) && cached.quickDials.length > 0) {
+          setOfflineQuickDials(normalizeCivicQuickDials(cached.quickDials));
+        }
         setLastSyncedAt(cached.syncedAt);
         setIsServingOfflineCache(true);
         return true;
@@ -404,7 +628,6 @@ export function CivicDirectoryPageClient() {
       setEntries(mapped);
       setIsServingOfflineCache(false);
 
-      // Persist verified emergency & public helplines to IndexedDB for offline fallback
       const offlineItems: OfflineCivicRecord[] = mapped.map(
         ({ listing, profile }) => ({
           id: listing.id,
@@ -437,6 +660,7 @@ export function CivicDirectoryPageClient() {
           hubId: activeHubId || activeHubSlug,
           hubName: activeHubName,
           items: offlineItems,
+          quickDials: activeHub?.civic_quick_dials,
         });
         if (syncedIso) {
           setLastSyncedAt(syncedIso);
@@ -454,7 +678,7 @@ export function CivicDirectoryPageClient() {
     } finally {
       setIsLoading(false);
     }
-  }, [activeHubId, activeHubName, activeHubSlug, storeListings]);
+  }, [activeHub, activeHubId, activeHubName, activeHubSlug, storeListings]);
 
   useEffect(() => {
     let cancelled = false;
@@ -468,18 +692,59 @@ export function CivicDirectoryPageClient() {
     };
   }, [loadCivicDirectory]);
 
-  // Hydrate ?category=, ?open247=, ?q=, ?locality= query params on mount
+  // Hydrate ?category=, ?open247=, ?q=, ?locality= query params once taxonomy is ready
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || hydratedQueryRef.current) return;
+    if (l2Categories.length === 0) return;
+
+    hydratedQueryRef.current = true;
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (cancelled) return;
       const params = new URLSearchParams(window.location.search);
-      const cat = params.get('category')?.trim().toLowerCase();
-      if (cat === 'all') {
-        setDepartmentFilter('all');
-      } else if (cat && QUERY_CATEGORY_ALIASES[cat]) {
-        setDepartmentFilter(QUERY_CATEGORY_ALIASES[cat]);
+      const rawCat = params.get('category')?.trim();
+      if (rawCat) {
+        const lower = rawCat.toLowerCase();
+        if (lower === 'all') {
+          setSelectedL2Id('all');
+          setSelectedL3Id('all');
+        } else {
+          const directL2 = l2Categories.find(
+            (n) => n.id === rawCat || n.slug.toLowerCase() === lower
+          );
+          if (directL2) {
+            setSelectedL2Id(directL2.id);
+            setSelectedL3Id('all');
+          } else {
+            let matchedL3Parent: NestedCategoryNode | null = null;
+            let matchedL3Node: NestedCategoryNode | null = null;
+            for (const l2 of l2Categories) {
+              const kids = l3ByParentId.get(l2.id) || [];
+              const found = kids.find(
+                (k) => k.id === rawCat || k.slug.toLowerCase() === lower
+              );
+              if (found) {
+                matchedL3Parent = l2;
+                matchedL3Node = found;
+                break;
+              }
+            }
+            if (matchedL3Parent && matchedL3Node) {
+              setSelectedL2Id(matchedL3Parent.id);
+              setSelectedL3Id(matchedL3Node.id);
+            } else {
+              const aliasSlug = QUERY_ALIASES_TO_L2_SLUG[lower];
+              const aliasNode = aliasSlug
+                ? l2Categories.find((n) => n.slug.toLowerCase() === aliasSlug) ||
+                  categoryBySlug.get(aliasSlug)
+                : null;
+              if (aliasNode) {
+                setSelectedL2Id(aliasNode.id);
+                setSelectedL3Id('all');
+              }
+            }
+          }
+        }
       }
       const open247 = params.get('open247')?.trim().toLowerCase();
       if (open247 === '1' || open247 === 'true') {
@@ -497,19 +762,98 @@ export function CivicDirectoryPageClient() {
     return () => {
       cancelled = true;
     };
+  }, [l2Categories, l3ByParentId, categoryBySlug]);
+
+  const syncCategoryQueryParam = useCallback((slugOrNull: string | null) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (slugOrNull && slugOrNull !== 'all') {
+        url.searchParams.set('category', slugOrNull);
+      } else {
+        url.searchParams.delete('category');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore malformed URL edges
+    }
   }, []);
 
-  const departmentCounts = useMemo(() => {
-    const counts = new Map<CanonicalCivicDepartmentKey, number>();
-    for (const key of CANONICAL_CIVIC_DEPARTMENT_KEYS) {
-      counts.set(key, 0);
+  const activeL2Node = useMemo(
+    () =>
+      selectedL2Id === 'all'
+        ? null
+        : l2Categories.find((n) => n.id === selectedL2Id) || null,
+    [selectedL2Id, l2Categories]
+  );
+
+  const activeL3Children = useMemo(
+    () => (activeL2Node ? l3ByParentId.get(activeL2Node.id) || [] : []),
+    [activeL2Node, l3ByParentId]
+  );
+
+  const activeL3Node = useMemo(
+    () =>
+      selectedL3Id === 'all'
+        ? null
+        : activeL3Children.find((n) => n.id === selectedL3Id) || null,
+    [selectedL3Id, activeL3Children]
+  );
+
+  const l2Counts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const l2 of l2Categories) {
+      counts.set(l2.id, 0);
     }
     for (const entry of entries) {
-      const deptKey = resolveEntryDepartmentKey(entry);
-      counts.set(deptKey, (counts.get(deptKey) || 0) + 1);
+      for (const l2 of l2Categories) {
+        if (doesEntryMatchCategoryNode(entry, l2)) {
+          counts.set(l2.id, (counts.get(l2.id) || 0) + 1);
+        }
+      }
     }
     return counts;
-  }, [entries]);
+  }, [l2Categories, entries, doesEntryMatchCategoryNode]);
+
+  const l3Counts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!activeL2Node) return counts;
+    for (const l3 of activeL3Children) {
+      counts.set(l3.id, 0);
+    }
+    for (const entry of entries) {
+      for (const l3 of activeL3Children) {
+        if (doesEntryMatchCategoryNode(entry, l3)) {
+          counts.set(l3.id, (counts.get(l3.id) || 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [activeL2Node, activeL3Children, entries, doesEntryMatchCategoryNode]);
+
+  // Live hub-configured quick-dials (with offline & default fallbacks)
+  const resolvedQuickDials = useMemo(() => {
+    const hubDials = Array.isArray(activeHub?.civic_quick_dials)
+      ? activeHub.civic_quick_dials
+      : null;
+    const source =
+      hubDials && hubDials.length > 0
+        ? hubDials
+        : offlineQuickDials && offlineQuickDials.length > 0
+          ? offlineQuickDials
+          : DEFAULT_CIVIC_QUICK_DIALS;
+
+    const activeSorted = [...source]
+      .filter((d) => d.is_active !== false)
+      .sort((a, b) => a.sort_order - b.sort_order);
+
+    // If a hub explicitly customized dials and disabled all of them, keep strip empty;
+    // otherwise default if unconfigured.
+    if (hubDials && hubDials.length > 0) {
+      return activeSorted;
+    }
+    return activeSorted.length > 0 ? activeSorted : DEFAULT_CIVIC_QUICK_DIALS;
+  }, [activeHub, offlineQuickDials]);
 
   const topHospitalQuickDial = useMemo(() => {
     let bestEntry: CivicDirectoryEntry | null = null;
@@ -559,14 +903,18 @@ export function CivicDirectoryPageClient() {
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const targetCategoryNode = activeL3Node || activeL2Node;
+
     return entries.filter((entry) => {
       const { listing, profile } = entry;
-      const deptKey = resolveEntryDepartmentKey(entry);
       const is24x7 = Boolean(
         profile?.is_24x7 ?? listing.vertical_summary?.is_24x7
       );
 
-      if (departmentFilter !== 'all' && deptKey !== departmentFilter) {
+      if (
+        targetCategoryNode &&
+        !doesEntryMatchCategoryNode(entry, targetCategoryNode)
+      ) {
         return false;
       }
 
@@ -616,7 +964,9 @@ export function CivicDirectoryPageClient() {
     });
   }, [
     entries,
-    departmentFilter,
+    activeL2Node,
+    activeL3Node,
+    doesEntryMatchCategoryNode,
     only24x7,
     selectedLocality,
     searchQuery,
@@ -625,16 +975,30 @@ export function CivicDirectoryPageClient() {
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
-      departmentFilter !== 'all' ||
+      selectedL2Id !== 'all' ||
+      selectedL3Id !== 'all' ||
       selectedLocality !== 'all' ||
       only24x7
   );
 
   const handleResetFilters = () => {
     setSearchQuery('');
-    setDepartmentFilter('all');
+    setSelectedL2Id('all');
+    setSelectedL3Id('all');
     setSelectedLocality('all');
     setOnly24x7(false);
+    syncCategoryQueryParam(null);
+  };
+
+  const handleSelectL2 = (l2Id: string, slug: string | null) => {
+    setSelectedL2Id(l2Id);
+    setSelectedL3Id('all');
+    syncCategoryQueryParam(slug);
+  };
+
+  const handleSelectL3 = (l3Id: string, slug: string | null) => {
+    setSelectedL3Id(l3Id);
+    syncCategoryQueryParam(slug || activeL2Node?.slug || null);
   };
 
   const handleCenterOnMap = (item: Listing) => {
@@ -754,107 +1118,198 @@ export function CivicDirectoryPageClient() {
           </div>
         </div>
 
-        {/* Emergency Quick-Dial Strip */}
-        <div
-          data-testid="civic-emergency-quickdial"
-          className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] dark:bg-rose-950/25 px-3 py-2 flex flex-wrap items-center gap-2"
-        >
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 pr-1">
-            <HeartPulse className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Emergency Quick-Dial</span>
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {EMERGENCY_QUICK_DIALS.map((item) => {
-              const Icon = item.icon;
-              return (
+        {/* Hub-Scoped Emergency Quick-Dial Strip */}
+        {(resolvedQuickDials.length > 0 || topHospitalQuickDial) && (
+          <div
+            data-testid="civic-emergency-quickdial"
+            className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] dark:bg-rose-950/25 px-3 py-2 flex flex-wrap items-center gap-2"
+          >
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 pr-1">
+              <HeartPulse className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Emergency Quick-Dial</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {resolvedQuickDials.map((item) => {
+                const cleanDial = item.phone.replace(/[^+\d]/g, '');
+                const href = item.is_whatsapp
+                  ? buildWhatsAppUrl(
+                      item.phone,
+                      `Hello, reaching out via DD oodle (${activeHubName} Quick-Dial)`
+                    )
+                  : `tel:${cleanDial || item.phone}`;
+                const variantClasses =
+                  item.variant === 'emergency'
+                    ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                    : item.variant === 'primary'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] hover:opacity-95'
+                      : 'bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-300';
+
+                return (
+                  <a
+                    key={item.id}
+                    href={href}
+                    target={item.is_whatsapp ? '_blank' : undefined}
+                    rel={item.is_whatsapp ? 'noopener noreferrer' : undefined}
+                    data-testid={`civic-quickdial-${item.id}`}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap ${variantClasses}`}
+                  >
+                    <DynamicLucideIcon
+                      name={item.icon || 'phone-call'}
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-hidden={true}
+                    />
+                    <span>{item.label}</span>
+                    {item.is_whatsapp && (
+                      <MessageCircle
+                        className="w-3 h-3 shrink-0 opacity-90"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </a>
+                );
+              })}
+              {topHospitalQuickDial && (
                 <a
-                  key={item.dial}
-                  href={`tel:${item.dial}`}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap ${
-                    item.urgent
-                      ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
-                      : 'bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-300'
+                  href={topHospitalQuickDial.dialHref}
+                  data-testid="civic-top-hospital-dial"
+                  title={`Call ${topHospitalQuickDial.entry.listing.title} (${topHospitalQuickDial.phone})`}
+                  className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-rose-500/30 bg-[var(--ps-surface)] text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 transition-colors whitespace-nowrap max-w-[240px]"
+                >
+                  <Phone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    {topHospitalQuickDial.entry.listing.title}
+                  </span>
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Row 1: Dynamic L2 Civic Category Pills (from Platform Builder taxonomy) */}
+        <div className="space-y-2">
+          <div
+            role="tablist"
+            aria-label="Public category filter"
+            data-testid="civic-l2-category-bar"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedL2Id === 'all'}
+              onClick={() => handleSelectL2('all', null)}
+              data-testid="civic-l2-tab-all"
+              className={`h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                selectedL2Id === 'all'
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                  : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+              }`}
+            >
+              <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>All</span>
+              <span className="opacity-75 text-[11px] font-mono">
+                ({entries.length})
+              </span>
+            </button>
+
+            {l2Categories.map((l2) => {
+              const count = l2Counts.get(l2.id) || 0;
+              const isActive = selectedL2Id === l2.id;
+              if (count === 0 && !isActive && entries.length > 0) {
+                return null;
+              }
+              const accent = l2.accent_color || l2.color_hex;
+              return (
+                <button
+                  key={l2.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => handleSelectL2(l2.id, l2.slug)}
+                  data-testid={`civic-l2-tab-${l2.slug}`}
+                  className={`h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                      : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>{item.label}</span>
-                </a>
+                  <DynamicLucideIcon
+                    name={l2.icon_key || l2.icon || 'landmark'}
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={isActive ? undefined : { color: accent }}
+                    aria-hidden={true}
+                  />
+                  <span>{l2.display_name}</span>
+                  <span className="opacity-75 text-[11px] font-mono">
+                    ({count})
+                  </span>
+                </button>
               );
             })}
-            {topHospitalQuickDial && (
-              <a
-                href={topHospitalQuickDial.dialHref}
-                data-testid="civic-top-hospital-dial"
-                title={`Call ${topHospitalQuickDial.entry.listing.title} (${topHospitalQuickDial.phone})`}
-                className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-rose-500/30 bg-[var(--ps-surface)] text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 transition-colors whitespace-nowrap max-w-[240px]"
-              >
-                <Phone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {topHospitalQuickDial.entry.listing.title}
-                </span>
-              </a>
-            )}
           </div>
-        </div>
 
-        {/* All 8 Canonical Department Filter Pills */}
-        <div
-          role="tablist"
-          aria-label="Public department filter"
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={departmentFilter === 'all'}
-            onClick={() => setDepartmentFilter('all')}
-            className={`h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              departmentFilter === 'all'
-                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-            }`}
-          >
-            <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>All</span>
-            <span className="opacity-75 text-[11px] font-mono">
-              ({entries.length})
-            </span>
-          </button>
-
-          {CANONICAL_CIVIC_DEPARTMENT_KEYS.map((deptKey) => {
-            const theme = CIVIC_DEPARTMENT_PIN_THEME[deptKey];
-            const count = departmentCounts.get(deptKey) || 0;
-            const isActive = departmentFilter === deptKey;
-            if (count === 0 && !isActive && entries.length > 0) {
-              return null;
-            }
-            const Icon = theme.icon;
-            return (
+          {/* Row 2: Dynamic L3 Sub-category Pills when active L2 has children */}
+          {activeL2Node && activeL3Children.length > 0 && (
+            <div
+              role="tablist"
+              aria-label={`${activeL2Node.display_name} sub-categories`}
+              data-testid="civic-l3-category-bar"
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 pl-1"
+            >
               <button
-                key={deptKey}
                 type="button"
                 role="tab"
-                aria-selected={isActive}
-                onClick={() => setDepartmentFilter(deptKey)}
-                data-testid={`civic-dept-tab-${deptKey}`}
-                className={`h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                    : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                aria-selected={selectedL3Id === 'all'}
+                onClick={() => handleSelectL3('all', activeL2Node.slug)}
+                data-testid="civic-l3-tab-all"
+                className={`h-8 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  selectedL3Id === 'all'
+                    ? 'bg-[var(--ps-text)] text-[var(--ps-bg)] shadow-2xs'
+                    : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
                 }`}
               >
-                <Icon
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={isActive ? undefined : { color: theme.colorHex }}
-                  aria-hidden="true"
-                />
-                <span>{theme.shortLabel}</span>
-                <span className="opacity-75 text-[11px] font-mono">
-                  ({count})
+                <span>All {activeL2Node.display_name}</span>
+                <span className="opacity-75 text-[10px] font-mono">
+                  ({l2Counts.get(activeL2Node.id) || 0})
                 </span>
               </button>
-            );
-          })}
+
+              {activeL3Children.map((l3) => {
+                const count = l3Counts.get(l3.id) || 0;
+                const isActive = selectedL3Id === l3.id;
+                if (count === 0 && !isActive && entries.length > 0) {
+                  return null;
+                }
+                const accent = l3.accent_color || l3.color_hex;
+                return (
+                  <button
+                    key={l3.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleSelectL3(l3.id, l3.slug)}
+                    data-testid={`civic-l3-tab-${l3.slug}`}
+                    className={`h-8 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[var(--ps-text)] text-[var(--ps-bg)] shadow-2xs'
+                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    <DynamicLucideIcon
+                      name={l3.icon_key || l3.icon || 'tag'}
+                      className="w-3 h-3 shrink-0"
+                      style={isActive ? undefined : { color: accent }}
+                      aria-hidden={true}
+                    />
+                    <span>{l3.display_name}</span>
+                    <span className="opacity-75 text-[10px] font-mono">
+                      ({count})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
 
@@ -927,7 +1382,7 @@ export function CivicDirectoryPageClient() {
           </p>
           <p className="text-xs text-[var(--ps-text-muted)]">
             {hasActiveFilters
-              ? 'Try clearing your search, locality filter, or 24×7 toggle.'
+              ? 'Try clearing your search, category filter, locality filter, or 24×7 toggle.'
               : 'Know a helpline, hospital, school, or office that should be listed? Tell the hub team.'}
           </p>
           {!hasActiveFilters ? (
@@ -956,10 +1411,20 @@ export function CivicDirectoryPageClient() {
                 entry.listing.locality_id || entry.listing.locality,
                 hubLocalities
               ) || entry.listing.locality;
+            const resolvedNode = entry.listing.category_id
+              ? categoryById.get(entry.listing.category_id) || null
+              : null;
+            const cleanNode =
+              resolvedNode &&
+              !resolvedNode.is_system_root &&
+              resolvedNode.slug !== 'public_govt_services'
+                ? resolvedNode
+                : null;
             return (
               <CivicMapCard
                 key={entry.listing.id}
                 item={{ ...entry.listing, locality: formattedLocality }}
+                categoryNode={cleanNode}
                 isSaved={isSaved('listing', entry.listing.id)}
                 isHovered={false}
                 isSelected={selectedEntry?.listing.id === entry.listing.id}

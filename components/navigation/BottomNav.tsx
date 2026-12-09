@@ -7,6 +7,7 @@ import {
   CalendarCheck,
   Compass,
   Home,
+  Landmark,
   Newspaper,
   ShoppingBag,
 } from 'lucide-react';
@@ -71,7 +72,7 @@ export function BottomNav({
   const bookingsCount = isAuthenticated ? (liveBadges?.bookingsActive ?? 0) : 0;
   const commerceCount = isAuthenticated ? (liveBadges?.commerceActive ?? 0) : 0;
 
-  // 5 consistent flat mobile tabs for ALL users (Home, Explore, Bookings, Shop & Food, Bulletin)
+  // 6 consistent flat mobile tabs for ALL users (Home, Explore, Bookings, Shop & Food, Civic, Bulletin)
   // No elevated or highlighted middle button — only the active route gets var(--ps-accent) highlight.
   const mobileTabs: MobileTabItem[] = [
     { id: 'home', label: 'Home', href: '/', icon: Home },
@@ -89,6 +90,12 @@ export function BottomNav({
       href: '/marketplace',
       icon: ShoppingBag,
       badgeCount: commerceCount,
+    },
+    {
+      id: 'civic',
+      label: 'Civic',
+      href: '/civic',
+      icon: Landmark,
     },
     {
       id: 'bulletin',
@@ -184,13 +191,13 @@ export function BottomNav({
       data-testid="mobile-bottom-nav"
       data-user-role={resolvedRole}
       data-scroll-direction={mobileScrollDirection || 'none'}
-      className="nav-bottom-responsive fixed bottom-0 left-0 right-0 z-[50] h-14 min-h-[56px] max-h-14 w-full overflow-hidden bg-[var(--ps-surface)]/98 backdrop-blur-md border-t border-[var(--ps-border)] px-1.5 py-1 pb-[env(safe-area-inset-bottom)] flex-row flex-nowrap items-center justify-around gap-1 shrink-0 select-none transition-transform duration-300"
+      className="nav-bottom-responsive fixed bottom-0 left-0 right-0 z-[50] h-14 min-h-[56px] max-h-14 w-full overflow-hidden bg-[var(--ps-surface)]/98 backdrop-blur-md border-t border-[var(--ps-border)] px-1 py-1 pb-[env(safe-area-inset-bottom)] !grid grid-cols-6 items-center gap-0.5 shrink-0 select-none transition-transform duration-300"
     >
       {mobileTabs.map((item) => {
         const Icon = item.icon;
         const isActive = isItemActive(item.id);
         const count = item.badgeCount ?? 0;
-        const bottomItemClasses = `relative flex-1 min-w-[44px] h-full px-1 flex flex-col items-center justify-center gap-0.5 rounded-xl whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+        const bottomItemClasses = `relative min-w-0 w-full h-full px-0.5 flex flex-col items-center justify-center gap-0.5 rounded-xl whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
           isActive
             ? 'font-bold bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
             : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] font-medium'
@@ -225,7 +232,7 @@ export function BottomNav({
                 </span>
               )}
             </div>
-            <span className="text-[10px] leading-tight truncate max-w-full whitespace-nowrap">
+            <span className="text-[9.5px] sm:text-[10px] leading-tight tracking-tight truncate max-w-full whitespace-nowrap">
               {item.label}
             </span>
           </Link>

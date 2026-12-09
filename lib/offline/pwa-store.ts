@@ -1,5 +1,7 @@
 'use client';
 
+import type { CivicQuickDialItem } from '@/lib/config/types';
+
 /**
  * Lightweight IndexedDB Offline Store (`lib/offline/pwa-store.ts`)
  *
@@ -47,6 +49,7 @@ export interface CachedCivicDirectorySnapshot {
   hubName: string;
   syncedAt: string;
   items: OfflineCivicRecord[];
+  quickDials?: CivicQuickDialItem[];
 }
 
 export type OfflineCustomerOtpKind =
@@ -131,6 +134,7 @@ export async function saveCivicEmergencyCache(params: {
   hubId: string;
   hubName: string;
   items: OfflineCivicRecord[];
+  quickDials?: CivicQuickDialItem[];
 }): Promise<string | null> {
   const db = await openOfflineDb();
   if (!db) return null;
@@ -142,6 +146,9 @@ export async function saveCivicEmergencyCache(params: {
     hubName: params.hubName || 'Churachandpur',
     syncedAt,
     items: params.items.slice(0, 120),
+    ...(Array.isArray(params.quickDials)
+      ? { quickDials: params.quickDials.slice(0, 16) }
+      : {}),
   };
 
   return new Promise((resolve) => {

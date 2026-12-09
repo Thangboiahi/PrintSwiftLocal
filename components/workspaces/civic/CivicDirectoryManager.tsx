@@ -7,6 +7,8 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   Banknote,
   Bell,
   Building2,
@@ -28,6 +30,7 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   ShieldAlert,
@@ -49,6 +52,8 @@ import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
+import { DynamicLucideIcon } from '@/components/ui/DynamicLucideIcon';
+import { IconPicker } from '@/components/ui/IconPicker';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { PhoneInput } from '@/components/ui/PhoneInput';
 import {
@@ -58,6 +63,12 @@ import {
 import { toast } from '@/components/ui/ToastProvider';
 import { CivicSummaryModal } from '@/components/verticals/civic/CivicSummaryModal';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
+import {
+  DEFAULT_CIVIC_QUICK_DIALS,
+  normalizeCivicQuickDials,
+  type CivicQuickDialItem,
+  type CivicQuickDialVariant,
+} from '@/lib/config/types';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
@@ -338,7 +349,7 @@ export function CivicDirectoryManager({
   onNotice,
 }: CivicDirectoryManagerProps) {
   const isHydrated = useHydrated();
-  const { categoriesFlat, hubLocalities } = useAppConfig();
+  const { categoriesFlat, hubLocalities, refreshConfig } = useAppConfig();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const canSwitchHubs = Boolean(isSuperAdmin && hubs.length > 0);
   const [selectedHubFilter, setSelectedHubFilter] = useState<string>(() =>
@@ -360,13 +371,17 @@ export function CivicDirectoryManager({
     return map;
   }, [hubs]);
 
-  const [activeSubTab, setActiveSubTab] = useState<'directory' | 'corrections'>(
-    'directory'
-  );
+  const [activeSubTab, setActiveSubTab] = useState<
+    'directory' | 'corrections' | 'quick_dials'
+  >('directory');
   const [civicListings, setCivicListings] = useState<ManagedCivicListing[]>([]);
   const [correctionReports, setCorrectionReports] = useState<
     CivicCorrectionReport[]
   >([]);
+  const [quickDials, setQuickDials] = useState<CivicQuickDialItem[]>([]);
+  const [quickDialsHubId, setQuickDialsHubId] = useState<string>('');
+  const [quickDialsDirty, setQuickDialsDirty] = useState<boolean>(false);
+  const [isSavingQuickDials, setIsSavingQuickDials] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(0);
@@ -594,6 +609,11 @@ export function CivicDirectoryManager({
 
       setCivicListings(nextListings);
       setCorrectionReports(nextReports);
+      if (Array.isArray(data.quick_dials)) {
+        setQuickDials(data.quick_dials as CivicQuickDialItem[]);
+        setQuickDialsHubId(String(data.quick_dials_hub_id || ''));
+        setQuickDialsDirty(false);
+      }
       setNowMs(Date.now());
       onPendingReportsCountChange?.(
         nextReports.filter((r) => r.status === 'pending').length
@@ -1187,6 +1207,151 @@ export function CivicDirectoryManager({
     handleOpenEditModal(match);
   };
 
+  // ---------------------------------------------------------------------------
+  // Sub-Tab 3 Quick-Dial Strip Handlers
+  // ---------------------------------------------------------------------------
+  const effectiveQuickDialHubId = useMemo(() => {
+    if (effectiveHubQuery && effectiveHubQuery !== 'all') {
+      return effectiveHubQuery;
+    }
+    return quickDialsHubId || hubs[0]?.id || hubId || '';
+  }, [effectiveHubQuery, quickDialsHubId, hubs, hubId]);
+
+  const targetQuickDialHubName = useMemo(() => {
+    if (effectiveQuickDialHubId && hubMap.has(effectiveQuickDialHubId)) {
+      return hubMap.get(effectiveQuickDialHubId)?.name || 'Regional Hub';
+    }
+    return 'Regional Hub';
+  }, [effectiveQuickDialHubId, hubMap]);
+
+  const handleAddQuickDial = () => {
+    if (quickDials.length >= 16) {
+      toast.error('Maximum 16 quick-dials allowed per hub.');
+      return;
+    }
+    const newSort = (quickDials.length + 1) * 10;
+    const newItem: CivicQuickDialItem = {
+      id: `dial-${Date.now()}`,
+      label: '',
+      phone: '',
+      icon: 'phone-call',
+      variant: 'neutral',
+      is_whatsapp: false,
+      is_active: true,
+      sort_order: newSort,
+    };
+    setQuickDials((prev) => [...prev, newItem]);
+    setQuickDialsDirty(true);
+  };
+
+  const handleUpdateQuickDial = (
+    id: string,
+    patch: Partial<CivicQuickDialItem>
+  ) => {
+    setQuickDials((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, ...patch } : d))
+    );
+    setQuickDialsDirty(true);
+  };
+
+  const handleMoveQuickDial = (index: number, direction: 'up' | 'down') => {
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= quickDials.length) return;
+    setQuickDials((prev) => {
+      const copy = [...prev];
+      const temp = copy[index];
+      copy[index] = copy[targetIndex];
+      copy[targetIndex] = temp;
+      return copy.map((item, idx) => ({
+        ...item,
+        sort_order: (idx + 1) * 10,
+      }));
+    });
+    setQuickDialsDirty(true);
+  };
+
+  const handleDeleteQuickDial = async (item: CivicQuickDialItem) => {
+    const confirmed = await confirm({
+      title: 'Delete Quick-Dial',
+      description: `Are you sure you want to remove "${item.label || item.phone || 'this dial'}" from the emergency quick-dial strip?`,
+      confirmLabel: 'Delete',
+      cancelLabel: 'Keep',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    setQuickDials((prev) => prev.filter((d) => d.id !== item.id));
+    setQuickDialsDirty(true);
+  };
+
+  const handleResetQuickDials = async () => {
+    const confirmed = await confirm({
+      title: 'Reset Quick-Dial Strip to Defaults',
+      description:
+        'This will replace current quick-dials with the standard emergency lines (112 Emergency, 100 Police, 101 Fire, 108 Ambulance). Unsaved changes will be applied on save.',
+      confirmLabel: 'Reset to Defaults',
+      cancelLabel: 'Cancel',
+      variant: 'info',
+    });
+    if (!confirmed) return;
+    setQuickDials([...DEFAULT_CIVIC_QUICK_DIALS]);
+    setQuickDialsDirty(true);
+  };
+
+  const handleSaveQuickDials = async () => {
+    if (!effectiveQuickDialHubId) {
+      toast.error('Select a specific hub before saving quick-dials.');
+      return;
+    }
+
+    for (let i = 0; i < quickDials.length; i++) {
+      const dial = quickDials[i];
+      if (!dial.label.trim()) {
+        toast.error(`Quick-dial #${i + 1} has an empty label.`);
+        return;
+      }
+      const digits = dial.phone.replace(/\D/g, '');
+      if (digits.length < 2) {
+        toast.error(
+          `Quick-dial #${i + 1} ("${dial.label}") needs a valid phone number or short-code.`
+        );
+        return;
+      }
+    }
+
+    setIsSavingQuickDials(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/civic/manage', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify({
+          action: 'save_civic_quick_dials',
+          hubId: effectiveQuickDialHubId,
+          quickDials,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to save civic quick-dials.');
+      }
+      if (Array.isArray(data.quick_dials)) {
+        setQuickDials(data.quick_dials);
+      }
+      setQuickDialsDirty(false);
+      await refreshConfig(true).catch(() => {});
+      toast.success('Civic emergency quick-dial strip saved and live!');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Error saving quick-dials';
+      toast.error(msg);
+    } finally {
+      setIsSavingQuickDials(false);
+    }
+  };
+
   return (
     <div
       data-testid="civic-directory-manager"
@@ -1293,6 +1458,35 @@ export function CivicDirectoryManager({
             >
               {pendingReportsCount} pending
             </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="civic-subtab-quick-dials"
+            onClick={() => setActiveSubTab('quick_dials')}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              activeSubTab === 'quick_dials'
+                ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
+                : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+            }`}
+          >
+            <Phone className="h-3.5 w-3.5" />
+            <span>Quick-Dial Strip</span>
+            <span
+              className={`inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-extrabold tabular-nums ${
+                activeSubTab === 'quick_dials'
+                  ? 'bg-white/20 text-[var(--btn-primary-fg)]'
+                  : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+              }`}
+            >
+              {quickDials.filter((d) => d.is_active).length}
+            </span>
+            {quickDialsDirty && (
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-amber-400"
+                title="Unsaved changes"
+              />
+            )}
           </button>
         </div>
       </div>
@@ -1882,6 +2076,343 @@ export function CivicDirectoryManager({
               </tbody>
             </table>
           </ResponsiveTableScroll>
+        </div>
+      )}
+
+      {/* =====================================================================
+          SUB-TAB 3: HUB EMERGENCY QUICK-DIAL STRIP
+          ===================================================================== */}
+      {activeSubTab === 'quick_dials' && (
+        <div
+          data-testid="civic-quickdials-panel"
+          className="space-y-4 min-w-0 max-w-full"
+        >
+          {/* Hub Scope & Info Banner */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 shadow-2xs">
+            <div>
+              <div className="flex items-center gap-2">
+                <Phone className="h-4 w-4 text-[var(--ps-accent)]" />
+                <h3 className="text-xs font-bold text-[var(--ps-text)]">
+                  Hub Emergency Quick-Dial Strip
+                </h3>
+                <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
+                  {targetQuickDialHubName}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5">
+                Configure urgent citizen one-tap call buttons displayed above the search bar on <code className="font-mono text-[10px] text-[var(--ps-text)]">/civic</code>.
+              </p>
+            </div>
+
+            {canSwitchHubs && selectedHubFilter === 'all' && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] font-bold text-[var(--ps-text-muted)] uppercase tracking-wider">
+                  Select Hub to Edit:
+                </span>
+                {hubs.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => setSelectedHubFilter(h.id)}
+                    className="h-7 px-2 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                  >
+                    {h.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Citizen Live Preview */}
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-2 shadow-2xs">
+            <div className="flex items-center justify-between text-xs font-bold text-[var(--ps-text-muted)]">
+              <span className="flex items-center gap-1.5">
+                <Eye className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Live Citizen Preview (/civic)</span>
+              </span>
+              <span className="text-[11px] font-mono">
+                {quickDials.filter((d) => d.is_active).length} of {quickDials.length} active
+              </span>
+            </div>
+            <div
+              data-testid="civic-quickdial-preview-bar"
+              className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] dark:bg-rose-950/25 px-3 py-2 flex flex-wrap items-center gap-2"
+            >
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 pr-1">
+                <HeartPulse className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Emergency Quick-Dial</span>
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {quickDials.filter((d) => d.is_active).length === 0 ? (
+                  <span className="text-xs text-[var(--ps-text-muted)] italic">
+                    No active quick-dials configured. The emergency strip will be hidden on /civic.
+                  </span>
+                ) : (
+                  quickDials
+                    .filter((d) => d.is_active)
+                    .map((item) => {
+                      const variantClasses =
+                        item.variant === 'emergency'
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : item.variant === 'primary'
+                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-border)]';
+                      return (
+                        <div
+                          key={item.id}
+                          className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border whitespace-nowrap shadow-2xs ${variantClasses}`}
+                        >
+                          <DynamicLucideIcon
+                            name={item.icon || 'phone-call'}
+                            className="w-3.5 h-3.5 shrink-0"
+                            aria-hidden={true}
+                          />
+                          <span>{item.label || 'Untitled'}</span>
+                          <span className="opacity-80 font-mono text-[10px]">
+                            ({item.phone || '—'})
+                          </span>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Action Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5 shadow-2xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                data-testid="civic-add-quickdial-btn"
+                onClick={handleAddQuickDial}
+                disabled={quickDials.length >= 16}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Add Quick-Dial</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="civic-reset-quickdial-btn"
+                onClick={() => void handleResetQuickDials()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset to Defaults</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              data-testid="civic-save-quickdial-btn"
+              onClick={() => void handleSaveQuickDials()}
+              disabled={isSavingQuickDials}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-4 text-xs font-bold transition-all cursor-pointer ${
+                quickDialsDirty
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm'
+                  : 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] hover:opacity-95'
+              } disabled:opacity-50`}
+            >
+              {isSavingQuickDials ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {isSavingQuickDials
+                  ? 'Saving…'
+                  : quickDialsDirty
+                    ? 'Save Changes *'
+                    : 'Save Quick-Dial Strip'}
+              </span>
+            </button>
+          </div>
+
+          {/* Quick-Dial Item Cards */}
+          <div className="space-y-3">
+            {quickDials.map((dial, idx) => (
+              <div
+                key={dial.id}
+                data-testid={`civic-quickdial-editor-${dial.id}`}
+                className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-3 shadow-2xs"
+              >
+                {/* Card Top Row */}
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--ps-surface-alt)] text-[10px] font-bold text-[var(--ps-text-muted)]">
+                      #{idx + 1}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        title="Move Up"
+                        disabled={idx === 0}
+                        onClick={() => handleMoveQuickDial(idx, 'up')}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--ps-border)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer disabled:opacity-30 disabled:pointer-events-none"
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Move Down"
+                        disabled={idx === quickDials.length - 1}
+                        onClick={() => handleMoveQuickDial(idx, 'down')}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--ps-border)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer disabled:opacity-30 disabled:pointer-events-none"
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <span className="text-xs font-bold text-[var(--ps-text)]">
+                      {dial.label || `Quick-Dial #${idx + 1}`}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteQuickDial(dial)}
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Card Fields Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                  {/* Label */}
+                  <div className="lg:col-span-3">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] mb-1">
+                      Button Label *
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={dial.label}
+                      onChange={(e) =>
+                        handleUpdateQuickDial(dial.id, {
+                          label: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. 112 Emergency"
+                      className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Phone / Short Code */}
+                  <div className="lg:col-span-3">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] mb-1">
+                      Phone Number or Short-Code *
+                    </label>
+                    <PhoneInput
+                      allowShortCode={true}
+                      value={dial.phone}
+                      onChange={(phone) =>
+                        handleUpdateQuickDial(dial.id, { phone })
+                      }
+                      placeholder="112, 100, or 10-digit number"
+                    />
+                  </div>
+
+                  {/* Icon */}
+                  <div className="lg:col-span-2">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] mb-1">
+                      Icon
+                    </label>
+                    <IconPicker
+                      value={dial.icon}
+                      onChange={(icon) =>
+                        handleUpdateQuickDial(dial.id, { icon })
+                      }
+                    />
+                  </div>
+
+                  {/* Variant Segmented Pills (ZERO native select) */}
+                  <div className="lg:col-span-2">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] mb-1">
+                      Visual Tone
+                    </label>
+                    <div className="flex items-center rounded-lg border border-[var(--ps-border)] p-0.5 bg-[var(--ps-bg)]">
+                      {(
+                        [
+                          { key: 'emergency', label: 'Urgent' },
+                          { key: 'primary', label: 'Primary' },
+                          { key: 'neutral', label: 'Neutral' },
+                        ] as const
+                      ).map(({ key, label }) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() =>
+                            handleUpdateQuickDial(dial.id, { variant: key })
+                          }
+                          className={`flex-1 h-7 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                            dial.variant === key
+                              ? key === 'emergency'
+                                ? 'bg-rose-600 text-white'
+                                : key === 'primary'
+                                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                                  : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)] shadow-xs'
+                              : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Toggles */}
+                  <div className="lg:col-span-2 flex items-center gap-2">
+                    <div className="flex-1">
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] mb-1">
+                        WhatsApp
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateQuickDial(dial.id, {
+                            is_whatsapp: !dial.is_whatsapp,
+                          })
+                        }
+                        className={`h-9 w-full rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                          dial.is_whatsapp
+                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                        }`}
+                      >
+                        {dial.is_whatsapp ? 'WhatsApp' : 'Call'}
+                      </button>
+                    </div>
+
+                    <div className="flex-1">
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] mb-1">
+                        Status
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateQuickDial(dial.id, {
+                            is_active: !dial.is_active,
+                          })
+                        }
+                        className={`h-9 w-full rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                          dial.is_active
+                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] opacity-60'
+                        }`}
+                      >
+                        {dial.is_active ? 'Active' : 'Hidden'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

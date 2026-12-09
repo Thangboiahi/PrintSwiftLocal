@@ -1,38 +1,38 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   AlertTriangle,
   Bookmark,
-  Building2,
-  Bus,
   Clock,
   Crosshair,
   FileCheck2,
-  GraduationCap,
-  HeartPulse,
-  Landmark,
   MapPin,
   Phone,
-  ShieldAlert,
   ShieldCheck,
-  Zap,
 } from 'lucide-react';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { DynamicLucideIcon } from '@/components/ui/DynamicLucideIcon';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { ShareButton } from '@/components/ui/ShareButton';
+import type { NestedCategoryNode } from '@/lib/config/types';
 import type { Listing } from '@/lib/types';
 import {
   resolveCanonicalCivicDepartmentKey,
   type CanonicalCivicDepartmentKey,
 } from '@/lib/verticals/types';
-import { getCanonicalCivicDepartmentVisual } from '@/lib/map/category-pin-icons';
+import {
+  getCanonicalCivicDepartmentVisual,
+  resolveListingBadgeIcon,
+} from '@/lib/map/category-pin-icons';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface CivicMapCardProps {
   item: Listing;
+  categoryNode?: NestedCategoryNode | null;
   isSaved: boolean;
   isHovered: boolean;
   isSelected: boolean;
@@ -125,6 +125,7 @@ function isRealDialablePhone(phone: string | null | undefined): boolean {
 
 export function CivicMapCard({
   item,
+  categoryNode,
   isSaved,
   isHovered,
   isSelected,
@@ -136,6 +137,7 @@ export function CivicMapCard({
   onCenterOnMap,
   onToggleSave,
 }: CivicMapCardProps) {
+  const { categoriesFlat } = useAppConfig();
   const summary = item.vertical_summary || {};
   const deptKey = resolveCanonicalCivicDepartmentKey(
     summary.department_type,
@@ -149,9 +151,36 @@ export function CivicMapCard({
     item.subcategory || item.publicPlaceDetails?.placeType || null,
     item.title
   );
+
+  const resolvedCategoryNode = useMemo(() => {
+    if (categoryNode) return categoryNode;
+    if (!item.category_id || !categoriesFlat?.length) return null;
+    return (
+      categoriesFlat.find(
+        (c) => c.id === item.category_id && !c.is_system_root && c.slug !== 'public_govt_services'
+      ) || null
+    );
+  }, [categoryNode, item.category_id, categoriesFlat]);
+
+  const badgeResolved = useMemo(
+    () => resolveListingBadgeIcon(item, categoriesFlat),
+    [item, categoriesFlat]
+  );
+
+  const innermostLabel =
+    resolvedCategoryNode?.display_name ||
+    (badgeResolved.isLeafCategory && badgeResolved.label
+      ? badgeResolved.label
+      : deptVisual.label);
+  const innermostIconKey =
+    (resolvedCategoryNode &&
+      (resolvedCategoryNode.icon_key || resolvedCategoryNode.icon)) ||
+    badgeResolved.iconKey ||
+    deptVisual.iconKey;
+
   const deptTones = DEPARTMENT_META[deptKey];
   const dept = {
-    label: deptVisual.label,
+    label: innermostLabel,
     icon: deptVisual.icon,
     badgeTone: deptTones.badgeTone,
     iconTone: deptTones.iconTone,
@@ -228,7 +257,15 @@ export function CivicMapCard({
             <div
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${dept.iconTone}`}
             >
-              <DeptIcon className="h-5 w-5" aria-hidden="true" />
+              {resolvedCategoryNode && innermostIconKey ? (
+                <DynamicLucideIcon
+                  name={innermostIconKey}
+                  className="h-5 w-5"
+                  aria-hidden={true}
+                />
+              ) : (
+                <DeptIcon className="h-5 w-5" aria-hidden="true" />
+              )}
             </div>
           );
         })()}

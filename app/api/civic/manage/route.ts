@@ -7,6 +7,11 @@ import {
   extractSupabaseAccessToken,
 } from '@/lib/pick-n-drop/fare';
 import {
+  DEFAULT_CIVIC_QUICK_DIALS,
+  normalizeCivicQuickDials,
+  type CivicQuickDialItem,
+} from '@/lib/config/types';
+import {
   CANONICAL_CIVIC_DEPARTMENT_META,
   type CanonicalCivicDepartmentKey,
   type CivicDocumentChecklist,
@@ -301,10 +306,25 @@ export async function GET(req: NextRequest) {
       reportsQuery = reportsQuery.eq('hub_id', hubId);
     }
 
-    const [listingsRes, profilesRes, reportsRes] = await Promise.all([
+    const hubQuickDialQuery =
+      hubId !== 'all'
+        ? supabaseAdmin
+            .from('service_hubs')
+            .select('id, name, office_contact')
+            .eq('id', hubId)
+            .maybeSingle()
+        : supabaseAdmin
+            .from('service_hubs')
+            .select('id, name, office_contact')
+            .order('is_default', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+    const [listingsRes, profilesRes, reportsRes, hubRes] = await Promise.all([
       listingsQuery,
       profilesQuery,
       reportsQuery,
+      hubQuickDialQuery,
     ]);
 
     if (listingsRes.error) {
@@ -327,6 +347,18 @@ export async function GET(req: NextRequest) {
         { status: 500 }
       );
     }
+
+    const rawOffice =
+      hubRes.data?.office_contact &&
+      typeof hubRes.data.office_contact === 'object' &&
+      !Array.isArray(hubRes.data.office_contact)
+        ? (hubRes.data.office_contact as Record<string, unknown>)
+        : {};
+    const rawDials = rawOffice.civic_quick_dials;
+    const isCustomized = Array.isArray(rawDials);
+    const resolvedQuickDials: CivicQuickDialItem[] = isCustomized
+      ? normalizeCivicQuickDials(rawDials)
+      : [...DEFAULT_CIVIC_QUICK_DIALS];
 
     const allPublisherIds: string[] = [];
     for (const p of profilesRes.data || []) {
@@ -393,6 +425,9 @@ export async function GET(req: NextRequest) {
       hub_id: hubId,
       civic_listings: civicListings,
       correction_reports: correctionReports,
+      quick_dials: resolvedQuickDials,
+      quick_dials_hub_id: hubRes.data?.id || null,
+      quick_dials_is_customized: isCustomized,
     });
   } catch (err) {
     return NextResponse.json(
@@ -1453,10 +1488,116 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // -------------------------------------------------------------------------
+    // ACTION 8: save_civic_quick_dials (Configure hub emergency quick-dial strip)
+    // -------------------------------------------------------------------------
+    if (action === 'save_civic_quick_dials') {
+      const targetHubId = String(body.hubId || body.hub_id || '').trim();
+      if (!UUID_REGEX.test(targetHubId)) {
+        return NextResponse.json(
+          { error: 'Valid hubId is required to configure quick-dials.' },
+          { status: 400 }
+        );
+      }
+
+      const allowed = await canActorManageCivicHub(supabaseAdmin, actor, targetHubId);
+      if (!allowed) {
+        return NextResponse.json(
+          { error: 'Forbidden: You do not have civic management privileges for this hub.' },
+          { status: 403 }
+        );
+      }
+
+      const rawDials = body.quickDials ?? body.quick_dials;
+      if (!Array.isArray(rawDials)) {
+        return NextResponse.json(
+          { error: 'Invalid quickDials payload: array expected.' },
+          { status: 400 }
+        );
+      }
+
+      const cleanedDials = normalizeCivicQuickDials(rawDials);
+
+      const { data: hubRow, error: fetchHubErr } = await supabaseAdmin
+        .from('service_hubs')
+        .select('id, name, office_contact')
+        .eq('id', targetHubId)
+        .maybeSingle();
+
+      if (fetchHubErr || !hubRow) {
+        return NextResponse.json(
+          { error: 'Target service hub not found.' },
+          { status: 404 }
+        );
+      }
+
+      const existingOffice =
+        hubRow.office_contact &&
+        typeof hubRow.office_contact === 'object' &&
+        !Array.isArray(hubRow.office_contact)
+          ? (hubRow.office_contact as Record<string, unknown>)
+          : {};
+
+      const nextOffice = {
+        ...existingOffice,
+        civic_quick_dials: cleanedDials,
+      };
+
+      const { error: updHubErr } = await supabaseAdmin
+        .from('service_hubs')
+        .update({
+          office_contact: nextOffice,
+          updated_at: nowIso,
+        })
+        .eq('id', targetHubId);
+
+      if (updHubErr) {
+        return NextResponse.json(
+          { error: `Failed to save civic quick-dials: ${updHubErr.message}` },
+          { status: 500 }
+        );
+      }
+
+      // 13-column immutable audit log (AGENTS.md law)
+      try {
+        await supabaseAdmin.from('audit_logs').insert({
+          timestamp: nowIso,
+          actor_id: actor.userId,
+          actor_name: actor.fullName || actor.email || 'Hub Manager',
+          actor_role: actor.isVerifiedSuper ? 'super_admin' : 'hub_manager',
+          workspace: 'civic',
+          action: 'save_civic_quick_dials',
+          target_id: String(targetHubId),
+          target_name: String(hubRow.name || 'Service Hub'),
+          details: `Updated civic emergency quick-dial strip (${cleanedDials.length} dials configured).`,
+          target_table: 'service_hubs',
+          metadata: {
+            hub_id: targetHubId,
+            dial_count: cleanedDials.length,
+            dials: cleanedDials.map((d) => ({
+              id: d.id,
+              label: d.label,
+              phone: d.phone,
+              variant: d.variant,
+            })),
+          },
+          created_at: nowIso,
+        });
+      } catch {
+        // Non-blocking audit failure
+      }
+
+      return NextResponse.json({
+        ok: true,
+        hub_id: targetHubId,
+        quick_dials: cleanedDials,
+      });
+    }
+
     return NextResponse.json(
       {
         error:
-          'Unsupported action. Expected "upsert_civic_listing", "update_live_alert", "review_correction", "archive_civic_listing", "lookup_publisher_user", "link_civic_publisher", or "revoke_civic_publisher".',
+          'Unsupported action. Expected "upsert_civic_listing", "update_live_alert", "review_correction", "archive_civic_listing", "lookup_publisher_user", "link_civic_publisher", "revoke_civic_publisher", or "save_civic_quick_dials".',
       },
       { status: 400 }
     );

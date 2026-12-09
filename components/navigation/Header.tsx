@@ -434,6 +434,10 @@ export function Header({
       router.push('/marketplace');
       return;
     }
+    if (id === 'civic') {
+      router.push('/civic');
+      return;
+    }
     if (id === 'bulletin') {
       router.push('/bulletin');
       return;

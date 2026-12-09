@@ -653,7 +653,9 @@ function ExploreGoogleMapRefBridge({
     };
   }, [map, mapRef]);
   useEffect(() => {
-    if (!map || !clientStyles || clientStyles.length === 0) return;
+    if (!map) return;
+    map.setOptions({ clickableIcons: false });
+    if (!clientStyles || clientStyles.length === 0) return;
     if (
       lastAppliedStylesRef.current?.map === map &&
       lastAppliedStylesRef.current?.styles === clientStyles
@@ -661,7 +663,7 @@ function ExploreGoogleMapRefBridge({
       return;
     }
     lastAppliedStylesRef.current = { map, styles: clientStyles };
-    map.setOptions({ styles: clientStyles });
+    map.setOptions({ styles: clientStyles, clickableIcons: false });
   }, [map, clientStyles]);
   return null;
 }
@@ -1328,6 +1330,12 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
     : rawPosition;
 
   if (!hasValidMapId) {
+    const pinColor = isSelected ? '#2563EB' : isHovered ? '#1D4ED8' : bgColor;
+    const strokeColor = '#FFFFFF';
+    const strokeWidth = isSelected ? 3 : 2;
+    const svgIcon = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="36" viewBox="0 0 28 36" fill="none"><path d="M14 0C6.268 0 0 6.268 0 14c0 10.5 14 22 14 22s14-11.5 14-22C28 6.268 21.732 0 14 0z" fill="${pinColor}" stroke="${strokeColor}" stroke-width="${strokeWidth}"/><circle cx="14" cy="14" r="5" fill="#FFFFFF"/></svg>`
+    )}`;
     return (
       <LegacyMarker
         ref={isSelected ? undefined : handleMarkerRef}
@@ -1335,6 +1343,7 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
         onClick={handlePinClick}
         title={listing.title.replace(/^\[SAMPLE\]\s*/i, '')}
         zIndex={isSelected ? 1100 : isHovered ? 950 : 400}
+        icon={svgIcon}
       />
     );
   }
@@ -10412,10 +10421,11 @@ export function DiscoveryWorkspace({
             {/* GOOGLE MAPS OR VECTOR CLOUD STYLE MAP RENDERER */}
             {apiKeyAvailable && !useVectorStylePreview ? (
               <GoogleMap
+                key={`explore-gmap-${activeMapId ? `cloud-${activeMapId}` : 'dd-styled'}-${cloudMapConfig.variant}`}
                 defaultCenter={effectiveDefaultCenter}
                 defaultZoom={14}
                 mapId={activeMapId}
-                styles={activeMapId ? undefined : cloudMapConfig.clientStyles}
+                styles={cloudMapConfig.clientStyles}
                 mapTypeId={cloudMapConfig.mapTypeId}
                 colorScheme={activeMapId ? cloudMapConfig.colorScheme : undefined}
                 backgroundColor={cloudMapConfig.backgroundColor}

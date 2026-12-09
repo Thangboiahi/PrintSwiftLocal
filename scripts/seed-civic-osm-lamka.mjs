@@ -56,7 +56,37 @@ const CANONICAL_CATEGORIES = [
     iconKey: 'heart-pulse',
     accentColor: '#E11D48',
     sortOrder: 10,
-    summaryLabel: 'Hospitals',
+    summaryLabel: 'Hospitals & Emergency',
+    children: [
+      {
+        slug: 'hospitals',
+        displayName: 'Hospitals',
+        iconKey: 'hospital',
+        accentColor: '#E11D48',
+        sortOrder: 10,
+      },
+      {
+        slug: 'clinics_health_centres',
+        displayName: 'Clinics & Health Centres',
+        iconKey: 'stethoscope',
+        accentColor: '#E11D48',
+        sortOrder: 20,
+      },
+      {
+        slug: 'dental_eye_clinics',
+        displayName: 'Dental & Eye Clinics',
+        iconKey: 'eye',
+        accentColor: '#E11D48',
+        sortOrder: 30,
+      },
+      {
+        slug: 'pharmacies_blood_banks',
+        displayName: 'Pharmacies & Blood Banks',
+        iconKey: 'pill',
+        accentColor: '#E11D48',
+        sortOrder: 40,
+      },
+    ],
   },
   {
     canonicalDept: 'government_office',
@@ -67,6 +97,22 @@ const CANONICAL_CATEGORIES = [
     accentColor: '#475569',
     sortOrder: 20,
     summaryLabel: 'Govt Offices',
+    children: [
+      {
+        slug: 'dc_district_admin_offices',
+        displayName: 'DC & District Admin Offices',
+        iconKey: 'landmark',
+        accentColor: '#475569',
+        sortOrder: 10,
+      },
+      {
+        slug: 'courts_municipal_offices',
+        displayName: 'Courts & Municipal Offices',
+        iconKey: 'scale',
+        accentColor: '#475569',
+        sortOrder: 20,
+      },
+    ],
   },
   {
     canonicalDept: 'police_fire',
@@ -77,6 +123,22 @@ const CANONICAL_CATEGORIES = [
     accentColor: '#DC2626',
     sortOrder: 30,
     summaryLabel: 'Police & Fire',
+    children: [
+      {
+        slug: 'police_stations',
+        displayName: 'Police Stations',
+        iconKey: 'shield-alert',
+        accentColor: '#DC2626',
+        sortOrder: 10,
+      },
+      {
+        slug: 'fire_stations',
+        displayName: 'Fire Stations',
+        iconKey: 'flame',
+        accentColor: '#EA580C',
+        sortOrder: 20,
+      },
+    ],
   },
   {
     canonicalDept: 'education_public',
@@ -87,6 +149,22 @@ const CANONICAL_CATEGORIES = [
     accentColor: '#4F46E5',
     sortOrder: 40,
     summaryLabel: 'Schools & Colleges',
+    children: [
+      {
+        slug: 'schools',
+        displayName: 'Schools',
+        iconKey: 'school',
+        accentColor: '#4F46E5',
+        sortOrder: 10,
+      },
+      {
+        slug: 'colleges_institutes',
+        displayName: 'Colleges & Institutes',
+        iconKey: 'graduation-cap',
+        accentColor: '#4F46E5',
+        sortOrder: 20,
+      },
+    ],
   },
   {
     canonicalDept: 'utility_power_water',
@@ -97,6 +175,22 @@ const CANONICAL_CATEGORIES = [
     accentColor: '#D97706',
     sortOrder: 50,
     summaryLabel: 'Utilities',
+    children: [
+      {
+        slug: 'electricity_mspdcl',
+        displayName: 'Electricity & MSPDCL',
+        iconKey: 'zap',
+        accentColor: '#D97706',
+        sortOrder: 10,
+      },
+      {
+        slug: 'water_supply_phed',
+        displayName: 'Water Supply & PHED',
+        iconKey: 'droplets',
+        accentColor: '#0284C7',
+        sortOrder: 20,
+      },
+    ],
   },
   {
     canonicalDept: 'bank_post',
@@ -107,6 +201,22 @@ const CANONICAL_CATEGORIES = [
     accentColor: '#059669',
     sortOrder: 60,
     summaryLabel: 'Banks & Post',
+    children: [
+      {
+        slug: 'banks_atms',
+        displayName: 'Banks & ATMs',
+        iconKey: 'banknote',
+        accentColor: '#059669',
+        sortOrder: 10,
+      },
+      {
+        slug: 'post_offices',
+        displayName: 'Post Offices',
+        iconKey: 'mail',
+        accentColor: '#059669',
+        sortOrder: 20,
+      },
+    ],
   },
   {
     canonicalDept: 'public_transport_hub',
@@ -117,6 +227,7 @@ const CANONICAL_CATEGORIES = [
     accentColor: '#0284C7',
     sortOrder: 70,
     summaryLabel: 'Public Transport',
+    children: [],
   },
   {
     canonicalDept: 'religious_worship',
@@ -127,6 +238,22 @@ const CANONICAL_CATEGORIES = [
     accentColor: '#6366F1',
     sortOrder: 80,
     summaryLabel: 'Churches & Worship',
+    children: [
+      {
+        slug: 'churches',
+        displayName: 'Churches',
+        iconKey: 'church',
+        accentColor: '#6366F1',
+        sortOrder: 10,
+      },
+      {
+        slug: 'other_places_of_worship',
+        displayName: 'Other Places of Worship',
+        iconKey: 'sparkles',
+        accentColor: '#6366F1',
+        sortOrder: 20,
+      },
+    ],
   },
   {
     canonicalDept: 'community_hall',
@@ -137,7 +264,24 @@ const CANONICAL_CATEGORIES = [
     accentColor: '#0D9488',
     sortOrder: 85,
     summaryLabel: 'Community Halls',
+    children: [],
   },
+];
+
+const DEPRECATED_CIVIC_CATEGORY_SLUGS = [
+  'public_govt_services',
+  'civic_services',
+  'emergencies',
+  'emergency_hospitals',
+  'govt_civic_offices',
+  'govt_offices',
+  'community_public_places',
+  'community_institutions',
+  'hospitals_clinics',
+  'police_fire_rescue',
+  'utilities_power_water',
+  'public_education',
+  'public_place',
 ];
 
 const CURATED_LAMKA_RECORDS = [
@@ -514,9 +658,14 @@ function mapOsmTagsToDepartment(tags = {}) {
     amenity === 'hospital' ||
     amenity === 'clinic' ||
     amenity === 'doctors' ||
+    amenity === 'dentist' ||
+    amenity === 'pharmacy' ||
     healthcare === 'hospital' ||
     healthcare === 'clinic' ||
-    healthcare === 'centre'
+    healthcare === 'centre' ||
+    healthcare === 'dentist' ||
+    healthcare === 'pharmacy' ||
+    healthcare === 'blood_bank'
   ) {
     return 'emergency_medical';
   }
@@ -556,6 +705,99 @@ function mapOsmTagsToDepartment(tags = {}) {
   return 'government_office';
 }
 
+function resolveCivicCategorySlug({ title = '', canonicalDept = 'government_office', tags = {} }) {
+  const hay = String(title || '').toLowerCase();
+  const amenity = String(tags.amenity || '').toLowerCase();
+  const healthcare = String(tags.healthcare || '').toLowerCase();
+  const office = String(tags.office || '').toLowerCase();
+  const religion = String(tags.religion || '').toLowerCase();
+
+  switch (canonicalDept) {
+    case 'emergency_medical': {
+      if (
+        amenity === 'pharmacy' ||
+        healthcare === 'pharmacy' ||
+        healthcare === 'blood_bank' ||
+        /(pharmacy|medical hall|medical store|chemist|blood bank)/i.test(hay)
+      ) {
+        return 'pharmacies_blood_banks';
+      }
+      if (
+        amenity === 'dentist' ||
+        healthcare === 'dentist' ||
+        /(dental|dentist|eye clinic|optical|vision|ophthalm)/i.test(hay)
+      ) {
+        return 'dental_eye_clinics';
+      }
+      if (
+        amenity === 'clinic' ||
+        amenity === 'doctors' ||
+        healthcare === 'clinic' ||
+        healthcare === 'centre' ||
+        /(clinic|health centre|health center|phc|chc|dispensary|polyclinic|nursing home|maternity)/i.test(hay)
+      ) {
+        return 'clinics_health_centres';
+      }
+      return 'hospitals';
+    }
+    case 'education_public': {
+      if (
+        amenity === 'college' ||
+        amenity === 'university' ||
+        /(college|university|polytechnic|iti\b|institute of|seminary)/i.test(hay)
+      ) {
+        return 'colleges_institutes';
+      }
+      return 'schools';
+    }
+    case 'bank_post': {
+      if (amenity === 'post_office' || /(post office|india post|dak ghar)/i.test(hay)) {
+        return 'post_offices';
+      }
+      return 'banks_atms';
+    }
+    case 'government_office': {
+      if (
+        amenity === 'courthouse' ||
+        amenity === 'townhall' ||
+        /(court|judic|magistrate|municipal|adc|council)/i.test(hay)
+      ) {
+        return 'courts_municipal_offices';
+      }
+      return 'dc_district_admin_offices';
+    }
+    case 'police_fire': {
+      if (amenity === 'fire_station' || /fire/i.test(hay)) {
+        return 'fire_stations';
+      }
+      return 'police_stations';
+    }
+    case 'utility_power_water': {
+      if (office === 'water_utility' || /(phed|water|phe\b|sanitation)/i.test(hay)) {
+        return 'water_supply_phed';
+      }
+      return 'electricity_mspdcl';
+    }
+    case 'religious_worship': {
+      if (
+        religion === 'christian' ||
+        /(church|cathedral|chapel|baptist|presbyterian|ebcc|ecci|methodist|assembly|kbc|cba|zbc|mpb|pentecostal|parish)/i.test(
+          hay
+        )
+      ) {
+        return 'churches';
+      }
+      return 'other_places_of_worship';
+    }
+    case 'public_transport_hub':
+      return 'public_transport_stands';
+    case 'community_hall':
+      return 'community_halls_grounds';
+    default:
+      return 'government_offices';
+  }
+}
+
 function formatOsmAddress(tags = {}, fallbackLocality = 'Lamka') {
   const parts = [
     tags['addr:housename'],
@@ -573,9 +815,9 @@ async function fetchOsmOverpassCivicNodes() {
   const query = `
 [out:json][timeout:25];
 (
-  nwr(around:${OVERPASS_RADIUS_M},${LAMKA_CENTER.lat},${LAMKA_CENTER.lng})[amenity~"^(hospital|clinic|doctors|police|fire_station|school|college|university|townhall|courthouse|post_office|bank|bus_station|community_centre|place_of_worship)$"];
+  nwr(around:${OVERPASS_RADIUS_M},${LAMKA_CENTER.lat},${LAMKA_CENTER.lng})[amenity~"^(hospital|clinic|doctors|dentist|pharmacy|police|fire_station|school|college|university|townhall|courthouse|post_office|bank|atm|bus_station|community_centre|place_of_worship)$"];
   nwr(around:${OVERPASS_RADIUS_M},${LAMKA_CENTER.lat},${LAMKA_CENTER.lng})[office~"^(government|administrative|utility|water_utility|telecommunication)$"];
-  nwr(around:${OVERPASS_RADIUS_M},${LAMKA_CENTER.lat},${LAMKA_CENTER.lng})[healthcare~"^(hospital|clinic|centre)$"];
+  nwr(around:${OVERPASS_RADIUS_M},${LAMKA_CENTER.lat},${LAMKA_CENTER.lng})[healthcare~"^(hospital|clinic|centre|dentist|pharmacy|blood_bank)$"];
 );
 out center tags;
 `.trim();
@@ -612,6 +854,11 @@ out center tags;
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
 
         const canonicalDept = mapOsmTagsToDepartment(tags);
+        const targetCategorySlug = resolveCivicCategorySlug({
+          title: name,
+          canonicalDept,
+          tags,
+        });
         const fallbackLocality =
           String(
             tags['addr:suburb'] ||
@@ -626,11 +873,12 @@ out center tags;
         parsed.push({
           title: name.slice(0, 160),
           canonicalDept,
+          targetCategorySlug,
           fallbackLocality,
           address: formatOsmAddress(tags, fallbackLocality),
           lat,
           lng,
-          is24x7: hoursRaw === '24/7' || canonicalDept === 'emergency_medical' && hoursRaw.includes('24'),
+          is24x7: hoursRaw === '24/7' || (canonicalDept === 'emergency_medical' && hoursRaw.includes('24')),
           officeHoursText: hoursRaw || null,
           officialWebsite: websiteRaw || null,
           shortDescription: `${CANONICAL_CATEGORIES.find((c) => c.canonicalDept === canonicalDept)?.displayName || 'Public facility'} in ${fallbackLocality}, Churachandpur (OpenStreetMap ODbL).`,
@@ -676,7 +924,7 @@ function areSimilarRecords(a, b) {
 async function ensureCivicCategories(supabase) {
   const { data: existingCats, error } = await supabase
     .from('categories')
-    .select('id, slug, root_key, parent_id, depth, display_name, is_system_root')
+    .select('id, slug, root_key, parent_id, depth, display_name, is_system_root, is_active')
     .eq('entity_type', 'listing');
 
   if (error) {
@@ -688,6 +936,7 @@ async function ensureCivicCategories(supabase) {
     bySlug.set(row.slug, row);
   }
 
+  // 1. Ensure L1 root `public_civic` (depth = 1)
   let rootRow = bySlug.get('public_civic') || null;
   if (!rootRow) {
     const { data: insertedRoot, error: rootErr } = await supabase
@@ -716,46 +965,21 @@ async function ensureCivicCategories(supabase) {
     bySlug.set('public_civic', rootRow);
   }
 
-  let parentGovtRow = bySlug.get('public_govt_services') || null;
-  if (!parentGovtRow) {
-    const { data: insertedParent, error: parentErr } = await supabase
-      .from('categories')
-      .insert({
-        entity_type: 'listing',
-        root_key: 'public_civic',
-        parent_id: rootRow.id,
-        depth: 2,
-        is_system_root: false,
-        slug: 'public_govt_services',
-        display_name: 'Public & Government Services',
-        icon: 'landmark',
-        icon_key: 'landmark',
-        color_hex: '#7C3AED',
-        accent_color: '#7C3AED',
-        sort_order: 10,
-        is_active: true,
-      })
-      .select('*')
-      .single();
-    if (parentErr) {
-      throw new Error(`Failed to ensure public_govt_services category: ${parentErr.message}`);
-    }
-    parentGovtRow = insertedParent;
-    bySlug.set('public_govt_services', parentGovtRow);
-  }
+  // 2. Ensure the 9 canonical L2 departments sit directly under `public_civic` (depth = 2)
+  //    plus real L3 leaf sub-categories directly under their L2 parent (depth = 3)
+  const deptMap = new Map();
+  const slugMap = new Map();
 
-  // Respect v16b DB constraint: depth must be <= 3
-  const targetParentId =
-    Number(parentGovtRow.depth || 2) <= 2 ? parentGovtRow.id : rootRow.id;
-  const targetDepth = Number(parentGovtRow.depth || 2) <= 2 ? 3 : 2;
-
-  const resolvedMap = new Map();
   for (const cat of CANONICAL_CATEGORIES) {
-    const existing = bySlug.get(cat.slug);
-    if (existing && !existing.is_system_root) {
+    const existingL2 = bySlug.get(cat.slug);
+    let l2Row = null;
+
+    if (existingL2 && !existingL2.is_system_root) {
       const { data: updated, error: updErr } = await supabase
         .from('categories')
         .update({
+          root_key: 'public_civic',
+          parent_id: rootRow.id,
           display_name: cat.displayName,
           icon: cat.iconKey,
           icon_key: cat.iconKey,
@@ -764,23 +988,23 @@ async function ensureCivicCategories(supabase) {
           sort_order: cat.sortOrder,
           is_active: true,
         })
-        .eq('id', existing.id)
-        .select('id, slug, display_name')
+        .eq('id', existingL2.id)
+        .select('id, slug, display_name, depth, parent_id')
         .single();
       if (updErr) {
-        throw new Error(`Failed updating category ${cat.slug}: ${updErr.message}`);
+        throw new Error(`Failed promoting L2 category ${cat.slug}: ${updErr.message}`);
       }
-      resolvedMap.set(cat.canonicalDept, updated);
-    } else if (existing) {
-      resolvedMap.set(cat.canonicalDept, existing);
+      l2Row = updated;
+    } else if (existingL2) {
+      l2Row = existingL2;
     } else {
       const { data: inserted, error: insErr } = await supabase
         .from('categories')
         .insert({
           entity_type: 'listing',
           root_key: 'public_civic',
-          parent_id: targetParentId,
-          depth: targetDepth,
+          parent_id: rootRow.id,
+          depth: 2,
           is_system_root: false,
           slug: cat.slug,
           display_name: cat.displayName,
@@ -791,16 +1015,130 @@ async function ensureCivicCategories(supabase) {
           sort_order: cat.sortOrder,
           is_active: true,
         })
-        .select('id, slug, display_name')
+        .select('id, slug, display_name, depth, parent_id')
         .single();
       if (insErr) {
-        throw new Error(`Failed inserting category ${cat.slug}: ${insErr.message}`);
+        throw new Error(`Failed inserting L2 category ${cat.slug}: ${insErr.message}`);
       }
-      resolvedMap.set(cat.canonicalDept, inserted);
+      l2Row = inserted;
+    }
+
+    deptMap.set(cat.canonicalDept, l2Row);
+    slugMap.set(cat.slug, l2Row);
+    bySlug.set(cat.slug, l2Row);
+
+    for (const child of cat.children || []) {
+      const existingL3 = bySlug.get(child.slug);
+      let l3Row = null;
+      if (existingL3 && !existingL3.is_system_root) {
+        const { data: updatedChild, error: updChildErr } = await supabase
+          .from('categories')
+          .update({
+            root_key: 'public_civic',
+            parent_id: l2Row.id,
+            display_name: child.displayName,
+            icon: child.iconKey,
+            icon_key: child.iconKey,
+            color_hex: child.accentColor,
+            accent_color: child.accentColor,
+            sort_order: child.sortOrder,
+            is_active: true,
+          })
+          .eq('id', existingL3.id)
+          .select('id, slug, display_name, depth, parent_id')
+          .single();
+        if (updChildErr) {
+          throw new Error(`Failed updating L3 category ${child.slug}: ${updChildErr.message}`);
+        }
+        l3Row = updatedChild;
+      } else {
+        const { data: insertedChild, error: insChildErr } = await supabase
+          .from('categories')
+          .insert({
+            entity_type: 'listing',
+            root_key: 'public_civic',
+            parent_id: l2Row.id,
+            depth: 3,
+            is_system_root: false,
+            slug: child.slug,
+            display_name: child.displayName,
+            icon: child.iconKey,
+            icon_key: child.iconKey,
+            color_hex: child.accentColor,
+            accent_color: child.accentColor,
+            sort_order: child.sortOrder,
+            is_active: true,
+          })
+          .select('id, slug, display_name, depth, parent_id')
+          .single();
+        if (insChildErr) {
+          throw new Error(`Failed inserting L3 category ${child.slug}: ${insChildErr.message}`);
+        }
+        l3Row = insertedChild;
+      }
+      slugMap.set(child.slug, l3Row);
+      bySlug.set(child.slug, l3Row);
     }
   }
 
-  return resolvedMap;
+  // 3. Re-link any listings still referencing deprecated `public_govt_services` or duplicate legacy civic categories
+  const canonicalIds = new Set(Array.from(slugMap.values()).map((r) => r.id));
+  const deprecatedRows = (existingCats || []).filter((row) => {
+    if (row.is_system_root) return false;
+    if (canonicalIds.has(row.id)) return false;
+    return (
+      DEPRECATED_CIVIC_CATEGORY_SLUGS.includes(row.slug) ||
+      row.root_key === 'public_civic'
+    );
+  });
+
+  if (deprecatedRows.length > 0) {
+    const deprecatedIds = deprecatedRows.map((r) => r.id);
+    const { data: affectedListings } = await supabase
+      .from('listings')
+      .select('id, title, subcategory, vertical_summary, category_id')
+      .in('category_id', deprecatedIds);
+
+    for (const listing of affectedListings || []) {
+      const vs =
+        listing.vertical_summary && typeof listing.vertical_summary === 'object'
+          ? listing.vertical_summary
+          : {};
+      const deptKey = String(vs.civic_department_key || vs.department_type || '').trim();
+      const matchedCatMeta =
+        CANONICAL_CATEGORIES.find((c) => c.canonicalDept === deptKey) ||
+        CANONICAL_CATEGORIES[1];
+      const targetSlug = resolveCivicCategorySlug({
+        title: String(listing.title || ''),
+        canonicalDept: matchedCatMeta.canonicalDept,
+      });
+      const targetCat = slugMap.get(targetSlug) || deptMap.get(matchedCatMeta.canonicalDept);
+      if (targetCat?.id) {
+        await supabase
+          .from('listings')
+          .update({
+            category_id: targetCat.id,
+            subcategory: targetCat.display_name,
+          })
+          .eq('id', listing.id);
+      }
+    }
+
+    // Safely deactivate `public_govt_services` and duplicate deprecated categories AFTER relinking
+    const { error: deactErr } = await supabase
+      .from('categories')
+      .update({ is_active: false })
+      .in('id', deprecatedIds);
+    if (deactErr) {
+      console.warn(`Note: could not deactivate deprecated civic categories: ${deactErr.message}`);
+    } else {
+      console.log(
+        `Cleaned up & deactivated ${deprecatedIds.length} deprecated/duplicate civic category node(s) (${deprecatedRows.map((r) => r.slug).join(', ')}).`
+      );
+    }
+  }
+
+  return { deptMap, slugMap };
 }
 
 async function main() {
@@ -896,13 +1234,17 @@ async function main() {
     return { localityId: null, locality: fallbackLocality || 'Lamka' };
   }
 
-  // 4. Upsert 8 canonical civic categories in public.categories
-  const categoryMap = await ensureCivicCategories(supabase);
+  // 4. Upsert 9 canonical L2 departments + real L3 sub-categories in public.categories
+  const { deptMap, slugMap } = await ensureCivicCategories(supabase);
 
   // 5. Fetch OSM Overpass + merge & deduplicate with curated Lamka baseline
   const osmRecords = await fetchOsmOverpassCivicNodes();
   const mergedRecords = CURATED_LAMKA_RECORDS.map((r) => ({
     ...r,
+    targetCategorySlug: resolveCivicCategorySlug({
+      title: r.title,
+      canonicalDept: r.canonicalDept,
+    }),
     sourceKind: 'curated',
   }));
 
@@ -918,7 +1260,7 @@ async function main() {
   // 6. Load existing civic listings for Churachandpur hub for idempotent matching
   const { data: existingListings, error: existingErr } = await supabase
     .from('listings')
-    .select('id, title')
+    .select('id, title, category_id, subcategory, vertical_summary')
     .eq('hub_id', targetHub.id)
     .or('is_civic_record.eq.true,listing_vertical.eq.public_civic');
 
@@ -928,7 +1270,7 @@ async function main() {
 
   const existingByNormTitle = new Map();
   for (const row of existingListings || []) {
-    existingByNormTitle.set(normalizeTitle(row.title), row.id);
+    existingByNormTitle.set(normalizeTitle(row.title), row);
   }
 
   const nowIso = new Date().toISOString();
@@ -941,7 +1283,13 @@ async function main() {
     const catMeta =
       CANONICAL_CATEGORIES.find((c) => c.canonicalDept === rec.canonicalDept) ||
       CANONICAL_CATEGORIES[1];
-    const catRow = categoryMap.get(catMeta.canonicalDept);
+    const targetSlug =
+      rec.targetCategorySlug ||
+      resolveCivicCategorySlug({
+        title: rec.title,
+        canonicalDept: catMeta.canonicalDept,
+      });
+    const catRow = slugMap.get(targetSlug) || deptMap.get(catMeta.canonicalDept);
     const { localityId, locality } = resolveLocality(
       rec.lat,
       rec.lng,
@@ -982,8 +1330,8 @@ async function main() {
       updated_at: nowIso,
     };
 
-    const existingId = existingByNormTitle.get(normalizeTitle(rec.title));
-    let listingId = existingId || null;
+    const existingRow = existingByNormTitle.get(normalizeTitle(rec.title));
+    let listingId = existingRow?.id || null;
 
     if (listingId) {
       const { error: updErr } = await supabase
@@ -1005,7 +1353,7 @@ async function main() {
         continue;
       }
       listingId = inserted.id;
-      existingByNormTitle.set(normalizeTitle(rec.title), listingId);
+      existingByNormTitle.set(normalizeTitle(rec.title), { id: listingId });
     }
 
     const { error: profErr } = await supabase
@@ -1040,6 +1388,7 @@ async function main() {
         vertical_summary: {
           department_type: catMeta.dbDepartmentType,
           civic_department_key: catMeta.canonicalDept,
+          category_slug: catRow?.slug || targetSlug,
           is_24x7: Boolean(rec.is24x7),
           primary_phone: primaryPhone,
           helpline_count: helplines.length,
@@ -1053,6 +1402,34 @@ async function main() {
     countsByDept[catMeta.canonicalDept] =
       (countsByDept[catMeta.canonicalDept] || 0) + 1;
     totalUpserted += 1;
+  }
+
+  // 7. Re-verify any pre-existing non-curated civic records in DB so all hold innermost L2/L3 category_id
+  const validCanonicalIds = new Set(Array.from(slugMap.values()).map((r) => r.id));
+  for (const row of existingListings || []) {
+    if (row.category_id && validCanonicalIds.has(row.category_id)) continue;
+    const vs =
+      row.vertical_summary && typeof row.vertical_summary === 'object'
+        ? row.vertical_summary
+        : {};
+    const deptKey = String(vs.civic_department_key || vs.department_type || '').trim();
+    const catMeta =
+      CANONICAL_CATEGORIES.find((c) => c.canonicalDept === deptKey) ||
+      CANONICAL_CATEGORIES[1];
+    const leafSlug = resolveCivicCategorySlug({
+      title: String(row.title || ''),
+      canonicalDept: catMeta.canonicalDept,
+    });
+    const leafRow = slugMap.get(leafSlug) || deptMap.get(catMeta.canonicalDept);
+    if (leafRow?.id) {
+      await supabase
+        .from('listings')
+        .update({
+          category_id: leafRow.id,
+          subcategory: leafRow.display_name,
+        })
+        .eq('id', row.id);
+    }
   }
 
   console.log(`\n=== Lamka Civic, Govt & Schools Seed Complete (${targetHub.name}) ===`);

@@ -26,42 +26,22 @@
     "stylers": [{ "color": "#0c2d48" }]
   },
   {
-    "featureType": "poi.business",
-    "stylers": [{ "visibility": "off" }]
-  },
-  {
-    "featureType": "poi.medical",
-    "stylers": [{ "visibility": "off" }]
-  },
-  {
-    "featureType": "poi.government",
-    "stylers": [{ "visibility": "off" }]
-  },
-  {
-    "featureType": "poi.school",
-    "stylers": [{ "visibility": "off" }]
-  },
-  {
-    "featureType": "poi.place_of_worship",
-    "stylers": [{ "visibility": "off" }]
-  },
-  {
-    "featureType": "poi.attraction",
-    "stylers": [{ "visibility": "off" }]
-  },
-  {
-    "featureType": "poi.sports_complex",
+    "featureType": "poi",
     "stylers": [{ "visibility": "off" }]
   },
   {
     "featureType": "poi.park",
     "elementType": "geometry",
-    "stylers": [{ "color": "#132a23" }]
+    "stylers": [{ "visibility": "on" }, { "color": "#132a23" }]
   },
   {
     "featureType": "poi.park",
-    "elementType": "labels.text.fill",
-    "stylers": [{ "color": "#6ee7b7" }]
+    "elementType": "labels",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
+    "featureType": "transit",
+    "stylers": [{ "visibility": "off" }]
   },
   {
     "featureType": "road.local",

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   buildNestedCategoryTrees,
   DEFAULT_APP_IDENTITY,
+  DEFAULT_CIVIC_QUICK_DIALS,
   DEFAULT_LEGAL_PAGES,
   DEFAULT_OFFICE_AND_CONTACT,
   DEFAULT_ONBOARDING_AND_REFERRALS,
@@ -11,6 +12,7 @@ import {
   DEFAULT_SERVICE_HUB,
   EMPTY_CATEGORIES_BY_ENTITY,
   normalizeAppIdentity,
+  normalizeCivicQuickDials,
   normalizeLegalPages,
   normalizeOfficeAndContact,
   normalizeOnboardingAndReferrals,
@@ -172,6 +174,15 @@ export function normalizeServiceHubRow(
     }
   }
 
+  const rawQuickDials =
+    row.civic_quick_dials !== undefined
+      ? row.civic_quick_dials
+      : rawOffice.civic_quick_dials;
+  const civicQuickDials =
+    rawQuickDials !== undefined
+      ? normalizeCivicQuickDials(rawQuickDials)
+      : [...DEFAULT_CIVIC_QUICK_DIALS];
+
   return {
     id: String(row.id || DEFAULT_SERVICE_HUB.id),
     slug: String(row.slug || DEFAULT_SERVICE_HUB.slug),
@@ -198,6 +209,7 @@ export function normalizeServiceHubRow(
       : ['en'],
     default_language: String(row.default_language || 'en'),
     office_contact: officeContact,
+    civic_quick_dials: civicQuickDials,
     manual_upi_override: manualUpiOverride,
     module_switches: moduleSwitches,
     status,

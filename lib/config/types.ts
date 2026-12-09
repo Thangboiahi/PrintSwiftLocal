@@ -341,6 +341,62 @@ export interface ServiceHubManualUpiOverride {
   upi_payee_name?: string | null;
 }
 
+export type CivicQuickDialVariant = 'emergency' | 'primary' | 'neutral';
+
+export interface CivicQuickDialItem {
+  id: string;
+  label: string;
+  phone: string;
+  icon: string;
+  variant: CivicQuickDialVariant;
+  is_whatsapp: boolean;
+  is_active: boolean;
+  sort_order: number;
+}
+
+export const DEFAULT_CIVIC_QUICK_DIALS: CivicQuickDialItem[] = [
+  {
+    id: 'dial-112-emergency',
+    label: '112 Emergency',
+    phone: '112',
+    icon: 'phone-call',
+    variant: 'emergency',
+    is_whatsapp: false,
+    is_active: true,
+    sort_order: 10,
+  },
+  {
+    id: 'dial-100-police',
+    label: '100 Police',
+    phone: '100',
+    icon: 'shield-alert',
+    variant: 'primary',
+    is_whatsapp: false,
+    is_active: true,
+    sort_order: 20,
+  },
+  {
+    id: 'dial-101-fire',
+    label: '101 Fire',
+    phone: '101',
+    icon: 'flame',
+    variant: 'primary',
+    is_whatsapp: false,
+    is_active: true,
+    sort_order: 30,
+  },
+  {
+    id: 'dial-108-ambulance',
+    label: '108 Ambulance',
+    phone: '108',
+    icon: 'ambulance',
+    variant: 'neutral',
+    is_whatsapp: false,
+    is_active: true,
+    sort_order: 40,
+  },
+];
+
 export interface ServiceHubRecord {
   id: string;
   slug: string;
@@ -353,6 +409,7 @@ export interface ServiceHubRecord {
   supported_languages: string[];
   default_language: string;
   office_contact: Partial<OfficeAndContactConfig>;
+  civic_quick_dials?: CivicQuickDialItem[];
   manual_upi_override: ServiceHubManualUpiOverride | null;
   module_switches: Partial<
     Record<
@@ -473,12 +530,70 @@ export const DEFAULT_SERVICE_HUB: ServiceHubRecord = {
     address: 'Central Lamka, Churachandpur, Manipur 795128',
     operating_hours: 'Mon–Sat, 8:00 AM – 8:00 PM',
   },
+  civic_quick_dials: DEFAULT_CIVIC_QUICK_DIALS,
   manual_upi_override: null,
   module_switches: {},
   status: 'active',
   is_default: true,
   sort_order: 1,
 };
+
+export function normalizeCivicQuickDials(
+  raw: unknown
+): CivicQuickDialItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CivicQuickDialItem[] = [];
+  const seenIds = new Set<string>();
+
+  for (let i = 0; i < Math.min(raw.length, 16); i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const label = String(obj.label || '').trim().slice(0, 60);
+    const phone = String(obj.phone || '').trim().slice(0, 24);
+    const digitsCount = phone.replace(/\D/g, '').length;
+    if (!label || digitsCount < 2) continue;
+
+    let id = String(obj.id || '').trim().slice(0, 64);
+    if (!id || seenIds.has(id)) {
+      id = `dial-${i + 1}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`;
+    }
+    if (seenIds.has(id)) {
+      id = `${id}-${i + 1}`;
+    }
+    seenIds.add(id);
+
+    const rawVariant = String(obj.variant || 'neutral').trim().toLowerCase();
+    const variant: CivicQuickDialVariant =
+      rawVariant === 'emergency' || rawVariant === 'primary'
+        ? rawVariant
+        : 'neutral';
+
+    const icon =
+      String(obj.icon || 'phone-call')
+        .trim()
+        .slice(0, 48) || 'phone-call';
+
+    const sortOrderNum = Number(obj.sort_order);
+    const sort_order = Number.isFinite(sortOrderNum)
+      ? Math.round(sortOrderNum)
+      : (i + 1) * 10;
+
+    out.push({
+      id,
+      label,
+      phone,
+      icon,
+      variant,
+      is_whatsapp: Boolean(obj.is_whatsapp),
+      is_active: obj.is_active === undefined ? true : Boolean(obj.is_active),
+      sort_order,
+    });
+  }
+
+  out.sort((a, b) => a.sort_order - b.sort_order);
+  return out;
+}
 
 export const DEFAULT_APP_IDENTITY: AppIdentityConfig = {
   app_name: 'DD oodle',
