@@ -500,24 +500,6 @@ export function PartnerOnboardingClient({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewDoc]);
 
-  const handleClosePreviewDoc = useCallback(() => {
-    setPreviewDoc(null);
-  }, []);
-
-  useModalLock(Boolean(previewDoc), handleClosePreviewDoc);
-
-  useEffect(() => {
-    if (!previewDoc) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setPreviewDoc(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewDoc]);
-
   const activeHubs = useMemo(
     () => hubs.filter((h) => h.status === 'active'),
     [hubs]
@@ -2683,8 +2665,6 @@ export function PartnerOnboardingClient({
           </div>
         </div>
       </form>
-      )}
-        </>
       )}
         </>
       )}

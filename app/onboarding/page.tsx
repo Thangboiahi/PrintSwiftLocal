@@ -34,7 +34,6 @@ import {
   normalizePhoneToE164,
 } from '@/components/ui/PhoneInput';
 import { normalizeSubscribablePlanRoles } from '@/lib/auth/role-registry';
-import { normalizeSubscribablePlanRoles } from '@/lib/auth/role-registry';
 import { useAuth } from '@/lib/auth';
 import { sanitizeRelativeNextPath } from '@/lib/env';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
