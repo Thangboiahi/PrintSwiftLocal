@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { AdvancedMarker, Marker } from '@vis.gl/react-google-maps';
+import { Marker } from '@vis.gl/react-google-maps';
+import { buildUserLocationSvgIcon } from '@/lib/map/category-pin-icons';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Loader2, MapPin, Navigation, ShieldCheck, X } from 'lucide-react';
 import type { LatLngPoint } from '@/lib/types';
@@ -254,36 +255,27 @@ export function GeolocationPrompt({
  */
 export function YouAreHereMarker({
   position,
-  hasValidMapId = false,
 }: {
   position: LatLngPoint;
   hasValidMapId?: boolean;
 }) {
-  if (!hasValidMapId) {
-    return (
-      <Marker
-        position={position}
-        zIndex={1200}
-        title={`You Are Here (${position.lat.toFixed(4)}°, ${position.lng.toFixed(4)}°)`}
-      />
-    );
-  }
+  const iconSpec = buildUserLocationSvgIcon();
+  const icon =
+    typeof google !== 'undefined' && google.maps?.Size && google.maps?.Point
+      ? {
+          url: iconSpec.url,
+          scaledSize: new google.maps.Size(iconSpec.width, iconSpec.height),
+          anchor: new google.maps.Point(iconSpec.anchorX, iconSpec.anchorY),
+        }
+      : iconSpec.url;
+
   return (
-    <AdvancedMarker position={position} zIndex={1200}>
-      <div
-        data-testid="you-are-here-marker"
-        title={`You Are Here (${position.lat.toFixed(4)}°, ${position.lng.toFixed(4)}°)`}
-        aria-label="You Are Here"
-        className="relative flex items-center justify-center"
-      >
-        <span className="absolute h-9 w-9 animate-ping rounded-full bg-sky-400/60" />
-        <span className="absolute h-6 w-6 rounded-full bg-sky-500/25" />
-        <span className="relative h-4 w-4 rounded-full border-2 border-white bg-sky-600 shadow-lg ring-2 ring-sky-500/50" />
-        <span className="pointer-events-none absolute -top-7 rounded-md bg-slate-900/95 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-white shadow-md">
-          You Are Here
-        </span>
-      </div>
-    </AdvancedMarker>
+    <Marker
+      position={position}
+      zIndex={1200}
+      icon={icon}
+      title={`You Are Here (${position.lat.toFixed(4)}°, ${position.lng.toFixed(4)}°)`}
+    />
   );
 }
 

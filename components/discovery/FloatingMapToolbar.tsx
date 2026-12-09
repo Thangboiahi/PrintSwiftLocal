@@ -157,6 +157,10 @@ interface FloatingMapToolbarProps {
   onToggleHideAllListingPins?: () => void;
   showCustomUserMarkers?: boolean;
   onToggleShowCustomUserMarkers?: () => void;
+  showCivicOnMap?: boolean;
+  showCivicInList?: boolean;
+  totalCivicPinsCount?: number;
+  onChangeCivicVisibility?: (next: { map: boolean; list: boolean }) => void;
   onLocateNearestEmergency?: () => void;
   activeVerticalAttributes?: string[];
   onToggleVerticalAttribute?: (attrKey: string) => void;
@@ -207,6 +211,10 @@ export function FloatingMapToolbar({
   onToggleHideAllListingPins,
   showCustomUserMarkers = true,
   onToggleShowCustomUserMarkers,
+  showCivicOnMap = true,
+  showCivicInList = false,
+  totalCivicPinsCount = 0,
+  onChangeCivicVisibility,
   onLocateNearestEmergency,
   activeVerticalAttributes = [],
   onToggleVerticalAttribute,
@@ -1000,58 +1008,56 @@ export function FloatingMapToolbar({
             </button>
 
             {!simpleMode && (
-              <>
-                {/* Map Style Popover Trigger (Neutral Light / Midnight Dark) */}
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() =>
-                    setActivePopover((prev) => (prev === 'style' ? null : 'style'))
-                  }
-                  title={`Map Appearance: ${
-                    mapAppearance === 'dark'
-                      ? 'DD oodle Midnight Discovery (Dark)'
-                      : 'DD oodle Neutral Discovery (Light)'
-                  }`}
-                  aria-label="Map style appearance"
-                  aria-expanded={activePopover === 'style'}
-                  data-testid="map-toolbar-style-btn"
-                  className={`${btnSizeClass} ${
-                    activePopover === 'style'
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                  }`}
-                >
-                  {mapAppearance === 'dark' ? (
-                    <Moon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                  ) : (
-                    <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  )}
-                </button>
-
-                {/* Base Map Type Popover Trigger */}
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() =>
-                    setActivePopover((prev) =>
-                      prev === 'basemap' ? null : 'basemap'
-                    )
-                  }
-                  title={`Base Map Type: ${baseMapType.toUpperCase()}`}
-                  aria-label="Select base map type"
-                  aria-expanded={activePopover === 'basemap'}
-                  data-testid="map-toolbar-basemap-btn"
-                  className={`${btnSizeClass} ${
-                    activePopover === 'basemap'
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                  }`}
-                >
-                  <Layers className={toolbarIconClass} />
-                </button>
-              </>
+              /* Map Style Popover Trigger (Neutral Light / Midnight Dark) */
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() =>
+                  setActivePopover((prev) => (prev === 'style' ? null : 'style'))
+                }
+                title={`Map Appearance: ${
+                  mapAppearance === 'dark'
+                    ? 'DD oodle Midnight Discovery (Dark)'
+                    : 'DD oodle Neutral Discovery (Light)'
+                }`}
+                aria-label="Map style appearance"
+                aria-expanded={activePopover === 'style'}
+                data-testid="map-toolbar-style-btn"
+                className={`${btnSizeClass} ${
+                  activePopover === 'style'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                }`}
+              >
+                {mapAppearance === 'dark' ? (
+                  <Moon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                ) : (
+                  <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                )}
+              </button>
             )}
+
+            {/* Base Map Type & Pin Layers (incl. Public & Govt Visibility) Popover Trigger — always accessible */}
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() =>
+                setActivePopover((prev) =>
+                  prev === 'basemap' ? null : 'basemap'
+                )
+              }
+              title={`Map Layers & Public/Govt Visibility (${baseMapType.toUpperCase()})`}
+              aria-label="Map layers and Public and Govt visibility"
+              aria-expanded={activePopover === 'basemap'}
+              data-testid="map-toolbar-basemap-btn"
+              className={`${btnSizeClass} ${
+                activePopover === 'basemap'
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                  : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+              }`}
+            >
+              <Layers className={toolbarIconClass} />
+            </button>
 
             {/* Marker Legend Popover Trigger */}
             <button
@@ -1282,56 +1288,177 @@ export function FloatingMapToolbar({
         </div>
       )}
 
-      {/* Popover: Base Map Type */}
+      {/* Popover: Base Map Type, Public & Govt Visibility, and Pin Layers */}
       {!isCollapsed && activePopover === 'basemap' && (
         <div
           data-testid="map-toolbar-basemap-popover"
-          className={`absolute ${getPopoverAlignClasses()} w-48 max-w-[calc(100vw-84px)] ${
+          className={`absolute ${getPopoverAlignClasses()} w-60 sm:w-64 max-w-[calc(100vw-84px)] ${
             isMobileLandscape
-              ? 'max-h-[132px]'
-              : 'max-h-[min(18rem,calc(100dvh-160px))]'
-          } overflow-y-auto overscroll-contain rounded-2xl bg-[var(--ps-surface)] border border-[var(--ps-border)] shadow-2xl p-2 space-y-1 text-xs z-40 ps-animate-in-popover`}
-          role="listbox"
-          aria-label="Base map type selector"
+              ? 'max-h-[164px]'
+              : 'max-h-[min(24rem,calc(100dvh-160px))]'
+          } overflow-y-auto overscroll-contain rounded-2xl bg-[var(--ps-surface)] border border-[var(--ps-border)] shadow-2xl p-2.5 space-y-2 text-xs z-40 ps-animate-in-popover`}
+          role="dialog"
+          aria-label="Map layers and Public and Govt visibility"
         >
-          <div className="px-2 py-1 text-[10px] font-bold text-[var(--ps-text-muted)] uppercase tracking-wider">
+          {/* Detailed Public & Govt Visibility Controls INSIDE Map Toolbox */}
+          {onChangeCivicVisibility && (
+            <div
+              data-testid="map-toolbox-civic-visibility"
+              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/80 p-2 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--ps-text)]">
+                  <Landmark className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Public &amp; Govt Visibility</span>
+                </span>
+                {totalCivicPinsCount > 0 && (
+                  <span className="rounded-full bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--ps-text-muted)]">
+                    {totalCivicPinsCount}
+                  </span>
+                )}
+              </div>
+
+              {/* Independent Custom Switches */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showCivicOnMap}
+                  data-testid="toolbox-civic-map-switch"
+                  onClick={() =>
+                    onChangeCivicVisibility({
+                      map: !showCivicOnMap,
+                      list: showCivicInList,
+                    })
+                  }
+                  className="w-full h-8 px-2 rounded-lg flex items-center justify-between text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                >
+                  <span>Show pins on Map</span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                      showCivicOnMap
+                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                        : 'bg-slate-300 dark:bg-slate-600'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                        showCivicOnMap ? 'translate-x-3.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showCivicInList}
+                  data-testid="toolbox-civic-list-switch"
+                  onClick={() =>
+                    onChangeCivicVisibility({
+                      map: showCivicOnMap,
+                      list: !showCivicInList,
+                    })
+                  }
+                  className="w-full h-8 px-2 rounded-lg flex items-center justify-between text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                >
+                  <span>Show cards in List</span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                      showCivicInList
+                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                        : 'bg-slate-300 dark:bg-slate-600'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                        showCivicInList ? 'translate-x-3.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
+
+              {/* Compact 1-tap Preset Chips */}
+              <div className="grid grid-cols-4 gap-1 pt-1 border-t border-[var(--ps-border)]/70">
+                {(
+                  [
+                    { id: 'map', label: 'Map Only', map: true, list: false },
+                    { id: 'both', label: 'Both', map: true, list: true },
+                    { id: 'list', label: 'List Only', map: false, list: true },
+                    { id: 'off', label: 'Off', map: false, list: false },
+                  ] as const
+                ).map((preset) => {
+                  const isActive =
+                    showCivicOnMap === preset.map &&
+                    showCivicInList === preset.list;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid={`toolbox-civic-preset-${preset.id}`}
+                      aria-pressed={isActive}
+                      onClick={() =>
+                        onChangeCivicVisibility({
+                          map: preset.map,
+                          list: preset.list,
+                        })
+                      }
+                      className={`h-7 px-1 rounded-lg text-[10px] font-bold border text-center transition-colors cursor-pointer truncate ${
+                        isActive
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
+                          : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="px-1 pt-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] uppercase tracking-wider">
             Base Map Layer
           </div>
-          {(
-            [
-              { id: 'roadmap', label: 'Roadmap' },
-              { id: 'satellite', label: 'Satellite' },
-              { id: 'hybrid', label: 'Hybrid' },
-              { id: 'terrain', label: 'Terrain' },
-            ] as const
-          ).map((item) => {
-            const isSelected = baseMapType === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                onClick={() => {
-                  onChangeBaseMapType(
-                    item.id === 'roadmap' && mapAppearance === 'dark'
-                      ? 'dark'
-                      : item.id
-                  );
-                  setActivePopover(null);
-                }}
-                data-testid={`basemap-${item.id}-btn`}
-                className={`w-full h-8 px-3 py-1.5 rounded-xl text-left font-semibold flex items-center justify-between transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
-                  isSelected
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                    : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                }`}
-              >
-                <span>{item.label}</span>
-                {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
-              </button>
-            );
-          })}
+          <div className="grid grid-cols-2 gap-1">
+            {(
+              [
+                { id: 'roadmap', label: 'Roadmap' },
+                { id: 'satellite', label: 'Satellite' },
+                { id: 'hybrid', label: 'Hybrid' },
+                { id: 'terrain', label: 'Terrain' },
+              ] as const
+            ).map((item) => {
+              const isSelected = baseMapType === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    onChangeBaseMapType(
+                      item.id === 'roadmap' && mapAppearance === 'dark'
+                        ? 'dark'
+                        : item.id
+                    );
+                    setActivePopover(null);
+                  }}
+                  data-testid={`basemap-${item.id}-btn`}
+                  className={`w-full h-8 px-2.5 py-1 rounded-xl text-left font-semibold flex items-center justify-between transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer ${
+                    isSelected
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                      : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
 
           {(onToggleVerifiedBoostedOnly ||
             onToggleHideOtherVerticalPins ||

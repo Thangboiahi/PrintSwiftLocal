@@ -10,14 +10,13 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Map as GoogleMap,
   Marker as LegacyMarker,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { MapHtmlOverlay } from './MapHtmlOverlay';
 import { MarkerClusterer, type Marker } from '@googlemaps/markerclusterer';
 import {
   AlertCircle,
@@ -101,7 +100,15 @@ import {
   resolveEffectiveCategoryIconKey,
 } from '@/lib/taxonomy/categories';
 import type { NestedCategoryNode } from '@/lib/config/types';
-import { resolveListingBadgeIcon } from '@/lib/map/category-pin-icons';
+import {
+  buildCategoryPinSvgIcon,
+  buildClusterBadgeSvgIcon,
+  buildPricePillSvgIcon,
+  buildRouteBadgeSvgIcon,
+  resolveListingBadgeIcon,
+  toSvgDataUri,
+  type EncodedSvgMarkerIcon,
+} from '@/lib/map/category-pin-icons';
 import {
   findLocalityNode,
   formatLocalityBreadcrumb,
@@ -1220,7 +1227,23 @@ interface ClusteredMarkerItemProps {
     clientY: number
   ) => void;
   setMarkerRef: (marker: Marker | null, key: string) => void;
-  hasValidMapId?: boolean;
+}
+
+function toGoogleMarkerIcon(
+  spec: EncodedSvgMarkerIcon
+): google.maps.Icon | string {
+  if (
+    typeof google !== 'undefined' &&
+    google.maps?.Size &&
+    google.maps?.Point
+  ) {
+    return {
+      url: spec.url,
+      scaledSize: new google.maps.Size(spec.width, spec.height),
+      anchor: new google.maps.Point(spec.anchorX, spec.anchorY),
+    };
+  }
+  return spec.url;
 }
 
 const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
@@ -1234,434 +1257,317 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
   onHoverListing,
   onLongPressListing,
   setMarkerRef,
-  hasValidMapId = false,
 }: ClusteredMarkerItemProps) {
-  const handleMarkerRef = useCallback(
-    (marker: Marker | null) => {
-      setMarkerRef(marker, listing.id);
-    },
-    [setMarkerRef, listing.id]
-  );
+  const map = useMap();
+  const markerInstanceRef = useRef<google.maps.Marker | null>(null);
 
-  // Pass V7: Intentional press-and-hold (850ms, 4px movement cancellation) + Desktop Right-Click on official listing pins
-  const pinHoldTimerRef = useRef<number | null>(null);
-  const pinHoldOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const pinLongPressFiredRef = useRef(false);
-
-  const clearPinHoldTimer = useCallback(() => {
-    if (pinHoldTimerRef.current !== null) {
-      window.clearTimeout(pinHoldTimerRef.current);
-      pinHoldTimerRef.current = null;
-    }
-    pinHoldOriginRef.current = null;
-  }, []);
-
-  const pinLongPressHandlers = {
-    onContextMenu: (e: React.MouseEvent) => {
-      if (!onLongPressListing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      clearPinHoldTimer();
-      onLongPressListing(listing, e.clientX, e.clientY);
-    },
-    onPointerDown: (e: React.PointerEvent) => {
-      if (!onLongPressListing || e.button === 2 || !e.isPrimary) {
-        clearPinHoldTimer();
-        return;
-      }
-      e.stopPropagation();
-      pinLongPressFiredRef.current = false;
-      pinHoldOriginRef.current = { x: e.clientX, y: e.clientY };
-      clearPinHoldTimer();
-      pinHoldOriginRef.current = { x: e.clientX, y: e.clientY };
-      const cx = e.clientX;
-      const cy = e.clientY;
-      pinHoldTimerRef.current = window.setTimeout(() => {
-        pinLongPressFiredRef.current = true;
-        onLongPressListing(listing, cx, cy);
-      }, 850);
-    },
-    onPointerMove: (e: React.PointerEvent) => {
-      if (!pinHoldOriginRef.current) return;
-      if (!e.isPrimary) {
-        clearPinHoldTimer();
-        return;
-      }
-      const dx = e.clientX - pinHoldOriginRef.current.x;
-      const dy = e.clientY - pinHoldOriginRef.current.y;
-      if (Math.hypot(dx, dy) > 4) {
-        clearPinHoldTimer();
-      }
-    },
-    onPointerUp: () => {
-      clearPinHoldTimer();
-    },
-    onPointerCancel: () => {
-      clearPinHoldTimer();
-    },
-  };
-
-  const handlePinClick = useCallback(() => {
-    if (pinLongPressFiredRef.current) {
-      pinLongPressFiredRef.current = false;
-      return;
-    }
-    onSelectListing(listing.id);
-  }, [listing.id, onSelectListing]);
+  const onSelectRef = useRef(onSelectListing);
+  onSelectRef.current = onSelectListing;
+  const onHoverRef = useRef(onHoverListing);
+  onHoverRef.current = onHoverListing;
+  const onLongPressRef = useRef(onLongPressListing);
+  onLongPressRef.current = onLongPressListing;
+  const listingRef = useRef(listing);
+  listingRef.current = listing;
 
   const colors = CATEGORY_COLORS[listing.category] ?? DEFAULT_CATEGORY_COLOR;
   const bgColor = colors?.bg || '#3b82f6';
   const categoryLabel = CATEGORY_LABELS[listing.category] || 'Listing';
-  const rawPosition = listing.coordinates ?? { lat: 24.3335, lng: 93.6978 };
-  const summary = (listing.vertical_summary || {}) as Record<string, unknown>;
+  const rawLat = listing.coordinates?.lat ?? 24.3335;
+  const rawLng = listing.coordinates?.lng ?? 93.6978;
+  const summary = useMemo(
+    () => (listing.vertical_summary || {}) as Record<string, unknown>,
+    [listing.vertical_summary]
+  );
   const caps = resolveListingLiveCapabilities(listing, printProfile);
   const resolvedVertical = caps.vertical;
-  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
-  // v26b: show the crisp vertical/category icon until the logo has actually loaded
-  const [logoLoaded, setLogoLoaded] = useState(false);
 
-  // Real Estate Privacy Pin: apply deterministic ~180m neighborhood offset when show_exact_pin === false
   const isRealEstatePin =
     isRealEstateMode || resolvedVertical === 'real_estate';
   const showExactPin = summary.show_exact_pin !== false;
   const isApproxRealEstatePin = isRealEstatePin && !showExactPin;
-  const safePosition = isApproxRealEstatePin
-    ? getApproximatePinCoords(listing.id, rawPosition.lat, rawPosition.lng, false)
-    : rawPosition;
-
-  // 1. Real Estate & Properties (`real_estate`) -> Price ONLY (NEVER listing title!) + gold ring on active verified boost
-  if (isRealEstatePin) {
-    const rawRec = listing as unknown as Record<string, unknown>;
-    const summaryPrice = Number(
-      summary.price_inr ??
-        rawRec.price_inr ??
-        rawRec.price ??
-        0
-    );
-    const summaryPeriod =
-      summary.price_period === 'monthly' || summary.price_period === 'yearly'
-        ? summary.price_period
-        : 'total';
-    // v38d: never fall back to the stale '₹0' realEstateDetails.priceLabel — the shared
-    // formatter returns 'Price on Req' for price <= 0 / price_on_request.
-    const sharedPlotPrice = formatPlotPriceLabel(listing, { compact: true });
-    const priceBubbleText =
-      Number.isFinite(summaryPrice) && summaryPrice > 0
-        ? formatIndianPropertyPrice(summaryPrice, summaryPeriod)
-        : sharedPlotPrice !== PRICE_ON_REQUEST_LABEL
-          ? sharedPlotPrice
-          : null;
-    const isBoosted = caps.isBoostedRealEstate;
-
-    return (
-      <MapHtmlOverlay
-        position={safePosition}
-        onClick={handlePinClick}
-        zIndex={isSelected ? 1100 : isHovered ? 950 : isBoosted ? 520 : 400}
-      >
-        <div
-          onClick={handlePinClick}
-          onMouseEnter={() => onHoverListing(listing.id)}
-          onMouseLeave={() => onHoverListing(null)}
-          {...pinLongPressHandlers}
-          data-map-pin="true"
-          data-zillow-price-bubble="true"
-          data-vertical="real_estate"
-          data-listing-id={listing.id}
-          data-selected={isSelected ? 'true' : 'false'}
-          data-hovered={isHovered ? 'true' : 'false'}
-          className={`px-2.5 py-0.5 rounded-full border-2 shadow-md transition-all duration-150 cursor-pointer flex items-center justify-center gap-1 font-extrabold text-[10px] tracking-tight whitespace-nowrap ${
-            isApproxRealEstatePin ? 'ring-8 ring-violet-500/20' : ''
-          } ${
-            isSelected
-              ? 'bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
-              : isHovered
-                ? 'bg-white text-slate-950 border-slate-950 scale-110 ring-2 ring-violet-500/70 shadow-xl'
-                : isBoosted
-                  ? 'bg-violet-700 text-white border-amber-300 ring-2 ring-amber-400/90 hover:scale-110'
-                  : 'bg-violet-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-slate-950 hover:scale-110'
-          }`}
-          title={`${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — ${priceBubbleText || 'Price on Request'}${isApproxRealEstatePin ? ' (Approx. neighborhood)' : ''}`}
-        >
-          {priceBubbleText ? (
-            <span>{priceBubbleText}</span>
-          ) : (
-            <>
-              <Home className="w-2.5 h-2.5 shrink-0" />
-              <span>Price on Req</span>
-            </>
-          )}
-        </div>
-      </MapHtmlOverlay>
-    );
-  }
-
-  // 2. Hotels & Stays (`hotel_stay`) -> Indigo bed + nightly price pill + entitlement cue
-  if (resolvedVertical === 'hotel_stay') {
-    const rate = Number(summary.min_rate_inr ?? summary.starting_price_inr ?? 0);
-    const shortRate =
-      Number.isFinite(rate) && rate > 0
-        ? rate >= 1000
-        ? `₹${(rate / 1000).toFixed(rate % 1000 === 0 ? 0 : 1)}k`
-        : `₹${rate}`
-        : 'Stay';
-
-    return (
-      <MapHtmlOverlay
-        position={safePosition}
-        onClick={handlePinClick}
-        zIndex={isSelected ? 1050 : isHovered ? 900 : 340}
-      >
-        <div
-          onClick={handlePinClick}
-          onMouseEnter={() => onHoverListing(listing.id)}
-          onMouseLeave={() => onHoverListing(null)}
-          {...pinLongPressHandlers}
-          data-map-pin="true"
-          data-vertical="hotel_stay"
-          data-listing-id={listing.id}
-          data-selected={isSelected ? 'true' : 'false'}
-          data-hovered={isHovered ? 'true' : 'false'}
-          className={`relative px-2 py-0.5 rounded-full border-2 shadow-md transition-all duration-150 cursor-pointer flex items-center gap-1 font-extrabold text-[10px] whitespace-nowrap ${
-            isSelected
-              ? 'bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-2 ring-amber-400/70'
-              : isHovered
-                ? 'bg-slate-950 text-white border-white scale-110'
-                : caps.canBookVenueOrStay
-                  ? 'bg-indigo-700 text-white border-white ring-2 ring-emerald-400 hover:scale-110'
-                  : 'bg-indigo-700 text-white border-white hover:scale-110'
-          }`}
-          title={`${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — ${shortRate}/night`}
-        >
-          <BedDouble className="w-3 h-3 shrink-0" />
-          <span>{shortRate}</span>
-          {caps.canBookVenueOrStay && (
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0"
-            />
-          )}
-        </div>
-      </MapHtmlOverlay>
-    );
-  }
-
-  const isCivicPin = resolvedVertical === 'public_civic';
-  const civicDept = summary.department_type;
-  const civicHasAlert = Boolean(
-    summary.has_active_alert ||
-      (typeof summary.live_civic_alert === 'string' &&
-        summary.live_civic_alert.trim().length > 0)
+  const safePosition = useMemo(
+    () =>
+      isApproxRealEstatePin
+        ? getApproximatePinCoords(listing.id, rawLat, rawLng, false)
+        : { lat: rawLat, lng: rawLng },
+    [isApproxRealEstatePin, listing.id, rawLat, rawLng]
   );
-  const isEmergencyCivic = civicDept === 'emergency_medical';
 
-  const isOfficialPrintSwift = caps.isOfficialPrintSwift;
-  const isPrintVertical = resolvedVertical === 'print_digital';
-  const isVenuePin = resolvedVertical === 'booking_venue';
-  const isRestaurantPin = resolvedVertical === 'restaurant_food';
-  const isShopPin = resolvedVertical === 'shop_catalogue';
+  const { iconSpec, markerTitle, markerZIndex } = useMemo(() => {
+    const cleanTitle = listing.title.replace(/^\[SAMPLE\]\s*/i, '');
 
-  const hasLiveProRing = Boolean(
-    !isCivicPin &&
-      !isOfficialPrintSwift &&
-      (caps.canOrderPrint ||
-        caps.canBookVenueOrStay ||
-        caps.canOrderShop ||
-        caps.canOrderFood)
-  );
-  const hasLogo = Boolean(caps.logoUrl && !logoLoadFailed);
+    if (isRealEstatePin) {
+      const rawRec = listing as unknown as Record<string, unknown>;
+      const summaryPrice = Number(
+        summary.price_inr ?? rawRec.price_inr ?? rawRec.price ?? 0
+      );
+      const summaryPeriod =
+        summary.price_period === 'monthly' || summary.price_period === 'yearly'
+          ? summary.price_period
+          : 'total';
+      const sharedPlotPrice = formatPlotPriceLabel(listing, { compact: true });
+      const priceBubbleText =
+        Number.isFinite(summaryPrice) && summaryPrice > 0
+          ? formatIndianPropertyPrice(summaryPrice, summaryPeriod)
+          : sharedPlotPrice !== PRICE_ON_REQUEST_LABEL
+            ? sharedPlotPrice
+            : null;
+      const isBoosted = caps.isBoostedRealEstate;
 
-  // Pass V7: Resolve canonical mainIconKey and subBadgeIconKey for Smart Icon Deduplication
-  const rawListingRec = listing as unknown as Record<string, unknown>;
-  const rawTags = Array.isArray(rawListingRec.tags)
-    ? (rawListingRec.tags as string[]).join(' ')
-    : '';
-  const combinedSubSignal = `${listing.title || ''} ${String(
-    rawListingRec.subcategory_id || ''
-  )} ${rawTags} ${listing.shortDescription || ''}`.toLowerCase();
-  const isCafeSubcategory =
-    isRestaurantPin && /\b(cafe|café|coffee|bakery|tea)\b/i.test(combinedSubSignal);
-  const isSportsTurfVenue =
-    isVenuePin &&
-    (listing.category === 'sports' ||
-      /\b(turf|futsal|stadium|ground|court|arena)\b/i.test(combinedSubSignal));
-
-  const mainIconKey = isCivicPin
-    ? 'shield_civic'
-    : isPrintVertical
-      ? 'printer'
-      : isVenuePin
-        ? 'calendar'
-        : isRestaurantPin
-          ? 'utensils'
-          : isShopPin
-            ? 'shopping_bag'
-            : listing.category;
-
-  const subBadgeIconKey = isCivicPin
-    ? isEmergencyCivic
-      ? 'heart_pulse'
-      : 'landmark'
-    : isPrintVertical
-      ? 'printer'
-      : isVenuePin
-        ? isSportsTurfVenue
-          ? 'trophy'
-          : 'calendar'
-        : isRestaurantPin
-          ? isCafeSubcategory
-            ? 'coffee'
-            : 'utensils'
-          : isShopPin
-            ? 'store'
-            : listing.category;
-
-  const badgeMeta = resolveListingBadgeIcon(listing, categoriesById);
-  const BadgeIcon = badgeMeta.icon;
-
-  // Render top-right sub-category badge ONLY when a minimized business logo covers the primary icon
-  const shouldRenderSubCategoryBadge = hasLogo;
-
-  const verticalBgColor = isOfficialPrintSwift
-    ? 'hsl(var(--color-primary))'
-    : badgeMeta.colorHex || bgColor;
-
-  return (
-    <MapHtmlOverlay
-      position={safePosition}
-      onClick={handlePinClick}
-      zIndex={
-        isSelected
-          ? 1000
-          : isHovered
-            ? 800
-            : isCivicPin
-              ? 360
-              : isOfficialPrintSwift
-                ? 350
-                : hasLiveProRing
-                  ? 260
-                  : 200
-      }
-    >
-      <div
-        onClick={handlePinClick}
-        onMouseEnter={() => onHoverListing(listing.id)}
-        onMouseLeave={() => onHoverListing(null)}
-        {...pinLongPressHandlers}
-        data-map-pin="true"
-        data-vertical={resolvedVertical}
-        data-listing-id={listing.id}
-        data-selected={isSelected ? 'true' : 'false'}
-        data-hovered={isHovered ? 'true' : 'false'}
-        data-civic-pin={isCivicPin ? 'true' : undefined}
-        data-print-pin={caps.canOrderPrint ? 'true' : undefined}
-        data-official-printswift={isOfficialPrintSwift ? 'true' : undefined}
-        data-has-sub-badge={shouldRenderSubCategoryBadge ? 'true' : 'false'}
-        style={{
-          backgroundColor: hasLogo
-            ? '#ffffff'
-            : isSelected
-              ? '#f59e0b'
-              : isHovered
-                ? '#0f172a'
-                : verticalBgColor,
-          borderColor: isSelected
-            ? '#0f172a'
-            : isCivicPin
-              ? '#e2e8f0'
-              : isOfficialPrintSwift
-                ? '#fbbf24'
-                : hasLiveProRing
-                  ? '#10b981'
-                  : '#ffffff',
-          color: isSelected ? '#0f172a' : '#ffffff',
-        }}
-        className={`relative flex items-center justify-center rounded-full border-2 shadow-lg transition-transform cursor-pointer ${
-          isSelected
-            ? 'w-10 h-10 scale-115 ring-4 ring-amber-400/60'
+      return {
+        iconSpec: buildPricePillSvgIcon({
+          text: priceBubbleText || 'Price on Req',
+          iconKey: priceBubbleText ? null : 'home',
+          fillColor: isSelected
+            ? '#020617'
             : isHovered
-              ? 'w-9 h-9 scale-115 ring-2 ring-white'
-              : isCivicPin
-                ? 'w-9 h-9 ring-2 ring-slate-400/80 hover:scale-110'
-                : isOfficialPrintSwift
-                  ? 'w-9 h-9 ring-2 ring-amber-400/90 hover:scale-110'
-                  : hasLiveProRing
-                    ? 'w-8 h-8 ring-2 ring-emerald-500/90 hover:scale-110'
-                    : 'w-8 h-8 hover:scale-110'
-        }`}
-        title={
-          isCivicPin
-            ? `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — ${badgeMeta.label}`
+              ? '#ffffff'
+              : '#6d28d9',
+          textColor: isSelected
+            ? '#fcd34d'
+            : isHovered
+              ? '#020617'
+              : '#ffffff',
+          borderColor: isSelected
+            ? '#fbbf24'
+            : isHovered
+              ? '#020617'
+              : isBoosted
+                ? '#fcd34d'
+                : '#ffffff',
+          ringColor: isSelected
+            ? 'rgba(251,191,36,0.75)'
+            : isBoosted
+              ? 'rgba(251,191,36,0.7)'
+              : isApproxRealEstatePin
+                ? 'rgba(139,92,246,0.35)'
+                : null,
+          isSelected,
+          isHovered,
+        }),
+        markerTitle: `${cleanTitle} — ${priceBubbleText || 'Price on Request'}${isApproxRealEstatePin ? ' (Approx. neighborhood)' : ''}`,
+        markerZIndex: isSelected ? 999 : isHovered ? 850 : isBoosted ? 520 : 400,
+      };
+    }
+
+    if (resolvedVertical === 'hotel_stay') {
+      const rate = Number(
+        summary.min_rate_inr ?? summary.starting_price_inr ?? 0
+      );
+      const shortRate =
+        Number.isFinite(rate) && rate > 0
+          ? rate >= 1000
+            ? `₹${(rate / 1000).toFixed(rate % 1000 === 0 ? 0 : 1)}k`
+            : `₹${rate}`
+          : 'Stay';
+
+      return {
+        iconSpec: buildPricePillSvgIcon({
+          text: shortRate,
+          iconKey: 'bed',
+          fillColor: isSelected
+            ? '#fbbf24'
+            : isHovered
+              ? '#020617'
+              : '#4338ca',
+          textColor: isSelected ? '#020617' : '#ffffff',
+          borderColor: isSelected ? '#020617' : '#ffffff',
+          ringColor: isSelected
+            ? 'rgba(251,191,36,0.7)'
+            : caps.canBookVenueOrStay
+              ? 'rgba(52,211,153,0.85)'
+              : null,
+          dotColor: caps.canBookVenueOrStay ? '#34d399' : null,
+          isSelected,
+          isHovered,
+        }),
+        markerTitle: `${cleanTitle} — ${shortRate}/night`,
+        markerZIndex: isSelected ? 999 : isHovered ? 840 : 340,
+      };
+    }
+
+    const isCivicPin = resolvedVertical === 'public_civic';
+    const civicHasAlert = Boolean(
+      summary.has_active_alert ||
+        (typeof summary.live_civic_alert === 'string' &&
+          summary.live_civic_alert.trim().length > 0)
+    );
+    const isOfficialPrintSwift = caps.isOfficialPrintSwift;
+    const hasLiveProRing = Boolean(
+      !isCivicPin &&
+        !isOfficialPrintSwift &&
+        (caps.canOrderPrint ||
+          caps.canBookVenueOrStay ||
+          caps.canOrderShop ||
+          caps.canOrderFood)
+    );
+    const badgeMeta = resolveListingBadgeIcon(listing, categoriesById);
+    const pinFill = isOfficialPrintSwift
+      ? '#0f766e'
+      : badgeMeta.colorHex || bgColor;
+    const pinBorder = isCivicPin
+      ? '#e2e8f0'
+      : isOfficialPrintSwift
+        ? '#fbbf24'
+        : hasLiveProRing
+          ? '#10b981'
+          : '#ffffff';
+    const pinRing = isCivicPin
+      ? 'rgba(148,163,184,0.55)'
+      : isOfficialPrintSwift
+        ? 'rgba(251,191,36,0.75)'
+        : hasLiveProRing
+          ? 'rgba(16,185,129,0.75)'
+          : null;
+    const hasProCue = Boolean(
+      !isCivicPin &&
+        (caps.canOrderPrint ||
+          caps.canBookVenueOrStay ||
+          caps.canOrderShop ||
+          caps.canOrderFood ||
+          caps.supportsPickNDrop)
+    );
+    const proCueColor = !hasProCue
+      ? null
+      : isOfficialPrintSwift
+        ? '#fbbf24'
+        : caps.canOrderPrint || caps.canBookVenueOrStay
+          ? '#10b981'
+          : caps.canOrderFood || caps.canOrderShop
+            ? '#f97316'
+            : '#0ea5e9';
+
+    const title = isCivicPin
+      ? `${cleanTitle} — ${badgeMeta.label}`
+      : isOfficialPrintSwift
+        ? `${cleanTitle} — Official DD oodle Print`
+        : caps.canOrderPrint
+          ? `${cleanTitle} — Online Print Counter`
+          : `${cleanTitle} (${badgeMeta.label || categoryLabel})`;
+
+    return {
+      iconSpec: buildCategoryPinSvgIcon({
+        iconKey: badgeMeta.iconKey,
+        fillColor: pinFill,
+        borderColor: pinBorder,
+        ringColor: pinRing,
+        isSelected,
+        isHovered,
+        alertDotColor: isCivicPin && civicHasAlert ? '#fbbf24' : null,
+        proCueColor,
+      }),
+      markerTitle: title,
+      markerZIndex: isSelected
+        ? 999
+        : isHovered
+          ? 800
+          : isCivicPin
+            ? 360
             : isOfficialPrintSwift
-              ? `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — Official DD oodle Print`
-              : caps.canOrderPrint
-                ? `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — Online Print Counter`
-                : `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} (${badgeMeta.label || categoryLabel})`
-        }
-      >
-        {/* Lightweight Minimized Business Logo OR Innermost Category / Department Icon */}
-        <BadgeIcon
-          className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'}
-          aria-hidden="true"
-        />
-        {hasLogo && caps.logoUrl && (
-          <img
-            src={toLightweightLogoSrc(caps.logoUrl, 64)}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onLoad={() => setLogoLoaded(true)}
-            onError={() => setLogoLoadFailed(true)}
-            className={`absolute inset-0 w-full h-full rounded-full object-cover bg-white transition-opacity duration-200 ${
-              logoLoaded ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
-        )}
+              ? 350
+              : hasLiveProRing
+                ? 260
+                : 200,
+    };
+  }, [
+    listing,
+    summary,
+    caps,
+    resolvedVertical,
+    isRealEstatePin,
+    isApproxRealEstatePin,
+    isSelected,
+    isHovered,
+    categoriesById,
+    bgColor,
+    categoryLabel,
+  ]);
 
-        {/* Pass V7: Deduplicated Top-Right Sub-Category Micro-Badge */}
-        {isCivicPin && civicHasAlert ? (
-          <span
-            aria-hidden="true"
-            className="absolute -top-1 -right-1 h-3 w-3 rounded-full border border-white bg-amber-400 shadow-xs"
-          />
-        ) : shouldRenderSubCategoryBadge ? (
-          <span
-            aria-hidden="true"
-            data-testid={`marker-sub-badge-${listing.id}`}
-            style={{ backgroundColor: verticalBgColor }}
-            className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white text-white shadow-xs"
-          >
-            <BadgeIcon className="h-2 w-2 stroke-[2.5]" aria-hidden="true" />
-          </span>
-        ) : null}
+  const initialPosRef = useRef(safePosition);
+  initialPosRef.current = safePosition;
+  const initialIconRef = useRef(iconSpec);
+  initialIconRef.current = iconSpec;
+  const initialTitleRef = useRef(markerTitle);
+  initialTitleRef.current = markerTitle;
+  const initialZIndexRef = useRef(markerZIndex);
+  initialZIndexRef.current = markerZIndex;
 
-        {/* Bottom-Right Subscribed Active-Feature Cue (STRICTLY omitted on unsubscribed listings!) */}
-        {!isCivicPin &&
-          (caps.canOrderPrint ||
-            caps.canBookVenueOrStay ||
-            caps.canOrderShop ||
-            caps.canOrderFood ||
-            caps.supportsPickNDrop) && (
-            <span
-              aria-hidden="true"
-              data-testid={`marker-pro-cue-${listing.id}`}
-              className={`absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white shadow-xs ${
-                isOfficialPrintSwift
-                  ? 'bg-amber-400 text-slate-950'
-                  : caps.canOrderPrint || caps.canBookVenueOrStay
-                    ? 'bg-emerald-500 text-white'
-                    : caps.canOrderFood || caps.canOrderShop
-                      ? 'bg-orange-500 text-white'
-                      : 'bg-sky-500 text-white'
-              }`}
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-current" />
-            </span>
-          )}
-      </div>
-    </MapHtmlOverlay>
-  );
+  // Create & clean up standard google.maps.Marker (works with zero mapId + MarkerClusterer)
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps?.Marker) {
+      return;
+    }
+
+    const marker = new google.maps.Marker({
+      position: initialPosRef.current,
+      map: isSelected ? map : null,
+      icon: toGoogleMarkerIcon(initialIconRef.current),
+      title: initialTitleRef.current,
+      zIndex: initialZIndexRef.current,
+      optimized: false,
+    });
+
+    markerInstanceRef.current = marker;
+
+    const clickListener = marker.addListener('click', () => {
+      onSelectRef.current(listingRef.current.id);
+    });
+    const overListener = marker.addListener('mouseover', () => {
+      onHoverRef.current(listingRef.current.id);
+    });
+    const outListener = marker.addListener('mouseout', () => {
+      onHoverRef.current(null);
+    });
+    const rightClickListener = marker.addListener(
+      'rightclick',
+      (ev: google.maps.MapMouseEvent) => {
+        if (!onLongPressRef.current) return;
+        const domEvent = ev.domEvent as MouseEvent | undefined;
+        const cx =
+          typeof domEvent?.clientX === 'number'
+            ? domEvent.clientX
+            : typeof window !== 'undefined'
+              ? window.innerWidth / 2
+              : 0;
+        const cy =
+          typeof domEvent?.clientY === 'number'
+            ? domEvent.clientY
+            : typeof window !== 'undefined'
+              ? window.innerHeight / 2
+              : 0;
+        onLongPressRef.current(listingRef.current, cx, cy);
+      }
+    );
+
+    if (!isSelected) {
+      setMarkerRef(marker, listing.id);
+    }
+
+    return () => {
+      clickListener.remove();
+      overListener.remove();
+      outListener.remove();
+      rightClickListener.remove();
+      if (!isSelected) {
+        setMarkerRef(null, listing.id);
+      }
+      marker.setMap(null);
+      markerInstanceRef.current = null;
+    };
+  }, [map, listing.id, isSelected, setMarkerRef]);
+
+  // Lightweight live sync of icon / hover / position without destroying marker instance
+  useEffect(() => {
+    const marker = markerInstanceRef.current;
+    if (!marker) return;
+    marker.setIcon(toGoogleMarkerIcon(iconSpec));
+    marker.setPosition(safePosition);
+    marker.setZIndex(markerZIndex);
+    marker.setTitle(markerTitle);
+  }, [iconSpec, safePosition, markerZIndex, markerTitle]);
+
+  return null;
 });
 
 interface ClusteredListingMarkersProps {
@@ -1696,7 +1602,6 @@ function ClusteredListingMarkers({
   onHoverListing,
   onLongPressListing,
   suppressedListingIds,
-  hasValidMapId = false,
 }: ClusteredListingMarkersProps) {
   const map = useMap();
   const markersRef = useRef<Record<string, Marker>>({});
@@ -1711,7 +1616,10 @@ function ClusteredListingMarkers({
 
   // Re-render cluster pins dynamically whenever the user toggles Dark/Light mode or theme preset
   useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+    if (
+      typeof document === 'undefined' ||
+      typeof MutationObserver === 'undefined'
+    ) {
       return;
     }
     const observer = new MutationObserver(() => {
@@ -1725,7 +1633,7 @@ function ClusteredListingMarkers({
   }, []);
 
   useEffect(() => {
-    if (!map) return;
+    if (!map || typeof google === 'undefined' || !google.maps?.Marker) return;
 
     const clusterClickCleanups: Array<() => void> = [];
     const isDarkTheme =
@@ -1734,7 +1642,9 @@ function ClusteredListingMarkers({
 
     const clusterer = new MarkerClusterer({
       map,
-      onClusterClick: null as unknown as undefined,
+      onClusterClick: () => {
+        // Click expansion is bound directly via clusterMarker.addListener('click', ...)
+      },
       renderer: {
         render: ({ count, position }) => {
           const handleClusterClick = () => {
@@ -1744,33 +1654,6 @@ function ClusteredListingMarkers({
             map.setZoom((map.getZoom() || 14) + 2);
           };
 
-          if (
-            hasValidMapId &&
-            typeof google !== 'undefined' &&
-            google.maps?.marker?.AdvancedMarkerElement
-          ) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.setAttribute('aria-label', `Cluster of ${count} listings`);
-            btn.setAttribute('data-cluster-pin', 'true');
-            btn.setAttribute('data-cluster-theme', isDarkTheme ? 'dark' : 'light');
-            btn.className = isDarkTheme
-              ? 'w-10 h-10 rounded-full bg-[#111827] text-slate-100 border-2 border-[#334155] ring-2 ring-[var(--ps-accent)]/35 shadow-lg flex items-center justify-center text-xs font-bold tabular-nums hover:scale-110 active:scale-95 transition-transform cursor-pointer'
-              : 'w-10 h-10 rounded-full bg-[var(--ps-surface)] text-[var(--ps-text)] border-2 border-[var(--ps-accent)] ring-2 ring-[var(--ps-accent)]/25 shadow-lg flex items-center justify-center text-xs font-bold tabular-nums hover:scale-110 active:scale-95 transition-transform cursor-pointer';
-            btn.textContent = String(count);
-            const clusterMarker = new google.maps.marker.AdvancedMarkerElement({
-              position,
-              content: btn,
-              zIndex: 500 + count,
-              gmpClickable: true,
-            });
-            clusterMarker.addEventListener('gmp-click', handleClusterClick);
-            clusterClickCleanups.push(() => {
-              clusterMarker.removeEventListener('gmp-click', handleClusterClick);
-            });
-            return clusterMarker;
-          }
-
           const rootStyles =
             typeof window !== 'undefined' && typeof document !== 'undefined'
               ? window.getComputedStyle(document.documentElement)
@@ -1779,41 +1662,35 @@ function ClusteredListingMarkers({
             ? '#111827'
             : rootStyles?.getPropertyValue('--ps-surface').trim() || '#ffffff';
           const accentHex = isDarkTheme
-            ? '#334155'
-            : rootStyles?.getPropertyValue('--ps-accent').trim() || '#2563eb';
+            ? '#2dd4bf'
+            : rootStyles?.getPropertyValue('--ps-accent').trim() || '#0f766e';
           const textHex = isDarkTheme
             ? '#f8fafc'
             : rootStyles?.getPropertyValue('--ps-text').trim() || '#0f172a';
 
-          const legacyMarker = new google.maps.Marker({
-            position,
-            icon:
-              typeof google !== 'undefined' && google.maps?.SymbolPath
-                ? {
-                    path: google.maps.SymbolPath.CIRCLE,
-                    scale: 18,
-                    fillColor: surfaceHex,
-                    fillOpacity: 0.96,
-                    strokeColor: accentHex,
-                    strokeWeight: 2.5,
-                  }
-                : undefined,
-            label: {
-              text: String(count),
-              color: textHex,
-              fontSize: '12px',
-              fontWeight: 'bold',
-            },
-            zIndex: 500 + count,
+          const badgeSpec = buildClusterBadgeSvgIcon({
+            count,
+            isDark: isDarkTheme,
+            surfaceColor: surfaceHex,
+            accentColor: accentHex,
+            textColor: textHex,
           });
-          const legacyListener = legacyMarker.addListener(
+
+          const clusterMarker = new google.maps.Marker({
+            position,
+            icon: toGoogleMarkerIcon(badgeSpec),
+            title: `Cluster of ${count} listings — click to zoom in`,
+            zIndex: 500 + count,
+            optimized: false,
+          });
+          const clickListener = clusterMarker.addListener(
             'click',
             handleClusterClick
           );
           clusterClickCleanups.push(() => {
-            legacyListener.remove();
+            clickListener.remove();
           });
-          return legacyMarker;
+          return clusterMarker;
         },
       },
     });
@@ -1832,7 +1709,7 @@ function ClusteredListingMarkers({
       clusterer.setMap(null);
       clustererRef.current = null;
     };
-  }, [map, themeRevision, hasValidMapId]);
+  }, [map, themeRevision]);
 
   // Synchronize MarkerClusterer whenever selectedListing?.id changes so the active pin is excluded from clustering
   useEffect(() => {
@@ -1911,7 +1788,6 @@ function ClusteredListingMarkers({
           onHoverListing={onHoverListing}
           onLongPressListing={onLongPressListing}
           setMarkerRef={setMarkerRef}
-          hasValidMapId={hasValidMapId}
         />
       ))}
       {selectedListing &&
@@ -1929,7 +1805,6 @@ function ClusteredListingMarkers({
             onHoverListing={onHoverListing}
             onLongPressListing={onLongPressListing}
             setMarkerRef={noopSetMarkerRef}
-            hasValidMapId={hasValidMapId}
           />
         )}
     </>
@@ -1993,6 +1868,7 @@ export function DiscoveryWorkspace({
   headerHeight = 56,
   isHeaderHidden: externalIsHeaderHidden,
 }: DiscoveryWorkspaceProps) {
+  const router = useRouter();
   const {
     currentUser,
     staffDelegations,
@@ -2279,34 +2155,50 @@ export function DiscoveryWorkspace({
   const [activeVerticalAttributes, setActiveVerticalAttributes] = useState<
     string[]
   >([]);
-  // Task 2: Independent Civic Map and List toggles with anchored popover
+  // Task 2 (v40-M6): Independent Civic Map & List toggles + remembered last active state
   const [showCivicOnMap, setShowCivicOnMap] = useState<boolean>(true);
   const [showCivicInList, setShowCivicInList] = useState<boolean>(false);
-  const [isCivicPopoverOpen, setIsCivicPopoverOpen] = useState<boolean>(false);
-  const civicPopoverRef = useRef<HTMLDivElement | null>(null);
+  const lastCivicOnStateRef = useRef<{ map: boolean; list: boolean }>({
+    map: true,
+    list: false,
+  });
 
   useEffect(() => {
-    if (!isCivicPopoverOpen) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (
-        civicPopoverRef.current &&
-        !civicPopoverRef.current.contains(e.target as Node)
-      ) {
-        setIsCivicPopoverOpen(false);
+    if (showCivicOnMap || showCivicInList) {
+      lastCivicOnStateRef.current = {
+        map: showCivicOnMap,
+        list: showCivicInList,
+      };
+    }
+  }, [showCivicOnMap, showCivicInList]);
+
+  const handleChangeCivicVisibility = useCallback(
+    (next: { map: boolean; list: boolean }) => {
+      if (next.map || next.list) {
+        lastCivicOnStateRef.current = { map: next.map, list: next.list };
       }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsCivicPopoverOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isCivicPopoverOpen]);
+      setShowCivicOnMap(next.map);
+      setShowCivicInList(next.list);
+    },
+    []
+  );
+
+  const toggleCivicQuick = useCallback(() => {
+    if (showCivicOnMap || showCivicInList) {
+      lastCivicOnStateRef.current = {
+        map: showCivicOnMap,
+        list: showCivicInList,
+      };
+      setShowCivicOnMap(false);
+      setShowCivicInList(false);
+    } else {
+      const prev = lastCivicOnStateRef.current;
+      const restoreMap = prev.map || prev.list ? prev.map : true;
+      const restoreList = prev.map || prev.list ? prev.list : false;
+      setShowCivicOnMap(restoreMap);
+      setShowCivicInList(restoreList);
+    }
+  }, [showCivicOnMap, showCivicInList]);
 
   useEffect(() => {
     if (
@@ -8868,35 +8760,38 @@ export function DiscoveryWorkspace({
         const isSelected = item.id === selectedListingId;
         const isHovered = item.id === hoveredListingId;
         const labelText = getRealEstatePolygonLabel(item, areaUnit);
+        const iconSpec = buildPricePillSvgIcon({
+          text: labelText,
+          fillColor: isSelected
+            ? '#020617'
+            : isHovered
+              ? '#ffffff'
+              : '#047857',
+          textColor: isSelected
+            ? '#fcd34d'
+            : isHovered
+              ? '#020617'
+              : '#ffffff',
+          borderColor: isSelected
+            ? '#fbbf24'
+            : isHovered
+              ? '#020617'
+              : '#ffffff',
+          ringColor: isSelected ? 'rgba(251,191,36,0.75)' : null,
+          isSelected,
+          isHovered,
+        });
         return (
-          <MapHtmlOverlay
+          <LegacyMarker
             key={`re-poly-label-${item.id}`}
             position={centroid}
-            zIndex={isSelected ? 1150 : isHovered ? 1050 : 650}
+            zIndex={isSelected ? 999 : isHovered ? 860 : 650}
+            icon={toGoogleMarkerIcon(iconSpec)}
+            title={`${item.title}: ${labelText}`}
             onClick={() => handleSelectListing(item.id)}
-          >
-            <button
-              type="button"
-              onClick={() => handleSelectListing(item.id)}
-              onMouseEnter={() => setHoveredListingId(item.id)}
-              onMouseLeave={() => setHoveredListingId(null)}
-              data-testid={`real-estate-polygon-label-${item.id}`}
-              data-zillow-price-bubble="true"
-              data-listing-id={item.id}
-              data-selected={isSelected ? 'true' : 'false'}
-              data-hovered={isHovered ? 'true' : 'false'}
-              aria-label={`Select property ${item.title}: ${labelText}`}
-              className={`px-2.5 py-0.5 rounded-full border-2 shadow-md text-[10px] font-extrabold tracking-tight whitespace-nowrap cursor-pointer transition-all duration-150 ${
-                isSelected
-                  ? 'bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
-                  : isHovered
-                    ? 'bg-white text-slate-950 border-slate-950 scale-110 ring-2 ring-emerald-500/70 shadow-xl'
-                    : 'bg-emerald-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-slate-950 hover:scale-110'
-              }`}
-            >
-              {labelText}
-            </button>
-          </MapHtmlOverlay>
+            onMouseOver={() => setHoveredListingId(item.id)}
+            onMouseOut={() => setHoveredListingId(null)}
+          />
         );
       });
   }, [
@@ -8923,43 +8818,51 @@ export function DiscoveryWorkspace({
         : veh.rate_hourly_inr
           ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/h`
           : 'Hire';
+      const iconSpec = buildPricePillSvgIcon({
+        text: `${cleanTitle.slice(0, 14)} · ${shortRate}`,
+        iconKey: 'car',
+        fillColor: '#0f172a',
+        textColor: '#fcd34d',
+        borderColor: '#ffffff',
+      });
       return (
-        <MapHtmlOverlay
+        <LegacyMarker
           key={`vehicle-stand-pin-${veh.id}`}
           position={{ lat: veh.lat, lng: veh.lng }}
           zIndex={selectedCategory === 'vehicles' ? 920 : 620}
-        >
-          <Link
-            href={`/vehicles/${encodeURIComponent(veh.id)}`}
-            data-testid={`vehicle-map-pin-${veh.id}`}
-            title={`${cleanTitle} — ${veh.stand_locality}`}
-            className="inline-flex items-center gap-1 rounded-full border-2 border-white bg-slate-950/95 px-2.5 py-1 text-[10px] font-bold text-amber-300 shadow-lg hover:scale-105 hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] transition-transform whitespace-nowrap"
-          >
-            <Car className="h-3 w-3 shrink-0" />
-            <span className="max-w-[110px] truncate">{cleanTitle}</span>
-            <span className="font-mono text-white/90">· {shortRate}</span>
-          </Link>
-        </MapHtmlOverlay>
+          icon={toGoogleMarkerIcon(iconSpec)}
+          title={`${cleanTitle} — ${veh.stand_locality} (${shortRate})`}
+          onClick={() => router.push(`/vehicles/${encodeURIComponent(veh.id)}`)}
+        />
       );
     });
   }, [
     isPickNDropOpen,
     selectedCategory,
     filteredVehicleListings,
+    router,
   ]);
 
-  const draftVertexMarkers = useMemo(
-    () =>
-      inProgressPoints.map((pt, idx) => (
-        <MapHtmlOverlay key={`draft-pt-${idx}`} position={pt} zIndex={960}>
-          <div
-            data-testid={`draft-vertex-marker-${idx}`}
-            className="w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-950 shadow-md"
-          />
-        </MapHtmlOverlay>
-      )),
-    [inProgressPoints]
-  );
+  const draftVertexMarkers = useMemo(() => {
+    const dotSvg = toSvgDataUri(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#fbbf24" stroke="#020617" stroke-width="2"/></svg>'
+    );
+    const dotIcon = toGoogleMarkerIcon({
+      url: dotSvg,
+      width: 16,
+      height: 16,
+      anchorX: 8,
+      anchorY: 8,
+    });
+    return inProgressPoints.map((pt, idx) => (
+      <LegacyMarker
+        key={`draft-pt-${idx}`}
+        position={pt}
+        zIndex={960}
+        icon={dotIcon}
+      />
+    ));
+  }, [inProgressPoints]);
 
   const customPointMarkers = useMemo(
     () =>
@@ -8969,35 +8872,27 @@ export function DiscoveryWorkspace({
         )
         .map((shape) => {
           const isSel = shape.id === selectedShapeId;
+          const iconSpec = buildRouteBadgeSvgIcon({
+            badge: '★',
+            label: shape.label || 'Point',
+            fillColor: isSel ? '#d97706' : '#0d9488',
+            isDragging: isSel,
+          });
           return (
-            <MapHtmlOverlay
+            <LegacyMarker
               key={shape.id}
               position={shape.coordinates[0]}
               zIndex={isSel ? 950 : 600}
+              icon={toGoogleMarkerIcon(iconSpec)}
+              title={shape.label}
               onClick={() => {
                 setSelectedShapeId(shape.id);
                 setIsDrawToolboxOpen(true);
               }}
-            >
-              <div
-                data-testid={`custom-point-marker-${shape.id}`}
-                className={`px-2 py-1 rounded-md border-2 shadow-lg flex items-center gap-1 text-[10px] font-bold cursor-pointer transition-transform ${
-                  isSel
-                    ? 'bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/60'
-                    : 'bg-teal-600 text-white border-white hover:scale-110'
-                }`}
-              >
-                <MapPin className="w-3 h-3 shrink-0" />
-                <span className="max-w-[90px] truncate">{shape.label}</span>
-              </div>
-            </MapHtmlOverlay>
+            />
           );
         }),
-    [
-      drawnShapes,
-      selectedShapeId,
-      setIsDrawToolboxOpen,
-    ]
+    [drawnShapes, selectedShapeId, setIsDrawToolboxOpen]
   );
 
   const selectedClusterMarkerListing = useMemo(
@@ -9682,154 +9577,6 @@ export function DiscoveryWorkspace({
                 </>
               )}
 
-              {/* Task 2: Floating Public & Govt Pill and Anchored Popover */}
-              <div
-                ref={civicPopoverRef}
-                style={
-                  isFullscreenMap
-                    ? {
-                        top: 'calc(max(10px, env(safe-area-inset-top, 10px)) + 12px)',
-                      }
-                    : undefined
-                }
-                className="pointer-events-auto absolute left-[60px] top-3 sm:top-3.5 z-[28]"
-              >
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  aria-expanded={isCivicPopoverOpen}
-                  data-testid="map-overlay-public-govt-pill"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => setIsCivicPopoverOpen((prev) => !prev)}
-                  className={`h-8 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 border shadow-md backdrop-blur-md transition-colors cursor-pointer ${
-                    showCivicOnMap || showCivicInList
-                      ? 'bg-slate-800/95 text-white border-slate-700 dark:bg-teal-700/95 dark:border-teal-600'
-                      : 'bg-[var(--ps-surface)]/92 text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    {showCivicOnMap && showCivicInList
-                      ? 'Public & Govt · Map & List'
-                      : showCivicOnMap
-                        ? 'Public & Govt · Map Only'
-                        : showCivicInList
-                          ? 'Public & Govt · List Only'
-                          : 'Public & Govt · Off'}
-                  </span>
-                  {totalCivicPinsCount > 0 && (
-                    <span className="rounded px-1.5 py-0.2 text-[10px] font-bold tabular-nums bg-white/15 text-white">
-                      {totalCivicPinsCount}
-                    </span>
-                  )}
-                </button>
-
-                {/* Anchored Popover */}
-                {isCivicPopoverOpen && (
-                  <div
-                    data-testid="public-govt-settings-popover"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    className="absolute left-0 top-full mt-1.5 w-64 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 shadow-xl z-[45] space-y-3"
-                  >
-                    <div className="flex items-center justify-between pb-1 border-b border-[var(--ps-border)]/60">
-                      <span className="text-xs font-bold text-[var(--ps-text)]">
-                        Public &amp; Govt Directory
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIsCivicPopoverOpen(false)}
-                        className="text-xs text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-                      >
-                        Done
-                      </button>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="flex items-center justify-between cursor-pointer text-xs font-medium text-[var(--ps-text)]">
-                        <span>Show pins on Map</span>
-                        <input
-                          type="checkbox"
-                          checked={showCivicOnMap}
-                          onChange={(e) => setShowCivicOnMap(e.target.checked)}
-                          className="w-4 h-4 rounded text-[var(--ps-accent)] focus:ring-0 cursor-pointer"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between cursor-pointer text-xs font-medium text-[var(--ps-text)]">
-                        <span>Show cards in List</span>
-                        <input
-                          type="checkbox"
-                          checked={showCivicInList}
-                          onChange={(e) => setShowCivicInList(e.target.checked)}
-                          className="w-4 h-4 rounded text-[var(--ps-accent)] focus:ring-0 cursor-pointer"
-                        />
-                      </label>
-                    </div>
-
-                    {/* Quick chips */}
-                    <div className="pt-1.5 border-t border-[var(--ps-border)]/60 flex flex-wrap gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowCivicOnMap(true);
-                          setShowCivicInList(false);
-                        }}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
-                          showCivicOnMap && !showCivicInList
-                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
-                            : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                        }`}
-                      >
-                        Map Only
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowCivicOnMap(true);
-                          setShowCivicInList(true);
-                        }}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
-                          showCivicOnMap && showCivicInList
-                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
-                            : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                        }`}
-                      >
-                        Both
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowCivicOnMap(false);
-                          setShowCivicInList(true);
-                        }}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
-                          !showCivicOnMap && showCivicInList
-                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
-                            : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                        }`}
-                      >
-                        List Only
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowCivicOnMap(false);
-                          setShowCivicInList(false);
-                        }}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
-                          !showCivicOnMap && !showCivicInList
-                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
-                            : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                        }`}
-                      >
-                        Hide All
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
               {isPickNDropOpen ? (
                 !isPndPickerMode &&
                 mobileSheetState === 'collapsed' &&
@@ -9891,72 +9638,135 @@ export function DiscoveryWorkspace({
                     </button>
                   </div>
                 ) : null
-              ) : autoSearchArea ? (
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => toggleAutoSearchArea(false)}
-                  data-testid="auto-search-area-pill"
-                  aria-label="Automatic area search is on. Tap to turn off."
-                  title="Automatic area search is on (tap to switch to manual)"
-                  style={
-                    isFullscreenMap
-                      ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
-                      : undefined
-                  }
-                  className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-7 sm:h-8 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-emerald-500/45 shadow-lg text-[var(--ps-text)] hover:border-emerald-500 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-                >
-                  <span
-                    className="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate tabular-nums">
-                    {autoSearchFlashCount !== null
-                      ? `Auto · ${autoSearchFlashCount} ${
-                          autoSearchFlashCount === 1 ? 'place' : 'places'
-                        }`
-                      : 'Auto'}
-                  </span>
-                </button>
-              ) : hasCameraMoved ? (
-                <div
-                  style={
-                    isFullscreenMap
-                      ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
-                      : undefined
-                  }
-                  className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-7 sm:h-8 rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg flex items-center overflow-hidden divide-x divide-[var(--ps-border)]"
-                >
-                  <button
-                    type="button"
+              ) : (() => {
+                const isCivicOn = showCivicOnMap || showCivicInList;
+                const civicModeHint =
+                  showCivicOnMap && showCivicInList
+                    ? 'All'
+                    : showCivicOnMap
+                      ? 'Map'
+                      : showCivicInList
+                        ? 'List'
+                        : 'Off';
+
+                return (
+                  <div
+                    data-testid="map-top-split-auto-civic-pill"
                     onPointerDown={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
-                    onClick={handleSearchThisArea}
-                    data-testid="search-this-area-btn"
-                    className="h-full px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-[var(--ps-text)] hover:text-[var(--ps-accent)] transition-colors flex items-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer"
+                    style={
+                      isFullscreenMap
+                        ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
+                        : undefined
+                    }
+                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-108px)] h-8 rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg flex items-center overflow-hidden"
                   >
-                    <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[var(--ps-accent)] shrink-0" />
-                    <span className="truncate">
-                      <span className="sm:hidden">Search area</span>
-                      <span className="hidden sm:inline">Search this area</span>
-                      {liveAreaMatchCount > 0 ? ` (${liveAreaMatchCount})` : ''}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={() => toggleAutoSearchArea(true)}
-                    data-testid="auto-search-area-enable-btn"
-                    aria-label="Enable automatic search as map moves"
-                    title="Enable Auto search when panning"
-                    className="h-full px-2.5 text-[11px] font-bold text-[var(--ps-text-muted)] hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-[var(--ps-surface-alt)]/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Auto
-                  </button>
-                </div>
-              ) : null}
+                    {/* Left Segment: Auto / Search Area toggle */}
+                    {autoSearchArea ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleAutoSearchArea(false)}
+                        data-testid="auto-search-area-pill"
+                        aria-pressed={true}
+                        aria-label="Automatic area search is on. Tap to turn off."
+                        title="Automatic area search is on (tap to switch to manual)"
+                        className="h-full px-2.5 sm:px-3 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer"
+                      >
+                        <span
+                          className="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate tabular-nums">
+                          {autoSearchFlashCount !== null
+                            ? `Auto · ${autoSearchFlashCount}`
+                            : 'Auto'}
+                        </span>
+                      </button>
+                    ) : hasCameraMoved ? (
+                      <button
+                        type="button"
+                        onClick={handleSearchThisArea}
+                        data-testid="search-this-area-btn"
+                        aria-label="Search this visible map area"
+                        title="Search listings in visible map area"
+                        className="h-full px-2.5 sm:px-3 text-[11px] font-semibold text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer"
+                      >
+                        <Sparkles
+                          className="w-3 h-3 text-[var(--ps-accent)] shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate tabular-nums">
+                          Search area
+                          {liveAreaMatchCount > 0 ? ` (${liveAreaMatchCount})` : ''}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => toggleAutoSearchArea(true)}
+                        data-testid="auto-search-area-enable-btn"
+                        aria-pressed={false}
+                        aria-label="Enable automatic area search as map moves"
+                        title="Tap to auto-update results when panning map"
+                        className="h-full px-2.5 sm:px-3 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer"
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-current opacity-45 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>Auto</span>
+                      </button>
+                    )}
+
+                    {/* Subtle Divider */}
+                    <span
+                      aria-hidden="true"
+                      className="w-px h-3.5 bg-current opacity-20 shrink-0"
+                    />
+
+                    {/* Right Segment: 1-tap Civic Quick Toggle */}
+                    <button
+                      type="button"
+                      onClick={toggleCivicQuick}
+                      data-testid="map-civic-quick-toggle"
+                      aria-pressed={isCivicOn}
+                      aria-label={
+                        isCivicOn
+                          ? `Public and Govt layer is on (${civicModeHint}). Tap to hide.`
+                          : 'Public and Govt layer is off. Tap to restore.'
+                      }
+                      title={
+                        isCivicOn
+                          ? `Public & Govt: ${civicModeHint} (tap to turn off; fine-tune in Map Tools)`
+                          : 'Public & Govt: Off (tap to restore previous view)'
+                      }
+                      className={`h-full px-2.5 sm:px-3 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        isCivicOn
+                          ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]/70'
+                      }`}
+                    >
+                      <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span
+                        aria-hidden="true"
+                        className={`sm:hidden h-1.5 w-1.5 rounded-full shrink-0 ${
+                          isCivicOn
+                            ? 'bg-emerald-500'
+                            : 'bg-slate-400/60 dark:bg-slate-500/70'
+                        }`}
+                      />
+                      <span className="hidden sm:inline-flex items-center gap-1">
+                        <span>{isCivicOn ? 'Civic' : 'Civic Off'}</span>
+                        {isCivicOn && (
+                          <span className="text-[10px] font-bold opacity-75">
+                            · {civicModeHint}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Step 4F-B & B-26: Geolocation Status Notification Banner */}
@@ -9971,7 +9781,7 @@ export function DiscoveryWorkspace({
                         mobileSheetState === 'collapsed' &&
                         Boolean(pndPickup && pndDropoff && pndRouteMetrics)) ||
                       (Boolean(pndPinTarget) && !isPndPickerMode)
-                    : autoSearchArea || hasCameraMoved)
+                    : true)
                     ? 'top-14'
                     : 'top-2.5'
                 } left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-32px)] sm:max-w-md w-max px-3.5 py-2 rounded-xl text-xs shadow-xl backdrop-blur-md flex items-center gap-2.5 ${
@@ -10045,6 +9855,10 @@ export function DiscoveryWorkspace({
               onToggleShowCustomUserMarkers={() =>
                 setShowCustomUserMarkers((prev) => !prev)
               }
+              showCivicOnMap={showCivicOnMap}
+              showCivicInList={showCivicInList}
+              totalCivicPinsCount={totalCivicPinsCount}
+              onChangeCivicVisibility={handleChangeCivicVisibility}
               activeVerticalAttributes={activeVerticalAttributes}
               onToggleVerticalAttribute={handleToggleVerticalAttribute}
               onLocateNearestEmergency={() => {

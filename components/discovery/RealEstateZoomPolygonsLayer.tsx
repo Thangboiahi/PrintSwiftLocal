@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AdvancedMarker, Marker, useMap } from '@vis.gl/react-google-maps';
-import { Home } from 'lucide-react';
+import { Marker, useMap } from '@vis.gl/react-google-maps';
+import { buildPricePillSvgIcon } from '@/lib/map/category-pin-icons';
 import * as turf from '@turf/turf';
 import { isRealEstateBoostActive } from '@/lib/verticals/filter-catalog';
 import {
@@ -480,68 +480,56 @@ export function RealEstateZoomPolygonsLayer({
       {visibleEntries.map((entry) => {
         const isSelected = entry.listing.id === selectedListingId;
         const isHovered = entry.listing.id === hoveredListingId;
-        if (!hasValidMapId) {
-          return (
-            <Marker
-              key={`re-zoom-plot-pill-${entry.listing.id}`}
-              position={entry.centroid}
-              zIndex={isSelected ? 1160 : isHovered ? 1060 : 660}
-              title={`${entry.listing.title}: ${entry.priceText || PRICE_ON_REQUEST_LABEL} · ${entry.areaText}`}
-              onClick={() => onSelectListing(entry.listing.id)}
-            />
-          );
-        }
+        const label = `${entry.priceText || PRICE_ON_REQUEST_LABEL} · ${entry.areaText}`;
+        const iconSpec = buildPricePillSvgIcon({
+          text: label,
+          iconKey: entry.priceText ? null : 'home',
+          fillColor: isSelected
+            ? '#020617'
+            : isHovered
+              ? '#ffffff'
+              : '#6d28d9',
+          textColor: isSelected
+            ? '#fcd34d'
+            : isHovered
+              ? '#020617'
+              : '#ffffff',
+          borderColor: isSelected
+            ? '#fbbf24'
+            : isHovered
+              ? '#7c3aed'
+              : entry.isBoosted
+                ? '#fcd34d'
+                : '#ffffff',
+          ringColor: isSelected
+            ? 'rgba(251,191,36,0.75)'
+            : entry.isBoosted
+              ? 'rgba(251,191,36,0.7)'
+              : null,
+          dotColor: entry.isPattaVerified ? '#fcd34d' : null,
+          isSelected,
+          isHovered,
+        });
+        const icon =
+          typeof google !== 'undefined' && google.maps?.Size && google.maps?.Point
+            ? {
+                url: iconSpec.url,
+                scaledSize: new google.maps.Size(iconSpec.width, iconSpec.height),
+                anchor: new google.maps.Point(iconSpec.anchorX, iconSpec.anchorY),
+              }
+            : iconSpec.url;
+
         return (
-          <AdvancedMarker
+          <Marker
             key={`re-zoom-plot-pill-${entry.listing.id}`}
             position={entry.centroid}
-            zIndex={isSelected ? 1160 : isHovered ? 1060 : 660}
+            zIndex={isSelected ? 999 : isHovered ? 850 : 660}
+            icon={icon}
+            title={`${entry.listing.title}: ${label}`}
             onClick={() => onSelectListing(entry.listing.id)}
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectListing(entry.listing.id);
-              }}
-              onMouseEnter={() => onHoverListing(entry.listing.id)}
-              onMouseLeave={() => onHoverListing(null)}
-              data-testid={`re-zoom-plot-pill-${entry.listing.id}`}
-              data-zillow-price-bubble="true"
-              data-listing-id={entry.listing.id}
-              data-selected={isSelected ? 'true' : 'false'}
-              data-hovered={isHovered ? 'true' : 'false'}
-              aria-label={`Select property ${entry.listing.title}: ${entry.priceText || PRICE_ON_REQUEST_LABEL} · ${entry.areaText}`}
-              className={`inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-1 text-[11px] font-extrabold leading-tight shadow-xl whitespace-nowrap transition-all duration-200 cursor-pointer ${
-                isSelected
-                  ? 'bg-slate-950 text-amber-300 border-amber-400 scale-110 ring-2 ring-amber-400/70'
-                  : isHovered
-                    ? 'bg-white text-slate-950 border-violet-600 scale-105'
-                    : entry.isBoosted
-                      ? 'bg-violet-700 text-white border-amber-300 ring-2 ring-amber-400/80'
-                      : 'bg-violet-700/95 text-white border-white hover:bg-white hover:text-slate-950 hover:border-violet-600 hover:scale-105'
-              }`}
-            >
-              {entry.priceText ? (
-                <span>{entry.priceText}</span>
-              ) : (
-                <>
-                  <Home className="w-3 h-3 shrink-0" />
-                  <span>{PRICE_ON_REQUEST_LABEL}</span>
-                </>
-              )}
-              <span className="opacity-70" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-bold opacity-95">{entry.areaText}</span>
-              {entry.isPattaVerified && (
-                <span
-                  title="Patta / Site Verified"
-                  className="h-1.5 w-1.5 rounded-full bg-amber-300 shrink-0"
-                />
-              )}
-            </button>
-          </AdvancedMarker>
+            onMouseOver={() => onHoverListing(entry.listing.id)}
+            onMouseOut={() => onHoverListing(null)}
+          />
         );
       })}
     </>

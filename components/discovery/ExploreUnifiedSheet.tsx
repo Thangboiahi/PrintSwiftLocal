@@ -17,6 +17,8 @@ import {
   MapPin,
   Minus,
   Package,
+  PanelRightClose,
+  PanelRightOpen,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -765,20 +767,64 @@ export function ExploreUnifiedSheet({
           </div>
         )}
 
-        {/* RIGHT SIDE: Shared compact 3-state toggle + compact × (only on pnd/action) */}
+        {/* RIGHT SIDE: Portrait-only 3-state sheet toggle, OR compact non-portrait Collapse/Expand button + compact × (only on pnd/action) */}
         <div className="flex items-center gap-1 shrink-0">
-          <ExploreSheetSizeToggle
-            value={isSidebar ? (isSidebarOpen ? sheetSize : 'collapsed') : sheetSize}
-            onChange={onChangeSheetSize}
-            ariaLabel={
-              mode === 'pnd'
-                ? 'Pick N Drop panel size'
-                : mode === 'action'
-                  ? `${actionSubtitle} panel size`
-                  : 'Results panel size'
-            }
-            dataTestIdPrefix="sheet"
-          />
+          {!isSidebar && !isMobileLandscape && (
+            <div className="md:hidden landscape:hidden">
+              <ExploreSheetSizeToggle
+                value={sheetSize}
+                onChange={onChangeSheetSize}
+                ariaLabel={
+                  mode === 'pnd'
+                    ? 'Pick N Drop panel size'
+                    : mode === 'action'
+                      ? `${actionSubtitle} panel size`
+                      : 'Results panel size'
+                }
+                dataTestIdPrefix="sheet"
+              />
+            </div>
+          )}
+
+          {isSidebar ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChangeSheetSize('collapsed');
+              }}
+              onPointerDown={stopProp}
+              aria-label="Collapse list sidebar"
+              title="Collapse list sidebar"
+              data-testid="desktop-sidebar-collapse-btn"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0 cursor-pointer"
+            >
+              <PanelRightClose className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChangeSheetSize(isCollapsed ? 'half' : 'collapsed');
+              }}
+              onPointerDown={stopProp}
+              aria-label={isCollapsed ? 'Expand list panel' : 'Collapse list panel'}
+              title={isCollapsed ? 'Expand list panel' : 'Collapse list panel'}
+              data-testid="non-portrait-sheet-toggle-btn"
+              className={`${
+                isMobileLandscape
+                  ? 'inline-flex'
+                  : 'hidden md:inline-flex landscape:inline-flex'
+              } h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors shrink-0 cursor-pointer`}
+            >
+              {isCollapsed ? (
+                <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <PanelRightClose className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
 
           {mode === 'pnd' && (
             <button

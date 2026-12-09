@@ -2,12 +2,12 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AdvancedMarker,
   Marker,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
-import { AlertTriangle, Loader2, Move, Pin, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Loader2, Move, RefreshCw } from 'lucide-react';
+import { buildRouteBadgeSvgIcon } from '@/lib/map/category-pin-icons';
 import { buildLamkaRoadRoutePath } from '@/components/discovery/RouteRenderer';
 import { clearAppStatus, setAppStatus } from '@/lib/hooks/useAppStatus';
 import { calculateDistanceMeters } from '@/lib/rules';
@@ -435,12 +435,28 @@ export function PickNDropRouteLayer({
         </div>
       )}
 
-      {/* Point A (Pickup) Persistent Marker — stays visible even while picking/editing Point B */}
-      {pickup &&
-        (hasValidMapId ? (
-          <AdvancedMarker
+      {/* Point A (Pickup) Persistent Marker — standard google.maps.Marker SVG badge */}
+      {pickup && (() => {
+        const iconSpec = buildRouteBadgeSvgIcon({
+          badge: 'A',
+          label: pickup.label || 'Pickup',
+          fillColor: '#059669',
+          isDragging: draggingKey === 'pickup',
+          isDimmed: activeEditingTarget === 'pickup',
+        });
+        const icon =
+          typeof google !== 'undefined' && google.maps?.Size && google.maps?.Point
+            ? {
+                url: iconSpec.url,
+                scaledSize: new google.maps.Size(iconSpec.width, iconSpec.height),
+                anchor: new google.maps.Point(iconSpec.anchorX, iconSpec.anchorY),
+              }
+            : iconSpec.url;
+        return (
+          <Marker
             position={{ lat: pickup.lat, lng: pickup.lng }}
             title={`Pickup (A): ${pickup.label} (Click to edit or drag to reposition)`}
+            icon={icon}
             draggable={Boolean(onMovePickup)}
             zIndex={
               draggingKey === 'pickup'
@@ -465,64 +481,32 @@ export function PickNDropRouteLayer({
                 });
               }
             }}
-          >
-            <div
-              data-testid="pnd-pickup-marker"
-              className={`flex flex-col items-center transition-all ${
-                activeEditingTarget === 'pickup' ? 'opacity-60' : 'opacity-100'
-              }`}
-            >
-              <div
-                className={`flex items-center gap-1 rounded-full border-2 border-white bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-lg transition-transform ${
-                  onMovePickup ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-                } ${
-                  draggingKey === 'pickup'
-                    ? 'scale-120 -translate-y-1 ring-4 ring-emerald-400/60 shadow-2xl'
-                    : 'hover:scale-105'
-                }`}
-              >
-                <span>A</span>
-                <span className="max-w-[110px] truncate font-semibold">
-                  {pickup.label || 'Pickup'}
-                </span>
-              </div>
-              <div className="h-2.5 w-0.5 bg-emerald-600" />
-              <span className="h-2 w-2 rounded-full bg-emerald-600 ring-2 ring-white shadow" />
-            </div>
-          </AdvancedMarker>
-        ) : (
-          <Marker
-            position={{ lat: pickup.lat, lng: pickup.lng }}
-            title={`Pickup (A): ${pickup.label} (Click to edit or drag to reposition)`}
-            label={{ text: 'A', color: '#ffffff', fontWeight: 'bold' }}
-            draggable={Boolean(onMovePickup)}
-            zIndex={
-              draggingKey === 'pickup'
-                ? 1200
-                : activeEditingTarget === 'pickup'
-                  ? 110
-                  : 140
-            }
-            onClick={() => onSelectMarker?.('pickup')}
-            onDragStart={() => setDraggingKey('pickup')}
-            onDragEnd={(ev) => {
-              setDraggingKey(null);
-              if (ev.latLng && onMovePickup) {
-                onMovePickup({
-                  lat: Number(ev.latLng.lat().toFixed(6)),
-                  lng: Number(ev.latLng.lng().toFixed(6)),
-                });
-              }
-            }}
           />
-        ))}
+        );
+      })()}
 
-      {/* Point B (Dropoff) Persistent Marker — stays visible even while re-editing Point A */}
-      {dropoff &&
-        (hasValidMapId ? (
-          <AdvancedMarker
+      {/* Point B (Dropoff) Persistent Marker — standard google.maps.Marker SVG badge */}
+      {dropoff && (() => {
+        const iconSpec = buildRouteBadgeSvgIcon({
+          badge: 'B',
+          label: dropoff.label || 'Dropoff',
+          fillColor: '#4f46e5',
+          isDragging: draggingKey === 'dropoff',
+          isDimmed: activeEditingTarget === 'dropoff',
+        });
+        const icon =
+          typeof google !== 'undefined' && google.maps?.Size && google.maps?.Point
+            ? {
+                url: iconSpec.url,
+                scaledSize: new google.maps.Size(iconSpec.width, iconSpec.height),
+                anchor: new google.maps.Point(iconSpec.anchorX, iconSpec.anchorY),
+              }
+            : iconSpec.url;
+        return (
+          <Marker
             position={{ lat: dropoff.lat, lng: dropoff.lng }}
             title={`Dropoff (B): ${dropoff.label} (Click to edit or drag to reposition)`}
+            icon={icon}
             draggable={Boolean(onMoveDropoff)}
             zIndex={
               draggingKey === 'dropoff'
@@ -547,89 +531,40 @@ export function PickNDropRouteLayer({
                 });
               }
             }}
-          >
-            <div
-              data-testid="pnd-dropoff-marker"
-              className={`flex flex-col items-center transition-all ${
-                activeEditingTarget === 'dropoff' ? 'opacity-60' : 'opacity-100'
-              }`}
-            >
-              <div
-                className={`flex items-center gap-1 rounded-full border-2 border-white bg-indigo-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-lg transition-transform ${
-                  onMoveDropoff ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-                } ${
-                  draggingKey === 'dropoff'
-                    ? 'scale-120 -translate-y-1 ring-4 ring-indigo-400/60 shadow-2xl'
-                    : 'hover:scale-105'
-                }`}
-              >
-                <span>B</span>
-                <span className="max-w-[110px] truncate font-semibold">
-                  {dropoff.label || 'Dropoff'}
-                </span>
-              </div>
-              <div className="h-2.5 w-0.5 bg-indigo-600" />
-              <span className="h-2 w-2 rounded-full bg-indigo-600 ring-2 ring-white shadow" />
-            </div>
-          </AdvancedMarker>
-        ) : (
-          <Marker
-            position={{ lat: dropoff.lat, lng: dropoff.lng }}
-            title={`Dropoff (B): ${dropoff.label} (Click to edit or drag to reposition)`}
-            label={{ text: 'B', color: '#ffffff', fontWeight: 'bold' }}
-            draggable={Boolean(onMoveDropoff)}
-            zIndex={
-              draggingKey === 'dropoff'
-                ? 1200
-                : activeEditingTarget === 'dropoff'
-                  ? 110
-                  : 140
-            }
-            onClick={() => onSelectMarker?.('dropoff')}
-            onDragStart={() => setDraggingKey('dropoff')}
-            onDragEnd={(ev) => {
-              setDraggingKey(null);
-              if (ev.latLng && onMoveDropoff) {
-                onMoveDropoff({
-                  lat: Number(ev.latLng.lat().toFixed(6)),
-                  lng: Number(ev.latLng.lng().toFixed(6)),
-                });
-              }
-            }}
           />
-        ))}
+        );
+      })()}
 
       {showCustomMarkers &&
         customMarkers.map((marker) => {
           const isDragging = draggingKey === marker.id;
-          if (!hasValidMapId) {
-            return (
-              <Marker
-                key={marker.id}
-                position={{ lat: marker.lat, lng: marker.lng }}
-                title={`${marker.label} (Drag to reposition)`}
-                draggable={Boolean(onMoveCustomMarker)}
-                zIndex={isDragging ? 1200 : 115}
-                onDragStart={() => setDraggingKey(marker.id)}
-                onDragEnd={(ev) => {
-                  setDraggingKey(null);
-                  if (ev.latLng && onMoveCustomMarker) {
-                    onMoveCustomMarker(marker.id, {
-                      lat: Number(ev.latLng.lat().toFixed(6)),
-                      lng: Number(ev.latLng.lng().toFixed(6)),
-                    });
-                  }
-                }}
-              />
-            );
-          }
+          const iconSpec = buildRouteBadgeSvgIcon({
+            badge: '★',
+            label: marker.label || 'Pin',
+            fillColor: '#0d9488',
+            isDragging,
+          });
+          const icon =
+            typeof google !== 'undefined' && google.maps?.Size && google.maps?.Point
+              ? {
+                  url: iconSpec.url,
+                  scaledSize: new google.maps.Size(iconSpec.width, iconSpec.height),
+                  anchor: new google.maps.Point(iconSpec.anchorX, iconSpec.anchorY),
+                }
+              : iconSpec.url;
           return (
-            <AdvancedMarker
+            <Marker
               key={marker.id}
               position={{ lat: marker.lat, lng: marker.lng }}
               title={`${marker.label} (Drag to reposition)`}
+              icon={icon}
               draggable={Boolean(onMoveCustomMarker)}
               zIndex={isDragging ? 1200 : 115}
+              onClick={() => {
+                if (onRemoveCustomMarker && !onMoveCustomMarker) {
+                  onRemoveCustomMarker(marker.id);
+                }
+              }}
               onDragStart={() => {
                 setDraggingKey(marker.id);
                 if (typeof navigator !== 'undefined' && navigator.vibrate) {
@@ -645,34 +580,7 @@ export function PickNDropRouteLayer({
                   });
                 }
               }}
-            >
-              <div
-                data-testid={`user-custom-marker-${marker.id}`}
-                className={`group flex items-center gap-1 rounded-full border-2 border-white bg-teal-600 pl-2 pr-1.5 py-0.5 text-[10px] font-bold text-white shadow-lg transition-transform ${
-                  onMoveCustomMarker ? 'cursor-grab active:cursor-grabbing' : ''
-                } ${
-                  isDragging
-                    ? 'scale-125 -translate-y-1 ring-4 ring-teal-400/60 shadow-2xl'
-                    : 'hover:scale-105'
-                }`}
-              >
-                <Pin className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                <span className="max-w-[100px] truncate">{marker.label}</span>
-                {onRemoveCustomMarker && (
-                  <button
-                    type="button"
-                    aria-label={`Remove marker ${marker.label}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRemoveCustomMarker(marker.id);
-                    }}
-                    className="ml-0.5 h-3.5 w-3.5 rounded-full bg-black/25 hover:bg-black/45 flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-2.5 h-2.5" />
-                  </button>
-                )}
-              </div>
-            </AdvancedMarker>
+            />
           );
         })}
     </>
