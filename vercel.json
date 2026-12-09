@@ -1,9 +1,9 @@
-{
+﻿{
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
     {
       "path": "/api/print-orders/purge-expired",
-      "schedule": "0 */6 * * *"
+      "schedule": "0 2 * * *"
     },
     {
       "path": "/api/pick-n-drop/purge-pods",
@@ -11,7 +11,7 @@
     },
     {
       "path": "/api/system/purge-media",
-      "schedule": "30 */6 * * *"
+      "schedule": "30 2 * * *"
     }
   ]
 }
