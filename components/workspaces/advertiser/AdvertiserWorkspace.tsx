@@ -808,10 +808,18 @@ export function AdvertiserWorkspace() {
     },
   ];
 
-  const triggerPublishBulletin = () => {
+  const triggerPublishBulletin = useCallback(() => {
     setActiveSection('bulletins');
     setOpenComposerRequest(true);
-  };
+  }, []);
+
+  const handleExternalComposerClose = useCallback(() => {
+    setOpenComposerRequest(false);
+  }, []);
+
+  const handleBulletinsDataChanged = useCallback(() => {
+    void loadAdvertiserConsole();
+  }, [loadAdvertiserConsole]);
 
   return (
     <div
@@ -1169,7 +1177,7 @@ export function AdvertiserWorkspace() {
                   </button>
                 </div>
 
-                {isLoading ? (
+                {isLoading && topNotices.length === 0 ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div className="dd-shimmer h-24 rounded-xl" />
                     <div className="dd-shimmer h-24 rounded-xl" />
@@ -1280,8 +1288,8 @@ export function AdvertiserWorkspace() {
               <SharedBulletinManager
                 mode="advertiser"
                 externalComposerOpen={openComposerRequest}
-                onExternalComposerClose={() => setOpenComposerRequest(false)}
-                onDataChanged={() => void loadAdvertiserConsole()}
+                onExternalComposerClose={handleExternalComposerClose}
+                onDataChanged={handleBulletinsDataChanged}
               />
             </div>
           )}

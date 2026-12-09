@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -128,9 +128,11 @@ function computeDaysRemaining(isoDate: string | null | undefined, nowMs: number)
   return Math.ceil((ts - nowMs) / 86400000);
 }
 
+const EMPTY_LISTINGS: Listing[] = [];
+
 export function SharedBulletinManager({
   mode,
-  listings = [],
+  listings = EMPTY_LISTINGS,
   externalComposerOpen = false,
   onExternalComposerClose,
   onDataChanged,
@@ -162,6 +164,8 @@ export function SharedBulletinManager({
   });
 
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<SharedBulletinFilterTab>('all');
   const [viewLayout, setViewLayout] = useState<'cards' | 'table'>('cards');
@@ -182,15 +186,38 @@ export function SharedBulletinManager({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const isPrivileged = role === 'admin' || role === 'super_admin';
+  const userId = user?.id ?? null;
+  const listingsRef = useRef<Listing[]>(listings);
+  const onDataChangedRef = useRef(onDataChanged);
+  const hasLoadedOnceRef = useRef(false);
+  const activeFetchIdRef = useRef(0);
+
+  useEffect(() => {
+    listingsRef.current = listings;
+  }, [listings]);
+
+  useEffect(() => {
+    onDataChangedRef.current = onDataChanged;
+  }, [onDataChanged]);
 
   const loadBulletinData = useCallback(async () => {
-    if (!user?.id || !isSupabaseConfigured()) {
+    const fetchId = ++activeFetchIdRef.current;
+
+    if (!userId || !isSupabaseConfigured()) {
       setIsLoading(false);
+      setIsRefreshing(false);
       return;
     }
-    setIsLoading(true);
+
+    if (!hasLoadedOnceRef.current) {
+      setIsLoading(true);
+    } else {
+      setIsRefreshing(true);
+    }
+    setLoadError(null);
 
     try {
+      const passedListings = listingsRef.current;
       const [bulRes, summaryRes, passesRes, ownListingsRes] =
         await Promise.allSettled([
           supabase
@@ -198,18 +225,18 @@ export function SharedBulletinManager({
             .select(
               'id, author_id, linked_listing_id, category, title, content_json, excerpt, image_urls, youtube_video_id, contact_channels, status, is_pinned, is_verified, expires_at, paid_until, created_at, updated_at, venue_label, venue_lat, venue_lng'
             )
-            .eq('author_id', user.id)
+            .eq('author_id', userId)
             .order('created_at', { ascending: false }),
           supabase.rpc('get_advertiser_workspace_summary'),
           supabase
             .from('bulletin_post_passes')
             .select('id', { count: 'exact', head: true })
-            .eq('user_id', user.id)
+            .eq('user_id', userId)
             .eq('status', 'available')
             .is('used_bulletin_id', null),
-          listings.length > 0
+          passedListings.length > 0
             ? Promise.resolve({
-                data: listings.map((l) => ({
+                data: passedListings.map((l) => ({
                   id: l.id,
                   title: l.title,
                   locality: l.locality,
@@ -219,11 +246,23 @@ export function SharedBulletinManager({
             : supabase
                 .from('listings')
                 .select('id, title, locality')
-                .eq('owner_id', user.id)
+                .eq('owner_id', userId)
                 .in('status', ['published', 'approved'])
                 .order('created_at', { ascending: false })
                 .limit(30),
         ]);
+
+      if (fetchId !== activeFetchIdRef.current) return;
+
+      if (bulRes.status === 'fulfilled' && bulRes.value.error) {
+        setLoadError(bulRes.value.error.message || 'Unable to load bulletins.');
+      } else if (bulRes.status === 'rejected') {
+        setLoadError(
+          bulRes.reason instanceof Error
+            ? bulRes.reason.message
+            : 'Unable to load bulletins.'
+        );
+      }
 
       const rawRows =
         bulRes.status === 'fulfilled' && Array.isArray(bulRes.value.data)
@@ -346,7 +385,7 @@ export function SharedBulletinManager({
           .select(
             'id, plan_id, status, ends_at, expires_at, subscription_plans(slug, name, title, max_active_bulletins, max_monthly_posts, monthly_bulletin_posts, can_post_bulletin, max_images_per_post, allow_youtube, entitlements)'
           )
-          .eq('user_id', user.id)
+          .eq('user_id', userId)
           .in('status', ['active', 'trialing'])
           .order('created_at', { ascending: false })
           .limit(1)
@@ -411,13 +450,36 @@ export function SharedBulletinManager({
           });
         }
       }
+
+      hasLoadedOnceRef.current = true;
+    } catch (err) {
+      if (fetchId === activeFetchIdRef.current) {
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load bulletin data right now.'
+        );
+      }
     } finally {
-      setIsLoading(false);
+      if (fetchId === activeFetchIdRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  }, [user?.id, listings]);
+  }, [userId]);
 
   useEffect(() => {
-    void loadBulletinData();
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (active) {
+        void loadBulletinData();
+      }
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      activeFetchIdRef.current += 1;
+    };
   }, [loadBulletinData]);
 
   useEffect(() => {
@@ -599,7 +661,7 @@ export function SharedBulletinManager({
         type: 'success',
       });
       await loadBulletinData();
-      onDataChanged?.();
+      onDataChangedRef.current?.();
     } catch (err) {
       showToast({
         title: 'Could not update notice status',
@@ -643,7 +705,7 @@ export function SharedBulletinManager({
         type: 'success',
       });
       await loadBulletinData();
-      onDataChanged?.();
+      onDataChangedRef.current?.();
     } catch (err) {
       showToast({
         title: 'Could not delete bulletin',
@@ -911,17 +973,36 @@ export function SharedBulletinManager({
 
           <button
             type="button"
+            disabled={isRefreshing}
             onClick={() => void loadBulletinData()}
             title="Refresh bulletins"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isRefreshing || isLoading ? 'animate-spin' : ''}`}
+            />
           </button>
         </div>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+        >
+          <span className="font-semibold">{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadBulletinData()}
+            className="inline-flex h-7 items-center rounded-lg border border-rose-500/40 bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-rose-700 dark:text-rose-200 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Notices Feed / Table */}
-      {isLoading ? (
+      {isLoading && bulletins.length === 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="dd-shimmer h-44 rounded-2xl" />
@@ -1442,7 +1523,7 @@ export function SharedBulletinManager({
         editingBulletin={editingBulletin}
         onPublished={() => {
           void loadBulletinData();
-          onDataChanged?.();
+          onDataChangedRef.current?.();
         }}
       />
 
@@ -1459,7 +1540,7 @@ export function SharedBulletinManager({
           onSuccess={() => {
             setPayPerTarget(null);
             void loadBulletinData();
-            onDataChanged?.();
+            onDataChangedRef.current?.();
           }}
         />
       )}

@@ -1511,7 +1511,7 @@ export function Header({
                   </div>
 
                   {/* Scrollable Drawer Body */}
-                  <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-4">
+                  <div className="flex-1 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 space-y-4">
                     {/* SECTION 1: Identity & Hub Banner */}
                     <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
                       {isAuthenticated ? (
@@ -1672,7 +1672,34 @@ export function Header({
                     )}
 
                     {/* SECTION 3: My Workspaces (Strictly Role/Hat-Gated) */}
-                    {isAuthenticated && (
+                    {isAuthenticated && (() => {
+                      const isAdminUser =
+                        canAccessAdmin ||
+                        hasMasterControlHat ||
+                        effectiveRole === 'super_admin' ||
+                        effectiveRole === 'admin' ||
+                        resolvedRealRole === 'super_admin' ||
+                        resolvedRealRole === 'admin';
+                      const heldPartnerCount =
+                        (hasOwnerHat ? 1 : 0) +
+                        (hasDriverHat ? 1 : 0) +
+                        (hasAdvertiserHat ? 1 : 0);
+                      const missingPartnerTracks: string[] = [];
+                      if (!hasOwnerHat) missingPartnerTracks.push('Listing Owner');
+                      if (!hasDriverHat) {
+                        missingPartnerTracks.push('Pick N Drop Driver');
+                      }
+                      if (!hasAdvertiserHat) {
+                        missingPartnerTracks.push('Bulletin Advertiser');
+                      }
+                      const missingSubtitle =
+                        missingPartnerTracks.length === 2
+                          ? `Apply as ${missingPartnerTracks[0]} or ${missingPartnerTracks[1]}`
+                          : missingPartnerTracks.length === 1
+                            ? `Apply as ${missingPartnerTracks[0]}`
+                            : 'List a business, drive Pick N Drop, or post bulletins';
+
+                      return (
                       <section className="space-y-1 pt-2 border-t border-[var(--ps-border)]">
                         <div className="px-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                           <span>My Workspaces</span>
@@ -1683,7 +1710,7 @@ export function Header({
                           )}
                         </div>
 
-                        {hasAnyWorkspaceHat ? (
+                        {hasAnyWorkspaceHat && (
                           <>
                             {hasOwnerHat && (
                               <Link
@@ -1853,48 +1880,43 @@ export function Header({
                               </Link>
                             )}
                           </>
-                        ) : (
-                          <div className="space-y-1.5">
-                            <Link
-                              href="/onboarding?track=business"
-                              data-testid="drawer-become-partner-link"
-                              onClick={() => setIsUnifiedMenuOpen(false)}
-                              className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] font-bold flex items-center justify-between gap-2 hover:bg-[var(--ps-accent)]/15 transition-colors"
-                            >
-                              <span className="inline-flex items-center gap-2">
-                                <Sparkles className="w-4 h-4 shrink-0" />
-                                <span>List Your Business / Become a Partner</span>
-                              </span>
-                              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                            </Link>
-                            <Link
-                              href="/onboarding?track=driver"
-                              data-testid="drawer-apply-driver-link"
-                              onClick={() => setIsUnifiedMenuOpen(false)}
-                              className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] font-semibold flex items-center justify-between gap-2 hover:bg-[var(--ps-surface-alt)] transition-colors"
-                            >
-                              <span className="inline-flex items-center gap-2">
-                                <Truck className="w-4 h-4 text-emerald-500 shrink-0" />
-                                <span>Apply as Driver / Rider</span>
-                              </span>
-                              <ArrowRight className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
-                            </Link>
-                            <Link
-                              href="/onboarding?track=advertiser"
-                              data-testid="drawer-apply-advertiser-link"
-                              onClick={() => setIsUnifiedMenuOpen(false)}
-                              className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] font-semibold flex items-center justify-between gap-2 hover:bg-[var(--ps-surface-alt)] transition-colors"
-                            >
-                              <span className="inline-flex items-center gap-2">
-                                <Newspaper className="w-4 h-4 text-rose-500 shrink-0" />
-                                <span>Apply as Bulletin Advertiser</span>
-                              </span>
-                              <ArrowRight className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
-                            </Link>
-                          </div>
                         )}
+
+                        {!isAdminUser &&
+                          (!hasOwnerHat || !hasDriverHat || !hasAdvertiserHat) && (
+                            <Link
+                              href="/onboarding"
+                              data-testid={
+                                heldPartnerCount === 0
+                                  ? 'drawer-become-partner-link'
+                                  : 'drawer-add-partner-role-link'
+                              }
+                              onClick={() => setIsUnifiedMenuOpen(false)}
+                              className={
+                                heldPartnerCount === 0
+                                  ? 'w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] font-bold flex items-center justify-between gap-2 hover:bg-[var(--ps-accent)]/15 transition-colors'
+                                  : 'mt-1 w-full min-h-[44px] px-3 py-2 rounded-xl border border-dashed border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/5 text-[var(--ps-text)] font-semibold flex items-center justify-between gap-2 hover:border-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/10 transition-colors'
+                              }
+                            >
+                              <span className="inline-flex items-center gap-2.5 min-w-0">
+                                <Sparkles className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
+                                <span className="flex flex-col min-w-0">
+                                  <span className="text-xs font-bold text-[var(--ps-accent)] truncate">
+                                    {heldPartnerCount === 0
+                                      ? 'Become a Partner'
+                                      : '+ Add Another Partner Role'}
+                                  </span>
+                                  <span className="text-[10px] font-medium text-[var(--ps-text-muted)] truncate">
+                                    {missingSubtitle}
+                                  </span>
+                                </span>
+                              </span>
+                              <ArrowRight className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                            </Link>
+                          )}
                       </section>
-                    )}
+                      );
+                    })()}
 
                     {/* SECTION 4: Quick Directories & Utilities (Everyone) */}
                     <section className="space-y-1 pt-2 border-t border-[var(--ps-border)]">
