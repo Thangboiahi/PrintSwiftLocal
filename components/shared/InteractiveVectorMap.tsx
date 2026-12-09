@@ -24,6 +24,7 @@ import {
   formatIndianPropertyPrice,
   getApproximatePinCoords,
 } from '@/lib/real-estate/helpers';
+import { normalizeListingCoordinates } from '@/lib/supabase/listings';
 import {
   extractCloudStylePalette,
   PRINTSWIFT_MIDNIGHT_DISCOVERY_STYLE,
@@ -1054,15 +1055,17 @@ export function InteractiveVectorMap({
             string,
             unknown
           >;
+          const normalizedCoords = normalizeListingCoordinates(item);
+          if (!normalizedCoords) return null;
           const reShowExactPin = Boolean(reSummary.show_exact_pin);
           const effectiveCoords = isRealEstatePin
             ? getApproximatePinCoords(
                 item.id,
-                item.coordinates.lat,
-                item.coordinates.lng,
+                normalizedCoords.lat,
+                normalizedCoords.lng,
                 reShowExactPin
               )
-            : item.coordinates;
+            : normalizedCoords;
           const pos = latLngToSvg(effectiveCoords);
           const leftPct = Number(((pos.x / 1000) * 100).toFixed(3));
           const topPct = Number(((pos.y / 700) * 100).toFixed(3));

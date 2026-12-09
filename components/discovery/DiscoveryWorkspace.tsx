@@ -176,8 +176,10 @@ import {
   type PrintProfileBadgeSummary,
 } from '@/lib/print-orders/client-helpers';
 import {
+  fetchPublishedCivicListings,
   fetchPublishedListings,
   mapRowToListing,
+  normalizeListingCoordinates,
   type SupabaseListingRow,
 } from '@/lib/supabase/listings';
 import {
@@ -661,7 +663,7 @@ function ExploreGoogleMapRefBridge({
   }, [map, mapRef]);
   useEffect(() => {
     if (!map) return;
-    map.setOptions({ clickableIcons: false });
+    map.setOptions({ clickableIcons: false, keyboardShortcuts: false });
     if (!clientStyles || clientStyles.length === 0) return;
     if (
       lastAppliedStylesRef.current?.map === map &&
@@ -670,7 +672,11 @@ function ExploreGoogleMapRefBridge({
       return;
     }
     lastAppliedStylesRef.current = { map, styles: clientStyles };
-    map.setOptions({ styles: clientStyles, clickableIcons: false });
+    map.setOptions({
+      styles: clientStyles,
+      clickableIcons: false,
+      keyboardShortcuts: false,
+    });
   }, [map, clientStyles]);
   return null;
 }
@@ -1273,8 +1279,9 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
   const colors = CATEGORY_COLORS[listing.category] ?? DEFAULT_CATEGORY_COLOR;
   const bgColor = colors?.bg || '#3b82f6';
   const categoryLabel = CATEGORY_LABELS[listing.category] || 'Listing';
-  const rawLat = listing.coordinates?.lat ?? 24.3335;
-  const rawLng = listing.coordinates?.lng ?? 93.6978;
+  const normalizedMarkerCoords = normalizeListingCoordinates(listing);
+  const rawLat = normalizedMarkerCoords?.lat ?? 24.3335;
+  const rawLng = normalizedMarkerCoords?.lng ?? 93.6978;
   const summary = useMemo(
     () => (listing.vertical_summary || {}) as Record<string, unknown>,
     [listing.vertical_summary]
@@ -1942,6 +1949,8 @@ export function DiscoveryWorkspace({
   const [livePublishedPayload, setLivePublishedPayload] = useState<Listing[]>(
     []
   );
+  // v40-M7: Dedicated full civic map feed (independent of commercial list pagination)
+  const [civicMapListings, setCivicMapListings] = useState<Listing[]>([]);
   const [isLiveFetching, setIsLiveFetching] = useState<boolean>(false);
   const [liveFetchError, setLiveFetchError] = useState<string | null>(null);
 
@@ -1949,11 +1958,19 @@ export function DiscoveryWorkspace({
     setIsLiveFetching(true);
     setLiveFetchError(null);
     try {
-      const remoteData = await fetchPublishedListings(undefined, {
-        hubId: activeHubId || null,
-        hubSlug: activeHubSlug || null,
-      });
+      const [remoteData, civicData] = await Promise.all([
+        fetchPublishedListings(undefined, {
+          hubId: activeHubId || null,
+          hubSlug: activeHubSlug || null,
+        }),
+        fetchPublishedCivicListings({
+          hubId: activeHubId || null,
+          hubSlug: activeHubSlug || null,
+          limit: 500,
+        }),
+      ]);
       setLivePublishedPayload(remoteData);
+      setCivicMapListings(civicData);
       setHasLoadedLivePayload(true);
       if (activeHubSlug) {
         writeHubListingsCache(activeHubSlug, remoteData);
@@ -1983,13 +2000,21 @@ export function DiscoveryWorkspace({
       }
     });
 
-    fetchPublishedListings(undefined, {
-      hubId: activeHubId || null,
-      hubSlug: activeHubSlug || null,
-    })
-      .then((remoteData) => {
+    Promise.all([
+      fetchPublishedListings(undefined, {
+        hubId: activeHubId || null,
+        hubSlug: activeHubSlug || null,
+      }),
+      fetchPublishedCivicListings({
+        hubId: activeHubId || null,
+        hubSlug: activeHubSlug || null,
+        limit: 500,
+      }).catch(() => [] as Listing[]),
+    ])
+      .then(([remoteData, civicData]) => {
         if (!active) return;
         setLivePublishedPayload(remoteData);
+        setCivicMapListings(civicData);
         setHasLoadedLivePayload(true);
         setLiveFetchError(null);
         setIsLiveFetching(false);
@@ -4703,16 +4728,38 @@ export function DiscoveryWorkspace({
     [drawnShapes, activeSpatialFilterShapeId]
   );
 
-  // Phase 5 & 68-B: Synchronize live Supabase published listings with local store listings (strictly scoped to activeHub)
+  // Phase 5 & 68-B & v40-M7: Synchronize live Supabase published listings + dedicated civic map pool (strictly scoped to activeHub)
   const activeDirectoryListings = useMemo(() => {
-    if (livePublishedPayload.length > 0) {
-      return livePublishedPayload;
+    const baseListings =
+      livePublishedPayload.length > 0
+        ? livePublishedPayload
+        : activeHubSlug !== 'churachandpur'
+          ? hasLoadedLivePayload
+            ? livePublishedPayload
+            : []
+          : listings;
+
+    if (civicMapListings.length === 0) {
+      return baseListings;
     }
-    if (activeHubSlug !== 'churachandpur') {
-      return hasLoadedLivePayload ? livePublishedPayload : [];
+
+    const byId = new Map<string, Listing>();
+    for (const item of baseListings) {
+      if (item?.id) byId.set(item.id, item);
     }
-    return listings;
-  }, [hasLoadedLivePayload, livePublishedPayload, activeHubSlug, listings]);
+    for (const civicItem of civicMapListings) {
+      if (civicItem?.id && !byId.has(civicItem.id)) {
+        byId.set(civicItem.id, civicItem);
+      }
+    }
+    return Array.from(byId.values());
+  }, [
+    hasLoadedLivePayload,
+    livePublishedPayload,
+    civicMapListings,
+    activeHubSlug,
+    listings,
+  ]);
 
   // Published listings with valid geographic coordinates (Step 4B Requirement 7 coordinate guard + Step 4F-D1 Real Estate Mode)
   const publishedListings = useMemo(
@@ -5838,7 +5885,7 @@ export function DiscoveryWorkspace({
     [activeDirectoryListings, hoveredListingId]
   );
 
-  // Map listings honour showCivicOnMap independently from showCivicInList
+  // Map listings honour showCivicOnMap independently from showCivicInList (v40-M7: renders 100% of civic records independently of list pagination)
   const filteredMapListings = useMemo(() => {
     if (!showCivicOnMap) {
       return filteredListings.filter((l) => {
@@ -5846,26 +5893,63 @@ export function DiscoveryWorkspace({
         return resolveListingVertical(l, Boolean(printProf)) !== 'public_civic';
       });
     }
-    if (!showCivicInList) {
+
+    const mergedById = new Map<string, Listing>();
+    for (const item of filteredListings) {
+      if (item?.id && normalizeListingCoordinates(item)) {
+        mergedById.set(item.id, item);
+      }
+    }
+
+    const hasExplicitCivicSubFilter =
+      selectedVertical === 'public_civic' &&
+      (selectedSubcategoryId !== null ||
+        activeVerticalAttributes.length > 0 ||
+        selectedLocality !== 'all' ||
+        verifiedOnly ||
+        availableOnly);
+
+    if (
+      !isRealEstateMode &&
+      selectedCategory !== 'vehicles' &&
+      !hasExplicitCivicSubFilter
+    ) {
       const trimmedQuery = searchQuery.trim();
-      const civicMatches = publishedListings.filter((l) => {
-        if (l.lifecycle_status && l.lifecycle_status !== 'active') return false;
+      const civicSource =
+        civicMapListings.length > 0 ? civicMapListings : publishedListings;
+
+      for (const l of civicSource) {
+        if (!l?.id || mergedById.has(l.id)) continue;
+        if (l.lifecycle_status && l.lifecycle_status !== 'active') continue;
+        const coords = normalizeListingCoordinates(l);
+        if (!coords) continue;
         const printProf = printProfilesByListingId[l.id] ?? null;
         const vertical = resolveListingVertical(l, Boolean(printProf));
-        if (vertical !== 'public_civic') return false;
-        if (trimmedQuery && !matchesCrossVerticalSearch(l, trimmedQuery)) return false;
-        return true;
-      });
-      return [...filteredListings, ...civicMatches];
+        if (vertical !== 'public_civic') continue;
+        if (trimmedQuery && !matchesCrossVerticalSearch(l, trimmedQuery)) continue;
+        mergedById.set(l.id, {
+          ...l,
+          coordinates: coords,
+        });
+      }
     }
-    return filteredListings;
+
+    return Array.from(mergedById.values());
   }, [
     filteredListings,
     showCivicOnMap,
-    showCivicInList,
+    civicMapListings,
     publishedListings,
     printProfilesByListingId,
     searchQuery,
+    isRealEstateMode,
+    selectedCategory,
+    selectedVertical,
+    selectedSubcategoryId,
+    activeVerticalAttributes,
+    selectedLocality,
+    verifiedOnly,
+    availableOnly,
   ]);
 
   // Separate array strictly for @googlemaps/markerclusterer (excludes selectedListing?.id so active pin is never swallowed by a cluster bubble)
@@ -9661,7 +9745,54 @@ export function DiscoveryWorkspace({
                     }
                     className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-108px)] h-8 rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg flex items-center overflow-hidden"
                   >
-                    {/* Left Segment: Auto / Search Area toggle */}
+                    {/* Left Segment: 1-tap Civic Quick Toggle */}
+                    <button
+                      type="button"
+                      onClick={toggleCivicQuick}
+                      data-testid="map-civic-quick-toggle"
+                      aria-pressed={isCivicOn}
+                      aria-label={
+                        isCivicOn
+                          ? `Public and Govt layer is on (${civicModeHint}). Tap to hide.`
+                          : 'Public and Govt layer is off. Tap to restore.'
+                      }
+                      title={
+                        isCivicOn
+                          ? `Public & Govt: ${civicModeHint} (tap to turn off; fine-tune in Map Tools)`
+                          : 'Public & Govt: Off (tap to restore previous view)'
+                      }
+                      className={`h-full px-2.5 sm:px-3 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        isCivicOn
+                          ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]/70'
+                      }`}
+                    >
+                      <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span
+                        aria-hidden="true"
+                        className={`sm:hidden h-1.5 w-1.5 rounded-full shrink-0 ${
+                          isCivicOn
+                            ? 'bg-emerald-500'
+                            : 'bg-slate-400/60 dark:bg-slate-500/70'
+                        }`}
+                      />
+                      <span className="hidden sm:inline-flex items-center gap-1">
+                        <span>{isCivicOn ? 'Civic' : 'Civic Off'}</span>
+                        {isCivicOn && (
+                          <span className="text-[10px] font-bold opacity-75">
+                            · {civicModeHint}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+
+                    {/* Subtle Divider */}
+                    <span
+                      aria-hidden="true"
+                      className="w-px h-3.5 bg-current opacity-20 shrink-0"
+                    />
+
+                    {/* Right Segment: Auto / Search Area toggle */}
                     {autoSearchArea ? (
                       <button
                         type="button"
@@ -9717,53 +9848,6 @@ export function DiscoveryWorkspace({
                         <span>Auto</span>
                       </button>
                     )}
-
-                    {/* Subtle Divider */}
-                    <span
-                      aria-hidden="true"
-                      className="w-px h-3.5 bg-current opacity-20 shrink-0"
-                    />
-
-                    {/* Right Segment: 1-tap Civic Quick Toggle */}
-                    <button
-                      type="button"
-                      onClick={toggleCivicQuick}
-                      data-testid="map-civic-quick-toggle"
-                      aria-pressed={isCivicOn}
-                      aria-label={
-                        isCivicOn
-                          ? `Public and Govt layer is on (${civicModeHint}). Tap to hide.`
-                          : 'Public and Govt layer is off. Tap to restore.'
-                      }
-                      title={
-                        isCivicOn
-                          ? `Public & Govt: ${civicModeHint} (tap to turn off; fine-tune in Map Tools)`
-                          : 'Public & Govt: Off (tap to restore previous view)'
-                      }
-                      className={`h-full px-2.5 sm:px-3 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        isCivicOn
-                          ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
-                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]/70'
-                      }`}
-                    >
-                      <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span
-                        aria-hidden="true"
-                        className={`sm:hidden h-1.5 w-1.5 rounded-full shrink-0 ${
-                          isCivicOn
-                            ? 'bg-emerald-500'
-                            : 'bg-slate-400/60 dark:bg-slate-500/70'
-                        }`}
-                      />
-                      <span className="hidden sm:inline-flex items-center gap-1">
-                        <span>{isCivicOn ? 'Civic' : 'Civic Off'}</span>
-                        {isCivicOn && (
-                          <span className="text-[10px] font-bold opacity-75">
-                            · {civicModeHint}
-                          </span>
-                        )}
-                      </span>
-                    </button>
                   </div>
                 );
               })()}
@@ -10365,6 +10449,15 @@ export function DiscoveryWorkspace({
             </motion.div>
 
             {/* GOOGLE MAPS OR VECTOR CLOUD STYLE MAP RENDERER */}
+            <div
+              className={`w-full h-full ${
+                !isSplitScreen && !(isPickNDropOpen && isPndPickerMode)
+                  ? isFullscreenMap
+                    ? 'pb-[calc(52px+env(safe-area-inset-bottom,0px))]'
+                    : 'pb-[60px]'
+                  : ''
+              }`}
+            >
             {apiKeyAvailable && !useVectorStylePreview ? (
               <GoogleMap
                 key={`explore-gmap-${activeMapId ? `cloud-${activeMapId}` : 'dd-styled'}-${cloudMapConfig.variant}`}
@@ -10389,7 +10482,7 @@ export function DiscoveryWorkspace({
                       : (3 as google.maps.ControlPosition),
                 }}
                 clickableIcons={false}
-                keyboardShortcuts={true}
+                keyboardShortcuts={false}
                 controlSize={28}
                 internalUsageAttributionIds={[
                   'gmp_mcp_codeassist_v1_aistudio',
@@ -10430,7 +10523,7 @@ export function DiscoveryWorkspace({
                   recenterTrigger={recenterTrigger}
                   defaultCenter={effectiveDefaultCenter}
                   isDesktopPanelOpen={!isFullscreenMap && isDesktopPanelOpen}
-                  layoutResizeKey={`${activeLayoutProfile.profile}-${effectiveListingSplitPct}-${viewportDims.width}x${viewportDims.height}`}
+                  layoutResizeKey={`${activeLayoutProfile.profile}-${effectiveListingSplitPct}-${viewportDims.width}x${viewportDims.height}-${isFullscreenMap ? 'fs' : 'norm'}`}
                   clusterExpansionTarget={clusterExpansionTarget}
                   zoomCommand={zoomCommand}
                   onMapActivityStatusChange={setUniversalMapStatus}
@@ -10696,6 +10789,7 @@ export function DiscoveryWorkspace({
                 )}
               </>
             )}
+            </div>
 
             {/* ===============================================================
                 STEP 4A: UNIFIED FLOATING SELECTED LISTING OVERLAY

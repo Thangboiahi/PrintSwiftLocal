@@ -118,6 +118,21 @@ function normalizeListingCategory(rawCategory?: string | null): ListingCategory 
   return 'business';
 }
 
+export function normalizeListingCoordinates(input: {
+  lat?: unknown;
+  lng?: unknown;
+  coordinates?: { lat?: unknown; lng?: unknown } | null;
+}): { lat: number; lng: number } | null {
+  const rawLat = input.lat ?? input.coordinates?.lat;
+  const rawLng = input.lng ?? input.coordinates?.lng;
+  const lat = parseFloat(String(rawLat ?? ''));
+  const lng = parseFloat(String(rawLng ?? ''));
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+
 export function mapRowToListing(row: SupabaseListingRow): Listing {
   const joinedProfileRaw = Array.isArray(row.profiles)
     ? row.profiles[0] ?? null
@@ -126,20 +141,9 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
     ? mapRowToLiveProfile(joinedProfileRaw)
     : null;
 
-  const resolvedLat =
-    typeof row.lat === 'number' && Number.isFinite(row.lat)
-      ? row.lat
-      : typeof row.coordinates?.lat === 'number' &&
-          Number.isFinite(row.coordinates.lat)
-        ? row.coordinates.lat
-        : 24.3335;
-  const resolvedLng =
-    typeof row.lng === 'number' && Number.isFinite(row.lng)
-      ? row.lng
-      : typeof row.coordinates?.lng === 'number' &&
-          Number.isFinite(row.coordinates.lng)
-        ? row.coordinates.lng
-        : 93.6978;
+  const normalizedCoords = normalizeListingCoordinates(row);
+  const resolvedLat = normalizedCoords ? normalizedCoords.lat : 24.3335;
+  const resolvedLng = normalizedCoords ? normalizedCoords.lng : 93.6978;
 
   const normalizedCategory = normalizeListingCategory(row.category);
   const rawImage = row.thumbnail_url || row.cover_image || '';
@@ -612,6 +616,112 @@ export async function fetchPublishedListings(
     : visibleItems;
 
   return enrichListingsWithLiveProfiles(boundedItems);
+}
+
+/**
+ * v40-M7: Dedicated lightweight hub-scoped query that fetches ALL active published
+ * civic records (`listing_vertical = 'public_civic' OR is_civic_record = true`, up to 500)
+ * independently of commercial list pagination, skipping only invalid/NaN/(0,0) coordinates.
+ */
+export async function fetchPublishedCivicListings(options?: {
+  hubId?: string | null;
+  hubSlug?: string | null;
+  limit?: number;
+}): Promise<Listing[]> {
+  if (!isSupabaseConfigured()) {
+    return [];
+  }
+
+  const requestedHubId = options?.hubId?.trim() || null;
+  const rowLimit = Math.max(1, Math.min(1000, options?.limit ?? 500));
+
+  const [appSettings, hideSampleFlag] = await Promise.all([
+    fetchAppSettings(),
+    fetchHideSampleDataFlag(),
+  ]);
+  const hideSamples = hideSampleFlag || appSettings.show_sample_data === false;
+
+  let primaryQuery = supabase
+    .from('listings')
+    .select(
+      'id, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, opening_hours, daywise_hours, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, official_asset_type, title, category, subcategory, locality, address, short_description, contact_phone, lat, lng, coordinates, cover_image, logo_url, status, created_at'
+    )
+    .eq('status', 'published')
+    .eq('lifecycle_status', 'active')
+    .or('listing_vertical.eq.public_civic,is_civic_record.eq.true')
+    .order('created_at', { ascending: false })
+    .limit(rowLimit);
+
+  if (isUuid(requestedHubId)) {
+    primaryQuery = primaryQuery.eq('hub_id', requestedHubId);
+  }
+  if (hideSamples) {
+    primaryQuery = primaryQuery.not('title', 'ilike', '[SAMPLE]%');
+  }
+
+  const { data, error } = await primaryQuery;
+  let rawRows: unknown[] | null = data;
+
+  if (error) {
+    let fallbackQuery = supabase
+      .from('listings')
+      .select(
+        'id, hub_id, category_id, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, title, category, subcategory, locality, address, short_description, contact_phone, lat, lng, cover_image, logo_url, status, created_at'
+      )
+      .eq('status', 'published')
+      .eq('lifecycle_status', 'active')
+      .or('listing_vertical.eq.public_civic,is_civic_record.eq.true')
+      .order('created_at', { ascending: false })
+      .limit(rowLimit);
+    if (isUuid(requestedHubId)) {
+      fallbackQuery = fallbackQuery.eq('hub_id', requestedHubId);
+    }
+    if (hideSamples) {
+      fallbackQuery = fallbackQuery.not('title', 'ilike', '[SAMPLE]%');
+    }
+    const fallbackRes = await fallbackQuery;
+    if (fallbackRes.error) {
+      throw new Error(fallbackRes.error.message);
+    }
+    rawRows = fallbackRes.data;
+  }
+
+  if (!Array.isArray(rawRows)) {
+    return [];
+  }
+
+  const nowMs = Date.now();
+  const result: Listing[] = [];
+  const seenIds = new Set<string>();
+
+  for (const rawRow of rawRows as SupabaseListingRow[]) {
+    if (!rawRow?.id || seenIds.has(rawRow.id)) continue;
+    const coords = normalizeListingCoordinates(rawRow);
+    if (!coords) continue;
+
+    const mapped = mapRowToListing(rawRow);
+    mapped.coordinates = coords;
+    mapped.is_civic_record = true;
+    mapped.listing_vertical = 'public_civic';
+
+    if (mapped.lifecycle_status && mapped.lifecycle_status !== 'active') {
+      continue;
+    }
+    if (mapped.paid_until) {
+      const paidUntilMs = Date.parse(mapped.paid_until);
+      if (!Number.isNaN(paidUntilMs) && paidUntilMs <= nowMs) {
+        continue;
+      }
+    }
+    if (hideSamples && isSampleListing(mapped)) {
+      continue;
+    }
+
+    seenIds.add(mapped.id);
+    result.push(mapped);
+  }
+
+  return result;
 }
 
 /**
