@@ -1062,7 +1062,9 @@ export function PayPerMonetizationStudio({
                                 order.module_key}
                             </span>
                             <span className="font-mono text-[11px] text-[var(--ps-text-muted)]">
-                              Item #{order.target_id.slice(0, 8)}
+                              {order.target_id
+                                ? `Item #${order.target_id.slice(0, 8)}`
+                                : 'Property Pass · not used yet'}
                             </span>
                             <span
                               className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${

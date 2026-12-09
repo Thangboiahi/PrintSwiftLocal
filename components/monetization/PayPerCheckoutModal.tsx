@@ -1,8 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertCircle,
+  ArrowRight,
+  Camera,
+  Map as MapIcon,
+  Orbit,
   Check,
   CheckCircle2,
   Clock,
@@ -41,6 +46,11 @@ import {
   UTR_FORMAT_HINT,
 } from '@/lib/payments/utr';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import {
+  submitPropertySlotPass,
+  type PropertyPass,
+  type PropertyPassModuleKey,
+} from '@/lib/monetization/property-slots';
 
 // v21a (P0-09): the platform VPA comes from Superadmin `payment_config` (no hardcoded handle).
 const FALLBACK_PLATFORM_UPI_VPA = 'ddoodle.escrow@upi';
@@ -50,6 +60,7 @@ export interface PayPerCheckoutSuccessPayload {
   orderId: string;
   moduleKey: PayPerModuleKey;
   targetTable: PayPerTargetTable;
+  /** Empty string for a slot-unlock Property Pass (no property bound yet). */
   targetId: string;
   durationDays: number;
   amountInr: number;
@@ -57,15 +68,25 @@ export interface PayPerCheckoutSuccessPayload {
   upiUtrRef: string | null;
   status: string;
   quoteBreakdown: PayPerQuoteBreakdown;
+  /** Present only in `property_slot_unlock` mode. */
+  pass?: PropertyPass;
 }
+
+export type PayPerCheckoutMode = 'publish' | 'property_slot_unlock';
 
 export interface PayPerCheckoutModalProps {
   open: boolean;
   onClose: () => void;
   moduleKey: PayPerModuleKey;
   targetTable: PayPerTargetTable;
-  targetId: string;
+  /** Required in `publish` mode; omitted in `property_slot_unlock` mode. */
+  targetId?: string;
   targetTitle?: string;
+  /**
+   * v40-N1: `property_slot_unlock` buys an unbound Property Pass BEFORE the
+   * property exists (owner fills the listing after the pass is unlocked).
+   */
+  mode?: PayPerCheckoutMode;
   initialDurationDays?: number;
   initialPropertyPriceInr?: number | null;
   initialAreaValue?: number | null;
@@ -83,10 +104,11 @@ function getPolicyScopeForModule(moduleKey: PayPerModuleKey): string {
 export function PayPerCheckoutModal({
   open,
   onClose,
-  moduleKey,
+  moduleKey: moduleKeyProp,
   targetTable,
-  targetId,
+  targetId = '',
   targetTitle,
+  mode = 'publish',
   initialDurationDays,
   initialPropertyPriceInr,
   initialAreaValue,
@@ -95,6 +117,12 @@ export function PayPerCheckoutModal({
   onSuccess,
 }: PayPerCheckoutModalProps) {
   const { paymentConfig } = useAppConfig();
+  const isSlotUnlock = mode === 'property_slot_unlock';
+  // Slot-unlock lets the owner pick Sale vs Rent before any property exists.
+  const [slotModuleKey, setSlotModuleKey] = useState<PropertyPassModuleKey>(
+    moduleKeyProp === 'real_estate_sale' ? 'real_estate_sale' : 'real_estate_rent'
+  );
+  const moduleKey: PayPerModuleKey = isSlotUnlock ? slotModuleKey : moduleKeyProp;
   const platformUpiVpa =
     paymentConfig?.upi_id?.trim() || FALLBACK_PLATFORM_UPI_VPA;
   const initialAddonIdsKey = initialAddonIds.join('|');
@@ -184,6 +212,15 @@ export function PayPerCheckoutModal({
   }, [open, moduleKey, initialDurationDays, initialAddonIdsKey]);
 
   useEffect(() => {
+    if (!open || !isSlotUnlock) return;
+    queueMicrotask(() => {
+      setSlotModuleKey(
+        moduleKeyProp === 'real_estate_sale' ? 'real_estate_sale' : 'real_estate_rent'
+      );
+    });
+  }, [open, isSlotUnlock, moduleKeyProp]);
+
+  useEffect(() => {
     if (!open) return;
     queueMicrotask(() => {
       if (initialPropertyPriceInr && initialPropertyPriceInr > 0) {
@@ -229,6 +266,41 @@ export function PayPerCheckoutModal({
     areaUnit,
     selectedAddonIds,
   ]);
+
+  const included = config.included_features;
+  const includedLimitRows = useMemo(() => {
+    if (!isRealEstate) return [] as Array<{ key: string; label: string; value: string; Icon: typeof Camera }>;
+    return [
+      {
+        key: 'photos',
+        label: 'Max Photos',
+        value: included.max_photos === null ? 'Unlimited' : String(included.max_photos),
+        Icon: Camera,
+      },
+      {
+        key: '360',
+        label: '360° Views',
+        value: !included.allow_panorama_360
+          ? 'Not included'
+          : included.max_panorama_360 === null || included.max_panorama_360 === undefined
+            ? 'Unlimited'
+            : String(included.max_panorama_360),
+        Icon: Orbit,
+      },
+      {
+        key: 'polygon',
+        label: 'Plot Boundary Map',
+        value: included.allow_boundary_polygon ? 'Included' : 'Pin location only',
+        Icon: MapIcon,
+      },
+      {
+        key: 'duration',
+        label: 'Duration',
+        value: `${quote.duration_days} days`,
+        Icon: Clock,
+      },
+    ];
+  }, [isRealEstate, included, quote.duration_days]);
 
   const upiAllowed = policy ? policy.upi_enabled : true;
   const manualAllowed = policy ? policy.manual_enabled : true;
@@ -319,6 +391,41 @@ export function PayPerCheckoutModal({
     try {
       const normalizedUtr =
         paymentMethod === 'upi' ? normalizeUtr(upiUtrRef) : null;
+
+      if (isSlotUnlock) {
+        if (!isSupabaseConfigured()) {
+          throw new Error('Payments are not available right now. Please try again later.');
+        }
+        const result = await submitPropertySlotPass({
+          moduleKey: slotModuleKey,
+          durationDays: quote.duration_days,
+          paymentMethod,
+          upiUtrRef: normalizedUtr,
+          propertyPriceInr: numericPropertyPrice,
+          areaValue: numericAreaValue,
+          areaUnit,
+          addonIds: selectedAddonIds,
+        });
+        onSuccess?.({
+          orderId: result.orderId,
+          moduleKey: slotModuleKey,
+          targetTable: 'listings',
+          targetId: '',
+          durationDays: result.pass.duration_days,
+          amountInr: result.amountInr || quote.total_inr,
+          paymentMethod,
+          upiUtrRef: normalizedUtr,
+          status: result.status,
+          quoteBreakdown: quote,
+          pass: result.pass,
+        });
+        onClose();
+        return;
+      }
+
+      if (!targetId) {
+        throw new Error('Save your item first, then complete the payment.');
+      }
 
       if (isSupabaseConfigured()) {
         const { data, error } = await supabase.rpc('submit_pay_per_order', {
@@ -438,22 +545,32 @@ export function PayPerCheckoutModal({
     <FormModal
       isOpen={open}
       onClose={onClose}
-      title={`Pay-Per Publish — ${PAY_PER_MODULE_LABELS[moduleKey]}`}
+      title={
+        isSlotUnlock
+          ? 'Unlock a Property Slot'
+          : `Pay-Per Publish — ${PAY_PER_MODULE_LABELS[moduleKey]}`
+      }
       subtitle={
-        targetTitle
-          ? `Item: "${targetTitle}" · Instant transparent quote with Superadmin activation`
-          : 'Choose duration slab, optional add-ons, and submit payment proof for verification.'
+        isSlotUnlock
+          ? 'Pay once for one property listing. After your payment is verified, you can fill in and publish the property.'
+          : targetTitle
+            ? `Item: "${targetTitle}" · Instant transparent quote with Superadmin activation`
+            : 'Choose duration slab, optional add-ons, and submit payment proof for verification.'
       }
       isDirty={isDirty}
       isValid={isValid}
       validationSummary={validationMessages}
       onSubmitAttempt={() => setSubmitAttempted(true)}
-      confirmSubmitTitle="Confirm Pay-Per Order Submission"
-      confirmSubmitDescription={`Submit ₹${quote.total_inr.toLocaleString('en-IN')} Pay-Per order (${quote.duration_days} days) via ${
+      confirmSubmitTitle={isSlotUnlock ? 'Confirm Property Pass Payment' : 'Confirm Pay-Per Order Submission'}
+      confirmSubmitDescription={`Submit ₹${quote.total_inr.toLocaleString('en-IN')} ${isSlotUnlock ? 'Property Pass' : 'Pay-Per order'} (${quote.duration_days} days) via ${
         paymentMethod === 'upi'
           ? `UPI (UTR: ${upiUtrRef.trim().toUpperCase()})`
           : 'Manual / Counter Verification'
-      }? Your item will activate automatically once verified by Superadmin.`}
+      }? ${
+        isSlotUnlock
+          ? 'Once your payment is verified, your pass unlocks and you can post one property.'
+          : 'Your item will activate automatically once verified by Superadmin.'
+      }`}
       confirmSubmitVariant="info"
       maxWidthClassName="max-w-2xl"
       onSubmit={executeOrderSubmit}
@@ -475,6 +592,42 @@ export function PayPerCheckoutModal({
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{submitError}</span>
+            </div>
+          ) : null}
+
+          {isSlotUnlock ? (
+            <div className="space-y-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--ps-text-secondary)]">
+                What are you listing?
+              </label>
+              <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Deal type">
+                {(
+                  [
+                    { key: 'real_estate_sale', label: 'For Sale', hint: 'Land, house or flat to sell' },
+                    { key: 'real_estate_rent', label: 'For Rent / Lease / PG', hint: 'Monthly rent or lease' },
+                  ] as const
+                ).map((opt) => {
+                  const selected = slotModuleKey === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`slot-unlock-deal-${opt.key}`}
+                      onClick={() => setSlotModuleKey(opt.key)}
+                      className={`flex min-h-[44px] flex-col items-start justify-center rounded-xl border px-3 py-2 text-left transition-all cursor-pointer ${
+                        selected
+                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] text-[var(--ps-text-primary)]'
+                          : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-secondary)] hover:border-[var(--ps-border-strong)]'
+                      }`}
+                    >
+                      <span className="text-xs font-bold">{opt.label}</span>
+                      <span className="text-[11px] text-[var(--ps-text-muted)]">{opt.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : null}
 
@@ -772,6 +925,50 @@ export function PayPerCheckoutModal({
               </div>
             </div>
           </div>
+
+          {/* v40-N1: limits included with this pass (shown before payment) */}
+          {isSlotUnlock && includedLimitRows.length > 0 ? (
+            <div
+              className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4"
+              data-testid="slot-unlock-included-limits"
+            >
+              <div className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--ps-text-primary)]">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                Included with this pass
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {includedLimitRows.map(({ key, label, value, Icon }) => (
+                  <div
+                    key={key}
+                    className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-2"
+                  >
+                    <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      <Icon className="h-3 w-3" />
+                      {label}
+                    </div>
+                    <div className="mt-0.5 text-sm font-bold text-[var(--ps-text-primary)]">{value}</div>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-2.5 text-[11px] text-[var(--ps-text-secondary)]">
+                Your property must stay within the price and area bands you
+                choose above
+                {[quote.price_band_label, quote.area_band_label].filter(Boolean).length > 0
+                  ? ` (${[quote.price_band_label, quote.area_band_label].filter(Boolean).join(' · ')})`
+                  : ''}
+                .
+              </p>
+              <Link
+                href="/pricing"
+                onClick={onClose}
+                className="mt-2 inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-[var(--ps-accent)] hover:underline"
+                data-testid="slot-unlock-agent-starter-link"
+              >
+                Listing 5+ properties? Compare Real Estate Agent Starter
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          ) : null}
 
           {/* 5. Payment Method & UPI UTR Input */}
           <div className="space-y-3">

@@ -75,6 +75,15 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 import { showToast } from '@/components/ui/ToastProvider';
+import {
+  consumePropertySlotPass,
+  describePropertyPassStrip,
+  formatPassAreaCeiling,
+  formatPassPriceCeiling,
+  passMax360,
+  passMaxPhotos,
+  type PropertyPass,
+} from '@/lib/monetization/property-slots';
 import type { LatLngPoint, Listing, ListingStatus } from '@/lib/types';
 
 export interface PropertyEditorModalProps {
@@ -84,6 +93,15 @@ export interface PropertyEditorModalProps {
   existingRealEstateListings?: Listing[];
   defaultHubId?: string | null;
   onNavigateToPlans?: () => void;
+  /**
+   * v40-N1: an unlocked, unbound Pay-Per Property Pass this new property will
+   * consume on submit (deal type, price/area bands and media limits are locked to it).
+   */
+  activePayPerPass?: PropertyPass | null;
+  /** Remaining plan property slots from the workspace header (`null` = unlimited). */
+  planPropertySlotsRemaining?: number | null;
+  /** Opens the slot-unlock checkout when the owner has neither a slot nor a pass. */
+  onRequestSlotUnlock?: () => void;
   onClose: () => void;
   onSaved?: (
     savedListingId: string,
@@ -205,6 +223,9 @@ export function PropertyEditorModal({
   initialListing,
   existingRealEstateListings = [],
   defaultHubId,
+  activePayPerPass = null,
+  planPropertySlotsRemaining,
+  onRequestSlotUnlock,
   onClose,
   onSaved,
 }: PropertyEditorModalProps) {
@@ -348,6 +369,54 @@ export function PropertyEditorModal({
       resolvedDealType === 'sale' ? 'real_estate_sale' : 'real_estate_rent',
     [resolvedDealType]
   );
+
+  // v40-N1: a new property opened from "Pass Ready" is bound to that pass.
+  const boundPass: PropertyPass | null =
+    mode === 'create' && activePayPerPass && activePayPerPass.pass_status === 'available'
+      ? activePayPerPass
+      : null;
+  const passDealType = boundPass?.limits.deal_type ?? null;
+  const isDealChoiceAllowed = useCallback(
+    (choice: UIPropertyDealChoice) =>
+      !passDealType || (passDealType === 'sale' ? choice === 'sale' : choice !== 'sale'),
+    [passDealType]
+  );
+
+  // Lock the deal type to the pass when the editor opens.
+  useEffect(() => {
+    if (!isOpen || !passDealType) return;
+    queueMicrotask(() => {
+      setDealChoice((prev) => {
+        if (passDealType === 'sale') return 'sale';
+        return prev === 'sale' ? 'rent' : prev;
+      });
+      setPricePeriod(passDealType === 'sale' ? 'total' : 'monthly');
+    });
+  }, [isOpen, passDealType]);
+
+  // Entry guard: no plan slot, no pass, not editing, not super admin → slot-unlock checkout.
+  const isEntitlementAdmin = Boolean(
+    user?.role === 'super_admin' || effectiveEnt?.is_super_admin_bypass
+  );
+  useEffect(() => {
+    if (!isOpen || mode !== 'create' || entLoading) return;
+    if (isEntitlementAdmin || boundPass || !onRequestSlotUnlock) return;
+    if (planPropertySlotsRemaining === undefined || planPropertySlotsRemaining === null) return;
+    if (planPropertySlotsRemaining > 0) return;
+    queueMicrotask(() => {
+      onClose();
+      onRequestSlotUnlock();
+    });
+  }, [
+    isOpen,
+    mode,
+    entLoading,
+    isEntitlementAdmin,
+    boundPass,
+    onRequestSlotUnlock,
+    planPropertySlotsRemaining,
+    onClose,
+  ]);
 
   // Load live pay-per pricing config whenever deal type changes
   useEffect(() => {
@@ -638,12 +707,17 @@ export function PropertyEditorModal({
     const hasActivePayPerPass =
       Number.isFinite(currentPaidMs) && currentPaidMs > nowMs;
 
+    // New properties trust the server slot summary from the workspace header when provided.
     const hasPlanSlotAvailable =
-      isUnlimitedRe ||
-      (typeof maxRe === 'number' && maxRe > 0 && activePlanBackedCount < maxRe);
+      mode === 'create' && planPropertySlotsRemaining !== undefined
+        ? isSuperAdmin || planPropertySlotsRemaining === null || planPropertySlotsRemaining > 0
+        : isUnlimitedRe ||
+          (typeof maxRe === 'number' && maxRe > 0 && activePlanBackedCount < maxRe);
 
-    const canDrawPolygonViaPlanOrPayPer =
-      isSuperAdmin ||
+    const hasBoundPass = Boolean(boundPass);
+    const canDrawPolygonViaPlanOrPayPer = boundPass
+      ? isSuperAdmin || boundPass.limits.included_features.allow_boundary_polygon === true
+      : isSuperAdmin ||
       canFeature('real_estate_polygon_overlay') ||
       Boolean(entAny.real_estate_poly) ||
       hasPlanSlotAvailable ||
@@ -658,8 +732,9 @@ export function PropertyEditorModal({
       hasActivePayPerPass,
       hasUnusedReeditCredit,
       hasPlanSlotAvailable,
+      hasBoundPass,
       canPublishWithoutNewPayment:
-        hasPlanSlotAvailable || hasActivePayPerPass || hasUnusedReeditCredit,
+        hasPlanSlotAvailable || hasActivePayPerPass || hasUnusedReeditCredit || hasBoundPass,
       canDrawPolygonViaPlanOrPayPer,
     };
   }, [
@@ -668,6 +743,9 @@ export function PropertyEditorModal({
     existingRealEstateListings,
     initialListing,
     hasUnusedReeditCredit,
+    boundPass,
+    mode,
+    planPropertySlotsRemaining,
   ]);
 
   const livePayPerQuote = useMemo(
@@ -709,8 +787,23 @@ export function PropertyEditorModal({
     if (digits.length < 10) {
       errs.push('Enter a valid 10-digit contact phone number.');
     }
+    if (boundPass) {
+      const l = boundPass.limits;
+      if (l.max_price_inr !== null && numericPriceInr > l.max_price_inr) {
+        errs.push(
+          `Your pass covers prices up to ${formatPassPriceCeiling(l)}. Lower the price, or buy a pass for a higher price band.`
+        );
+      }
+      if (l.max_area_sqft !== null && normalizedAreaSqft > l.max_area_sqft) {
+        errs.push(
+          `Your pass covers areas up to ${formatPassAreaCeiling(l)}. Reduce the area, or buy a pass for a larger area band.`
+        );
+      }
+    }
     return errs;
   }, [
+    boundPass,
+    normalizedAreaSqft,
     title,
     priceOnRequest,
     numericPriceInr,
@@ -721,6 +814,10 @@ export function PropertyEditorModal({
 
   const maxGalleryPhotos = useMemo(() => {
     if (effectiveEnt?.is_super_admin_bypass) return 24;
+    if (boundPass) {
+      const passPhotos = passMaxPhotos(boundPass.limits);
+      return passPhotos === null ? 24 : passPhotos;
+    }
     const entAny = (effectiveEnt ?? {}) as unknown as Record<string, unknown>;
     const raw =
       typeof entAny.max_gallery_photos === 'number'
@@ -729,10 +826,11 @@ export function PropertyEditorModal({
     if (raw === null || raw === undefined || raw < 0 || raw >= 9999) return 20;
     // Real Estate properties published via Pay-Per or Property Pack allow at least 8 photos
     return Math.max(Number(raw), 8);
-  }, [effectiveEnt]);
+  }, [effectiveEnt, boundPass]);
 
   const max360Panoramas = useMemo(() => {
     if (effectiveEnt?.is_super_admin_bypass) return 12;
+    if (boundPass) return Math.min(12, passMax360(boundPass.limits));
     const entAny = (effectiveEnt ?? {}) as unknown as Record<string, unknown>;
     const raw =
       typeof entAny.max_360_views === 'number'
@@ -741,7 +839,7 @@ export function PropertyEditorModal({
     if (raw < 0 || raw >= 9999) return 10;
     if (raw > 0) return raw;
     return hasActivePropertyPaidPass ? 5 : 0;
-  }, [effectiveEnt, getFeatureLimit, hasActivePropertyPaidPass]);
+  }, [effectiveEnt, getFeatureLimit, hasActivePropertyPaidPass, boundPass]);
 
   const persistPropertyRecord = useCallback(
     async (targetStatus: ListingStatus): Promise<string> => {
@@ -1022,6 +1120,37 @@ export function PropertyEditorModal({
   const handleFinalSubmit = async () => {
     setIsSubmitting(true);
     try {
+      // v40-N1: pass-bound path — save the property, then atomically consume the pass server-side.
+      if (boundPass && !publishGate.hasPlanSlotAvailable) {
+        const savedId = await persistPropertyRecord('draft');
+        setIsDirty(false);
+        try {
+          const consumed = await consumePropertySlotPass(boundPass.id, savedId);
+          const nextStatus = (consumed.status === 'published'
+            ? 'published'
+            : 'pending_verification') as ListingStatus;
+          showToast({
+            type: 'success',
+            message:
+              nextStatus === 'published'
+                ? 'Your property is live using your Property Pass.'
+                : 'Property submitted using your Property Pass. It goes live once reviewed.',
+          });
+          await onSaved?.(savedId, nextStatus);
+          onClose();
+        } catch (consumeErr) {
+          await onSaved?.(savedId, 'draft');
+          showToast({
+            type: 'error',
+            message:
+              consumeErr instanceof Error
+                ? `Saved as a draft. ${consumeErr.message}`
+                : 'Saved as a draft. We could not apply your Property Pass — please try again.',
+          });
+        }
+        return;
+      }
+
       if (publishGate.canPublishWithoutNewPayment) {
         const nextStatus: ListingStatus = autoVerifyListings
           ? 'published'
@@ -1071,6 +1200,9 @@ export function PropertyEditorModal({
   };
 
   const submitButtonLabel = useMemo(() => {
+    if (boundPass && !publishGate.hasPlanSlotAvailable) {
+      return 'Publish with Property Pass (Prepaid)';
+    }
     if (publishGate.hasPlanSlotAvailable) {
       return autoVerifyListings
         ? 'Publish Instantly via Plan Slot (₹0)'
@@ -1086,6 +1218,7 @@ export function PropertyEditorModal({
     publishGate.hasUnusedReeditCredit,
     autoVerifyListings,
     livePayPerQuote.total_inr,
+    boundPass,
   ]);
 
   return (
@@ -1131,12 +1264,24 @@ export function PropertyEditorModal({
         onSubmit={handleFinalSubmit}
         onClose={onClose}
         successToastMessage={
-          publishGate.canPublishWithoutNewPayment
+          publishGate.canPublishWithoutNewPayment && !boundPass
             ? 'Property submitted successfully.'
             : false
         }
       >
         <div className="space-y-5">
+          {boundPass ? (
+            <div
+              className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5"
+              data-testid="property-pass-strip"
+            >
+              <Ticket className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" />
+              <p className="text-xs font-semibold leading-relaxed text-emerald-900 dark:text-emerald-100">
+                {describePropertyPassStrip(boundPass)}
+              </p>
+            </div>
+          ) : null}
+
           {/* Top 3-Step Navigation Bar + Free Draft Action */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 p-2">
             <div className="flex flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -1187,26 +1332,46 @@ export function PropertyEditorModal({
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {DEAL_CHOICES.map((choice) => {
                     const active = dealChoice === choice.id;
+                    const allowed = isDealChoiceAllowed(choice.id);
                     return (
                       <button
                         key={choice.id}
                         type="button"
+                        disabled={!allowed}
+                        aria-disabled={!allowed}
+                        title={
+                          allowed
+                            ? undefined
+                            : passDealType === 'sale'
+                              ? 'Your Property Pass is for a property For Sale.'
+                              : 'Your Property Pass is for a rental property.'
+                        }
                         onClick={() => {
+                          if (!allowed) return;
                           setDealChoice(choice.id);
                           setPricePeriod(choice.defaultPeriod);
                           setIsDirty(true);
                         }}
-                        className={`inline-flex min-h-[44px] items-center justify-center rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer ${
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-3 text-xs font-bold transition-colors ${
                           active
-                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] cursor-pointer'
+                            : allowed
+                              ? 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] opacity-60 cursor-not-allowed'
                         }`}
                       >
+                        {!allowed ? <Lock className="h-3 w-3" /> : null}
                         {choice.label}
                       </button>
                     );
                   })}
                 </div>
+                {passDealType ? (
+                  <p className="text-[11px] text-[var(--ps-text-muted)]">
+                    Deal type is locked to your Property Pass (
+                    {passDealType === 'sale' ? 'For Sale' : 'Rent, Lease or PG'}).
+                  </p>
+                ) : null}
 
                 {/* Property Sub-Type & Listed By Role */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -2047,7 +2212,21 @@ export function PropertyEditorModal({
                   </div>
                 </div>
 
-                {publishGate.hasPlanSlotAvailable ? (
+                {publishGate.hasBoundPass && !publishGate.hasPlanSlotAvailable && boundPass ? (
+                  <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 flex items-start gap-3">
+                    <Ticket className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
+                    <div className="space-y-1">
+                      <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                        Property Pass Ready — Already Paid
+                      </div>
+                      <p className="text-xs text-emerald-800/90 dark:text-emerald-300/90">
+                        Submitting uses your pass and starts your {boundPass.limits.duration_days}-day listing period.
+                        Keep the price within {formatPassPriceCeiling(boundPass.limits)} and the area within{' '}
+                        {formatPassAreaCeiling(boundPass.limits)}.
+                      </p>
+                    </div>
+                  </div>
+                ) : publishGate.hasPlanSlotAvailable ? (
                   <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 flex items-start gap-3">
                     <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
                     <div className="space-y-1">

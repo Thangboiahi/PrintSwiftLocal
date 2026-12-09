@@ -17,6 +17,7 @@ import {
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  Info,
   ChevronDown,
   Clock,
   Compass,
@@ -133,6 +134,18 @@ import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 import { FeatureSwitchboardGrid } from '@/components/workspaces/owner/ListingFeatureSwitchboardModal';
+import {
+  COMMERCIAL_VERTICAL_LABELS,
+  FREE_DIRECTORY_LIMITS,
+  PAID_LISTING_FEATURE_KEYS,
+  VERTICAL_STARTER_PLAN_LABELS,
+  isCommercialVertical,
+  mergeVerticalEntitlementInputs,
+  resolveListingFormEntitlements,
+  resolveVerticalPlanBadge,
+  sanitizeListingFeatureConfig,
+  type ListingFormEntitlements,
+} from '@/lib/entitlements/vertical-feature-matrix';
 import {
   normalizeFeatureConfig,
   resolveActiveCustomerModules,
@@ -468,10 +481,12 @@ export function ListingEditorModal({
       ? initialListing.id
       : null;
   const entitlementOwnerId = initialListing?.ownerId || user?.id || null;
-  const { limit, can } = useEffectiveEntitlements(
-    entitlementOwnerId,
-    existingListingId
-  );
+  const {
+    limit,
+    can,
+    entitlements: serverEffectiveEntitlements,
+    loading: serverEntitlementsLoading,
+  } = useEffectiveEntitlements(entitlementOwnerId, existingListingId);
   const {
     hasFeature: hasV15bFeature,
     entitlements: v15bEntitlements,
@@ -519,7 +534,7 @@ export function ListingEditorModal({
       can('listing_youtube_embeds') ||
       hasActiveListingPaidPass
   );
-  const maxYoutubeVideosQuota = useMemo<number | null>(() => {
+  const planYoutubeVideosQuota = useMemo<number | null>(() => {
     if (
       isSuperAdmin ||
       isPrivilegedOfficialRole ||
@@ -590,6 +605,8 @@ export function ListingEditorModal({
   const isVerticalEntitled = useCallback(
     (v: ListingVertical): boolean => {
       if (v === 'public_civic') return false;
+      // v40-N1: every commercial type is open (Free Directory Mode when not covered).
+      if (isCommercialVertical(v)) return true;
       if (
         isSuperAdmin ||
         isPrivilegedOfficialRole ||
@@ -597,7 +614,6 @@ export function ListingEditorModal({
       ) {
         return true;
       }
-      if (v === 'general') return true;
       const rootKeys = v15bEntitlements.allowed_root_keys || [];
       if (rootKeys.includes('*')) return true;
       return (
@@ -666,7 +682,7 @@ export function ListingEditorModal({
       resolvedUsedStorefronts >= resolvedMaxStorefronts
   );
 
-  const maxMediaQuota = useMemo(() => {
+  const planMediaQuota = useMemo(() => {
     if (isPrivilegedOfficialRole || v15bEntitlements.is_super_admin_bypass) {
       return 15;
     }
@@ -685,7 +701,7 @@ export function ListingEditorModal({
     return eff > 0 ? Math.min(15, eff) : 4;
   }, [isPrivilegedOfficialRole, v15bEntitlements, vertical, limit]);
 
-  const max360Quota = useMemo(() => {
+  const plan360Quota = useMemo(() => {
     if (isPrivilegedOfficialRole || v15bEntitlements.is_super_admin_bypass) {
       return 8;
     }
@@ -702,6 +718,52 @@ export function ListingEditorModal({
     }
     return 0;
   }, [isPrivilegedOfficialRole, v15bEntitlements, vertical]);
+
+  // v40-N1: Subscription × Business-type binding. Any of the 6 commercial types can be
+  // listed; a type the paid plan does not cover runs in Free Directory Mode.
+  const verticalMatrixInput = useMemo(
+    () =>
+      mergeVerticalEntitlementInputs(
+        v15bEntitlements,
+        serverEffectiveEntitlements,
+        Boolean(isSuperAdmin || isPrivilegedOfficialRole)
+      ),
+    [v15bEntitlements, serverEffectiveEntitlements, isSuperAdmin, isPrivilegedOfficialRole]
+  );
+  const formEntitlements: ListingFormEntitlements | null = useMemo(
+    () =>
+      isCommercialVertical(vertical)
+        ? resolveListingFormEntitlements(verticalMatrixInput, vertical)
+        : null,
+    [verticalMatrixInput, vertical]
+  );
+  const isFreeDirectoryMode = Boolean(
+    formEntitlements &&
+      formEntitlements.mode === 'free_directory_mode' &&
+      !formEntitlements.isAdminBypass
+  );
+  const mediaLimitContextLabel = isFreeDirectoryMode
+    ? 'Free Directory Mode'
+    : ownerPlanTierLabel;
+  const maxMediaQuota = isFreeDirectoryMode
+    ? FREE_DIRECTORY_LIMITS.maxPhotos
+    : planMediaQuota;
+  const max360Quota = isFreeDirectoryMode ? FREE_DIRECTORY_LIMITS.max360 : plan360Quota;
+  const maxYoutubeVideosQuota: number | null = isFreeDirectoryMode
+    ? FREE_DIRECTORY_LIMITS.maxYoutube
+    : planYoutubeVideosQuota;
+  const matrixReady = Boolean(serverEffectiveEntitlements) && !serverEntitlementsLoading;
+  const sanitizeFeatureConfigForSave = useCallback(
+    (cfg: ListingFeatureConfig): ListingFeatureConfig =>
+      matrixReady && isCommercialVertical(vertical)
+        ? (sanitizeListingFeatureConfig(
+            cfg as unknown as Record<string, unknown>,
+            verticalMatrixInput,
+            vertical
+          ) as unknown as ListingFeatureConfig)
+        : cfg,
+    [matrixReady, vertical, verticalMatrixInput]
+  );
   const [categoryId, setCategoryId] = useState<string | null>(
     initialListing?.category_id ?? null
   );
@@ -1504,7 +1566,11 @@ export function ListingEditorModal({
     setLockedVerticalNotice(null);
     setVertical(nextVertical);
     setCategoryId(null);
-    setFeatureConfig((prev) => ({
+    const nextTypeAllowed = isCommercialVertical(nextVertical)
+      ? resolveListingFormEntitlements(verticalMatrixInput, nextVertical).allowedModules
+      : null;
+    setFeatureConfig((prev) => {
+      const next: ListingFeatureConfig = {
       ...prev,
       shop_catalogue:
         nextVertical === 'shop_catalogue' ? true : Boolean(prev.shop_catalogue),
@@ -1519,7 +1585,13 @@ export function ListingEditorModal({
           ? true
           : Boolean(prev.bookings),
       enquiries: true,
-    }));
+      };
+      if (!nextTypeAllowed) return next;
+      for (const k of PAID_LISTING_FEATURE_KEYS) {
+        if (!nextTypeAllowed[k]) next[k] = false;
+      }
+      return next;
+    });
     markDirty();
     const catalogForNext = VERTICAL_SUBCATEGORY_CATALOG[nextVertical] || [];
     const allKnownCatalogSubcats = Object.values(
@@ -1995,16 +2067,16 @@ export function ListingEditorModal({
       return `Storefront limit reached (${resolvedUsedStorefronts} / ${resolvedMaxStorefronts} used). Stack +1 Extra Storefront, upgrade your plan, or save this listing as a Draft.`;
     }
     if (mediaDraft.gallery.length > maxMediaQuota) {
-      return `Gallery photo limit exceeded (${mediaDraft.gallery.length} / ${maxMediaQuota} allowed on ${ownerPlanTierLabel}). Remove extra photos or upgrade.`;
+      return `Gallery photo limit exceeded (${mediaDraft.gallery.length} / ${maxMediaQuota} allowed on ${mediaLimitContextLabel}). Remove extra photos or upgrade.`;
     }
     if ((mediaDraft.panoramas360 || []).length > max360Quota) {
-      return `360° view limit exceeded (${(mediaDraft.panoramas360 || []).length} / ${max360Quota} allowed on ${ownerPlanTierLabel}). Remove extra views or upgrade.`;
+      return `360° view limit exceeded (${(mediaDraft.panoramas360 || []).length} / ${max360Quota} allowed on ${mediaLimitContextLabel}). Remove extra views or upgrade.`;
     }
     if (
       maxYoutubeVideosQuota !== null &&
       youtubeUrls.length > maxYoutubeVideosQuota
     ) {
-      return `YouTube video limit exceeded (${youtubeUrls.length} / ${maxYoutubeVideosQuota} allowed on ${ownerPlanTierLabel}). Remove extra videos or upgrade.`;
+      return `YouTube video limit exceeded (${youtubeUrls.length} / ${maxYoutubeVideosQuota} allowed on ${mediaLimitContextLabel}). Remove extra videos or upgrade.`;
     }
     const unnamedPano = (mediaDraft.panoramas360 || []).find(
       (v) => !v.label || !v.label.trim()
@@ -2046,36 +2118,57 @@ export function ListingEditorModal({
       isPrivilegedOfficialRole ||
       can(k as Parameters<typeof can>[0]) ||
       hasV15bFeature(k as Parameters<typeof hasV15bFeature>[0]);
+    // v40-N1: every paid engine is additionally bound to the business type.
+    const allowedByType = (k: keyof ListingFormEntitlements['allowedModules']) =>
+      !formEntitlements || formEntitlements.allowedModules[k] === true;
+    const bound = {
+      canShopCheckout: allowedByType('shop_catalogue'),
+      canKitchenOrdering: allowedByType('restaurant_food'),
+      canPrintOrders: allowedByType('print_order'),
+      canAcceptBookings: allowedByType('bookings'),
+      canUsePos: allowedByType('pos_counter'),
+      canDelegateStaff: allowedByType('staffing'),
+      canDispatchPickNDrop: allowedByType('pick_n_drop'),
+    };
     return {
       isSuperAdminBypass:
-        isPrivilegedOfficialRole || Boolean(v15bEntitlements.is_super_admin_bypass),
+        !formEntitlements &&
+        (isPrivilegedOfficialRole || Boolean(v15bEntitlements.is_super_admin_bypass)),
       isOfficialBypass: vertical === 'public_civic' && isPrivilegedOfficialRole,
       planName: workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel,
       canShopCheckout:
-        canCheck('shop_basket_checkout') || canCheck('can_sell_products'),
+        bound.canShopCheckout &&
+        (canCheck('shop_basket_checkout') || canCheck('can_sell_products')),
       canKitchenOrdering:
-        canCheck('restaurant_menu_ordering') || canCheck('can_sell_products'),
+        bound.canKitchenOrdering &&
+        (canCheck('restaurant_menu_ordering') || canCheck('can_sell_products')),
       canPrintOrders:
-        canCheck('print_online_orders') || canCheck('print_custom_digital'),
+        bound.canPrintOrders &&
+        (canCheck('print_online_orders') || canCheck('print_custom_digital')),
       canAcceptBookings:
-        ownerCaps.canAcceptBookings ||
-        canCheck('booking_slots') ||
-        canCheck('hotel_multi_room'),
+        bound.canAcceptBookings &&
+        (ownerCaps.canAcceptBookings ||
+          canCheck('booking_slots') ||
+          canCheck('hotel_multi_room')),
       canUsePos:
-        canCheck('pos_counter') ||
-        canCheck('shop_basket_checkout') ||
-        canCheck('restaurant_menu_ordering'),
+        bound.canUsePos &&
+        (canCheck('pos_counter') ||
+          canCheck('shop_basket_checkout') ||
+          canCheck('restaurant_menu_ordering')),
       canPostBulletins: canCheck('bulletin_posting'),
       canDelegateStaff:
-        isPrivilegedOfficialRole ||
-        (v15bEntitlements.staffing?.max_staff ?? 0) > 0 ||
-        canCheck('staff_delegation'),
+        bound.canDelegateStaff &&
+        (isPrivilegedOfficialRole ||
+          (v15bEntitlements.staffing?.max_staff ?? 0) > 0 ||
+          canCheck('staff_delegation')),
       canDispatchPickNDrop:
-        Boolean(v15bEntitlements.pnd_dispatch?.enabled) ||
-        canCheck('pick_n_drop_merchant_dispatch') ||
-        canCheck('pick_n_drop_dispatch'),
+        bound.canDispatchPickNDrop &&
+        (Boolean(v15bEntitlements.pnd_dispatch?.enabled) ||
+          canCheck('pick_n_drop_merchant_dispatch') ||
+          canCheck('pick_n_drop_dispatch')),
     };
   }, [
+    formEntitlements,
     isPrivilegedOfficialRole,
     can,
     hasV15bFeature,
@@ -2362,7 +2455,7 @@ export function ListingEditorModal({
           locality_id: localityId,
           custom_tags: cleanTags,
           listing_vertical: vertical,
-          feature_config: featureConfig,
+          feature_config: sanitizeFeatureConfigForSave(featureConfig),
           is_civic_record: vertical === 'public_civic',
           lifecycle_status: 'active',
           title: title.trim(),
@@ -2490,7 +2583,7 @@ export function ListingEditorModal({
         locality_id: localityId,
         custom_tags: cleanTags,
         listing_vertical: vertical,
-        feature_config: featureConfig,
+        feature_config: sanitizeFeatureConfigForSave(featureConfig),
         is_civic_record: vertical === 'public_civic',
         vertical_summary: summary,
         payment_mode:
@@ -3105,7 +3198,32 @@ export function ListingEditorModal({
                             }`}
                           >
                             <span>{v.label}</span>
-                            {!entitled && !active && (
+                            {isCommercialVertical(v.value) &&
+                              !isPrivilegedOfficialRole &&
+                              !isSuperAdmin &&
+                              (() => {
+                                const badge = resolveVerticalPlanBadge(
+                                  verticalMatrixInput,
+                                  v.value
+                                );
+                                const included = badge.mode === 'included_in_plan';
+                                return (
+                                  <span
+                                    data-testid={`vertical-plan-badge-${v.value}`}
+                                    className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                      active
+                                        ? 'bg-[var(--btn-primary-fg)]/20 text-[var(--btn-primary-fg)]'
+                                        : included
+                                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                          : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                                    }`}
+                                  >
+                                    {included && <CheckCircle2 className="w-2.5 h-2.5" />}
+                                    <span>{badge.label}</span>
+                                  </span>
+                                );
+                              })()}
+                            {!entitled && !active && !isCommercialVertical(v.value) && (
                               <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
                                 <Lock className="w-2.5 h-2.5" />
                                 <span>Upgrade</span>
@@ -3115,6 +3233,38 @@ export function ListingEditorModal({
                         );
                       })}
                     </div>
+                    {isFreeDirectoryMode && formEntitlements && (
+                      <div
+                        data-testid="free-directory-mode-notice"
+                        className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ps-text)]"
+                      >
+                        <span className="inline-flex items-start gap-1.5 font-semibold">
+                          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--ps-text-muted)]" />
+                          <span>
+                            Listed in Free Directory Mode (1 photo · Call &amp; Enquiry only).{' '}
+                            {formEntitlements.coveredVerticals[0]
+                              ? `Your ${
+                                  VERTICAL_STARTER_PLAN_LABELS[formEntitlements.coveredVerticals[0]] ||
+                                  'plan'
+                                } tools activate only on a ${
+                                  COMMERCIAL_VERTICAL_LABELS[formEntitlements.coveredVerticals[0]]
+                                } listing.`
+                              : formEntitlements.vertical === 'general'
+                                ? 'Pick a specific business type to use paid tools.'
+                                : `Upgrade to ${
+                                    VERTICAL_STARTER_PLAN_LABELS[formEntitlements.vertical] ||
+                                    'a matching plan'
+                                  } to unlock ordering, bookings and more photos.`}
+                          </span>
+                        </span>
+                        <Link
+                          href="/pricing"
+                          className="font-extrabold text-[var(--ps-accent)] hover:underline"
+                        >
+                          View Plans →
+                        </Link>
+                      </div>
+                    )}
                     {lockedVerticalNotice && (
                       <div
                         data-testid="locked-vertical-callout"
@@ -3604,6 +3754,7 @@ export function ListingEditorModal({
                   featureConfig={featureConfig}
                   onChange={handleFeatureConfigChange}
                   planSnapshot={planEntitlementSnapshot}
+                  formEntitlements={formEntitlements}
                   setupReadiness={setupReadiness}
                   isOfficialListing={vertical === 'public_civic'}
                   isSuperAdmin={isPrivilegedOfficialRole}

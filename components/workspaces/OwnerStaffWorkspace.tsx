@@ -13,6 +13,7 @@ import {
   BarChart3,
   Building2,
   Calendar,
+  Clock,
   Car,
   Compass,
   Copy,
@@ -36,6 +37,7 @@ import {
   ShoppingBag,
   Sparkles,
   Star,
+  Ticket,
   Trash2,
   Truck,
   Users,
@@ -110,6 +112,12 @@ import {
 import { useLiveNavBadges } from '@/lib/hooks/useLiveNavBadges';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import {
+  fetchPropertySlotSummary,
+  PROPERTY_PASS_DEAL_LABELS,
+  type PropertyPass,
+  type PropertySlotSummary,
+} from '@/lib/monetization/property-slots';
 
 const OwnerSubTabSkeleton = () => (
   <div className="space-y-3 py-2">
@@ -134,6 +142,13 @@ const PropertyEditorModal = dynamic(
   () =>
     import('@/components/workspaces/owner/PropertyEditorModal').then(
       (m) => m.PropertyEditorModal
+    ),
+  { ssr: false }
+);
+const PayPerCheckoutModal = dynamic(
+  () =>
+    import('@/components/monetization/PayPerCheckoutModal').then(
+      (m) => m.PayPerCheckoutModal
     ),
   { ssr: false }
 );
@@ -491,6 +506,12 @@ export default function OwnerStaffWorkspace({
   const [editingPropertyListing, setEditingPropertyListing] =
     useState<Listing | null>(null);
   const [isPropertyModalOpen, setIsPropertyModalOpen] = useState(false);
+  // v40-N1 Slot-First Pay-Per property unlock
+  const [propertySlotSummary, setPropertySlotSummary] =
+    useState<PropertySlotSummary | null>(null);
+  const [activePayPerPass, setActivePayPerPass] = useState<PropertyPass | null>(null);
+  const [isSlotUnlockCheckoutOpen, setIsSlotUnlockCheckoutOpen] = useState(false);
+  const [isPassStatusSheetOpen, setIsPassStatusSheetOpen] = useState(false);
   const [switchboardListing, setSwitchboardListing] = useState<Listing | null>(
     null
   );
@@ -836,12 +857,61 @@ export default function OwnerStaffWorkspace({
     };
   }, [accessibleListings, ownerEnquiries]);
 
+  // v40-N1: Post Property routing — A: plan slot · B: pass ready · C: payment verifying · D: pay-per unlock
+  const planPropertySlotsRemaining: number | null | undefined = propertySlotSummary
+    ? propertySlotSummary.isUnlimited
+      ? null
+      : propertySlotSummary.planRemaining
+    : undefined;
+  const availablePayPerPasses = propertySlotSummary?.availablePasses ?? [];
+  const pendingPayPerPasses = propertySlotSummary?.pendingPasses ?? [];
+  const postPropertyCase: 'plan' | 'pass_ready' | 'verifying' | 'pay_per' =
+    !propertySlotSummary ||
+    planPropertySlotsRemaining === null ||
+    (typeof planPropertySlotsRemaining === 'number' && planPropertySlotsRemaining > 0)
+      ? 'plan'
+      : availablePayPerPasses.length > 0
+        ? 'pass_ready'
+        : pendingPayPerPasses.length > 0
+          ? 'verifying'
+          : 'pay_per';
+
+  const postPropertyBadgeLabel: string | null =
+    postPropertyCase === 'plan'
+      ? propertySlotSummary && !propertySlotSummary.isUnlimited
+        ? `${propertySlotSummary.planUsed} / ${propertySlotSummary.planMax ?? 0} Plan`
+        : null
+      : postPropertyCase === 'pass_ready'
+        ? `Pass Ready (${availablePayPerPasses.length})`
+        : postPropertyCase === 'verifying'
+          ? 'Payment Verifying'
+          : 'Pay-Per';
+
+  const handlePostProperty = () => {
+    setEditorError(null);
+    setEditingPropertyListing(null);
+    if (postPropertyCase === 'plan') {
+      setActivePayPerPass(null);
+      setIsPropertyModalOpen(true);
+      return;
+    }
+    if (postPropertyCase === 'pass_ready') {
+      setActivePayPerPass(availablePayPerPasses[0] ?? null);
+      setIsPropertyModalOpen(true);
+      return;
+    }
+    if (postPropertyCase === 'verifying') {
+      setIsPassStatusSheetOpen(true);
+      return;
+    }
+    setIsSlotUnlockCheckoutOpen(true);
+  };
+
   // Create New Listing Template (id remains empty until first Supabase insert)
   const handleStartNewListing = (category: ListingCategory = 'business') => {
     setEditorError(null);
     if (category === 'real_estate') {
-      setEditingPropertyListing(null);
-      setIsPropertyModalOpen(true);
+      handlePostProperty();
       return;
     }
     if (isAtStorefrontCap && !isStaffMode) {
@@ -1526,6 +1596,42 @@ export default function OwnerStaffWorkspace({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isStorefrontCapModalOpen]);
 
+  const loadPropertySlotSummaryNow = useCallback(async () => {
+    if (isStaffMode || !currentAuthUserId || !isUuid(currentAuthUserId)) return;
+    try {
+      const summary = await fetchPropertySlotSummary(currentAuthUserId);
+      setPropertySlotSummary(summary);
+    } catch {
+      // Non-blocking: Post Property falls back to the editor's own gate
+    }
+  }, [isStaffMode, currentAuthUserId]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void loadPropertySlotSummaryNow();
+    });
+  }, [loadPropertySlotSummaryNow]);
+
+  useModalLock(isPassStatusSheetOpen);
+  useEffect(() => {
+    if (!isPassStatusSheetOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsPassStatusSheetOpen(false);
+    };
+    window.history.pushState({ ddPassStatusSheet: true }, '');
+    const onPopState = () => setIsPassStatusSheetOpen(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('popstate', onPopState);
+      // Closed via button/Escape: drop the history entry we pushed.
+      if ((window.history.state as { ddPassStatusSheet?: boolean } | null)?.ddPassStatusSheet) {
+        window.history.back();
+      }
+    };
+  }, [isPassStatusSheetOpen]);
+
   const loadOwnerQuotaSummaryNow = useCallback(async () => {
     if (!entitlementOwnerId || !isUuid(entitlementOwnerId) || !isSupabaseConfigured()) {
       return;
@@ -2124,12 +2230,40 @@ export default function OwnerStaffWorkspace({
       </button>
       <button
         type="button"
-        onClick={() => handleStartNewListing('real_estate')}
+        onClick={handlePostProperty}
         data-testid="create-new-property-btn"
-        className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+        data-post-property-case={postPropertyCase}
+        className={`inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
+          postPropertyCase === 'pass_ready'
+            ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-200'
+            : postPropertyCase === 'verifying'
+              ? 'border-amber-500/50 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 dark:text-amber-200'
+              : postPropertyCase === 'pay_per'
+                ? 'border-violet-500/50 bg-violet-500/12 text-violet-800 hover:bg-violet-500/20 dark:text-violet-200'
+                : 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20'
+        }`}
       >
-        <Home className="h-3.5 w-3.5 shrink-0" />
-        <span>Post Property</span>
+        {postPropertyCase === 'verifying' ? (
+          <Clock className="h-3.5 w-3.5 shrink-0" />
+        ) : postPropertyCase === 'pass_ready' || postPropertyCase === 'pay_per' ? (
+          <Ticket className="h-3.5 w-3.5 shrink-0" />
+        ) : (
+          <Home className="h-3.5 w-3.5 shrink-0" />
+        )}
+        <span>{postPropertyCase === 'verifying' ? 'Payment Verifying' : 'Post Property'}</span>
+        {postPropertyCase === 'plan' && propertySlotSummary && !propertySlotSummary.isUnlimited ? (
+          <span className="rounded-md bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
+            {propertySlotSummary.planUsed} / {propertySlotSummary.planMax ?? 0} Plan
+          </span>
+        ) : postPropertyCase === 'pass_ready' ? (
+          <span className="rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            Pass Ready ({availablePayPerPasses.length})
+          </span>
+        ) : postPropertyCase === 'pay_per' ? (
+          <span className="rounded-md bg-violet-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            Pay-Per
+          </span>
+        ) : null}
       </button>
     </div>
   ) : undefined;
@@ -2598,6 +2732,7 @@ export default function OwnerStaffWorkspace({
               }
               onCreateNew={() => handleStartNewListing('business')}
               onPostProperty={() => handleStartNewListing('real_estate')}
+              postPropertyBadge={postPropertyBadgeLabel}
               onOpenFeatureSwitchboard={(listing) =>
                 setSwitchboardListing(listing)
               }
@@ -3539,9 +3674,13 @@ export default function OwnerStaffWorkspace({
             : 'create'
         }
         initialListing={editingPropertyListing}
+        activePayPerPass={editingPropertyListing ? null : activePayPerPass}
+        planPropertySlotsRemaining={planPropertySlotsRemaining}
+        onRequestSlotUnlock={() => setIsSlotUnlockCheckoutOpen(true)}
         onClose={() => {
           setEditingPropertyListing(null);
           setIsPropertyModalOpen(false);
+          setActivePayPerPass(null);
         }}
         onNavigateToPlans={() => {
           setEditingPropertyListing(null);
@@ -3551,6 +3690,8 @@ export default function OwnerStaffWorkspace({
         onSaved={async (_savedId, savedStatus) => {
           setEditingPropertyListing(null);
           setIsPropertyModalOpen(false);
+          setActivePayPerPass(null);
+          void loadPropertySlotSummaryNow();
           try {
             const refreshed = await fetchListings(effectiveOwnerId);
             setSupabaseOwnerListings(refreshed);
@@ -3563,6 +3704,120 @@ export default function OwnerStaffWorkspace({
           });
         }}
       />
+
+      {/* v40-N1: Slot-first Pay-Per Property Pass checkout (no property needed yet) */}
+      {isSlotUnlockCheckoutOpen ? (
+        <PayPerCheckoutModal
+          open={isSlotUnlockCheckoutOpen}
+          mode="property_slot_unlock"
+          moduleKey="real_estate_sale"
+          targetTable="listings"
+          onClose={() => setIsSlotUnlockCheckoutOpen(false)}
+          onSuccess={(payload) => {
+            void loadPropertySlotSummaryNow();
+            const pass = payload.pass;
+            if (pass && pass.pass_status === 'available') {
+              // Payment confirmed immediately → open the editor bound to the pass.
+              setEditingPropertyListing(null);
+              setActivePayPerPass(pass);
+              setIsPropertyModalOpen(true);
+              return;
+            }
+            setStatusBanner({
+              type: 'success',
+              text: 'Payment submitted. We will notify you once it is verified — then tap Post Property to fill in your listing.',
+            });
+          }}
+        />
+      ) : null}
+
+      {isMounted &&
+        isPassStatusSheetOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[95] flex items-end justify-center bg-black/60 p-0 backdrop-blur-xs sm:items-center sm:p-4 overscroll-contain"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsPassStatusSheetOpen(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="pass-status-sheet-title"
+              data-testid="property-pass-status-sheet"
+              className="max-h-[85vh] w-full max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-t-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-[var(--ps-text)] shadow-2xl sm:rounded-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300">
+                    <Clock className="h-5 w-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 id="pass-status-sheet-title" className="text-sm font-extrabold">
+                      Your payment is being verified
+                    </h3>
+                    <p className="text-xs text-[var(--ps-text-muted)]">
+                      We check each payment by hand. Once it is confirmed, your Property Pass unlocks and you can post your property.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => setIsPassStatusSheetOpen(false)}
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <ul className="space-y-2">
+                {pendingPayPerPasses.map((pass) => (
+                  <li
+                    key={pass.id}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">
+                        {PROPERTY_PASS_DEAL_LABELS[pass.limits.deal_type]} · {pass.limits.duration_days} days
+                      </span>
+                      <span className="font-extrabold">₹{pass.amount_inr.toLocaleString('en-IN')}</span>
+                    </div>
+                    <div className="mt-1 text-[var(--ps-text-muted)]">
+                      {pass.payment_method === 'upi'
+                        ? `UPI reference: ${pass.upi_utr_ref || '—'}`
+                        : 'Paying at the hub counter'}
+                      {' · '}Sent {new Date(pass.created_at).toLocaleDateString('en-IN')}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setIsPassStatusSheetOpen(false)}
+                  className="inline-flex h-9 min-h-[44px] sm:min-h-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  data-testid="pass-status-buy-another-btn"
+                  onClick={() => {
+                    setIsPassStatusSheetOpen(false);
+                    setIsSlotUnlockCheckoutOpen(true);
+                  }}
+                  className="inline-flex h-9 min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg)] px-3 text-xs font-bold text-[var(--btn-primary-fg)] cursor-pointer"
+                >
+                  <Ticket className="h-3.5 w-3.5" />
+                  Buy Another Pass
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* QUICK FEATURE SWITCHBOARD MODAL FOR PERMANENT BUSINESS CARDS */}
       <ListingFeatureSwitchboardModal

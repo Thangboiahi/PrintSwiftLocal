@@ -36,6 +36,14 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { showToast } from '@/components/ui/ToastProvider';
 import type { Listing } from '@/lib/types';
+import {
+  LISTING_FEATURE_LABELS,
+  isCommercialVertical,
+  mergeVerticalEntitlementInputs,
+  resolveListingFormEntitlements,
+  sanitizeListingFeatureConfig,
+  type ListingFormEntitlements,
+} from '@/lib/entitlements/vertical-feature-matrix';
 
 export interface FeatureSwitchboardGridProps {
   listingVertical?: string;
@@ -52,6 +60,8 @@ export interface FeatureSwitchboardGridProps {
   planSnapshot?: CapabilityEntitlementsInput | null;
   hubSwitches?: HubModuleSwitches | null;
   setupReadiness?: MinimumSetupReadinessInput | null;
+  /** v40-N1 business-type × plan binding. When present it is the final word on what can be switched ON. */
+  formEntitlements?: ListingFormEntitlements | null;
   disabled?: boolean;
 }
 
@@ -113,6 +123,7 @@ export function FeatureSwitchboardGrid({
   planSnapshot,
   hubSwitches,
   setupReadiness,
+  formEntitlements = null,
   disabled = false,
 }: FeatureSwitchboardGridProps) {
   const [lockedPromptItem, setLockedPromptItem] =
@@ -122,7 +133,7 @@ export function FeatureSwitchboardGrid({
   const resolvedOfficialAssetType =
     officialAssetType || (isOfficialListing ? 'official_platform' : null);
 
-  const resolution = useMemo(
+  const baseResolution = useMemo(
     () =>
       resolveListingCapabilities({
         listing: {
@@ -148,6 +159,30 @@ export function FeatureSwitchboardGrid({
       setupReadiness,
     ]
   );
+
+  // v40-N1: overlay the business-type binding — a module the matrix does not allow
+  // is always locked with a plain-English reason, whatever the legacy resolver says.
+  const resolution = useMemo(() => {
+    if (!formEntitlements) return baseResolution;
+    const modules = { ...baseResolution.modules };
+    for (const key of Object.keys(modules) as CapabilityModuleKey[]) {
+      if (key === 'enquiries') {
+        modules[key] = { ...modules[key], label: LISTING_FEATURE_LABELS.enquiries };
+        continue;
+      }
+      if (formEntitlements.allowedModules[key]) continue;
+      modules[key] = {
+        ...modules[key],
+        status: 'locked',
+        gates: { ...modules[key].gates, planEntitled: false },
+        blockingReason:
+          formEntitlements.lockReasons[key] ||
+          'Not included for this business type on your current plan.',
+      };
+    }
+    return { ...baseResolution, modules };
+  }, [baseResolution, formEntitlements]);
+  const isFreeDirectoryMode = formEntitlements?.mode === 'free_directory_mode';
 
   const hasOrderableFulfillmentEnabled = Boolean(
     featureConfig.shop_catalogue ||
@@ -238,7 +273,17 @@ export function FeatureSwitchboardGrid({
                 <span className="text-xs font-bold text-[var(--ps-text)]">
                   {item.label}
                 </span>
-                {renderStatusBadge(item)}
+                {key === 'enquiries' && formEntitlements ? (
+                  <span
+                    data-testid="feature-included-free-enquiries"
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300"
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>Included Free</span>
+                  </span>
+                ) : (
+                  renderStatusBadge(item)
+                )}
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
                 {item.description}
@@ -337,6 +382,18 @@ export function FeatureSwitchboardGrid({
         </div>
       )}
 
+      {isFreeDirectoryMode && (
+        <div
+          data-testid="switchboard-free-directory-notice"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 py-2.5 text-xs text-[var(--ps-text)]"
+        >
+          <span className="font-bold">Free Directory Mode:</span>{' '}
+          <span className="text-[var(--ps-text-muted)]">
+            customers can call, WhatsApp and send enquiries for free. Paid tools below stay locked for this business type.
+          </span>
+        </div>
+      )}
+
       {/* Group 1: Customer-Facing Modules */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
@@ -361,7 +418,7 @@ export function FeatureSwitchboardGrid({
             Internal Desk Tools (Invisible to Public Visitors)
           </h3>
           <p className="text-[11px] text-[var(--ps-text-muted)]">
-            Power tools for your counter billing desk and delegated team members inside `/workspace`.
+            Power tools for your counter billing desk and the team members you add.
           </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -389,11 +446,24 @@ export function ListingFeatureSwitchboardModal({
   onSaved,
 }: ListingFeatureSwitchboardModalProps) {
   const { config } = useAppConfig();
-  const { entitlements: effectiveEnt } = useEffectiveEntitlements(
-    listing?.id ?? null
+  const { entitlements: effectiveEnt, loading: effectiveEntLoading } =
+    useEffectiveEntitlements(listing?.ownerId ?? null, listing?.id ?? null);
+  const switchboardVertical =
+    listing?.listing_vertical || listing?.root_key || 'general';
+  const matrixInput = useMemo(
+    () => mergeVerticalEntitlementInputs(null, effectiveEnt),
+    [effectiveEnt]
+  );
+  const isOfficialRow = Boolean(listing?.official_asset_type);
+  const formEntitlements = useMemo<ListingFormEntitlements | null>(
+    () =>
+      effectiveEnt && !isOfficialRow && isCommercialVertical(switchboardVertical)
+        ? resolveListingFormEntitlements(matrixInput, switchboardVertical)
+        : null,
+    [effectiveEnt, isOfficialRow, switchboardVertical, matrixInput]
   );
 
-  const [featureConfig, setFeatureConfig] = useState<ListingFeatureConfig>({
+  const [draftFeatureConfig, setFeatureConfig] = useState<ListingFeatureConfig>({
     shop_catalogue: false,
     restaurant_food: false,
     print_order: false,
@@ -540,6 +610,14 @@ export function ListingFeatureSwitchboardModal({
     if (!listing) return;
     setIsSaving(true);
     try {
+      const featureConfig: ListingFeatureConfig =
+        formEntitlements && !effectiveEntLoading
+          ? (sanitizeListingFeatureConfig(
+              draftFeatureConfig as unknown as Record<string, unknown>,
+              matrixInput,
+              switchboardVertical
+            ) as unknown as ListingFeatureConfig)
+          : draftFeatureConfig;
       const prevSummary = (listing.vertical_summary || {}) as Record<
         string,
         unknown
@@ -619,7 +697,16 @@ export function ListingFeatureSwitchboardModal({
     } finally {
       setIsSaving(false);
     }
-  }, [listing, featureConfig, onSaved, onClose]);
+  }, [
+    listing,
+    draftFeatureConfig,
+    formEntitlements,
+    effectiveEntLoading,
+    matrixInput,
+    switchboardVertical,
+    onSaved,
+    onClose,
+  ]);
 
   if (!listing) return null;
 
@@ -665,7 +752,8 @@ export function ListingFeatureSwitchboardModal({
           lifecycleStatus={listing.lifecycle_status}
           listingStatus={listing.status}
           officialAssetType={listing.official_asset_type}
-          featureConfig={featureConfig}
+          featureConfig={draftFeatureConfig}
+          formEntitlements={formEntitlements}
           onChangeFeatureConfig={(next) => {
             setFeatureConfig(next);
             setIsDirty(true);

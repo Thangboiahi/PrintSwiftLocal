@@ -59,6 +59,8 @@ export interface OwnerListingsPortfolioPanelProps {
   canEditListing?: (listingId: string) => boolean;
   onCreateNew: () => void;
   onPostProperty?: () => void;
+  /** v40-N1: short status shown on Post Property (e.g. "1 / 3 Plan", "Pass Ready (1)", "Pay-Per"). */
+  postPropertyBadge?: string | null;
   onOpenFeatureSwitchboard?: (listing: Listing) => void;
   onOpenImport?: () => void;
   onEditListing: (listing: Listing) => void;
@@ -244,6 +246,7 @@ export function OwnerListingsPortfolioPanel({
   canEditListing,
   onCreateNew,
   onPostProperty,
+  postPropertyBadge = null,
   onOpenFeatureSwitchboard,
   onOpenImport,
   onEditListing,
@@ -931,6 +934,11 @@ export function OwnerListingsPortfolioPanel({
                 >
                   <Home className="h-3.5 w-3.5" />
                   <span>Post Property</span>
+                  {postPropertyBadge ? (
+                    <span className="rounded-md bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
+                      {postPropertyBadge}
+                    </span>
+                  ) : null}
                 </button>
               </>
             )}
@@ -1096,6 +1104,11 @@ export function OwnerListingsPortfolioPanel({
                 >
                   <Home className="h-4 w-4" />
                   <span>Post Property</span>
+                  {postPropertyBadge ? (
+                    <span className="rounded-md bg-black/15 px-1.5 py-0.5 text-[10px] font-bold">
+                      {postPropertyBadge}
+                    </span>
+                  ) : null}
                 </button>
               ) : (
                 <button
