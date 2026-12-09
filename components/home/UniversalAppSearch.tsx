@@ -1305,16 +1305,19 @@ export function UniversalAppSearch({
       if (seenPlaceIds.has(item.id)) continue;
       seenPlaceIds.add(item.id);
       const clean = splitSamplePrefix(item.title).title || item.title;
+      const isCivicPlace = item.category === 'public_place';
       out.push({
         id: `snap-pl-${item.id}`,
         group: 'places',
         sectionLabel: `Places in ${activeHubName}`,
         title: clean,
         subtitle: item.locality,
-        href: `/listing/${encodeURIComponent(item.id)}`,
+        href: isCivicPlace
+          ? `/explore?civic=${encodeURIComponent(item.id)}`
+          : `/listing/${encodeURIComponent(item.id)}`,
         badge: item.category.replace(/_/g, ' '),
         keywords: `${clean} ${item.locality} ${item.category} ${item.subcategory}`,
-        icon: item.category === 'public_place' ? 'civic' : 'pin',
+        icon: isCivicPlace ? 'civic' : 'pin',
       });
     }
     for (const c of civicHighlights) {

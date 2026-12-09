@@ -393,8 +393,15 @@ export function ListingSummarySheetShell({
       });
     }
 
+    const isCivicEntry =
+      listing.listing_vertical === 'public_civic' ||
+      listing.is_civic_record === true ||
+      listing.category === 'public_place';
     const phone = listing.contactPhone?.replace(/[^+\d]/g, '') || '';
     const waSource = listing.whatsapp || listing.contactPhone || '';
+    const listingPublicPath = isCivicEntry
+      ? `/explore?civic=${encodeURIComponent(listing.id)}`
+      : `/listing/${encodeURIComponent(listing.id)}`;
     const waUrl = waSource.replace(/[^\d]/g, '').length >= 10
       ? buildContextualWhatsAppUrl(waSource, {
           type: 'listing_enquiry',
@@ -402,8 +409,8 @@ export function ListingSummarySheetShell({
           locality: listing.locality,
           url:
             typeof window !== 'undefined'
-              ? `${window.location.origin}/listing/${encodeURIComponent(listing.id)}`
-              : `/listing/${encodeURIComponent(listing.id)}`,
+              ? `${window.location.origin}${listingPublicPath}`
+              : listingPublicPath,
         })
       : null;
     if (!hideContactShortcuts && phone) {
@@ -419,15 +426,17 @@ export function ListingSummarySheetShell({
         tone: 'success',
       });
     }
-    list.push({
-      key: 'full_details',
-      label: 'Full Details',
-      icon: ArrowRight,
-      ...(onOpenFullDetails
-        ? { onClick: onOpenFullDetails }
-        : { href: `/listing/${encodeURIComponent(listing.id)}` }),
-      testId: 'summary-sheet-full-details',
-    });
+    if (!isCivicEntry) {
+      list.push({
+        key: 'full_details',
+        label: 'Full Details',
+        icon: ArrowRight,
+        ...(onOpenFullDetails
+          ? { onClick: onOpenFullDetails }
+          : { href: `/listing/${encodeURIComponent(listing.id)}` }),
+        testId: 'summary-sheet-full-details',
+      });
+    }
     const seen = new Set<string>();
     const seenLabels = new Set<string>();
     return list.filter((sc) => {

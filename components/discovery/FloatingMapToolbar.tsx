@@ -1406,9 +1406,17 @@ export function FloatingMapToolbar({
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <Landmark className="w-3.5 h-3.5 shrink-0" />
-                    <span>Show Civic Pins</span>
+                    <span>Public &amp; Govt</span>
                   </span>
-                  {showCivicPins && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                      showCivicPins
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                    }`}
+                  >
+                    {showCivicPins ? 'ON' : 'OFF'}
+                  </span>
                 </button>
               )}
               {onToggleVerifiedBoostedOnly && (

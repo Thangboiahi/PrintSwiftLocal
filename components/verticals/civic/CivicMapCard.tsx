@@ -22,7 +22,11 @@ import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { splitSamplePrefix } from '@/lib/utils/display-title';
 import { ShareButton } from '@/components/ui/ShareButton';
 import type { Listing } from '@/lib/types';
-import type { CivicDepartmentType } from '@/lib/verticals/types';
+import {
+  resolveCanonicalCivicDepartmentKey,
+  type CanonicalCivicDepartmentKey,
+} from '@/lib/verticals/types';
+import { getCanonicalCivicDepartmentVisual } from '@/lib/map/category-pin-icons';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
@@ -42,69 +46,59 @@ export interface CivicMapCardProps {
 }
 
 const DEPARTMENT_META: Record<
-  CivicDepartmentType,
+  CanonicalCivicDepartmentKey,
   {
-    label: string;
-    icon: typeof Landmark;
     badgeTone: string;
     iconTone: string;
   }
 > = {
   emergency_medical: {
-    label: 'Emergency & Medical',
-    icon: HeartPulse,
     badgeTone:
       'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60',
     iconTone:
       'bg-rose-600/12 text-rose-700 border-rose-500/25 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
   },
   police_fire: {
-    label: 'Police, Fire & Rescue',
-    icon: ShieldAlert,
     badgeTone:
       'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/60',
     iconTone:
       'bg-indigo-600/12 text-indigo-700 border-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30',
   },
   government_office: {
-    label: 'Government Office',
-    icon: Landmark,
     badgeTone:
       'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
     iconTone:
       'bg-slate-700/12 text-slate-700 border-slate-500/25 dark:bg-slate-400/15 dark:text-slate-200 dark:border-slate-500/30',
   },
+  education_public: {
+    badgeTone:
+      'bg-teal-50 text-teal-800 border-teal-200/80 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800/60',
+    iconTone:
+      'bg-teal-600/12 text-teal-700 border-teal-500/25 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30',
+  },
   utility_power_water: {
-    label: 'Electricity & Water',
-    icon: Zap,
     badgeTone:
       'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60',
     iconTone:
       'bg-amber-600/12 text-amber-700 border-amber-500/25 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
   },
-  public_transport_hub: {
-    label: 'Public Transport Hub',
-    icon: Bus,
+  bank_post: {
     badgeTone:
-      'bg-teal-50 text-teal-800 border-teal-200/80 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800/60',
+      'bg-violet-50 text-violet-800 border-violet-200/80 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800/60',
     iconTone:
-      'bg-teal-600/12 text-teal-700 border-teal-500/25 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30',
+      'bg-violet-600/12 text-violet-700 border-violet-500/25 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30',
+  },
+  public_transport_hub: {
+    badgeTone:
+      'bg-orange-50 text-orange-800 border-orange-200/80 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800/60',
+    iconTone:
+      'bg-orange-600/12 text-orange-700 border-orange-500/25 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30',
   },
   community_religious: {
-    label: 'Community & Public Hall',
-    icon: Building2,
     badgeTone:
-      'bg-teal-50 text-teal-800 border-teal-200/80 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800/60',
+      'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
     iconTone:
-      'bg-teal-600/12 text-teal-700 border-teal-500/25 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30',
-  },
-  education_public: {
-    label: 'Public Education',
-    icon: GraduationCap,
-    badgeTone:
-      'bg-sky-50 text-sky-800 border-sky-200/80 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800/60',
-    iconTone:
-      'bg-sky-600/12 text-sky-700 border-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+      'bg-slate-600/12 text-slate-700 border-slate-500/25 dark:bg-slate-500/15 dark:text-slate-300 dark:border-slate-500/30',
   },
 };
 
@@ -127,12 +121,25 @@ export function CivicMapCard({
   onToggleSave,
 }: CivicMapCardProps) {
   const summary = item.vertical_summary || {};
-  const deptType: CivicDepartmentType =
-    summary.department_type && summary.department_type in DEPARTMENT_META
-      ? summary.department_type
-      : 'government_office';
-  const dept = DEPARTMENT_META[deptType];
+  const deptKey = resolveCanonicalCivicDepartmentKey(
+    summary.department_type,
+    summary as Record<string, unknown>,
+    item.subcategory || item.publicPlaceDetails?.placeType || null
+  );
+  const deptVisual = getCanonicalCivicDepartmentVisual(
+    summary.department_type,
+    summary as Record<string, unknown>,
+    item.subcategory || item.publicPlaceDetails?.placeType || null
+  );
+  const deptTones = DEPARTMENT_META[deptKey];
+  const dept = {
+    label: deptVisual.label,
+    icon: deptVisual.icon,
+    badgeTone: deptTones.badgeTone,
+    iconTone: deptTones.iconTone,
+  };
   const DeptIcon = dept.icon;
+  const deptType = deptKey;
 
   const is24x7 = Boolean(summary.is_24x7);
   const hasActiveAlert = Boolean(summary.has_active_alert);
@@ -209,7 +216,9 @@ export function CivicMapCard({
             <div className="flex flex-wrap items-center gap-1 min-w-0">
               <span className="inline-flex items-center gap-1 rounded border border-slate-300/80 bg-slate-200/70 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 <ShieldCheck className="h-2.5 w-2.5 text-teal-700 dark:text-teal-400 shrink-0" />
-                Official Public Info
+                {deptType === 'education_public'
+                  ? 'School / Institution'
+                  : 'Official Public Info'}
               </span>
 
               {is24x7 ? (
@@ -377,7 +386,7 @@ export function CivicMapCard({
             className="inline-flex h-8 sm:h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-slate-900 dark:bg-teal-700 dark:hover:bg-teal-600 cursor-pointer whitespace-nowrap"
           >
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Enquire</span>
+            <span className="truncate">View Info &amp; Map</span>
           </button>
         )}
       </div>

@@ -1266,7 +1266,7 @@ export function ComposablePlanBuilderSection() {
                         >
                           All Verticals
                         </button>
-                        {LISTING_VERTICALS.map((v) => {
+                        {LISTING_VERTICALS.filter((v) => v !== 'public_civic').map((v) => {
                           const selected =
                             editingPlan.target_verticals.includes(v);
                           return (

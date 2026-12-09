@@ -98,6 +98,8 @@ import {
   resolveEffectiveCategoryAccentColor,
   resolveEffectiveCategoryIconKey,
 } from '@/lib/taxonomy/categories';
+import type { NestedCategoryNode } from '@/lib/config/types';
+import { resolveListingBadgeIcon } from '@/lib/map/category-pin-icons';
 import {
   findLocalityNode,
   formatLocalityBreadcrumb,
@@ -1205,6 +1207,7 @@ interface ClusteredMarkerItemProps {
   isHovered: boolean;
   isRealEstateMode?: boolean;
   printProfile?: PrintProfileBadgeSummary | null;
+  categoriesById?: Map<string, NestedCategoryNode>;
   onSelectListing: (listingId: string) => void;
   onHoverListing: (listingId: string | null) => void;
   onLongPressListing?: (
@@ -1222,6 +1225,7 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
   isHovered,
   isRealEstateMode = false,
   printProfile = null,
+  categoriesById,
   onSelectListing,
   onHoverListing,
   onLongPressListing,
@@ -1522,27 +1526,15 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
             ? 'store'
             : listing.category;
 
-  // Render top-right sub-category badge ONLY when:
-  // 1) Marker renders a minimized business logo, OR
-  // 2) Sub-category icon belongs to a genuinely distinct icon family from the main icon
-  const shouldRenderSubCategoryBadge =
-    hasLogo || getIconFamily(mainIconKey) !== getIconFamily(subBadgeIconKey);
+  const badgeMeta = resolveListingBadgeIcon(listing, categoriesById);
+  const BadgeIcon = badgeMeta.icon;
 
-  const verticalBgColor = isCivicPin
-    ? isEmergencyCivic
-      ? '#b91c1c'
-      : '#334155'
-    : isOfficialPrintSwift
-      ? 'hsl(var(--color-primary))'
-      : isPrintVertical
-        ? '#0f766e'
-        : isVenuePin
-          ? '#059669'
-          : isRestaurantPin
-            ? '#ea580c'
-            : isShopPin
-              ? '#2563eb'
-              : bgColor;
+  // Render top-right sub-category badge ONLY when a minimized business logo covers the primary icon
+  const shouldRenderSubCategoryBadge = hasLogo;
+
+  const verticalBgColor = isOfficialPrintSwift
+    ? 'hsl(var(--color-primary))'
+    : badgeMeta.colorHex || bgColor;
 
   return (
     <AdvancedMarker
@@ -1611,37 +1603,19 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
         }`}
         title={
           isCivicPin
-            ? `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — Official Public Info`
+            ? `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — ${badgeMeta.label}`
             : isOfficialPrintSwift
               ? `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — Official DD oodle Print`
               : caps.canOrderPrint
                 ? `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} — Online Print Counter`
-                : `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} (${categoryLabel})`
+                : `${listing.title.replace(/^\[SAMPLE\]\s*/i, '')} (${badgeMeta.label || categoryLabel})`
         }
       >
-        {/* Lightweight Minimized Business Logo OR Vertical/Category Icon */}
-        {isCivicPin ? (
-          <ShieldCheck
-            className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'}
-          />
-        ) : isPrintVertical ? (
-          <Printer className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'} />
-        ) : isVenuePin ? (
-          <Calendar className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'} />
-        ) : isRestaurantPin ? (
-          <UtensilsCrossed
-            className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'}
-          />
-        ) : isShopPin ? (
-          <ShoppingBag
-            className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'}
-          />
-        ) : (
-          <CategoryMarkerIcon
-            category={listing.category}
-            className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'}
-          />
-        )}
+        {/* Lightweight Minimized Business Logo OR Innermost Category / Department Icon */}
+        <BadgeIcon
+          className={isSelected ? 'w-5 h-5 stroke-[2.5]' : 'w-4 h-4'}
+          aria-hidden="true"
+        />
         {hasLogo && caps.logoUrl && (
           <img
             src={toLightweightLogoSrc(caps.logoUrl, 64)}
@@ -1669,28 +1643,7 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
             style={{ backgroundColor: verticalBgColor }}
             className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white text-white shadow-xs"
           >
-            {subBadgeIconKey === 'heart_pulse' ? (
-              <HeartPulse className="h-2 w-2 stroke-[2.5]" />
-            ) : subBadgeIconKey === 'coffee' ? (
-              <Coffee className="h-2 w-2 stroke-[2.5]" />
-            ) : subBadgeIconKey === 'trophy' ? (
-              <Trophy className="h-2 w-2 stroke-[2.5]" />
-            ) : isCivicPin ? (
-              <ShieldCheck className="h-2 w-2 stroke-[2.5]" />
-            ) : isPrintVertical ? (
-              <Printer className="h-2 w-2 stroke-[2.5]" />
-            ) : isVenuePin ? (
-              <Calendar className="h-2 w-2 stroke-[2.5]" />
-            ) : isRestaurantPin ? (
-              <UtensilsCrossed className="h-2 w-2 stroke-[2.5]" />
-            ) : isShopPin ? (
-              <ShoppingBag className="h-2 w-2 stroke-[2.5]" />
-            ) : (
-              <CategoryMarkerIcon
-                category={listing.category}
-                className="h-2 w-2 stroke-[2.5]"
-              />
-            )}
+            <BadgeIcon className="h-2 w-2 stroke-[2.5]" aria-hidden="true" />
           </span>
         ) : null}
 
@@ -1729,6 +1682,7 @@ interface ClusteredListingMarkersProps {
   hoveredListingId: string | null;
   isRealEstateMode?: boolean;
   printProfilesByListingId?: Record<string, PrintProfileBadgeSummary>;
+  categoriesById?: Map<string, NestedCategoryNode>;
   onSelectListing: (listingId: string) => void;
   onHoverListing: (listingId: string | null) => void;
   onLongPressListing?: (
@@ -1748,6 +1702,7 @@ function ClusteredListingMarkers({
   hoveredListingId,
   isRealEstateMode = false,
   printProfilesByListingId,
+  categoriesById,
   onSelectListing,
   onHoverListing,
   onLongPressListing,
@@ -1962,6 +1917,7 @@ function ClusteredListingMarkers({
           isHovered={listing.id === hoveredListingId}
           isRealEstateMode={isRealEstateMode}
           printProfile={printProfilesByListingId?.[listing.id] ?? null}
+          categoriesById={categoriesById}
           onSelectListing={onSelectListing}
           onHoverListing={onHoverListing}
           onLongPressListing={onLongPressListing}
@@ -1979,6 +1935,7 @@ function ClusteredListingMarkers({
             isHovered={selectedListing.id === hoveredListingId}
             isRealEstateMode={isRealEstateMode}
             printProfile={printProfilesByListingId?.[selectedListing.id] ?? null}
+            categoriesById={categoriesById}
             onSelectListing={onSelectListing}
             onHoverListing={onHoverListing}
             onLongPressListing={onLongPressListing}
@@ -2098,6 +2055,14 @@ export function DiscoveryWorkspace({
     activeHub,
     hubs,
   } = useAppConfig();
+
+  const categoriesById = useMemo(() => {
+    const map = new Map<string, NestedCategoryNode>();
+    for (const node of categoriesFlat || []) {
+      if (node?.id) map.set(node.id, node);
+    }
+    return map;
+  }, [categoriesFlat]);
 
   const activeHubId = activeHub?.id || '';
   const activeHubSlug = activeHub?.slug || 'churachandpur';
@@ -3922,8 +3887,11 @@ export function DiscoveryWorkspace({
         setOpenNowOnly(true);
       }
       if (
+        Boolean(civicParam) ||
         layerParam === 'civic' ||
-        (verticalParam && verticalParam === 'public_civic')
+        verticalParam === 'public_civic' ||
+        categoryParam === 'public_govt_services' ||
+        categoryParam === 'public_place'
       ) {
         setShowCivicPins(true);
       }
@@ -3962,6 +3930,8 @@ export function DiscoveryWorkspace({
           categoryParam === 'hotel_stay'
         ) {
           setSelectedVertical('hotel_stay');
+        } else if (categoryParam === 'public_govt_services') {
+          setSelectedCategory('public_place');
         } else if (
           categoryParam === 'all' ||
           categoryParam === 'business' ||
@@ -5415,6 +5385,86 @@ export function DiscoveryWorkspace({
     isFollowing,
     favoriteLocalities,
     activeHubLocalityNodes,
+  ]);
+
+  const totalCivicPinsCount = useMemo(
+    () =>
+      publishedListings.filter(
+        (l) =>
+          (!l.lifecycle_status || l.lifecycle_status === 'active') &&
+          (l.listing_vertical === 'public_civic' ||
+            l.is_civic_record === true ||
+            l.category === 'public_place')
+      ).length,
+    [publishedListings]
+  );
+
+  const hiddenCivicMatchCount = useMemo(() => {
+    if (showCivicPins || selectedCategory === 'vehicles') return 0;
+    const civicPool = publishedListings.filter(
+      (l) =>
+        (!l.lifecycle_status || l.lifecycle_status === 'active') &&
+        (l.listing_vertical === 'public_civic' ||
+          l.is_civic_record === true ||
+          l.category === 'public_place')
+    );
+    if (civicPool.length === 0) return 0;
+    const baseCivic = filterDiscoveryListings(civicPool, {
+      searchQuery: '',
+      searchScope,
+      appliedViewportBounds: effectiveAppliedViewportBounds,
+      selectedCategory: isRealEstateMode ? 'real_estate' : selectedCategory,
+      selectedSubcategoryId,
+      categorySubtreeIdsOrSlugs: activeCategorySubtreeIdsOrSlugs,
+      hubId:
+        activeHubId && !activeHubId.startsWith('fallback-')
+          ? activeHubId
+          : null,
+      selectedPropertyType,
+      selectedLocality,
+      minRating,
+      verifiedOnly,
+      availableOnly,
+      has360Only,
+      hasCatalogueOnly,
+      priceRangeFilter,
+      activeFilterShape,
+      sortBy,
+      mapCenter,
+    });
+    const trimmedQuery = searchQuery.trim();
+    return baseCivic.filter((l) => {
+      if (selectedVertical !== 'all' && selectedVertical !== 'public_civic') {
+        return false;
+      }
+      if (trimmedQuery && !matchesCrossVerticalSearch(l, trimmedQuery)) {
+        return false;
+      }
+      return true;
+    }).length;
+  }, [
+    showCivicPins,
+    selectedCategory,
+    publishedListings,
+    searchScope,
+    effectiveAppliedViewportBounds,
+    isRealEstateMode,
+    selectedSubcategoryId,
+    activeCategorySubtreeIdsOrSlugs,
+    activeHubId,
+    selectedPropertyType,
+    selectedLocality,
+    minRating,
+    verifiedOnly,
+    availableOnly,
+    has360Only,
+    hasCatalogueOnly,
+    priceRangeFilter,
+    activeFilterShape,
+    sortBy,
+    mapCenter,
+    searchQuery,
+    selectedVertical,
   ]);
 
   // Live area match count preview for the "Search This Area" button when camera has moved
@@ -8326,6 +8376,34 @@ export function DiscoveryWorkspace({
 
                         <button
                           type="button"
+                          role="switch"
+                          aria-checked={showCivicPins}
+                          data-testid="desktop-public-govt-toggle-pill"
+                          onClick={() => setShowCivicPins((prev) => !prev)}
+                          className={`h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                            showCivicPins
+                              ? 'bg-slate-800 text-white border-slate-800 dark:bg-teal-700 dark:border-teal-600 shadow-2xs'
+                              : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          <Landmark className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          <span>Public &amp; Govt</span>
+                          <span
+                            className={`rounded px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                              showCivicPins
+                                ? 'bg-white/15 text-white'
+                                : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {showCivicPins ? 'ON' : 'OFF'}
+                            {totalCivicPinsCount > 0
+                              ? ` · ${totalCivicPinsCount}`
+                              : ''}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() => setIsFilterModalOpen(true)}
                           className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors cursor-pointer"
                         >
@@ -8521,6 +8599,9 @@ export function DiscoveryWorkspace({
                 }
                 setMyAreaOnly((prev) => !prev);
               }}
+              showCivicPins={showCivicPins}
+              onToggleCivicPins={() => setShowCivicPins((prev) => !prev)}
+              civicPinsCount={totalCivicPinsCount}
             />
       </div>
     </div>
@@ -8997,6 +9078,28 @@ export function DiscoveryWorkspace({
               <span>Switch to Map View</span>
             </button>
           </div>
+
+          {!showCivicPins && hiddenCivicMatchCount > 0 && (
+            <div
+              data-testid="hidden-civic-matches-banner"
+              className="mb-3 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text)]">
+                <Landmark className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                <span>
+                  {hiddenCivicMatchCount} Public &amp; Govt{' '}
+                  {hiddenCivicMatchCount === 1 ? 'match' : 'matches'} hidden
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCivicPins(true)}
+                className="h-7 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[11px] font-bold cursor-pointer"
+              >
+                Show on map
+              </button>
+            </div>
+          )}
 
           <Suspense
             fallback={
@@ -10355,6 +10458,7 @@ export function DiscoveryWorkspace({
                   hoveredListingId={hoveredListingId}
                   isRealEstateMode={isRealEstateMode}
                   printProfilesByListingId={printProfilesByListingId}
+                  categoriesById={categoriesById}
                   onSelectListing={handleSelectListing}
                   onHoverListing={setHoveredListingId}
                   onLongPressListing={handleLongPressListing}
@@ -10480,6 +10584,7 @@ export function DiscoveryWorkspace({
                   selectedListing={selectedListing}
                   hoveredListingId={hoveredListingId}
                   printProfilesByListingId={printProfilesByListingId}
+                  categoriesById={categoriesById}
                   onSelectListing={handleSelectListing}
                   onHoverListing={setHoveredListingId}
                   onClusterClick={(items) => {
@@ -10803,6 +10908,28 @@ export function DiscoveryWorkspace({
                     className={isSidebarContext ? '' : 'col-span-full'}
                     hidden={Boolean(selectedListingId) || isFullscreenMap}
                   />
+                  {!showCivicPins && hiddenCivicMatchCount > 0 && (
+                    <div
+                      data-testid="sheet-hidden-civic-matches-banner"
+                      className={`${isSidebarContext ? '' : 'col-span-full'} rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs`}
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text)]">
+                        <Landmark className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                        <span>
+                          {hiddenCivicMatchCount} Public &amp; Govt{' '}
+                          {hiddenCivicMatchCount === 1 ? 'match' : 'matches'}{' '}
+                          hidden
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowCivicPins(true)}
+                        className="h-7 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[11px] font-bold cursor-pointer"
+                      >
+                        Show on map
+                      </button>
+                    </div>
+                  )}
                   {selectedListing &&
                     !filteredListings.some((l) => l.id === selectedListing.id) &&
                     renderListingResultCard(

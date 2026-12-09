@@ -33,7 +33,8 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { getCanonicalCivicDepartmentVisual } from '@/lib/map/category-pin-icons';
 import type { Listing } from '@/lib/types';
 import {
   buildContextualWhatsAppUrl,
@@ -54,26 +55,6 @@ export interface CivicSummaryModalProps {
   onCenterOnMap?: (listing: Listing) => void;
   onGetDirections?: (listing: Listing) => void;
 }
-
-const DEPARTMENT_ICONS: Record<CivicDepartmentType, typeof Landmark> = {
-  emergency_medical: HeartPulse,
-  police_fire: ShieldAlert,
-  government_office: Landmark,
-  utility_power_water: Zap,
-  public_transport_hub: Bus,
-  community_religious: Building2,
-  education_public: GraduationCap,
-};
-
-const DEPARTMENT_LABELS: Record<CivicDepartmentType, string> = {
-  emergency_medical: 'Emergency & Medical Service',
-  police_fire: 'Police, Fire & Rescue',
-  government_office: 'Government Office',
-  utility_power_water: 'Utility · Power & Water',
-  public_transport_hub: 'Public Transport Hub',
-  community_religious: 'Community & Public Hall',
-  education_public: 'Public Education Institution',
-};
 
 const CORRECTION_ISSUE_OPTIONS: CustomSelectOption[] = [
   { value: 'wrong_phone', label: 'Wrong Phone Number' },
@@ -103,7 +84,7 @@ function buildCivicWaHref(
     listingTitle: listing.title,
     locality: listing.locality,
     url: origin
-      ? `${origin}/civic?focus=${encodeURIComponent(listing.id)}`
+      ? `${origin}/explore?civic=${encodeURIComponent(listing.id)}`
       : null,
     customNote: label ? `Enquiring with ${label}.` : null,
   });
@@ -150,7 +131,7 @@ export function CivicSummaryModal({
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportSuccess, setReportSuccess] = useState<string | null>(null);
   const { confirm: confirmCorrection, dialog: confirmCorrectionDialog } =
-    useConfirmDialog();
+    useConfirmDialogState();
 
   useEffect(() => {
     if (initialProfile || !isSupabaseConfigured()) {
@@ -232,7 +213,12 @@ export function CivicSummaryModal({
     profile?.department_type ||
     listing.vertical_summary?.department_type ||
     'government_office';
-  const DeptIcon = DEPARTMENT_ICONS[deptType] || Landmark;
+  const deptVisual = getCanonicalCivicDepartmentVisual(
+    deptType,
+    listing.vertical_summary as Record<string, unknown> | undefined,
+    listing.subcategory || listing.publicPlaceDetails?.placeType || null
+  );
+  const DeptIcon = deptVisual.icon;
 
   const is24x7 = Boolean(
     profile ? profile.is_24x7 : listing.vertical_summary?.is_24x7
@@ -307,7 +293,7 @@ export function CivicSummaryModal({
       description: `Your update for "${listing.title.replace(/^\[SAMPLE\]\s*/i, '')}" will be reviewed by the local Hub Manager.`,
       confirmLabel: 'Confirm & Submit',
       cancelLabel: 'Edit',
-      variant: 'default',
+      variant: 'info',
     });
     if (!ok) return;
 
@@ -367,12 +353,12 @@ export function CivicSummaryModal({
         maxWidthClassName="max-w-xl"
         testId="civic-summary-modal"
         ariaLabel={`Public directory info for ${listing.title}`}
-        categoryLabel={DEPARTMENT_LABELS[deptType]}
-        shareVerticalBadge="Public & Civic"
+        categoryLabel={deptVisual.label}
+        shareVerticalBadge="Public & Govt"
         sharePriceLabel={is24x7 ? '24×7 Helpline' : null}
         isVerifiedOverride
         shareOverrides={{
-          url: `/civic?focus=${encodeURIComponent(listing.id)}`,
+          url: `/explore?civic=${encodeURIComponent(listing.id)}`,
           text: `${listing.title} (${listing.locality})${
             primaryHelpline?.phone ? ` · Helpline: ${primaryHelpline.phone}` : ''
           }`,

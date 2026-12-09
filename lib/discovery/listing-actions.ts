@@ -194,7 +194,7 @@ export function resolveListingPrimaryAction(
     return {
       ...base,
       kind: 'civic',
-      label: tel ? 'Call' : 'View Contacts',
+      label: tel ? 'Call' : 'View Info & Map',
       iconKey: tel ? 'phone' : 'landmark',
       hostable: false,
       href: null,

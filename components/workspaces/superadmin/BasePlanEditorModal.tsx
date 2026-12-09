@@ -594,9 +594,16 @@ export function BasePlanEditorModal({
     toast.info(`Applied "${tpl.name}" Base Plan template.`);
   };
 
-  // Taxonomy tree helpers for optional category picker
+  // Taxonomy tree helpers for optional category picker (exclude non-commercial Public & Govt root)
   const rootCategories = useMemo(
-    () => allCategories.filter((c) => !c.parent_id),
+    () =>
+      allCategories.filter(
+        (c) =>
+          !c.parent_id &&
+          c.root_key !== 'public_civic' &&
+          c.slug !== 'public_govt_services' &&
+          c.slug !== 'public_place'
+      ),
     [allCategories]
   );
   const childrenByParent = useMemo(() => {

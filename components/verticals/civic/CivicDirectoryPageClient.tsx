@@ -5,28 +5,32 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
-  Building2,
+  Ambulance,
   Clock,
+  Flame,
   HeartPulse,
   Landmark,
   MapPin,
   Phone,
+  PhoneCall,
   RefreshCw,
   Search,
   ShieldAlert,
   WifiOff,
   X,
-  Zap,
 } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
-import {
-  formatLocalityBreadcrumb,
-  matchesLocalityKeyword,
-} from '@/lib/geography/localityTree';
 import { ExploreListSkeleton } from '@/components/shared/Skeletons';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { CivicMapCard } from '@/components/verticals/civic/CivicMapCard';
 import { CivicSummaryModal } from '@/components/verticals/civic/CivicSummaryModal';
+import {
+  formatLocalityBreadcrumb,
+  matchesLocalityFilter,
+  matchesLocalityKeyword,
+} from '@/lib/geography/localityTree';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
+import { CIVIC_DEPARTMENT_PIN_THEME } from '@/lib/map/category-pin-icons';
 import {
   formatOfflineSyncTime,
   loadCivicEmergencyCache,
@@ -36,40 +40,60 @@ import {
 import { useAppStore } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
-import type {
-  CivicDepartmentType,
-  ListingCivicProfile,
+import {
+  CANONICAL_CIVIC_DEPARTMENT_KEYS,
+  normalizeCivicDepartmentKey,
+  resolveCanonicalCivicDepartmentKey,
+  type CanonicalCivicDepartmentKey,
+  type CivicDepartmentType,
+  type ListingCivicProfile,
 } from '@/lib/verticals/types';
 
-type CivicFilterKey =
-  | 'all'
-  | 'emergency_medical'
-  | 'police_fire'
-  | 'government_office'
-  | 'utility_power_water'
-  | 'community';
+type CivicFilterKey = 'all' | CanonicalCivicDepartmentKey;
 
 interface CivicDirectoryEntry {
   listing: Listing;
   profile: ListingCivicProfile | null;
 }
 
-const CIVIC_FILTER_PILLS: Array<{
-  key: CivicFilterKey;
-  label: string;
-  icon: typeof Landmark;
-}> = [
-  { key: 'all', label: 'All', icon: Landmark },
-  {
-    key: 'emergency_medical',
-    label: 'Emergency & Hospitals',
-    icon: HeartPulse,
-  },
-  { key: 'police_fire', label: 'Police & Fire', icon: ShieldAlert },
-  { key: 'government_office', label: 'Govt Offices', icon: Landmark },
-  { key: 'utility_power_water', label: 'Electricity & Water', icon: Zap },
-  { key: 'community', label: 'Community', icon: Building2 },
-];
+const EMERGENCY_QUICK_DIALS = [
+  { label: '112 Emergency', dial: '112', icon: PhoneCall, urgent: true },
+  { label: '100 Police', dial: '100', icon: ShieldAlert, urgent: false },
+  { label: '101 Fire', dial: '101', icon: Flame, urgent: false },
+  { label: '108 Ambulance', dial: '108', icon: Ambulance, urgent: false },
+] as const;
+
+const QUERY_CATEGORY_ALIASES: Record<string, CanonicalCivicDepartmentKey> = {
+  emergency_medical: 'emergency_medical',
+  hospitals_emergency: 'emergency_medical',
+  police_fire: 'police_fire',
+  government_office: 'government_office',
+  government_offices: 'government_office',
+  education_public: 'education_public',
+  public_education: 'education_public',
+  schools_colleges: 'education_public',
+  utility_power_water: 'utility_power_water',
+  power_water_utilities: 'utility_power_water',
+  public_transport_hub: 'public_transport_hub',
+  public_transport: 'public_transport_hub',
+  public_transport_stands: 'public_transport_hub',
+  bank_post: 'bank_post',
+  banks_post_offices: 'bank_post',
+  community_religious: 'community_religious',
+  community: 'community_religious',
+  community_institutions: 'community_religious',
+};
+
+function resolveEntryDepartmentKey(
+  entry: CivicDirectoryEntry
+): CanonicalCivicDepartmentKey {
+  return resolveCanonicalCivicDepartmentKey(
+    entry.profile?.department_type ??
+      entry.listing.vertical_summary?.department_type,
+    (entry.listing.vertical_summary || null) as Record<string, unknown> | null,
+    entry.listing.subcategory
+  );
+}
 
 function mapCivicRowToListing(
   row: Record<string, unknown>,
@@ -78,16 +102,38 @@ function mapCivicRowToListing(
   const lat = Number(row.lat ?? 24.333);
   const lng = Number(row.lng ?? 93.679);
   const primaryHelpline = profile.helplines?.[0];
+  const existingSummary =
+    row.vertical_summary &&
+    typeof row.vertical_summary === 'object' &&
+    !Array.isArray(row.vertical_summary)
+      ? (row.vertical_summary as Record<string, unknown>)
+      : {};
+  const subcategory = String(
+    row.subcategory || profile.department_type || 'Civic'
+  );
+  const canonicalKey = resolveCanonicalCivicDepartmentKey(
+    profile.department_type,
+    existingSummary,
+    subcategory
+  );
+  const resolvedPhone = String(
+    row.contact_phone || row.phone || primaryHelpline?.phone || ''
+  );
+
   return {
     id: String(row.id || ''),
     hub_id: typeof row.hub_id === 'string' ? row.hub_id : profile.hub_id,
     title: String(row.title || 'Public Service'),
     category: 'public_place',
+    category_id:
+      typeof row.category_id === 'string' ? row.category_id : undefined,
     listing_vertical: 'public_civic',
     is_civic_record: true,
-    subcategory: String(row.subcategory || profile.department_type || 'Civic'),
+    subcategory,
     status: 'published',
     locality: String(row.locality || 'Central'),
+    locality_id:
+      typeof row.locality_id === 'string' ? row.locality_id : undefined,
     address: String(row.address || row.locality || ''),
     coordinates: {
       lat: Number.isFinite(lat) ? lat : 24.333,
@@ -99,9 +145,7 @@ function mapCivicRowToListing(
       row.verified || profile.last_verified_at
         ? 'verified_demo'
         : 'pending_review',
-    contactPhone: String(
-      row.contact_phone || row.phone || primaryHelpline?.phone || ''
-    ),
+    contactPhone: resolvedPhone,
     contactEmail: '',
     ownerId: String(row.owner_id || ''),
     ownerName: String(row.owner_name || 'Public Authority'),
@@ -122,14 +166,24 @@ function mapCivicRowToListing(
     createdAt: String(row.created_at || new Date().toISOString()),
     updatedAt: String(row.updated_at || new Date().toISOString()),
     vertical_summary: {
+      ...existingSummary,
       department_type: profile.department_type,
+      civic_department_key: canonicalKey,
       is_24x7: profile.is_24x7,
       office_hours_text: profile.office_hours_text,
+      primary_phone:
+        resolvedPhone ||
+        (typeof existingSummary.primary_phone === 'string'
+          ? existingSummary.primary_phone
+          : null),
       primary_helpline_label: primaryHelpline?.label ?? null,
       primary_helpline_phone: primaryHelpline?.phone ?? null,
+      helpline_count: Array.isArray(profile.helplines)
+        ? profile.helplines.length
+        : Number(existingSummary.helpline_count || 0),
       checklist_count: Array.isArray(profile.document_checklists)
         ? profile.document_checklists.length
-        : 0,
+        : Number(existingSummary.checklist_count || 0),
       live_civic_alert: profile.live_civic_alert,
       last_verified_at: profile.last_verified_at,
     },
@@ -141,6 +195,7 @@ function hydrateOfflineCivicRecords(
   fallbackHubId: string
 ): CivicDirectoryEntry[] {
   return items.map((rec) => {
+    const canonicalDept = normalizeCivicDepartmentKey(rec.department_type);
     const profile: ListingCivicProfile = {
       listing_id: rec.id,
       hub_id: rec.hub_id || fallbackHubId || 'churachandpur',
@@ -176,6 +231,9 @@ function hydrateOfflineCivicRecords(
         description: rec.short_description,
         contact_phone: rec.contact_phone,
         verified: true,
+        vertical_summary: {
+          civic_department_key: canonicalDept,
+        },
       },
       profile
     );
@@ -203,6 +261,7 @@ export function CivicDirectoryPageClient() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [departmentFilter, setDepartmentFilter] =
     useState<CivicFilterKey>('all');
+  const [selectedLocality, setSelectedLocality] = useState<string>('all');
   const [only24x7, setOnly24x7] = useState<boolean>(false);
   const [selectedEntry, setSelectedEntry] =
     useState<CivicDirectoryEntry | null>(null);
@@ -270,7 +329,7 @@ export function CivicDirectoryPageClient() {
         const fallback = localFallback();
         setEntries(fallback);
         if (fallback.length === 0) {
-          setErrorMessage(error.message || 'Could not load civic directory.');
+          setErrorMessage(error.message || 'Could not load public directory.');
         }
         return;
       }
@@ -337,7 +396,7 @@ export function CivicDirectoryPageClient() {
       setEntries(mapped);
       setIsServingOfflineCache(false);
 
-      // Persist verified emergency & civic helplines to IndexedDB for rural offline fallback
+      // Persist verified emergency & public helplines to IndexedDB for offline fallback
       const offlineItems: OfflineCivicRecord[] = mapped.map(
         ({ listing, profile }) => ({
           id: listing.id,
@@ -345,10 +404,11 @@ export function CivicDirectoryPageClient() {
           title: listing.title,
           locality: listing.locality,
           address: listing.address,
-          department_type:
-            profile?.department_type ||
-            listing.vertical_summary?.department_type ||
-            'government_office',
+          department_type: resolveCanonicalCivicDepartmentKey(
+            profile?.department_type,
+            (listing.vertical_summary || null) as Record<string, unknown> | null,
+            listing.subcategory
+          ),
           is_24x7: Boolean(profile?.is_24x7),
           office_hours_text: profile?.office_hours_text ?? null,
           contact_phone: listing.contactPhone || '',
@@ -400,7 +460,7 @@ export function CivicDirectoryPageClient() {
     };
   }, [loadCivicDirectory]);
 
-  // Pass V11-A: Hydrate ?category=, ?open247=, ?q= query params on mount
+  // Hydrate ?category=, ?open247=, ?q=, ?locality= query params on mount
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let cancelled = false;
@@ -408,15 +468,10 @@ export function CivicDirectoryPageClient() {
       if (cancelled) return;
       const params = new URLSearchParams(window.location.search);
       const cat = params.get('category')?.trim().toLowerCase();
-      if (
-        cat === 'all' ||
-        cat === 'emergency_medical' ||
-        cat === 'police_fire' ||
-        cat === 'government_office' ||
-        cat === 'utility_power_water' ||
-        cat === 'community'
-      ) {
-        setDepartmentFilter(cat);
+      if (cat === 'all') {
+        setDepartmentFilter('all');
+      } else if (cat && QUERY_CATEGORY_ALIASES[cat]) {
+        setDepartmentFilter(QUERY_CATEGORY_ALIASES[cat]);
       }
       const open247 = params.get('open247')?.trim().toLowerCase();
       if (open247 === '1' || open247 === 'true') {
@@ -426,11 +481,60 @@ export function CivicDirectoryPageClient() {
       if (q) {
         setSearchQuery(q);
       }
+      const loc = params.get('locality')?.trim();
+      if (loc) {
+        setSelectedLocality(loc);
+      }
     });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const departmentCounts = useMemo(() => {
+    const counts = new Map<CanonicalCivicDepartmentKey, number>();
+    for (const key of CANONICAL_CIVIC_DEPARTMENT_KEYS) {
+      counts.set(key, 0);
+    }
+    for (const entry of entries) {
+      const deptKey = resolveEntryDepartmentKey(entry);
+      counts.set(deptKey, (counts.get(deptKey) || 0) + 1);
+    }
+    return counts;
+  }, [entries]);
+
+  const topHospitalQuickDial = useMemo(() => {
+    let bestEntry: CivicDirectoryEntry | null = null;
+    let bestPhone = '';
+    let bestClean = '';
+    for (const candidate of entries) {
+      if (resolveEntryDepartmentKey(candidate) !== 'emergency_medical') {
+        continue;
+      }
+      const phone =
+        candidate.profile?.helplines?.[0]?.phone ||
+        candidate.listing.contactPhone ||
+        String(candidate.listing.vertical_summary?.primary_phone || '');
+      const clean = phone.replace(/[^+\d]/g, '');
+      if (clean.length < 3) continue;
+      const is24 = Boolean(
+        candidate.profile?.is_24x7 ??
+          candidate.listing.vertical_summary?.is_24x7
+      );
+      if (!bestEntry || is24) {
+        bestEntry = candidate;
+        bestPhone = phone;
+        bestClean = clean;
+        if (is24) break;
+      }
+    }
+    if (!bestEntry) return null;
+    return {
+      entry: bestEntry,
+      phone: bestPhone,
+      dialHref: `tel:${bestClean}`,
+    };
+  }, [entries]);
 
   // Pinned active live_civic_alert banners in this hub
   const activeAlerts = useMemo(
@@ -447,35 +551,39 @@ export function CivicDirectoryPageClient() {
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return entries.filter(({ listing, profile }) => {
-      const dept =
-        profile?.department_type ||
-        listing.vertical_summary?.department_type ||
-        'government_office';
+    return entries.filter((entry) => {
+      const { listing, profile } = entry;
+      const deptKey = resolveEntryDepartmentKey(entry);
       const is24x7 = Boolean(
         profile?.is_24x7 ?? listing.vertical_summary?.is_24x7
       );
 
-      if (departmentFilter !== 'all') {
-        if (departmentFilter === 'community') {
-          if (
-            dept !== 'community_religious' &&
-            dept !== 'public_transport_hub' &&
-            dept !== 'education_public'
-          ) {
-            return false;
-          }
-        } else if (dept !== departmentFilter) {
-          return false;
-        }
+      if (departmentFilter !== 'all' && deptKey !== departmentFilter) {
+        return false;
       }
 
       if (only24x7 && !is24x7) {
         return false;
       }
 
+      if (
+        selectedLocality !== 'all' &&
+        !matchesLocalityFilter(
+          {
+            locality_id: listing.locality_id,
+            locality: listing.locality,
+            address: listing.address,
+          },
+          selectedLocality,
+          hubLocalities
+        )
+      ) {
+        return false;
+      }
+
       if (q) {
         const inTitle = listing.title.toLowerCase().includes(q);
+        const inSub = (listing.subcategory || '').toLowerCase().includes(q);
         const inLocality =
           (listing.locality || '').toLowerCase().includes(q) ||
           matchesLocalityKeyword(
@@ -491,34 +599,55 @@ export function CivicDirectoryPageClient() {
             h.label.toLowerCase().includes(q) ||
             h.phone.toLowerCase().includes(q)
         );
-        if (!inTitle && !inLocality && !inDesc && !inHelplines) {
+        if (!inTitle && !inSub && !inLocality && !inDesc && !inHelplines) {
           return false;
         }
       }
 
       return true;
     });
-  }, [entries, departmentFilter, only24x7, searchQuery, hubLocalities]);
+  }, [
+    entries,
+    departmentFilter,
+    only24x7,
+    selectedLocality,
+    searchQuery,
+    hubLocalities,
+  ]);
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() ||
+      departmentFilter !== 'all' ||
+      selectedLocality !== 'all' ||
+      only24x7
+  );
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setDepartmentFilter('all');
+    setSelectedLocality('all');
+    setOnly24x7(false);
+  };
 
   const handleCenterOnMap = (item: Listing) => {
     router.push(
-      `/explore?hub=${encodeURIComponent(activeHubSlug)}&listing=${encodeURIComponent(item.id)}`
+      `/explore?hub=${encodeURIComponent(activeHubSlug)}&civic=${encodeURIComponent(item.id)}&layer=civic`
     );
   };
 
   return (
     <div
       data-testid="civic-directory-page"
-      className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-5 sm:py-6 space-y-5 bg-[var(--ps-bg)] text-[var(--ps-text)]"
+      className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-5 sm:py-6 space-y-4 bg-[var(--ps-bg)] text-[var(--ps-text)]"
     >
-      {/* Header & Search */}
+      {/* Header & Controls */}
       <section className="space-y-3 border-b border-[var(--ps-border)] pb-4">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/12 text-rose-700 dark:text-rose-300 border border-rose-500/25">
                 <Phone className="w-3 h-3" aria-hidden="true" />
-                <span>Emergency &amp; Civic Quick-Dial</span>
+                <span>Public, Govt &amp; Helplines</span>
               </div>
               {lastSyncedAt && (
                 <div
@@ -536,22 +665,27 @@ export function CivicDirectoryPageClient() {
                   )}
                   <span>
                     {isServingOfflineCache ? 'Offline Cache · ' : ''}
-                    Last synced {formatOfflineSyncTime(lastSyncedAt)}
+                    Synced {formatOfflineSyncTime(lastSyncedAt)}
                   </span>
                 </div>
               )}
             </div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ps-text)] flex items-center gap-2">
-              <Landmark className="w-5 h-5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-              <span>{activeHubName} Public Helplines &amp; Services</span>
+              <Landmark
+                className="w-5 h-5 text-[var(--ps-accent)] shrink-0"
+                aria-hidden="true"
+              />
+              <span>{activeHubName} Public, Govt &amp; Schools</span>
             </h1>
             <p className="text-xs sm:text-sm text-[var(--ps-text-muted)]">
-              Verified hospitals, police &amp; fire stations, government offices, electricity/water helplines, and document checklists — saved offline automatically.
+              Verified hospitals, police &amp; fire, government offices, schools &amp;
+              colleges, utilities, banks, transport stands, and document
+              checklists — saved offline automatically.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1 sm:w-72">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto">
+            <div className="relative flex-1 min-w-[200px] sm:w-64">
               <Search
                 className="w-4 h-4 text-[var(--ps-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
@@ -560,28 +694,47 @@ export function CivicDirectoryPageClient() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search hospital, police, DC office, helpline..."
-                aria-label="Search civic directory"
+                placeholder="Search hospital, school, DC office, helpline..."
+                aria-label="Search public directory"
                 data-testid="civic-directory-search"
-                className="w-full min-h-[44px] pl-9 pr-11 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                className="w-full h-10 pl-9 pr-9 rounded-xl bg-[var(--ps-surface)] border border-[var(--ps-border)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  aria-label="Clear civic search"
-                  className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  aria-label="Clear search"
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
             </div>
+
+            <div className="w-full sm:w-48 shrink-0">
+              <LocalityTreeSelect
+                value={selectedLocality}
+                onChange={(val) => setSelectedLocality(val || 'all')}
+                valueMode="display_name"
+                hubId={activeHubId || null}
+                hubName={activeHubName}
+                includeAllOption
+                allOptionValue="all"
+                allOptionLabel={`All ${activeHubName}`}
+                compact
+                hideLabel
+                showPinIcon
+                testId="civic-locality-select"
+                triggerClassName="h-10 min-h-[40px]"
+              />
+            </div>
+
             <button
               type="button"
               onClick={() => setOnly24x7((prev) => !prev)}
               aria-pressed={only24x7}
               data-testid="civic-24x7-toggle"
-              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+              className={`h-10 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                 only24x7
                   ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
                   : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
@@ -593,30 +746,104 @@ export function CivicDirectoryPageClient() {
           </div>
         </div>
 
-        {/* Department Filter Pills */}
+        {/* Emergency Quick-Dial Strip */}
+        <div
+          data-testid="civic-emergency-quickdial"
+          className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] dark:bg-rose-950/25 px-3 py-2 flex flex-wrap items-center gap-2"
+        >
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 pr-1">
+            <HeartPulse className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Emergency Quick-Dial</span>
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {EMERGENCY_QUICK_DIALS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <a
+                  key={item.dial}
+                  href={`tel:${item.dial}`}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap ${
+                    item.urgent
+                      ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                      : 'bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-300'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </a>
+              );
+            })}
+            {topHospitalQuickDial && (
+              <a
+                href={topHospitalQuickDial.dialHref}
+                data-testid="civic-top-hospital-dial"
+                title={`Call ${topHospitalQuickDial.entry.listing.title} (${topHospitalQuickDial.phone})`}
+                className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-rose-500/30 bg-[var(--ps-surface)] text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 transition-colors whitespace-nowrap max-w-[240px]"
+              >
+                <Phone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {topHospitalQuickDial.entry.listing.title}
+                </span>
+              </a>
+            )}
+          </div>
+        </div>
+
+        {/* All 8 Canonical Department Filter Pills */}
         <div
           role="tablist"
-          aria-label="Civic department filter"
+          aria-label="Public department filter"
           className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
         >
-          {CIVIC_FILTER_PILLS.map((pill) => {
-            const Icon = pill.icon;
-            const isActive = departmentFilter === pill.key;
+          <button
+            type="button"
+            role="tab"
+            aria-selected={departmentFilter === 'all'}
+            onClick={() => setDepartmentFilter('all')}
+            className={`h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              departmentFilter === 'all'
+                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
+          >
+            <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>All</span>
+            <span className="opacity-75 text-[11px] font-mono">
+              ({entries.length})
+            </span>
+          </button>
+
+          {CANONICAL_CIVIC_DEPARTMENT_KEYS.map((deptKey) => {
+            const theme = CIVIC_DEPARTMENT_PIN_THEME[deptKey];
+            const count = departmentCounts.get(deptKey) || 0;
+            const isActive = departmentFilter === deptKey;
+            if (count === 0 && !isActive && entries.length > 0) {
+              return null;
+            }
+            const Icon = theme.icon;
             return (
               <button
-                key={pill.key}
+                key={deptKey}
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => setDepartmentFilter(pill.key)}
-                className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                onClick={() => setDepartmentFilter(deptKey)}
+                data-testid={`civic-dept-tab-${deptKey}`}
+                className={`h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                     : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{pill.label}</span>
+                <Icon
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={isActive ? undefined : { color: theme.colorHex }}
+                  aria-hidden="true"
+                />
+                <span>{theme.shortLabel}</span>
+                <span className="opacity-75 text-[11px] font-mono">
+                  ({count})
+                </span>
               </button>
             );
           })}
@@ -626,7 +853,7 @@ export function CivicDirectoryPageClient() {
       {/* Pinned Live Civic Alert Banner Strip */}
       {activeAlerts.length > 0 && (
         <section
-          aria-label="Live civic alerts"
+          aria-label="Live public notices"
           data-testid="civic-live-alert-strip"
           className="space-y-2"
         >
@@ -653,7 +880,7 @@ export function CivicDirectoryPageClient() {
                 <button
                   type="button"
                   onClick={() => setSelectedEntry(entry)}
-                  className="min-h-[44px] h-11 px-3.5 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors shrink-0 cursor-pointer"
+                  className="h-9 px-3.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors shrink-0 cursor-pointer"
                 >
                   View Helplines
                 </button>
@@ -667,7 +894,7 @@ export function CivicDirectoryPageClient() {
       {isLoading ? (
         <ExploreListSkeleton
           count={6}
-          className="grid grid-cols-1 md:grid-cols-2 gap-3"
+          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5"
         />
       ) : errorMessage && filteredEntries.length === 0 ? (
         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-3">
@@ -677,7 +904,7 @@ export function CivicDirectoryPageClient() {
           <button
             type="button"
             onClick={() => void loadCivicDirectory()}
-            className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Retry</span>
@@ -686,33 +913,28 @@ export function CivicDirectoryPageClient() {
       ) : filteredEntries.length === 0 ? (
         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2">
           <p className="text-sm font-semibold text-[var(--ps-text)]">
-            {searchQuery || departmentFilter !== 'all' || only24x7
+            {hasActiveFilters
               ? `No matching public services found in ${activeHubName}.`
               : `Public services for ${activeHubName} are being added.`}
           </p>
           <p className="text-xs text-[var(--ps-text-muted)]">
-            {searchQuery || departmentFilter !== 'all' || only24x7
-              ? 'Try clearing your search or switching off the 24×7 filter.'
-              : 'Know a helpline, hospital or office that should be listed? Tell the hub team.'}
+            {hasActiveFilters
+              ? 'Try clearing your search, locality filter, or 24×7 toggle.'
+              : 'Know a helpline, hospital, school, or office that should be listed? Tell the hub team.'}
           </p>
-          {!(searchQuery || departmentFilter !== 'all' || only24x7) && (
+          {!hasActiveFilters ? (
             <Link
               href="/contact"
               data-testid="civic-zero-data-cta"
-              className="mt-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+              className="mt-2 inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
             >
               Suggest a public service
             </Link>
-          )}
-          {(searchQuery || departmentFilter !== 'all' || only24x7) && (
+          ) : (
             <button
               type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setDepartmentFilter('all');
-                setOnly24x7(false);
-              }}
-              className="mt-2 min-h-[44px] h-11 px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              onClick={handleResetFilters}
+              className="mt-2 h-9 px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
               Reset Filters
             </button>
@@ -745,20 +967,28 @@ export function CivicDirectoryPageClient() {
         </div>
       )}
 
-      {/* Footer Link to Full Map — F4: hidden when the hub has no civic records (no dead-end loop) */}
-      {!isLoading && entries.length > 0 && (
-      <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ps-text-muted)]">
-        <span className="inline-flex items-center gap-1.5">
-          <MapPin className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-          <span>Need directions on the live map?</span>
-        </span>
-        <Link
-          href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&vertical=public_civic&layer=civic`}
-          className="font-semibold text-[var(--ps-accent)] hover:underline whitespace-nowrap"
-        >
-          Open Civic Services on Map →
-        </Link>
-      </div>
+      {/* Calm Map Link & Attribution Footer */}
+      {!isLoading && (
+        <footer className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ps-text-muted)]">
+          <span className="inline-flex items-center gap-1.5">
+            <MapPin
+              className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0"
+              aria-hidden="true"
+            />
+            <span>
+              Public directory maintained by {activeHubName} Hub · Includes
+              OpenStreetMap (ODbL) &amp; verified local records.
+            </span>
+          </span>
+          {entries.length > 0 && (
+            <Link
+              href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&vertical=public_civic&layer=civic`}
+              className="font-semibold text-[var(--ps-accent)] hover:underline whitespace-nowrap"
+            >
+              Open Public &amp; Govt on Map →
+            </Link>
+          )}
+        </footer>
       )}
 
       {/* Civic Summary Modal */}

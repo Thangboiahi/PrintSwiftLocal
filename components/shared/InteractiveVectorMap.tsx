@@ -16,6 +16,10 @@ import {
   ShoppingBag,
   UtensilsCrossed,
 } from 'lucide-react';
+import {
+  resolveListingBadgeIcon,
+  type CategoriesLookupSource,
+} from '@/lib/map/category-pin-icons';
 import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import {
   formatIndianPropertyPrice,
@@ -143,6 +147,7 @@ interface InteractiveVectorMapProps {
   routeOrigin?: LatLngPoint | null;
   routeDestination?: LatLngPoint | null;
   printProfilesByListingId?: Record<string, PrintProfileBadgeSummary>;
+  categoriesById?: CategoriesLookupSource;
 }
 
 export function InteractiveVectorMap({
@@ -179,6 +184,7 @@ export function InteractiveVectorMap({
   routeOrigin = null,
   routeDestination = null,
   printProfilesByListingId,
+  categoriesById,
 }: InteractiveVectorMapProps) {
   const isHydrated = useHydrated();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1289,6 +1295,9 @@ export function InteractiveVectorMap({
             );
           }
 
+          const badgeMeta = resolveListingBadgeIcon(item, categoriesById);
+          const BadgeIcon = badgeMeta.icon;
+          const pinAccentColor = badgeMeta.colorHex || bgColor;
           const printBadge = printProfilesByListingId?.[item.id];
           const isOfficialPrintSwift = Boolean(
             !isCivicPin && !isBookingVenuePin && printBadge?.isFirstParty
@@ -1330,19 +1339,9 @@ export function InteractiveVectorMap({
                   ? '#f59e0b'
                   : isHovered
                     ? '#0f172a'
-                    : isCivicPin
-                      ? isEmergencyCivic
-                        ? '#b91c1c'
-                        : '#334155'
-                      : isBookingVenuePin
-                        ? '#059669'
-                        : isShopPin
-                          ? '#0284c7'
-                          : isRestaurantPin
-                            ? '#ea580c'
-                            : isOfficialPrintSwift
-                              ? 'hsl(var(--color-primary))'
-                              : bgColor,
+                    : isOfficialPrintSwift
+                      ? 'hsl(var(--color-primary))'
+                      : pinAccentColor,
                 borderColor: isSelected
                   ? '#0f172a'
                   : isCivicPin
@@ -1360,14 +1359,14 @@ export function InteractiveVectorMap({
               }}
               title={
                 isCivicPin
-                  ? `${item.title} — Official Public Info (${item.locality})`
+                  ? `${item.title} — ${badgeMeta.label} (${item.locality})`
                   : isBookingVenuePin
                     ? `${item.title} — Bookable Venue (${item.locality})`
                     : isOfficialPrintSwift
                       ? `${item.title} — Official DD oodle Print (${item.locality})`
                       : isPrintEnabledPin
                         ? `${item.title} — Online Print Counter (${item.locality})`
-                        : `${item.title} (${item.locality})`
+                        : `${item.title} · ${badgeMeta.label} (${item.locality})`
               }
               aria-label={`Select map marker for ${item.title}`}
               className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-lg transition-transform flex items-center justify-center font-bold ${
@@ -1384,19 +1383,7 @@ export function InteractiveVectorMap({
                           : 'w-6 h-6 z-20 hover:scale-125 text-[9px]'
               }`}
             >
-              {isCivicPin ? (
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : isBookingVenuePin ? (
-                <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : isShopPin ? (
-                <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : isRestaurantPin ? (
-                <UtensilsCrossed className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : isPrintEnabledPin ? (
-                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <span>{colors?.shortCode || 'L'}</span>
-              )}
+              <BadgeIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               {isCivicPin && civicHasAlert ? (
                 <span
                   aria-hidden="true"

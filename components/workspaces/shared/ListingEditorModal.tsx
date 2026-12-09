@@ -23,6 +23,7 @@ import {
   CreditCard,
   Eye,
   ExternalLink,
+  Landmark,
   Layers,
   Loader2,
   Lock,
@@ -579,16 +580,23 @@ export function ListingEditorModal({
     activeAddOns: string[];
   } | null>(null);
 
+  const isCivicBlockedEdit = Boolean(
+    initialListing &&
+      (initialListing.listing_vertical === 'public_civic' ||
+        initialListing.is_civic_record === true ||
+        initialListing.category === 'public_place')
+  );
+
   const isVerticalEntitled = useCallback(
     (v: ListingVertical): boolean => {
+      if (v === 'public_civic') return false;
       if (
         isSuperAdmin ||
         isPrivilegedOfficialRole ||
         v15bEntitlements.is_super_admin_bypass
       ) {
-        return v !== 'public_civic' || isPrivilegedOfficialRole;
+        return true;
       }
-      if (v === 'public_civic') return false;
       if (v === 'general') return true;
       const rootKeys = v15bEntitlements.allowed_root_keys || [];
       if (rootKeys.includes('*')) return true;
@@ -1477,6 +1485,9 @@ export function ListingEditorModal({
 
   const handleSwitchVertical = (nextVal: string) => {
     const nextVertical = nextVal as ListingVertical;
+    if (nextVertical === 'public_civic') {
+      return;
+    }
     if (isEditVerticalLocked && nextVertical !== vertical) {
       setLockedVerticalNotice(
         'This storefront keeps its saved business type while paid tools are paused until renewed.'
@@ -1970,8 +1981,8 @@ export function ListingEditorModal({
     if (!contactPhone.trim()) {
       return 'A contact phone number is required before submitting.';
     }
-    if (vertical === 'public_civic' && !isPrivilegedOfficialRole) {
-      return 'Only Hub Managers or Super-Admins can create or edit Public Civic records.';
+    if (isCivicBlockedEdit || vertical === 'public_civic') {
+      return 'Public, Govt & Schools records are managed separately inside Public, Govt & Schools.';
     }
     if (
       mode === 'create' &&
@@ -2015,8 +2026,8 @@ export function ListingEditorModal({
       if (!contactPhone.trim()) {
         return 'A contact phone number is required before continuing.';
       }
-      if (vertical === 'public_civic' && !isPrivilegedOfficialRole) {
-        return 'Only Hub Managers or Super-Admins can create or edit Public Civic records.';
+      if (isCivicBlockedEdit || vertical === 'public_civic') {
+        return 'Public, Govt & Schools records are managed separately inside Public, Govt & Schools.';
       }
     }
     if (stepId === 'media_hours') {
@@ -2706,12 +2717,66 @@ export function ListingEditorModal({
 
   if (!mounted || !isOpen) return null;
 
-  // Exclude real_estate from Permanent Business form (Real Estate uses dedicated PropertyEditorModal)
+  if (isCivicBlockedEdit) {
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[88] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overscroll-none"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="listing-editor-civic-guard"
+          aria-label="Manage in Public, Govt & Schools"
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-md rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl p-5 space-y-4"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                <Landmark className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="text-sm font-extrabold text-[var(--ps-text)]">
+                  Managed in Public, Govt &amp; Schools
+                </h2>
+                <p className="text-xs text-[var(--ps-text-muted)] mt-1 leading-relaxed">
+                  <strong>{cleanPreviewTitle}</strong> is an official Public, Government, or School directory record. Commercial storefront tools do not apply here — please open the <strong>Public, Govt &amp; Schools</strong> manager in Hub Manager or Master Control to edit it.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close notice"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] px-4 text-xs font-bold cursor-pointer"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  }
+
+  // Exclude real_estate and public_civic from commercial business form
   const selectableVerticals = VERTICAL_OPTIONS.filter(
     (opt) =>
       (opt.value !== 'real_estate' ||
         initialListing?.listing_vertical === 'real_estate') &&
-      (opt.value !== 'public_civic' || isPrivilegedOfficialRole)
+      opt.value !== 'public_civic'
   );
 
   const activeVerticalMeta =

@@ -1038,9 +1038,16 @@ export function AddonPackEditorModal({
       };
     }, [state]);
 
-  // Taxonomy helpers for optional audience drawer
+  // Taxonomy helpers for optional audience drawer (exclude non-commercial Public & Govt root)
   const rootCategories = useMemo(
-    () => allCategories.filter((c) => !c.parent_id),
+    () =>
+      allCategories.filter(
+        (c) =>
+          !c.parent_id &&
+          c.root_key !== 'public_civic' &&
+          c.slug !== 'public_govt_services' &&
+          c.slug !== 'public_place'
+      ),
     [allCategories]
   );
   const childrenByParent = useMemo(() => {

@@ -213,6 +213,9 @@ export interface FilterBarProps {
   myAreaLocalities?: string[];
   myAreaOnly?: boolean;
   onToggleMyArea?: () => void;
+  showCivicPins?: boolean;
+  onToggleCivicPins?: () => void;
+  civicPinsCount?: number;
 }
 
 
@@ -274,6 +277,9 @@ export function FilterBar({
   myAreaLocalities = [],
   myAreaOnly = false,
   onToggleMyArea,
+  showCivicPins = true,
+  onToggleCivicPins,
+  civicPinsCount = 0,
 }: FilterBarProps) {
   const isMounted = useHydrated();
   const [isActiveFiltersWrapped, setIsActiveFiltersWrapped] = useState(false);
@@ -390,6 +396,34 @@ export function FilterBar({
               {myAreaLocalities.length > 0
                 ? ` (${myAreaLocalities.length})`
                 : ''}
+            </span>
+          </button>
+        )}
+
+        {onToggleCivicPins && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showCivicPins}
+            data-testid="explore-public-govt-toggle-pill"
+            onClick={onToggleCivicPins}
+            className={`${pillHeight} font-semibold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              showCivicPins
+                ? 'bg-slate-800 text-white dark:bg-teal-700 dark:text-white shadow-2xs'
+                : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
+          >
+            <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Public &amp; Govt</span>
+            <span
+              className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                showCivicPins
+                  ? 'bg-white/15 text-white'
+                  : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              {showCivicPins ? 'ON' : 'OFF'}
+              {civicPinsCount > 0 ? ` · ${civicPinsCount}` : ''}
             </span>
           </button>
         )}

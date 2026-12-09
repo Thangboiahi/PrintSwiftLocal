@@ -1018,6 +1018,10 @@ function SavedHubContent() {
         hubLocalities
       ) || listing.locality;
     const liveStatus = listingStatusMap[listing.id] ?? null;
+    const isCivic =
+      listing.listing_vertical === 'public_civic' ||
+      listing.is_civic_record === true ||
+      listing.category === 'public_place';
 
     return (
       <article
@@ -1079,7 +1083,16 @@ function SavedHubContent() {
 
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]/70">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            {liveStatus === 'Sold / Rented' ||
+            {isCivic ? (
+              <Link
+                href={`/explore?civic=${encodeURIComponent(listing.id)}`}
+                data-testid={`saved-civic-view-info-${listing.id}`}
+                className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap"
+              >
+                <span>View Info &amp; Map</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            ) : liveStatus === 'Sold / Rented' ||
             liveStatus === 'Unavailable' ||
             liveStatus === 'Expired' ? (
               <Link
@@ -1105,9 +1118,15 @@ function SavedHubContent() {
                   title: cleanTitle,
                   subtitle: localityText || activeHubName,
                   text: `${cleanTitle}${priceLabel ? ` (${priceLabel})` : ''} in ${localityText || activeHubName} on DD oodle`,
-                  url: `/listing/${encodeURIComponent(listing.id)}`,
+                  url: isCivic
+                    ? `/explore?civic=${encodeURIComponent(listing.id)}`
+                    : `/listing/${encodeURIComponent(listing.id)}`,
                   imageUrl: listing.coverImage || null,
-                  verticalBadge: isProperty ? 'Real Estate' : 'Local Place',
+                  verticalBadge: isCivic
+                    ? 'Public & Govt'
+                    : isProperty
+                      ? 'Real Estate'
+                      : 'Local Place',
                   locality: localityText || activeHubName,
                   priceLabel: priceLabel || null,
                 })
