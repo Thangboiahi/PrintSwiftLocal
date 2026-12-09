@@ -1,7 +1,5 @@
 'use client';
 
-import { PendingStaffInvitesPanel } from '@/components/shared/PendingStaffInvitesPanel';
-import { getDisplayRoleLabel } from '@/lib/roles';
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -13,23 +11,28 @@ import {
   Bookmark,
   Briefcase,
   CalendarDays,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Crown,
   Edit3,
   ExternalLink,
+  Layers,
   LogOut,
   Mail,
   MapPin,
   Megaphone,
   Phone,
+  Plus,
   Printer,
   Receipt,
   Settings,
   Shield,
   ShoppingBag,
+  Sparkles,
   Ticket,
   Truck,
+  UserCheck,
 } from 'lucide-react';
 import {
   OPTIMISTIC_PROFILE_STORAGE_KEY,
@@ -37,6 +40,7 @@ import {
   SocialPlatformIcon,
   resolveSocialLinkHref,
 } from '@/components/navigation/Header';
+import { PendingStaffInvitesPanel } from '@/components/shared/PendingStaffInvitesPanel';
 import { ProtectedRoute } from '@/components/shared/ProtectedRoute';
 import ProfileLoading from './loading';
 import {
@@ -45,6 +49,11 @@ import {
   useAppStore,
   useAuth,
 } from '@/lib/store';
+import {
+  CANONICAL_ROLE_BY_ID,
+  normalizeSubscribablePlanRoles,
+  type CanonicalRoleId,
+} from '@/lib/auth/role-registry';
 import { RoleToggleModal } from '@/components/profile/RoleToggleModal';
 import { ReferralCard } from '@/components/referrals/ReferralCard';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
@@ -60,26 +69,38 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { formatHumanStatus } from '@/lib/utils/human-status';
 import { resolveInitialRole } from '@/lib/validators';
 
+function getCanonicalRoleLabel(roleId: CanonicalRoleId): string {
+  if (roleId === 'visitor') return 'Visitor';
+  return CANONICAL_ROLE_BY_ID[roleId]?.label || 'Visitor';
+}
+
 function formatRoleLabel(rawRole: string): string {
   const normalized = rawRole.trim().toLowerCase();
   switch (normalized) {
     case 'visitor':
     case 'user':
+    case 'customer':
       return 'Visitor';
     case 'driver':
-      return 'Driver';
+      return CANONICAL_ROLE_BY_ID.driver.label;
     case 'owner':
     case 'business_owner':
-      return 'Owner';
+      return CANONICAL_ROLE_BY_ID.owner.label;
+    case 'advertiser':
+    case 'bulletin_advertiser':
+      return CANONICAL_ROLE_BY_ID.advertiser.label;
     case 'staff':
     case 'agent':
-      return 'Staff';
+      return CANONICAL_ROLE_BY_ID.staff.label;
+    case 'mediator':
+    case 'dispatch_mediator':
+      return CANONICAL_ROLE_BY_ID.mediator.label;
     case 'hub_manager':
-      return 'Hub Manager';
+      return CANONICAL_ROLE_BY_ID.hub_manager.label;
     case 'admin':
-      return 'Admin';
+      return CANONICAL_ROLE_BY_ID.admin.label;
     case 'super_admin':
-      return 'Super Admin';
+      return CANONICAL_ROLE_BY_ID.super_admin.label;
     default:
       return (
         normalized
@@ -91,32 +112,178 @@ function formatRoleLabel(rawRole: string): string {
   }
 }
 
-function getRolePillStyle(rawRole: string): string {
-  switch (rawRole.trim().toLowerCase()) {
+function getRolePillStyle(roleId: CanonicalRoleId): string {
+  switch (roleId) {
     case 'super_admin':
       return 'border-purple-500/35 bg-purple-500/12 text-purple-700 dark:text-purple-300';
     case 'admin':
       return 'border-indigo-500/35 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300';
     case 'hub_manager':
       return 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300';
+    case 'mediator':
+      return 'border-cyan-500/35 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300';
     case 'owner':
       return 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300';
+    case 'advertiser':
+      return 'border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300';
     case 'staff':
       return 'border-teal-500/35 bg-teal-500/12 text-teal-700 dark:text-teal-300';
     case 'driver':
-      return 'border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300';
+      return 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300';
     default:
-      return 'border-slate-400/35 bg-slate-500/10 text-slate-700 dark:text-slate-300';
+      return 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]';
   }
+}
+
+interface ParsedSubscriptionEntry {
+  id: string;
+  planId: string;
+  planName: string;
+  status: string;
+  expiresAt: string | null;
+  stackQuantity: number;
+  isDefaultFree: boolean;
+  isAddon: boolean;
+  addonType: string | null;
+  applicableRootKeys: string[];
+  maxListings: number | null;
+  canPostBulletin: boolean;
+  monthlyBulletinPosts: number | null;
+  allowListingYoutube: boolean;
+  canUsePos: boolean;
+}
+
+function parsePlanRecord(
+  rawPlan: Record<string, unknown> | null | undefined,
+  subMeta: {
+    id: string;
+    planId: string;
+    status: string;
+    expiresAt: string | null;
+    stackQuantity: number;
+  }
+): ParsedSubscriptionEntry | null {
+  if (!rawPlan) return null;
+  const ent =
+    rawPlan.entitlements && typeof rawPlan.entitlements === 'object' && !Array.isArray(rawPlan.entitlements)
+      ? (rawPlan.entitlements as Record<string, unknown>)
+      : {};
+  const entBulletins =
+    ent.bulletins && typeof ent.bulletins === 'object' && !Array.isArray(ent.bulletins)
+      ? (ent.bulletins as Record<string, unknown>)
+      : {};
+  const entYoutube =
+    ent.youtube_embeds && typeof ent.youtube_embeds === 'object' && !Array.isArray(ent.youtube_embeds)
+      ? (ent.youtube_embeds as Record<string, unknown>)
+      : {};
+
+  const rawRootKeys = Array.isArray(rawPlan.applicable_root_keys)
+    ? rawPlan.applicable_root_keys.map((v) => String(v).trim()).filter(Boolean)
+    : Array.isArray(ent.allowed_listing_types)
+      ? ent.allowed_listing_types.map((v) => String(v).trim()).filter(Boolean)
+      : [];
+
+  const rawMaxListings =
+    rawPlan.max_listings !== undefined
+      ? rawPlan.max_listings
+      : ent.max_listings !== undefined
+        ? ent.max_listings
+        : undefined;
+  const maxListings =
+    rawMaxListings === null
+      ? null
+      : typeof rawMaxListings === 'number' && Number.isFinite(rawMaxListings)
+        ? Math.max(0, Math.floor(rawMaxListings))
+        : 1;
+
+  const rawBulletinQuota =
+    rawPlan.monthly_bulletin_posts !== undefined
+      ? rawPlan.monthly_bulletin_posts
+      : entBulletins.limit !== undefined
+        ? entBulletins.limit
+        : 0;
+  const monthlyBulletinPosts =
+    rawBulletinQuota === null
+      ? null
+      : typeof rawBulletinQuota === 'number' && Number.isFinite(rawBulletinQuota)
+        ? Math.max(0, Math.floor(rawBulletinQuota))
+        : 0;
+
+  const canPostBulletin =
+    typeof rawPlan.can_post_bulletin === 'boolean'
+      ? rawPlan.can_post_bulletin
+      : Boolean(entBulletins.enabled) || (monthlyBulletinPosts === null || monthlyBulletinPosts > 0);
+
+  const allowListingYoutube =
+    typeof rawPlan.allow_listing_youtube === 'boolean'
+      ? rawPlan.allow_listing_youtube
+      : typeof ent.allow_listing_youtube === 'boolean'
+        ? ent.allow_listing_youtube
+        : Boolean(entYoutube.enabled);
+
+  const canUsePos =
+    typeof rawPlan.can_use_pos === 'boolean'
+      ? rawPlan.can_use_pos
+      : typeof ent.can_use_pos === 'boolean'
+        ? ent.can_use_pos
+        : Boolean(
+            rawPlan.addon_type === 'counter_pos' ||
+              String(rawPlan.id || '').includes('counter-pos') ||
+              (rawPlan.is_default_free !== true && Number(rawPlan.price_inr ?? 0) > 0)
+          );
+
+  return {
+    id: subMeta.id,
+    planId: subMeta.planId,
+    planName: String(rawPlan.name || (rawPlan.is_default_free ? 'Default Free Tier' : 'Partner Plan')),
+    status: subMeta.status,
+    expiresAt: subMeta.expiresAt,
+    stackQuantity: Math.max(1, subMeta.stackQuantity),
+    isDefaultFree: Boolean(rawPlan.is_default_free),
+    isAddon: Boolean(rawPlan.is_addon),
+    addonType: typeof rawPlan.addon_type === 'string' ? rawPlan.addon_type : null,
+    applicableRootKeys: rawRootKeys,
+    maxListings,
+    canPostBulletin,
+    monthlyBulletinPosts,
+    allowListingYoutube,
+    canUsePos,
+  };
+}
+
+function formatIstDate(isoDate: string | null | undefined): string {
+  if (!isoDate) return '';
+  const ms = Date.parse(isoDate);
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms).toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+}
+
+function getDaysLeft(isoDate: string | null | undefined): number | null {
+  if (!isoDate) return null;
+  const ms = Date.parse(isoDate);
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.ceil((ms - Date.now()) / (24 * 60 * 60 * 1000)));
 }
 
 interface ProfileLiveHubStats {
   driverKycVerified: boolean;
   hasDriverRecord: boolean;
-  hasAdvertiserHat: boolean;
   hasOwnerHat: boolean;
-  activeSubPlanName: string | null;
-  activeSubExpiresAt: string | null;
+  hasAdvertiserHat: boolean;
+  hasDriverHat: boolean;
+  hasStaffHat: boolean;
+  hasMediatorHat: boolean;
+  hasHubManagerHat: boolean;
+  activeBaseSub: ParsedSubscriptionEntry | null;
+  activeAddons: ParsedSubscriptionEntry[];
+  hasRecentOrActiveSubscription: boolean;
+  defaultFreePlanName: string;
+  defaultFreePerks: ParsedSubscriptionEntry | null;
   availablePostPasses: number;
   activeTripsCount: number;
   activeResourceBookingsCount: number;
@@ -202,10 +369,17 @@ function ProfileContent() {
   const [hubStats, setHubStats] = useState<ProfileLiveHubStats>({
     driverKycVerified: false,
     hasDriverRecord: false,
-    hasAdvertiserHat: false,
     hasOwnerHat: false,
-    activeSubPlanName: null,
-    activeSubExpiresAt: null,
+    hasAdvertiserHat: false,
+    hasDriverHat: false,
+    hasStaffHat: false,
+    hasMediatorHat: false,
+    hasHubManagerHat: false,
+    activeBaseSub: null,
+    activeAddons: [],
+    hasRecentOrActiveSubscription: false,
+    defaultFreePlanName: 'Default Free Tier',
+    defaultFreePerks: null,
     availablePostPasses: 0,
     activeTripsCount: 0,
     activeResourceBookingsCount: 0,
@@ -449,12 +623,13 @@ function ProfileContent() {
           }));
         }
 
-        // Load Hub Stats (Subscriptions, Passes, Trips, Receipts, Role Pending Actions)
-        const nowIso = new Date().toISOString();
+        // Load Hub Stats (All Subscriptions, Passes, Hats, Trips, Receipts, Role Pending Actions)
+        const nowMs = Date.now();
         const roleLower = effectiveLoadedRole.toLowerCase();
 
         const [
-          subRes,
+          subsRes,
+          defaultFreeRes,
           passesRes,
           activeOrdersRes,
           activeVBookingsRes,
@@ -469,23 +644,28 @@ function ProfileContent() {
           partnerAppsRes,
           authoredBulletinsRes,
           ownedListingsCountRes,
+          hatsRpcRes,
         ] = await Promise.all([
           supabase
             .from('user_subscriptions')
             .select(
-              'expires_at, status, subscription_plans(name, slug, applicable_roles, can_post_bulletin, monthly_bulletin_posts, is_default_free)'
+              'id, plan_id, status, starts_at, ends_at, expires_at, stack_quantity, parent_subscription_id, subscription_plans(*)'
             )
             .eq('user_id', targetId)
-            .in('status', ['active', 'trialing'])
-            .or(`expires_at.is.null,expires_at.gte.${nowIso}`)
             .order('expires_at', { ascending: false })
+            .limit(25),
+          supabase
+            .from('subscription_plans')
+            .select('*')
+            .eq('is_default_free', true)
             .limit(1)
             .maybeSingle(),
           supabase
             .from('bulletin_post_passes')
             .select('id', { count: 'exact', head: true })
             .eq('user_id', targetId)
-            .eq('status', 'available'),
+            .eq('status', 'available')
+            .is('used_bulletin_id', null),
           supabase
             .from('delivery_orders')
             .select('id', { count: 'exact', head: true })
@@ -539,15 +719,13 @@ function ProfileContent() {
             .from('payment_intents')
             .select('id', { count: 'exact', head: true })
             .eq('user_id', targetId),
-          roleLower === 'driver'
-            ? supabase
-                .from('drivers')
-                .select('id, kyc_verified')
-                .eq('profile_id', targetId)
-                .order('created_at', { ascending: false })
-                .limit(1)
-                .maybeSingle()
-            : Promise.resolve({ data: null }),
+          supabase
+            .from('drivers')
+            .select('id, kyc_verified, is_active')
+            .eq('profile_id', targetId)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
           supabase
             .from('partner_applications')
             .select('application_type')
@@ -561,6 +739,7 @@ function ProfileContent() {
             .from('listings')
             .select('id', { count: 'exact', head: true })
             .eq('owner_id', targetId),
+          supabase.rpc('get_user_operational_hats', { p_user_id: targetId }),
         ]);
 
         let workspacePendingCount = 0;
@@ -646,37 +825,91 @@ function ProfileContent() {
         }
 
         if (active) {
-          const subData = subRes.data as {
-            expires_at?: string | null;
-            subscription_plans?:
-              | {
-                  name?: string;
-                  applicable_roles?: unknown;
-                  can_post_bulletin?: boolean | null;
-                  monthly_bulletin_posts?: number | null;
-                  is_default_free?: boolean | null;
-                }
-              | Array<{
-                  name?: string;
-                  applicable_roles?: unknown;
-                  can_post_bulletin?: boolean | null;
-                  monthly_bulletin_posts?: number | null;
-                  is_default_free?: boolean | null;
-                }>
-              | null;
-          } | null;
-          const planObj = subData?.subscription_plans
-            ? Array.isArray(subData.subscription_plans)
-              ? subData.subscription_plans[0]
-              : subData.subscription_plans
-            : null;
+          const rawSubRows = Array.isArray(subsRes.data)
+            ? (subsRes.data as Array<Record<string, unknown>>)
+            : [];
+
+          let hasActiveAdvertiserSub = false;
+          let hasActiveOwnerSub = false;
+          let activeBaseSub: ParsedSubscriptionEntry | null = null;
+          let activeFallbackFreeSub: ParsedSubscriptionEntry | null = null;
+          const activeAddons: ParsedSubscriptionEntry[] = [];
+
+          for (const row of rawSubRows) {
+            const statusStr = String(row.status || '').toLowerCase();
+            const isActiveStatus = statusStr === 'active' || statusStr === 'trialing';
+            const expRaw =
+              typeof row.ends_at === 'string' && row.ends_at
+                ? row.ends_at
+                : typeof row.expires_at === 'string' && row.expires_at
+                  ? row.expires_at
+                  : null;
+            const notExpired = !expRaw || (Number.isFinite(Date.parse(expRaw)) && Date.parse(expRaw) >= nowMs);
+            if (!isActiveStatus || !notExpired) continue;
+
+            const rawPlan = row.subscription_plans
+              ? Array.isArray(row.subscription_plans)
+                ? ((row.subscription_plans[0] as Record<string, unknown>) ?? null)
+                : (row.subscription_plans as Record<string, unknown>)
+              : null;
+            const parsed = parsePlanRecord(rawPlan, {
+              id: String(row.id || ''),
+              planId: String(row.plan_id || rawPlan?.id || ''),
+              status: statusStr,
+              expiresAt: expRaw,
+              stackQuantity: Number(row.stack_quantity ?? 1),
+            });
+            if (!parsed) continue;
+
+            if (parsed.isAddon) {
+              activeAddons.push(parsed);
+            } else if (!parsed.isDefaultFree) {
+              if (!activeBaseSub) activeBaseSub = parsed;
+              const rawRoles = Array.isArray(rawPlan?.applicable_roles)
+                ? rawPlan.applicable_roles.map((r) => String(r || ''))
+                : [];
+              const canonicalRoles = normalizeSubscribablePlanRoles(rawRoles, false);
+              if (canonicalRoles.includes('advertiser')) {
+                hasActiveAdvertiserSub = true;
+              }
+              if (canonicalRoles.includes('owner')) {
+                hasActiveOwnerSub = true;
+              }
+              if (canonicalRoles.length === 0) {
+                if (parsed.canPostBulletin) hasActiveAdvertiserSub = true;
+                hasActiveOwnerSub = true;
+              }
+            } else if (!activeFallbackFreeSub) {
+              activeFallbackFreeSub = parsed;
+            }
+          }
+
+          if (!activeBaseSub && activeFallbackFreeSub) {
+            activeBaseSub = activeFallbackFreeSub;
+          }
+
+          const defaultFreeRaw =
+            defaultFreeRes.data && typeof defaultFreeRes.data === 'object'
+              ? (defaultFreeRes.data as Record<string, unknown>)
+              : null;
+          const defaultFreePerks = parsePlanRecord(defaultFreeRaw, {
+            id: 'default-free',
+            planId: String(defaultFreeRaw?.id || 'default-free'),
+            status: 'active',
+            expiresAt: null,
+            stackQuantity: 1,
+          });
+          const defaultFreePlanName = defaultFreePerks?.planName || 'Default Free Tier';
+
           const driverRow = driverRes.data as {
             id?: string;
             kyc_verified?: boolean;
+            is_active?: boolean;
           } | null;
 
           let hasApprovedAdvertiserApp = false;
           let hasApprovedBusinessApp = false;
+          let hasApprovedDriverApp = false;
           if (Array.isArray(partnerAppsRes.data)) {
             for (const a of partnerAppsRes.data as Array<{
               application_type?: string | null;
@@ -688,55 +921,65 @@ function ProfileContent() {
               if (t === 'business' || t === 'business_owner') {
                 hasApprovedBusinessApp = true;
               }
+              if (t === 'driver') {
+                hasApprovedDriverApp = true;
+              }
             }
           }
 
-          let hasActiveAdvertiserSub = false;
-          let hasActiveOwnerSub = false;
-          if (planObj && planObj.is_default_free !== true) {
-            const rawRoles = Array.isArray(planObj.applicable_roles)
-              ? planObj.applicable_roles.map((r) => String(r || '').toLowerCase())
-              : [];
-            if (
-              rawRoles.includes('advertiser') ||
-              rawRoles.includes('bulletin_advertiser')
-            ) {
-              hasActiveAdvertiserSub = true;
-            }
-            if (
-              rawRoles.includes('owner') ||
-              rawRoles.includes('business_owner')
-            ) {
-              hasActiveOwnerSub = true;
-            }
-            if (rawRoles.length === 0) {
-              if (
-                planObj.can_post_bulletin === true &&
-                Number(planObj.monthly_bulletin_posts ?? 0) > 0
-              ) {
-                hasActiveAdvertiserSub = true;
-              }
-              hasActiveOwnerSub = true;
-            }
-          }
+          const hatsPayload =
+            !hatsRpcRes.error && hatsRpcRes.data && typeof hatsRpcRes.data === 'object'
+              ? (hatsRpcRes.data as {
+                  owned_listings_count?: number;
+                  owned_vehicles_count?: number;
+                  active_staff_assignments?: Array<unknown>;
+                  driver_profile?: { is_active?: boolean } | null;
+                  managed_hubs?: Array<unknown>;
+                })
+              : null;
 
           const authoredBulletinsCount = authoredBulletinsRes.count ?? 0;
-          const ownedListingsCount = ownedListingsCountRes.count ?? 0;
-          const isPrivilegedRole =
-            roleLower === 'admin' || roleLower === 'super_admin';
+          const ownedListingsCount =
+            (ownedListingsCountRes.count ?? 0) +
+            Number(hatsPayload?.owned_listings_count ?? 0) +
+            Number(hatsPayload?.owned_vehicles_count ?? 0);
+          const staffAssignmentsCount = Array.isArray(hatsPayload?.active_staff_assignments)
+            ? hatsPayload.active_staff_assignments.length
+            : 0;
+          const managedHubsCount = Array.isArray(hatsPayload?.managed_hubs)
+            ? hatsPayload.managed_hubs.length
+            : 0;
 
-          const resolvedAdvertiserHat =
-            roleLower === 'advertiser' ||
-            isPrivilegedRole ||
-            hasApprovedAdvertiserApp ||
-            hasActiveAdvertiserSub ||
-            authoredBulletinsCount > 0;
+          const rawRoleLower = String(
+            (data as Record<string, unknown> | null)?.admin_role ||
+              (data as Record<string, unknown> | null)?.role ||
+              initialEmailRole ||
+              'visitor'
+          )
+            .trim()
+            .toLowerCase();
+
           const resolvedOwnerHat =
-            roleLower === 'owner' ||
-            isPrivilegedRole ||
+            rawRoleLower === 'owner' ||
             hasApprovedBusinessApp ||
             hasActiveOwnerSub ||
             ownedListingsCount > 0;
+          const resolvedAdvertiserHat =
+            rawRoleLower === 'advertiser' ||
+            hasApprovedAdvertiserApp ||
+            hasActiveAdvertiserSub ||
+            authoredBulletinsCount > 0;
+          const resolvedDriverHat =
+            rawRoleLower === 'driver' ||
+            Boolean(driverRow?.id && driverRow.is_active !== false) ||
+            Boolean(hatsPayload?.driver_profile && hatsPayload.driver_profile.is_active !== false) ||
+            hasApprovedDriverApp;
+          const resolvedStaffHat =
+            rawRoleLower === 'staff' || staffAssignmentsCount > 0;
+          const resolvedHubManagerHat =
+            rawRoleLower === 'hub_manager' || managedHubsCount > 0;
+          const resolvedMediatorHat =
+            rawRoleLower === 'mediator' || resolvedHubManagerHat;
 
           if (roleLower === 'advertiser' && !workspacePendingLabel) {
             workspacePendingLabel =
@@ -748,10 +991,17 @@ function ProfileContent() {
           setHubStats({
             driverKycVerified: Boolean(driverRow?.kyc_verified),
             hasDriverRecord: Boolean(driverRow?.id),
-            hasAdvertiserHat: resolvedAdvertiserHat,
             hasOwnerHat: resolvedOwnerHat,
-            activeSubPlanName: planObj?.name || null,
-            activeSubExpiresAt: subData?.expires_at || null,
+            hasAdvertiserHat: resolvedAdvertiserHat,
+            hasDriverHat: resolvedDriverHat,
+            hasStaffHat: resolvedStaffHat,
+            hasMediatorHat: resolvedMediatorHat,
+            hasHubManagerHat: resolvedHubManagerHat,
+            activeBaseSub,
+            activeAddons,
+            hasRecentOrActiveSubscription: rawSubRows.length > 0,
+            defaultFreePlanName,
+            defaultFreePerks,
             availablePostPasses: passesRes.count ?? 0,
             activeTripsCount:
               (activeOrdersRes.count ?? 0) + (activeVBookingsRes.count ?? 0),
@@ -863,59 +1113,282 @@ function ProfileContent() {
     actual_role: normalizedRealRole,
   };
 
-  const normalizedRole = profile.role.trim().toLowerCase();
-  const isDriverRole = normalizedRole === 'driver';
-  const hasAdvertiserHat =
-    normalizedRole === 'advertiser' ||
-    normalizedRole === 'admin' ||
-    normalizedRole === 'super_admin' ||
-    hubStats.hasAdvertiserHat;
-  const hasOwnerHat =
-    normalizedRole === 'owner' ||
-    normalizedRole === 'admin' ||
-    normalizedRole === 'super_admin' ||
-    hubStats.hasOwnerHat;
-  const hasWorkspaceAccess =
-    isDriverRole ||
+  const normalizedRole = profileState.role.trim().toLowerCase();
+  const isRoleOverridden = Boolean(
+    normalizedRealRole === 'super_admin' &&
+      viewAsRole &&
+      viewAsRole !== 'actual' &&
+      viewAsRole !== 'super_admin'
+  );
+
+  const isSuperAdmin = !isRoleOverridden && normalizedRealRole === 'super_admin';
+  const isAdmin = !isRoleOverridden && normalizedRole === 'admin';
+  const isPrivilegedAdmin = isSuperAdmin || isAdmin;
+
+  const hasOwnerHat = isRoleOverridden
+    ? normalizedRole === 'owner'
+    : normalizedRole === 'owner' || hubStats.hasOwnerHat;
+  const hasAdvertiserHat = isRoleOverridden
+    ? normalizedRole === 'advertiser'
+    : normalizedRole === 'advertiser' || hubStats.hasAdvertiserHat;
+  const hasDriverHat = isRoleOverridden
+    ? normalizedRole === 'driver'
+    : normalizedRole === 'driver' || hubStats.hasDriverHat;
+  const hasStaffHat = isRoleOverridden
+    ? normalizedRole === 'staff'
+    : normalizedRole === 'staff' || hubStats.hasStaffHat;
+  const hasHubManagerHat = isRoleOverridden
+    ? normalizedRole === 'hub_manager'
+    : normalizedRole === 'hub_manager' || hubStats.hasHubManagerHat;
+  const hasMediatorHat = isRoleOverridden
+    ? normalizedRole === 'mediator' || normalizedRole === 'hub_manager'
+    : normalizedRole === 'mediator' || hasHubManagerHat || hubStats.hasMediatorHat;
+
+  const headerRoleIds: CanonicalRoleId[] = isRoleOverridden
+    ? ([
+        normalizedRole === 'owner' ||
+        normalizedRole === 'advertiser' ||
+        normalizedRole === 'driver' ||
+        normalizedRole === 'staff' ||
+        normalizedRole === 'mediator' ||
+        normalizedRole === 'hub_manager'
+          ? (normalizedRole as CanonicalRoleId)
+          : 'visitor',
+      ] as CanonicalRoleId[])
+    : (() => {
+        const list: CanonicalRoleId[] = [];
+        if (isSuperAdmin) list.push('super_admin');
+        else if (isAdmin) list.push('admin');
+        if (hasHubManagerHat) list.push('hub_manager');
+        if (hasMediatorHat && !hasHubManagerHat) list.push('mediator');
+        if (hasOwnerHat) list.push('owner');
+        if (hasAdvertiserHat) list.push('advertiser');
+        if (hasDriverHat) list.push('driver');
+        if (hasStaffHat) list.push('staff');
+        if (list.length === 0) list.push('visitor');
+        return list;
+      })();
+
+  const activeBase = hubStats.activeBaseSub;
+  const hasActivePaidOrTrialPlan = Boolean(
+    activeBase && !activeBase.isDefaultFree
+  );
+  const canUsePosFromPlan = Boolean(
+    activeBase?.canUsePos ||
+      hubStats.activeAddons.some(
+        (a) => a.canUsePos || a.addonType === 'counter_pos'
+      )
+  );
+  const hasPosAccess =
+    hasOwnerHat || hasStaffHat || isPrivilegedAdmin || canUsePosFromPlan;
+
+  const workspaceLaunchCards = (() => {
+    const cards: Array<{
+      id: string;
+      title: string;
+      description: string;
+      href: string;
+      icon: typeof Briefcase;
+      accentClass: string;
+      badge?: string;
+      testId?: string;
+    }> = [];
+
+    if (isPrivilegedAdmin) {
+      cards.push({
+        id: 'admin',
+        title: 'Admin Console',
+        description: 'Platform governance, plans, approvals & hub oversight',
+        href: '/admin',
+        icon: Crown,
+        accentClass: 'bg-purple-500/12 text-purple-600 dark:text-purple-400',
+        badge:
+          hubStats.workspacePendingCount > 0
+            ? hubStats.workspacePendingLabel
+            : undefined,
+        testId: 'profile-hub-workspace-link',
+      });
+    }
+
+    if (hasHubManagerHat) {
+      cards.push({
+        id: 'hub',
+        title: 'Hub Manager',
+        description: `Moderate ${activeHub.name} partners, listings & local switches`,
+        href: '/workspace/hub',
+        icon: Shield,
+        accentClass: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+      });
+    }
+
+    if (hasMediatorHat || isPrivilegedAdmin) {
+      cards.push({
+        id: 'mediator',
+        title: 'Dispatch Desk',
+        description: 'Coordinate Pick N Drop rides, deliveries & handover queues',
+        href: '/workspace/mediator',
+        icon: Shield,
+        accentClass: 'bg-cyan-500/12 text-cyan-600 dark:text-cyan-400',
+      });
+    }
+
+    if (hasOwnerHat || isPrivilegedAdmin) {
+      cards.push({
+        id: 'owner',
+        title: 'My Business',
+        description: 'Manage listings, menus, catalogue, orders & delegated staff',
+        href: '/workspace/owner',
+        icon: Briefcase,
+        accentClass: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
+        badge:
+          !isPrivilegedAdmin &&
+          normalizedRole === 'owner' &&
+          hubStats.workspacePendingCount > 0
+            ? hubStats.workspacePendingLabel
+            : undefined,
+        testId: 'profile-hub-owner-workspace-link',
+      });
+    }
+
+    if (hasAdvertiserHat || isPrivilegedAdmin) {
+      cards.push({
+        id: 'advertiser',
+        title: 'Advertiser Desk',
+        description: 'Publish local bulletins, manage quotas & one-time passes',
+        href: '/workspace/advertiser',
+        icon: Megaphone,
+        accentClass: 'bg-rose-500/12 text-rose-600 dark:text-rose-400',
+        testId: 'profile-hub-advertiser-workspace-link',
+      });
+    }
+
+    if (hasDriverHat || isPrivilegedAdmin) {
+      cards.push({
+        id: 'driver',
+        title: 'Driver Console',
+        description: 'Live shift toggle, active Pick N Drop trips & rider payouts',
+        href: '/workspace/driver',
+        icon: Truck,
+        accentClass: 'bg-amber-500/12 text-amber-600 dark:text-amber-400',
+        badge:
+          !isPrivilegedAdmin &&
+          normalizedRole === 'driver' &&
+          hubStats.workspacePendingCount > 0
+            ? hubStats.workspacePendingLabel
+            : undefined,
+      });
+    }
+
+    if (hasStaffHat || isPrivilegedAdmin) {
+      cards.push({
+        id: 'staff',
+        title: 'Staff Desk',
+        description: 'Fulfill assigned storefront orders, bookings & check-ins',
+        href: '/workspace/staff',
+        icon: UserCheck,
+        accentClass: 'bg-teal-500/12 text-teal-600 dark:text-teal-400',
+      });
+    }
+
+    if (hasPosAccess) {
+      cards.push({
+        id: 'pos',
+        title: 'Counter POS',
+        description: 'Fast walk-in billing register, receipts & shift totals',
+        href: '/pos',
+        icon: Receipt,
+        accentClass: 'bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]',
+      });
+    }
+
+    return cards;
+  })();
+
+  const missingPartnerTracks = useMemo(() => {
+    const missing: Array<{
+      id: 'owner' | 'advertiser' | 'driver';
+      label: string;
+      href: string;
+    }> = [];
+    if (!hasOwnerHat) {
+      missing.push({
+        id: 'owner',
+        label: 'Listing Owner',
+        href: '/onboarding?track=business',
+      });
+    }
+    if (!hasAdvertiserHat) {
+      missing.push({
+        id: 'advertiser',
+        label: 'Bulletin Advertiser',
+        href: '/onboarding?track=advertiser',
+      });
+    }
+    if (!hasDriverHat) {
+      missing.push({
+        id: 'driver',
+        label: 'Pick N Drop Driver',
+        href: '/onboarding?track=driver',
+      });
+    }
+    return missing;
+  }, [hasOwnerHat, hasAdvertiserHat, hasDriverHat]);
+
+  const showPlanSummaryCard = Boolean(
     hasOwnerHat ||
-    hasAdvertiserHat ||
-    normalizedRole === 'staff' ||
-    normalizedRole === 'mediator' ||
-    normalizedRole === 'hub_manager' ||
-    normalizedRole === 'admin' ||
-    normalizedRole === 'super_admin';
+      hasAdvertiserHat ||
+      hubStats.hasRecentOrActiveSubscription ||
+      hubStats.availablePostPasses > 0
+  );
 
-  const isPrimaryAdvertiser =
-    normalizedRole === 'advertiser' || (hasAdvertiserHat && !hasOwnerHat);
+  const effectivePlanDisplay = hasActivePaidOrTrialPlan
+    ? activeBase
+    : hubStats.defaultFreePerks;
 
-  const workspaceHref = isDriverRole
-    ? '/workspace/driver'
-    : normalizedRole === 'super_admin' || normalizedRole === 'admin'
-      ? '/admin'
-      : normalizedRole === 'hub_manager'
-        ? '/workspace/hub'
-        : normalizedRole === 'mediator'
-          ? '/workspace/mediator'
-          : isPrimaryAdvertiser
-            ? '/workspace/advertiser'
-            : hasOwnerHat
-              ? '/workspace/owner'
-              : normalizedRole === 'staff'
-                ? '/workspace/staff'
-                : '/workspace';
-  const workspaceTitle = isDriverRole
-    ? 'Driver & Fleet Workspace'
-    : normalizedRole === 'super_admin'
-      ? 'Super-Admin Command & Master Control'
-      : normalizedRole === 'hub_manager'
-        ? `Hub Manager Operations (${activeHub.name})`
-        : normalizedRole === 'admin'
-          ? 'Admin Moderation & Operations Workspace'
-          : isPrimaryAdvertiser
-            ? 'Advertiser & Bulletin Desk'
-            : hasOwnerHat
-              ? 'Business Owner Workspace'
-              : 'Staff Operations Workspace';
+  const basePlanPerks = useMemo(() => {
+    const chips: string[] = [];
+    const p = effectivePlanDisplay;
+    if (!p) return chips;
+
+    const rootCount = p.applicableRootKeys.length;
+    if (p.applicableRootKeys.includes('*') || rootCount >= 7) {
+      chips.push('All Verticals');
+    } else if (rootCount > 0) {
+      chips.push(`${rootCount} Vertical${rootCount === 1 ? '' : 's'}`);
+    }
+
+    if (p.maxListings === null) {
+      chips.push('Unlimited Listings');
+    } else if (p.maxListings > 0) {
+      chips.push(`${p.maxListings} Listing${p.maxListings === 1 ? '' : 's'}`);
+    }
+
+    if (p.canPostBulletin) {
+      if (p.monthlyBulletinPosts === null) {
+        chips.push('Unlimited Bulletins');
+      } else if (p.monthlyBulletinPosts > 0) {
+        chips.push(`${p.monthlyBulletinPosts} Bulletins / mo`);
+      }
+    }
+
+    const ytEnabled =
+      p.allowListingYoutube ||
+      hubStats.activeAddons.some((a) => a.allowListingYoutube);
+    if (ytEnabled) {
+      chips.push('YouTube Showcase');
+    }
+
+    if (canUsePosFromPlan) {
+      chips.push('Counter POS');
+    }
+
+    return chips;
+  }, [effectivePlanDisplay, hubStats.activeAddons, canUsePosFromPlan]);
+
+  const baseExpiryFormatted = formatIstDate(activeBase?.expiresAt);
+  const baseDaysLeft = getDaysLeft(activeBase?.expiresAt);
+  const isRenewDueSoon =
+    hasActivePaidOrTrialPlan && baseDaysLeft !== null && baseDaysLeft <= 7;
 
   const homeHubRecord = useMemo(() => {
     const candidateId = profileDefaultHubId || authDefaultHubId;
@@ -946,13 +1419,13 @@ function ProfileContent() {
   return (
     <div
       data-testid="user-profile-page"
-      className="w-full max-w-4xl mx-auto px-4 sm:px-6 pt-5 pb-20 lg:pb-10 bg-[var(--ps-bg)] text-[var(--ps-text)] space-y-5"
+      className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-5 pb-20 lg:pb-10 bg-[var(--ps-bg)] text-[var(--ps-text)] space-y-5"
     >
       {isLoadingProfile ? (
         <ProfileLoading />
       ) : (
         <>
-          {/* 1. Identity & Role Header */}
+          {/* 1. Identity & Active Roles Header Card */}
           <section
             data-testid="profile-account-summary-card"
             className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-xs"
@@ -963,7 +1436,7 @@ function ProfileContent() {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={profileState.avatarUrl.trim()}
-                    alt="Profile"
+                    alt={profileState.fullName || 'Profile'}
                     referrerPolicy="no-referrer"
                     className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 rounded-full object-cover border border-[var(--ps-border)] shadow-xs"
                   />
@@ -973,7 +1446,7 @@ function ProfileContent() {
                   </div>
                 )}
 
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h1
                       data-testid="profile-display-name"
@@ -981,38 +1454,43 @@ function ProfileContent() {
                     >
                       {profileState.fullName}
                     </h1>
-                    {getDisplayRoleLabel(profileState.role) && (
+                    {headerRoleIds.map((roleId, idx) => (
                       <span
-                        data-testid="profile-active-role-badge"
-                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${getRolePillStyle(
-                          profileState.role
+                        key={roleId}
+                        data-testid={
+                          idx === 0
+                            ? 'profile-active-role-badge'
+                            : `profile-role-badge-${roleId}`
+                        }
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold tracking-wide ${getRolePillStyle(
+                          roleId
                         )}`}
                       >
-                        {getDisplayRoleLabel(profileState.role)}
+                        {getCanonicalRoleLabel(roleId)}
                       </span>
-                    )}
+                    ))}
                     <Link
                       href="/settings"
                       data-testid="profile-home-hub-badge"
                       title="Change Default Home Hub in Settings"
-                      className="inline-flex items-center gap-1 rounded-md border border-theme-primary/35 bg-theme-primary/10 px-2 py-0.5 text-[10px] font-bold text-theme-primary hover:bg-theme-primary/15 transition-colors"
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15 transition-colors"
                     >
                       <MapPin className="h-2.5 w-2.5 shrink-0" />
                       <span>Home Hub: {homeHubRecord.name}</span>
                     </Link>
-                    {isDriverRole && hubStats.hasDriverRecord && (
+                    {hasDriverHat && hubStats.hasDriverRecord && (
                       <span
                         data-testid="profile-driver-kyc-badge"
                         className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
                           hubStats.driverKycVerified
                             ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                            : 'border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                            : 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
                         }`}
                       >
                         <BadgeCheck className="h-3 w-3" />
                         <span>
                           {hubStats.driverKycVerified
-                            ? 'ID Verified'
+                            ? 'Driver ID Verified'
                             : 'Verification Pending'}
                         </span>
                       </span>
@@ -1020,7 +1498,7 @@ function ProfileContent() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ps-text-muted)]">
-                    <span className="font-medium">
+                    <span className="font-medium text-[var(--ps-text)]">
                       @{profileState.username.replace(/^@+/, '')}
                     </span>
                     {profileState.email && (
@@ -1030,7 +1508,7 @@ function ProfileContent() {
                       </span>
                     )}
                     {profileState.phone && (
-                      <span className="inline-flex items-center gap-1 font-mono">
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                         <Phone className="h-3 w-3 shrink-0" />
                         <span>{profileState.phone}</span>
                       </span>
@@ -1049,7 +1527,7 @@ function ProfileContent() {
                 <Link
                   href="/profile/edit"
                   data-testid="profile-hub-edit-link"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors"
                 >
                   <Edit3 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                   <span>Edit Profile</span>
@@ -1059,7 +1537,7 @@ function ProfileContent() {
                     type="button"
                     data-testid="open-role-toggle-modal-btn"
                     onClick={() => setIsRoleModalOpen(true)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-purple-500/35 bg-purple-500/10 px-3.5 text-xs font-bold text-purple-700 dark:text-purple-300 hover:bg-purple-500/20 transition-colors cursor-pointer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-purple-500/35 bg-purple-500/10 px-3.5 text-xs font-bold text-purple-700 dark:text-purple-300 hover:bg-purple-500/20 transition-colors cursor-pointer"
                   >
                     <Shield className="h-3.5 w-3.5" />
                     <span>
@@ -1086,7 +1564,7 @@ function ProfileContent() {
                     rel="noopener noreferrer"
                     title={platform}
                     aria-label={platform}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-medium text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
                   >
                     <SocialPlatformIcon
                       platform={platform}
@@ -1107,251 +1585,327 @@ function ProfileContent() {
             />
           </section>
 
-          {/* v27a: pending staff invitations (opt-in acceptance) */}
+          {/* Pending staff invitations (opt-in acceptance) */}
           <PendingStaffInvitesPanel />
 
-          {/* 2. Quick Workspace Launcher Card or Partner Onboarding CTA */}
-          {hasWorkspaceAccess ? (
-            <div className="space-y-2.5">
-              <Link
-                href={workspaceHref}
-                data-testid="profile-hub-workspace-link"
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/8 p-4 hover:bg-[var(--ps-accent)]/12 transition-colors"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs">
-                    {isDriverRole ? (
-                      <Truck className="h-5 w-5" />
-                    ) : isPrimaryAdvertiser ? (
-                      <Megaphone className="h-5 w-5" />
-                    ) : (
-                      <Briefcase className="h-5 w-5" />
-                    )}
+          {/* 2. Unified My Workspaces Launchpad */}
+          {(workspaceLaunchCards.length > 0 ||
+            (!isPrivilegedAdmin && missingPartnerTracks.length > 0)) && (
+            <section
+              data-testid="profile-my-workspaces-section"
+              aria-label="My Workspaces"
+              className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-3.5 shadow-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Briefcase className="h-4 w-4 text-[var(--ps-accent)]" />
+                  <h2 className="text-sm font-bold text-[var(--ps-text)]">
+                    My Workspaces
+                  </h2>
+                </div>
+                {workspaceLaunchCards.length > 0 && (
+                  <span className="text-[11px] font-medium text-[var(--ps-text-muted)]">
+                    {workspaceLaunchCards.length} workspace
+                    {workspaceLaunchCards.length === 1 ? '' : 's'} unlocked
+                  </span>
+                )}
+              </div>
+
+              {workspaceLaunchCards.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {workspaceLaunchCards.map((card) => {
+                    const CardIcon = card.icon;
+                    return (
+                      <Link
+                        key={card.id}
+                        href={card.href}
+                        data-testid={
+                          card.testId || `profile-workspace-card-${card.id}`
+                        }
+                        className="group flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)]/50 transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${card.accentClass}`}
+                          >
+                            <CardIcon className="h-4.5 w-4.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3 className="text-xs font-bold text-[var(--ps-text)] group-hover:text-[var(--ps-accent)] transition-colors">
+                                {card.title}
+                              </h3>
+                              {card.badge && (
+                                <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+                                  {card.badge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                              {card.description}
+                            </p>
+                          </div>
+                        </div>
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)] group-hover:text-[var(--ps-accent)] transition-colors" />
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+
+              {!isPrivilegedAdmin && missingPartnerTracks.length > 0 && (
+                <div
+                  data-testid="profile-become-partner-card"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/8 p-3.5"
+                >
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]">
+                      {missingPartnerTracks.length === 3 ? (
+                        <Sparkles className="h-4 w-4" />
+                      ) : (
+                        <Plus className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-bold text-[var(--ps-text)]">
+                        {missingPartnerTracks.length === 3
+                          ? 'Become a Partner'
+                          : '+ Add Another Partner Role'}
+                      </h3>
+                      <p className="text-[11px] text-[var(--ps-text-muted)]">
+                        {missingPartnerTracks.length === 3
+                          ? 'Apply to list a business or property, publish local bulletins, or drive with Pick N Drop.'
+                          : `Available to add: ${missingPartnerTracks.map((t) => t.label).join(' · ')}`}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                        {workspaceTitle}
-                      </h2>
-                      {hubStats.workspacePendingLabel && (
+                  <Link
+                    href={
+                      missingPartnerTracks.length === 1
+                        ? missingPartnerTracks[0].href
+                        : '/onboarding'
+                    }
+                    data-testid="profile-apply-partner-btn"
+                    className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
+                  >
+                    <span>
+                      {missingPartnerTracks.length === 3
+                        ? 'Become a Partner'
+                        : 'Apply on Onboarding'}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 3. Unified My Plan, Add-Ons & Passes Card */}
+          {showPlanSummaryCard && (
+            <section
+              data-testid="profile-plan-addons-card"
+              className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-3.5 shadow-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Crown className="h-4 w-4 text-amber-500" />
+                  <h2 className="text-sm font-bold text-[var(--ps-text)]">
+                    My Plan, Add-Ons &amp; Passes
+                  </h2>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                    hasActivePaidOrTrialPlan
+                      ? activeBase?.status === 'trialing'
+                        ? 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                        : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>
+                    {hasActivePaidOrTrialPlan
+                      ? activeBase?.status === 'trialing'
+                        ? 'Trial'
+                        : 'Active'
+                      : 'Free Tier'}
+                  </span>
+                </span>
+              </div>
+
+              {/* Active Base Plan Row */}
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Active Base Plan
+                    </p>
+                    <p className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                      {hasActivePaidOrTrialPlan
+                        ? activeBase?.planName
+                        : hubStats.defaultFreePlanName}
+                    </p>
+                  </div>
+
+                  {hasActivePaidOrTrialPlan && baseExpiryFormatted && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <span className="font-mono text-[11px] font-medium text-[var(--ps-text-muted)] tabular-nums">
+                        Ends {baseExpiryFormatted}
+                      </span>
+                      {baseDaysLeft !== null && (
                         <span
-                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                            hubStats.workspacePendingCount > 0
+                          className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                            baseDaysLeft <= 7
                               ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
-                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                           }`}
                         >
-                          {hubStats.workspacePendingLabel}
+                          {baseDaysLeft}d left
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-[var(--ps-text-muted)] truncate">
-                      {isDriverRole
-                        ? 'Manage Pick N Drop deliveries, Vehicle Bookings, live shift & handover codes'
-                        : isPrimaryAdvertiser
-                          ? 'Publish & manage local notices, track monthly bulletin quotas, and view audience reach'
-                          : getDisplayRoleLabel(profileState.role)
-                            ? `Open ${getDisplayRoleLabel(profileState.role)} tools, queues, and live operations`
-                            : 'Open your workspace tools, queues, and live operations'}
-                    </p>
-                  </div>
+                  )}
                 </div>
-                <span className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)]">
-                  <span>Launch Workspace</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </span>
-              </Link>
 
-              {hasAdvertiserHat && workspaceHref !== '/workspace/advertiser' && (
-                <Link
-                  href="/workspace/advertiser"
-                  data-testid="profile-hub-advertiser-workspace-link"
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 hover:border-[var(--ps-accent)]/40 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
-                      <Megaphone className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-[var(--ps-text)]">
-                        Advertiser Desk
-                      </h3>
-                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                        Manage community bulletins, monthly notice quotas &amp; Pay-Per passes
-                      </p>
-                    </div>
+                {basePlanPerks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {basePlanPerks.map((perk) => (
+                      <span
+                        key={perk}
+                        className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text)]"
+                      >
+                        {perk}
+                      </span>
+                    ))}
                   </div>
-                  <span className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)]">
-                    <span>Open Advertiser Desk</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </span>
-                </Link>
-              )}
-
-              {hasOwnerHat && workspaceHref !== '/workspace/owner' && normalizedRole !== 'super_admin' && normalizedRole !== 'admin' && (
-                <Link
-                  href="/workspace/owner"
-                  data-testid="profile-hub-owner-workspace-link"
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 hover:border-[var(--ps-accent)]/40 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
-                      <Briefcase className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-[var(--ps-text)]">
-                        My Businesses
-                      </h3>
-                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                        Manage your listings, orders, bookings, and staff assignments
-                      </p>
-                    </div>
-                  </div>
-                  <span className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)]">
-                    <span>Open My Businesses</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </span>
-                </Link>
-              )}
-            </div>
-          ) : (
-            <section
-              data-testid="profile-become-partner-card"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/8 p-4"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs">
-                  <Briefcase className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                    Become a Partner, Driver, or Bulletin Publisher
-                  </h2>
-                  <p className="text-xs text-[var(--ps-text-muted)]">
-                    Submit a quick verification application to list your shop, join the Pick N Drop fleet, or publish local bulletins.
-                  </p>
-                </div>
+                )}
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <Link
-                  href="/onboarding?track=business"
-                  data-testid="profile-apply-partner-btn"
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
+
+              {/* Stacked Add-Ons Row */}
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  <Layers className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Stacked Add-Ons</span>
+                </div>
+                {hubStats.activeAddons.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {hubStats.activeAddons.map((addon) => {
+                      const addonExpiry = formatIstDate(addon.expiresAt);
+                      const addonDays = getDaysLeft(addon.expiresAt);
+                      return (
+                        <div
+                          key={addon.id}
+                          className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/30 bg-[var(--ps-surface)] px-2.5 py-1 text-xs"
+                        >
+                          <span className="font-bold text-[var(--ps-text)]">
+                            {addon.planName}
+                          </span>
+                          {addon.stackQuantity > 1 && (
+                            <span className="rounded bg-[var(--ps-accent)]/15 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[var(--ps-accent)] tabular-nums">
+                              ×{addon.stackQuantity}
+                            </span>
+                          )}
+                          {(addonExpiry || addonDays !== null) && (
+                            <span className="font-mono text-[10px] font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                              · {addonDays !== null ? `${addonDays}d left` : addonExpiry}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[var(--ps-text-muted)]">
+                    No stackable add-ons active — add extra listings, photos, or Counter POS anytime.
+                  </p>
+                )}
+              </div>
+
+              {/* One-Time Passes Strip (Shown ONLY when N > 0) */}
+              {hubStats.availablePostPasses > 0 && (
+                <div
+                  data-testid="profile-single-post-passes-strip"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5 text-xs"
                 >
-                  <span>Apply as Partner</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-                <Link
-                  href="/onboarding?track=driver"
-                  data-testid="profile-apply-driver-btn"
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]"
-                >
-                  <Truck className="h-3.5 w-3.5 text-emerald-500" />
-                  <span>Apply as Driver</span>
-                </Link>
+                  <div className="flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                    <Ticket className="h-4 w-4 shrink-0" />
+                    <span>
+                      Available Single-Post Passes: {hubStats.availablePostPasses}
+                    </span>
+                  </div>
+                  <Link
+                    href="/workspace/advertiser"
+                    className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>Use in Advertiser Desk</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </div>
+              )}
+
+              {/* Smart Upgrade / Action Bar */}
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {hasActivePaidOrTrialPlan ? (
+                  <>
+                    {isRenewDueSoon && (
+                      <Link
+                        href="/pricing"
+                        data-testid="profile-renew-early-btn"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 text-xs font-bold text-white shadow-xs transition-colors"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Renew Early</span>
+                      </Link>
+                    )}
+                    <Link
+                      href="/pricing"
+                      data-testid="profile-upgrade-plan-btn"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity"
+                    >
+                      <span>Upgrade / Switch Plan</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                    <Link
+                      href="/pricing#addons"
+                      data-testid="profile-stack-addon-btn"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                      <span>+ Stack Add-On</span>
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      href="/pricing"
+                      data-testid="profile-compare-plans-btn"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity"
+                    >
+                      <span>Compare &amp; Upgrade Plans</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                    <Link
+                      href={
+                        hasOwnerHat
+                          ? '/workspace/owner'
+                          : '/workspace/advertiser'
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
+                    >
+                      <span>
+                        {hasOwnerHat
+                          ? 'Open My Business'
+                          : 'Open Advertiser Desk'}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </>
+                )}
               </div>
             </section>
           )}
 
-          {/* 2b. Role / Hat Quick-Launch Links */}
-          <section
-            aria-label="Workspace quick-launch shortcuts"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                Quick-Launch Workspaces
-              </h2>
-              <Link
-                href="/onboarding"
-                className="text-xs font-semibold text-[var(--ps-accent)] hover:underline"
-              >
-                Update setup
-              </Link>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <Link
-                href="/workspace/advertiser"
-                className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-              >
-                <Megaphone className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-                <span className="truncate">Bulletin &amp; Ads Desk</span>
-              </Link>
-              {(normalizedRole === 'owner' ||
-                normalizedRole === 'admin' ||
-                normalizedRole === 'super_admin') && (
-                <Link
-                  href="/workspace/owner"
-                  className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-                >
-                  <Briefcase className="h-4 w-4 text-sky-500 shrink-0" />
-                  <span className="truncate">Owner Hub</span>
-                </Link>
-              )}
-              {(normalizedRole === 'driver' ||
-                hubStats.hasDriverRecord ||
-                normalizedRole === 'admin' ||
-                normalizedRole === 'super_admin') && (
-                <Link
-                  href="/workspace/driver"
-                  className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-                >
-                  <Truck className="h-4 w-4 text-emerald-500 shrink-0" />
-                  <span className="truncate">Driver &amp; Fleet</span>
-                </Link>
-              )}
-              {/* v21a: the hub_manager hat only exists for real hub managers — admins
-                  manage hubs from Master Control instead */}
-              {normalizedRole === 'hub_manager' && (
-                <Link
-                  href="/workspace/hub"
-                  className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-                >
-                  <Shield className="h-4 w-4 text-amber-500 shrink-0" />
-                  <span className="truncate">Hub Desk</span>
-                </Link>
-              )}
-              {(normalizedRole === 'mediator' ||
-                normalizedRole === 'hub_manager' ||
-                normalizedRole === 'admin' ||
-                normalizedRole === 'super_admin') && (
-                <Link
-                  href="/workspace/mediator"
-                  className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-                >
-                  <Shield className="h-4 w-4 text-sky-500 shrink-0" />
-                  <span className="truncate">Dispatch Desk</span>
-                </Link>
-              )}
-              {(normalizedRole === 'admin' ||
-                normalizedRole === 'super_admin') && (
-                <Link
-                  href="/admin"
-                  className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-                >
-                  <Crown className="h-4 w-4 text-purple-500 shrink-0" />
-                  <span className="truncate">Master Control</span>
-                </Link>
-              )}
-              <Link
-                href="/civic"
-                className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-              >
-                <Phone className="h-4 w-4 text-rose-500 shrink-0" />
-                <span className="truncate">24×7 Helplines</span>
-              </Link>
-              <Link
-                href="/guides"
-                data-testid="profile-role-guides-link"
-                className="min-h-[52px] flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
-              >
-                <BadgeCheck className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-                <span className="truncate">Role Guides</span>
-              </Link>
-            </div>
-          </section>
-
-          {/* 2c. Offline-Ready Active Booking OTPs (Customer-only IndexedDB Cache) */}
+          {/* Offline-Ready Active Booking Codes (Customer-only IndexedDB Cache) */}
           {offlineOtpsCache && offlineOtpsCache.items.length > 0 && (
             <section
               id="offline-otps"
@@ -1420,73 +1974,9 @@ function ProfileContent() {
             </section>
           )}
 
-          {/* 3. Bulletin Wallet & Subscription Card */}
-          <section
-            data-testid="profile-bulletin-wallet-card"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Megaphone className="h-4 w-4 text-[var(--ps-accent)]" />
-                <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                  Bulletin Wallet &amp; Subscription
-                </h2>
-              </div>
-              <Link
-                href="/bulletin"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-semibold text-[var(--ps-accent-fg)] hover:opacity-95"
-              >
-                <span>Post Bulletin / Plans</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  Active Subscription Plan
-                </p>
-                <p className="mt-1 flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
-                  <Crown className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                  <span>
-                    {hubStats.activeSubPlanName || 'No Active Monthly Plan'}
-                  </span>
-                </p>
-                <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--ps-text-muted)]">
-                  {hubStats.activeSubExpiresAt
-                    ? `Expires ${new Date(
-                        hubStats.activeSubExpiresAt
-                      ).toLocaleString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}`
-                    : 'Subscribe or buy a Single Post Pass on the Bulletin Board'}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  Single Bulletin Post Passes
-                </p>
-                <p className="mt-1 flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)] tabular-nums">
-                  <Ticket className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-                  <span>
-                    {hubStats.availablePostPasses} pass
-                    {hubStats.availablePostPasses === 1 ? '' : 'es'} available
-                  </span>
-                </p>
-                <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
-                  One-time passes ready to publish announcements without a monthly plan.
-                </p>
-              </div>
-            </div>
-          </section>
-
-          {/* 4. Dedicated "Saved Bookmarks & My Area" Primary Hub Card */}
+          {/* 4. Personal Utility Sections */}
           <section className="space-y-3">
+            {/* Saved Bookmarks & My Area */}
             <div
               data-testid="profile-saved-bookmarks-card"
               className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3 shadow-xs"
@@ -1516,7 +2006,7 @@ function ProfileContent() {
                 </Link>
                 <Link
                   href="/saved"
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] shrink-0"
+                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] shrink-0"
                 >
                   <span>Open Saved</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -1538,7 +2028,7 @@ function ProfileContent() {
                 <Link
                   href="/settings#my-area"
                   data-testid="profile-my-area-link"
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[var(--ps-accent)]/12 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/18 transition-colors shrink-0"
+                  className="inline-flex h-8 items-center gap-1 rounded-xl bg-[var(--ps-accent)]/12 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/18 transition-colors shrink-0"
                 >
                   <span>Edit My Area</span>
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -1546,27 +2036,26 @@ function ProfileContent() {
               </div>
             </div>
 
-            {/* 4b. Collapsible "My Orders & Activity" Card */}
+            {/* Collapsible My Orders & Activity Card */}
             <div
               data-testid="profile-activity-ledger-card"
               className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden transition-all shadow-xs"
             >
-              {/* Main Row */}
               <div className="flex items-center justify-between gap-3 p-4">
                 <Link
                   href="/activity"
                   data-testid="profile-hub-activities-link"
                   className="flex items-center gap-3 min-w-0 flex-1 group"
                 >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-theme-primary/10 text-theme-primary">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]">
                     <Activity className="h-5 w-5" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <p className="text-sm font-bold text-[var(--ps-text)] group-hover:text-theme-primary transition-colors">
+                      <p className="text-sm font-bold text-[var(--ps-text)] group-hover:text-[var(--ps-accent)] transition-colors">
                         My Orders &amp; Activity
                       </p>
-                      <span className="font-mono text-xs font-extrabold px-2 py-0.5 rounded-full bg-theme-primary/10 text-theme-primary tabular-nums">
+                      <span className="font-mono text-xs font-extrabold px-2 py-0.5 rounded-full bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] tabular-nums">
                         {hubStats.activeTripsCount +
                           hubStats.activeResourceBookingsCount +
                           hubStats.activeCommerceCount +
@@ -1581,27 +2070,24 @@ function ProfileContent() {
                   </div>
                 </Link>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsLedgerExpanded((prev) => !prev);
-                    }}
-                    aria-expanded={isLedgerExpanded}
-                    aria-label="Toggle activity shortcuts"
-                    className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                  >
-                    <ChevronDown
-                      className={`w-5 h-5 transition-transform duration-200 ${
-                        isLedgerExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsLedgerExpanded((prev) => !prev);
+                  }}
+                  aria-expanded={isLedgerExpanded}
+                  aria-label="Toggle activity shortcuts"
+                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer shrink-0"
+                >
+                  <ChevronDown
+                    className={`w-5 h-5 transition-transform duration-200 ${
+                      isLedgerExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
               </div>
 
-              {/* Nested Shortcuts Rows (Collapsible) */}
               <AnimatePresence initial={false}>
                 {isLedgerExpanded && (
                   <motion.div
@@ -1686,7 +2172,7 @@ function ProfileContent() {
                             Payment Receipts
                           </span>
                           <span className="text-[11px] text-[var(--ps-text-muted)] truncate block">
-                            UPI UTRs, Razorpay &amp; refund history
+                            UPI transaction references, online checkouts &amp; refunds
                           </span>
                         </div>
                       </div>
@@ -1701,7 +2187,7 @@ function ProfileContent() {
                       className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--ps-surface-alt)] transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <Printer className="h-4 w-4 text-theme-primary shrink-0" />
+                        <Printer className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
                         <div className="min-w-0">
                           <span className="font-bold text-[var(--ps-text)] block">
                             Print &amp; Digital Orders
@@ -1711,7 +2197,7 @@ function ProfileContent() {
                           </span>
                         </div>
                       </div>
-                      <span className="font-mono text-xs font-bold text-theme-primary tabular-nums">
+                      <span className="font-mono text-xs font-bold text-[var(--ps-accent)] tabular-nums">
                         {hubStats.activePrintOrdersCount}
                       </span>
                     </Link>
@@ -1744,7 +2230,52 @@ function ProfileContent() {
             {/* Invite Friends & Referrals */}
             <ReferralCard />
 
-            {/* Appearance & Notification Preferences */}
+            {/* Helpful Guides & Civic Support Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Link
+                href="/guides"
+                data-testid="profile-role-guides-link"
+                className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 hover:border-[var(--ps-accent)]/60 transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
+                    <BadgeCheck className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[var(--ps-text)]">
+                      Role Guides
+                    </p>
+                    <p className="text-xs text-[var(--ps-text-muted)] truncate">
+                      Checklists, partner workflows &amp; safety tips
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 text-[var(--ps-text-muted)] shrink-0" />
+              </Link>
+
+              <Link
+                href="/civic"
+                data-testid="profile-civic-helplines-link"
+                className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 hover:border-[var(--ps-accent)]/60 transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
+                    <Phone className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[var(--ps-text)]">
+                      24×7 Helplines
+                    </p>
+                    <p className="text-xs text-[var(--ps-text-muted)] truncate">
+                      Emergency police, fire, medical &amp; civic contacts
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 text-[var(--ps-text-muted)] shrink-0" />
+              </Link>
+            </div>
+
+            {/* Settings & Privacy Preferences */}
             <Link
               href="/settings"
               data-testid="profile-hub-settings-link"
@@ -1756,10 +2287,10 @@ function ProfileContent() {
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-[var(--ps-text)]">
-                    Appearance &amp; Notification Preferences
+                    Settings &amp; Privacy
                   </p>
                   <p className="text-xs text-[var(--ps-text-muted)] truncate">
-                    Theme, scale, language, locality &amp; per-category bell alert toggles
+                    Theme, scale, language, locality &amp; notification alert toggles
                   </p>
                 </div>
               </div>

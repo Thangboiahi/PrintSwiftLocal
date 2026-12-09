@@ -8,6 +8,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { WorkspaceHelpButton } from '@/components/guides/WorkspaceHelpDrawer';
 import { resolveRoleGuideId, type RoleGuideId } from '@/lib/guides/role-guides';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -443,115 +444,60 @@ export function WorkspaceNavShell({
 
   return (
     <div className="w-full min-w-0 max-w-full overflow-x-clip">
-      {/* MOBILE (< md): Dual Horizontally Scrollable Tab Strips (Row 1: Main Groups, Row 2: Nested Child Tabs) */}
+      {/* MOBILE (< md): Single Compact Breadcrumb CustomSelectModal Card (In normal document flow so it never collides with sticky WorkspaceRouteHeaderBar) */}
       <div
         data-testid={`${testIdPrefix}-mobile-dual-tabs`}
         data-console-nav="true"
-        className="md:hidden sticky top-[var(--header-visible-height,0px)] z-[35] -mx-4 mb-4 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2 text-[var(--ps-text)] max-w-[calc(100%+2rem)] overflow-x-clip transition-[top] duration-200"
+        className="md:hidden mb-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5 text-[var(--ps-text)] shadow-xs space-y-2"
       >
-        {contextSwitcherSlot && (
-          <div className="mb-2 pb-2 border-b border-[var(--ps-border)]">
-            {contextSwitcherSlot}
+        {(contextSwitcherSlot || headerSlot) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-2">
+            {contextSwitcherSlot && (
+              <div className="min-w-0 flex-1">{contextSwitcherSlot}</div>
+            )}
+            {headerSlot && (
+              <div className="w-full sm:w-auto shrink-0">{headerSlot}</div>
+            )}
           </div>
         )}
 
-        {/* Row 1: Primary Groups */}
-        <div
-          role="tablist"
-          aria-label={`${navTitle} groups`}
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1.5"
-        >
-          {visibleGroups.map((group) => {
-            const GroupIcon = group.icon;
-            const isGroupActive = activeContext.group?.id === group.id;
-            const totalBadge = sumGroupBadge(group);
-            return (
-              <button
-                key={group.id}
-                type="button"
-                role="tab"
-                aria-selected={isGroupActive}
-                data-testid={`${testIdPrefix}-mobile-group-${group.id}`}
-                onClick={() => {
-                  if (!isGroupActive && group.items[0]) {
-                    handleSelectItem(group.items[0].id);
-                  }
-                }}
-                className={`inline-flex shrink-0 min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  isGroupActive
-                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)]'
-                }`}
-              >
-                <GroupIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{group.shortLabel || group.label}</span>
-                {totalBadge > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                      isGroupActive
-                        ? 'bg-[var(--ps-accent-fg)]/18 text-[var(--ps-accent-fg)]'
-                        : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                    }`}
-                  >
-                    {totalBadge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="min-w-0 flex-1">
+            <CustomSelectModal
+              value={activeId}
+              onChange={(itemId) => handleSelectItem(itemId)}
+              label={`Navigate ${navTitle}`}
+              hideLabel
+              placeholder={
+                activeContext.group && activeContext.item
+                  ? `${activeContext.group.shortLabel || activeContext.group.label} › ${activeContext.item.label}`
+                  : 'Select section'
+              }
+              testId={`${testIdPrefix}-mobile-section-select`}
+              className="[&>button]:min-h-[36px] [&>button]:h-9 [&>button]:py-1.5 [&>button]:text-xs [&>button]:font-bold"
+              options={visibleGroups.flatMap((group) =>
+                group.items.map((item) => {
+                  const hasBadge =
+                    item.badge !== undefined &&
+                    item.badge !== '' &&
+                    (typeof item.badge === 'number' ? item.badge > 0 : true);
+                  const groupPrefix = group.shortLabel || group.label;
+                  return {
+                    value: item.id,
+                    label: `${groupPrefix} › ${item.label}${hasBadge ? ` (${item.badge})` : ''}`,
+                    group: group.label,
+                  };
+                })
+              )}
+            />
+          </div>
           <WorkspaceHelpButton
             roleId={resolvedGuideRole}
             activeTab={activeContext.item?.label || activeId}
             compact
             testId={`${testIdPrefix}-mobile-help-btn`}
           />
-          {headerSlot && <div className="shrink-0">{headerSlot}</div>}
         </div>
-
-        {/* Row 2: Nested Child Tabs for the Active Group */}
-        {activeContext.group && activeContext.group.items.length > 0 && (
-          <div
-            role="tablist"
-            aria-label={`${activeContext.group.label} subsections`}
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[var(--ps-border)] pt-1.5"
-          >
-            {activeContext.group.items.map((item) => {
-              const ItemIcon = item.icon;
-              const isItemActive = item.id === activeId;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isItemActive}
-                  aria-current={isItemActive ? 'page' : undefined}
-                  data-testid={`${testIdPrefix}-mobile-item-${item.id}`}
-                  onClick={() => handleSelectItem(item.id)}
-                  className={`inline-flex shrink-0 min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    isItemActive
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                      : 'border-transparent text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  <ItemIcon
-                    className="h-3.5 w-3.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{item.shortLabel || item.label}</span>
-                  {item.badge !== undefined &&
-                    item.badge !== '' &&
-                    (typeof item.badge === 'number' ? item.badge > 0 : true) && (
-                      <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
-                        {typeof item.badge === 'number' && item.badge > 99
-                          ? '99+'
-                          : item.badge}
-                      </span>
-                    )}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       {/* MAIN LAYOUT: Tablet/Desktop Independently Scrollable Sidebar + Content Pane */}
@@ -573,7 +519,9 @@ export function WorkspaceNavShell({
         })}
 
         {/* Active Workspace Pane */}
-        <div className="min-w-0 flex-1 max-w-full overflow-x-hidden">{children}</div>
+        <div className="min-w-0 flex-1 max-w-full overflow-x-clip pt-1 sm:pt-2">
+          {children}
+        </div>
       </div>
     </div>
   );

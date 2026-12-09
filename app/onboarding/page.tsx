@@ -33,6 +33,8 @@ import {
   isValidCountryPhone,
   normalizePhoneToE164,
 } from '@/components/ui/PhoneInput';
+import { normalizeSubscribablePlanRoles } from '@/lib/auth/role-registry';
+import { normalizeSubscribablePlanRoles } from '@/lib/auth/role-registry';
 import { useAuth } from '@/lib/auth';
 import { sanitizeRelativeNextPath } from '@/lib/env';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -223,7 +225,13 @@ function GuidedOnboardingInner() {
 
       if (isSupabaseConfigured()) {
         try {
-          const [profileQueryRes, hatsQueryRes, partnerAppsRes] = await Promise.all([
+          const [
+            profileQueryRes,
+            hatsQueryRes,
+            partnerAppsRes,
+            bulletinsCountRes,
+            subsRes,
+          ] = await Promise.all([
             supabase
               .from('profiles')
               .select(
@@ -234,16 +242,61 @@ function GuidedOnboardingInner() {
             supabase.rpc('get_user_operational_hats', { p_user_id: user.id }),
             supabase
               .from('partner_applications')
-              .select('id, status')
+              .select('id, status, application_type')
               .eq('applicant_id', user.id)
-              .limit(10),
+              .limit(20),
+            supabase
+              .from('bulletins')
+              .select('id', { count: 'exact', head: true })
+              .eq('author_id', user.id),
+            supabase
+              .from('user_subscriptions')
+              .select('status, plan:subscription_plans(applicable_roles)')
+              .eq('user_id', user.id)
+              .in('status', ['active', 'trialing']),
           ]);
 
           if (!active) return;
 
-          let computedHasOwner = false;
-          let computedHasDriver = false;
-          let computedHasAdvertiser = false;
+          const approvedAppTypes = new Set(
+            (Array.isArray(partnerAppsRes.data) ? partnerAppsRes.data : [])
+              .filter((r) => String(r?.status || '').toLowerCase() === 'approved')
+              .map((r) => String(r?.application_type || '').toLowerCase())
+          );
+          const approvedOwner =
+            approvedAppTypes.has('business_owner') ||
+            approvedAppTypes.has('business') ||
+            approvedAppTypes.has('owner');
+          const approvedDriver = approvedAppTypes.has('driver');
+          const approvedAdvertiser =
+            approvedAppTypes.has('advertiser') ||
+            approvedAppTypes.has('bulletin_advertiser');
+          const authoredBulletinsCount = Number(bulletinsCountRes.count ?? 0);
+          const hasAdvertiserSub = Array.isArray(subsRes.data)
+            ? subsRes.data.some((sub) => {
+                const planRaw = (sub as { plan?: unknown }).plan;
+                const plan = Array.isArray(planRaw)
+                  ? (planRaw[0] as
+                      | { applicable_roles?: string[] | null }
+                      | undefined)
+                  : (planRaw as
+                      | { applicable_roles?: string[] | null }
+                      | null
+                      | undefined);
+                if (!plan) return false;
+                return normalizeSubscribablePlanRoles(
+                  plan.applicable_roles,
+                  false
+                ).includes('advertiser');
+              })
+            : false;
+
+          let computedHasOwner = approvedOwner;
+          let computedHasDriver = approvedDriver;
+          let computedHasAdvertiser =
+            approvedAdvertiser ||
+            authoredBulletinsCount > 0 ||
+            hasAdvertiserSub;
           if (
             !hatsQueryRes.error &&
             hatsQueryRes.data &&
@@ -251,20 +304,35 @@ function GuidedOnboardingInner() {
           ) {
             const hp = hatsQueryRes.data as {
               platform_role?: string;
+              is_owner?: boolean;
+              is_advertiser?: boolean;
               owned_listings_count?: number;
               owned_vehicles_count?: number;
               driver_profile?: { is_active?: boolean } | null;
             };
             const pRole = String(hp.platform_role || realRole || '').toLowerCase();
             computedHasOwner =
+              computedHasOwner ||
+              Boolean(hp.is_owner) ||
               Number(hp.owned_listings_count || 0) > 0 ||
               Number(hp.owned_vehicles_count || 0) > 0 ||
               pRole === 'owner' ||
               pRole === 'admin' ||
               pRole === 'super_admin';
-            computedHasDriver = Boolean(hp.driver_profile?.is_active);
+            computedHasDriver =
+              computedHasDriver ||
+              Boolean(hp.driver_profile?.is_active) ||
+              pRole === 'driver';
             computedHasAdvertiser =
-              pRole === 'advertiser' || computedHasOwner;
+              computedHasAdvertiser ||
+              Boolean(hp.is_advertiser) ||
+              pRole === 'advertiser';
+            setExistingHats({
+              hasOwner: computedHasOwner,
+              hasDriver: computedHasDriver,
+              hasAdvertiser: computedHasAdvertiser,
+            });
+          } else {
             setExistingHats({
               hasOwner: computedHasOwner,
               hasDriver: computedHasDriver,
@@ -555,16 +623,17 @@ function GuidedOnboardingInner() {
             ? safeNext
             : intentCard.route
           : selectedIntent === 'owner' &&
-              (existingHats.hasOwner || normalizedRealRole === 'owner')
+              (existingHats.hasOwner ||
+                normalizedRealRole === 'owner' ||
+                normalizedRealRole === 'admin' ||
+                normalizedRealRole === 'super_admin')
             ? '/workspace/owner'
-            : selectedIntent === 'driver' && existingHats.hasDriver
+            : selectedIntent === 'driver' &&
+                (existingHats.hasDriver || normalizedRealRole === 'driver')
               ? '/workspace/driver'
               : selectedIntent === 'advertiser' &&
                   (existingHats.hasAdvertiser ||
-                    normalizedRealRole === 'advertiser' ||
-                    normalizedRealRole === 'owner' ||
-                    normalizedRealRole === 'admin' ||
-                    normalizedRealRole === 'super_admin')
+                    normalizedRealRole === 'advertiser')
                 ? '/workspace/advertiser'
                 : intentCard.route;
       if (targetRoute.startsWith('/onboarding?')) {
@@ -1008,6 +1077,14 @@ function GuidedOnboardingInner() {
                       : card.id === 'advertiser'
                         ? '/workspace/advertiser'
                         : null;
+                const workspaceCtaLabel =
+                  card.id === 'owner'
+                    ? 'Open My Business'
+                    : card.id === 'driver'
+                      ? 'Open Driver Console'
+                      : card.id === 'advertiser'
+                        ? 'Open Advertiser Desk'
+                        : 'Open Workspace';
 
                 return (
                   <div
@@ -1063,14 +1140,14 @@ function GuidedOnboardingInner() {
                       {isHatActive && workspaceUrl && (
                         <div className="mt-2 pt-2 border-t border-[var(--ps-border)] flex items-center justify-between">
                           <span className="text-[10px] text-[var(--ps-text-muted)] font-medium">
-                            Already unlocked
+                            Role unlocked
                           </span>
                           <Link
                             href={workspaceUrl}
                             onClick={(e) => e.stopPropagation()}
                             className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
                           >
-                            <span>Open Workspace</span>
+                            <span>{workspaceCtaLabel}</span>
                             <ArrowRight className="h-3 w-3" />
                           </Link>
                         </div>

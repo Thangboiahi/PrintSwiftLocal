@@ -2261,7 +2261,7 @@ export async function runV40CompleteDemoSeed(
         ownerPhone: spec.phone,
         hubId,
         title: 'Lamka QuickPrint & Bindery',
-        category: 'Services',
+        category: 'service',
         subcategory: 'Printing & Digital Desk',
         listingVertical: 'print_digital',
         rootKey: 'print_digital',
@@ -2277,6 +2277,11 @@ export async function runV40CompleteDemoSeed(
         galleryImages: ['https://picsum.photos/seed/lamka-quickprint/960/640'],
         youtubeUrls: [SAMPLE_YT.print],
         paidUntil,
+        featureConfig: {
+          print_order: true,
+          pick_n_drop: true,
+          enquiries: true,
+        },
         customTags: ['print', 'xerox', 'binding', 'pick-n-drop'],
       },
       warnings

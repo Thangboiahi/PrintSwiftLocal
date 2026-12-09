@@ -2,11 +2,14 @@
 
 import { getDisplayRoleLabel } from '@/lib/roles';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Archive,
   ArrowUp,
+  ArrowUpRight,
   BarChart3,
   Building2,
   Calendar,
@@ -20,6 +23,7 @@ import {
   Home,
   Inbox,
   Layers,
+  Lock,
   MapPin,
   Megaphone,
   MessageSquare,
@@ -38,6 +42,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore, useAuth } from '@/lib/store';
+import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
@@ -76,7 +82,6 @@ import {
   validatePanoramaScene,
 } from '@/lib/rules';
 import {
-  generateCoverImageDataUri,
   generateEquirectangularPanoramaDataUri,
   generateProductImageDataUri,
 } from '@/lib/media-generator';
@@ -95,6 +100,7 @@ import {
   type WorkspaceNavGroup,
 } from '@/components/workspaces/shared/WorkspaceNavShell';
 import { BusinessAvailabilitySwitch } from '@/components/workspaces/shared/BusinessAvailabilitySwitch';
+import { useEntitlements } from '@/lib/subscriptions/entitlements';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import {
   leaveStaffAssignment,
@@ -274,6 +280,7 @@ export default function OwnerStaffWorkspace({
   forcedRole,
   initialListingId,
 }: OwnerStaffWorkspaceProps) {
+  const isMounted = useHydrated();
   const { confirm: confirmDialogAction, dialog: confirmDialogNode } =
     useConfirmDialogState();
   const {
@@ -306,8 +313,6 @@ export default function OwnerStaffWorkspace({
   const [supabaseOwnerListings, setSupabaseOwnerListings] = useState<Listing[]>(
     []
   );
-  const [isCreatingSupabaseListing, setIsCreatingSupabaseListing] =
-    useState(false);
 
   const effectiveRole =
     forcedRole ||
@@ -839,6 +844,10 @@ export default function OwnerStaffWorkspace({
       setIsPropertyModalOpen(true);
       return;
     }
+    if (isAtStorefrontCap && !isStaffMode) {
+      setIsStorefrontCapModalOpen(true);
+      return;
+    }
     setEditingListing(null);
     setCreateModalDefaultVertical('general');
     setIsCreatingModalOpen(true);
@@ -1000,85 +1009,16 @@ export default function OwnerStaffWorkspace({
     }
   };
 
-  // Create New Listing draft in Supabase (PostgreSQL assigns authoritative UUID)
-  const handleCreateNewListingViaSupabase = async () => { setEditorError(null); setEditingListing(null); setCreateModalDefaultVertical('general'); setIsCreatingModalOpen(true); if (Boolean(true)) return;
-    setIsCreatingSupabaseListing(true);
-    const draftId = '';
-    const placeholderDraft: Listing = {
-      id: draftId,
-      title: `New Churachandpur Listing (${new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      })})`,
-      category: 'business',
-      subcategory: 'Local Retail & Services',
-      status: 'draft',
-      verificationStatus: 'unverified_sample',
-      description:
-        'Draft listing initialized via Supabase createListing service.',
-      shortDescription: 'Draft listing created from Owner Workspace.',
-      locality: 'New Lamka',
-      address: 'Tedim Road, New Lamka, Churachandpur',
-      coordinates: { lat: 24.3335, lng: 93.6978 },
-      contactPhone: '+91 98620 00000',
-      contactEmail: authUser?.email || currentUser.email,
-      coverImage: generateCoverImageDataUri(
-        'New Listing Draft',
-        'business',
-        'New Lamka',
-        1
-      ),
-      galleryImages: [],
-      ownerId: effectiveOwnerId,
-      ownerName: authUser?.email || currentUser.name,
-      assignedStaffIds: [],
-      createdAt: new Date().toISOString().slice(0, 10),
-      updatedAt: new Date().toISOString(),
-      isFeaturedDemo: false,
-      rating: 4.5,
-      reviewCount: 0,
-      viewsCount: 0,
-      mapImpressionsCount: 0,
-      detailVisitsCount: 0,
-      directionClicksCount: 0,
-      followsCount: 0,
-      enquiriesCount: 0,
-      versionHistory: [],
-      businessDetails: {
-        subcategory: 'Local Retail & Services',
-        openingHours: 'Mon–Sat: 09:00 AM – 07:00 PM',
-        priceRange: '₹₹',
-        deliveryInfo: 'Local delivery available in Churachandpur',
-        establishedYear: 2026,
-        highlights: ['Owner Workspace Draft'],
-        catalogue: [],
-      },
-    };
-
-    try {
-      const created = await createListing(placeholderDraft, effectiveOwnerId);
-      saveListing(created, 'draft');
-      setSupabaseOwnerListings((prev) => [
-        created,
-        ...prev.filter((item) => item.id !== created.id),
-      ]);
-      setActiveTab('listings');
-      setEditingListing(created);
-      setStatusBanner({
-        type: 'success',
-        text: `Created new draft listing "${created.title}" under owner ID ${effectiveOwnerId}.`,
-      });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Failed to create new draft listing in Supabase.',
-      });
-    } finally {
-      setIsCreatingSupabaseListing(false);
+  // Create New Listing draft in Supabase (gated by active storefront cap)
+  const handleCreateNewListingViaSupabase = () => {
+    setEditorError(null);
+    if (isAtStorefrontCap && !isStaffMode) {
+      setIsStorefrontCapModalOpen(true);
+      return;
     }
+    setEditingListing(null);
+    setCreateModalDefaultVertical('general');
+    setIsCreatingModalOpen(true);
   };
 
   const handleDeleteListingViaSupabase = useCallback(
@@ -1551,6 +1491,127 @@ export default function OwnerStaffWorkspace({
   const { entitlements, can: canUseFeature } = useEffectiveEntitlements(
     entitlementOwnerId,
     entitlementListingId
+  );
+  const { entitlements: v15bOwnerEntitlements } = useEntitlements(
+    entitlementOwnerId,
+    entitlementListingId
+  );
+
+  const isPrivilegedOwnerBypass = Boolean(
+    entitlements?.is_super_admin_bypass ||
+      v15bOwnerEntitlements.is_super_admin_bypass ||
+      ['super_admin', 'admin', 'hub_manager'].includes(
+        String(syncedAuthRole || '').toLowerCase()
+      )
+  );
+
+  const [ownerQuotaSummary, setOwnerQuotaSummary] = useState<{
+    usedStorefronts: number;
+    maxStorefronts: number | null;
+    basePlanName: string;
+    activeAddOns: string[];
+  } | null>(null);
+  const [isStorefrontCapModalOpen, setIsStorefrontCapModalOpen] =
+    useState(false);
+  useModalLock(isStorefrontCapModalOpen);
+
+  useEffect(() => {
+    if (!isStorefrontCapModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsStorefrontCapModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isStorefrontCapModalOpen]);
+
+  const loadOwnerQuotaSummaryNow = useCallback(async () => {
+    if (!entitlementOwnerId || !isUuid(entitlementOwnerId) || !isSupabaseConfigured()) {
+      return;
+    }
+    try {
+      const { data, error } = await supabase.rpc('get_owner_workspace_summary', {
+        p_target_owner_id: entitlementOwnerId,
+      });
+      if (error || !data || typeof data !== 'object') return;
+      const rec = data as Record<string, unknown>;
+      const quotas = (rec.quota_usage || rec.quotas || {}) as Record<
+        string,
+        unknown
+      >;
+      const permQ = (quotas.listings ||
+        quotas.permanent_listings ||
+        {}) as Record<string, unknown>;
+      const activeSub = (rec.active_subscription ||
+        rec.plan ||
+        {}) as Record<string, unknown>;
+      const addOnsRaw = Array.isArray(rec.active_addons)
+        ? (rec.active_addons as Array<Record<string, unknown>>)
+        : [];
+      const rawLimit = permQ.limit ?? permQ.max;
+      setOwnerQuotaSummary({
+        usedStorefronts: Number(permQ.used ?? 0),
+        maxStorefronts:
+          rawLimit === null || rawLimit === undefined
+            ? isPrivilegedOwnerBypass
+              ? null
+              : v15bOwnerEntitlements.max_listings ?? 1
+            : Number(rawLimit),
+        basePlanName: String(
+          activeSub.plan_name ||
+            activeSub.name ||
+            (isPrivilegedOwnerBypass ? 'Admin Override' : 'Default Free Tier')
+        ),
+        activeAddOns: addOnsRaw
+          .map((a) => String(a.plan_name || a.name || a.plan_slug || a.slug || ''))
+          .filter(Boolean),
+      });
+    } catch {
+      // Fallback computed from accessibleListings + entitlements
+    }
+  }, [
+    entitlementOwnerId,
+    isPrivilegedOwnerBypass,
+    v15bOwnerEntitlements.max_listings,
+  ]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadOwnerQuotaSummaryNow();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadOwnerQuotaSummaryNow]);
+
+  const fallbackPermanentStorefrontCount = useMemo(
+    () =>
+      accessibleListings.filter(
+        (l) =>
+          l.category !== 'real_estate' &&
+          l.listing_vertical !== 'real_estate' &&
+          l.root_key !== 'real_estate' &&
+          l.lifecycle_status !== 'plan_paused' &&
+          l.lifecycle_status !== 'stale_paused' &&
+          l.status !== 'archived'
+      ).length,
+    [accessibleListings]
+  );
+
+  const ownerUsedStorefronts =
+    ownerQuotaSummary?.usedStorefronts ?? fallbackPermanentStorefrontCount;
+  const ownerMaxStorefronts: number | null = isPrivilegedOwnerBypass
+    ? null
+    : ownerQuotaSummary
+      ? ownerQuotaSummary.maxStorefronts
+      : v15bOwnerEntitlements.max_listings;
+  const ownerActivePlanName =
+    ownerQuotaSummary?.basePlanName ||
+    (isPrivilegedOwnerBypass ? 'Admin Override' : 'Default Free Tier');
+  const ownerActiveAddOns = ownerQuotaSummary?.activeAddOns || [];
+  const isAtStorefrontCap = Boolean(
+    !isPrivilegedOwnerBypass &&
+      ownerMaxStorefronts !== null &&
+      ownerUsedStorefronts >= ownerMaxStorefronts
   );
 
   const [planAutoVerifyEnabled, setPlanAutoVerifyEnabled] = useState(false);
@@ -2054,17 +2115,12 @@ export default function OwnerStaffWorkspace({
     <div className="flex flex-col sm:flex-row lg:flex-col gap-1.5 w-full">
       <button
         type="button"
-        disabled={isCreatingSupabaseListing}
-        onClick={() => {
-          void handleCreateNewListingViaSupabase();
-        }}
+        onClick={handleCreateNewListingViaSupabase}
         data-testid="create-new-listing-btn"
-        className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
+        className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 cursor-pointer"
       >
         <Plus className="h-3.5 w-3.5 shrink-0" />
-        <span>
-          {isCreatingSupabaseListing ? 'Creating…' : '+ Add Business / Place'}
-        </span>
+        <span>Add Business / Place</span>
       </button>
       <button
         type="button"
@@ -2073,7 +2129,7 @@ export default function OwnerStaffWorkspace({
         className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
       >
         <Home className="h-3.5 w-3.5 shrink-0" />
-        <span>+ Post Property</span>
+        <span>Post Property</span>
       </button>
     </div>
   ) : undefined;
@@ -2088,7 +2144,7 @@ export default function OwnerStaffWorkspace({
           : activeTab;
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden px-3 sm:px-5 py-3">
+    <div className="w-full max-w-full overflow-x-clip px-3 sm:px-5 pt-3 sm:pt-4 pb-6">
       {/* Staff Plan Expired / Paused Graceful Notice */}
       {isStaffMode && isStaffDelegationPlanExpired && activeStaffAssignment && (
         <div
@@ -3359,6 +3415,10 @@ export default function OwnerStaffWorkspace({
         initialListing={editingListing}
         defaultVertical={createModalDefaultVertical}
         isStaffMode={isStaffMode}
+        activePlanName={ownerActivePlanName}
+        activeAddOns={ownerActiveAddOns}
+        usedStorefrontsCount={ownerUsedStorefronts}
+        maxStorefrontsCount={ownerMaxStorefronts}
         onClose={() => {
           setEditingListing(null);
           setIsCreatingModalOpen(false);
@@ -3369,6 +3429,7 @@ export default function OwnerStaffWorkspace({
           try {
             const refreshed = await fetchListings(effectiveOwnerId);
             setSupabaseOwnerListings(refreshed);
+            void loadOwnerQuotaSummaryNow();
           } catch {
             // Non-blocking refresh
           }
@@ -3378,6 +3439,96 @@ export default function OwnerStaffWorkspace({
           });
         }}
       />
+
+      {isMounted &&
+        isStorefrontCapModalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setIsStorefrontCapModalOpen(false);
+              }
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="storefront-cap-dialog-title"
+              data-testid="storefront-cap-dialog"
+              className="w-full max-w-md rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-2xl space-y-4 text-[var(--ps-text)]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-300">
+                    <Lock className="h-5 w-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3
+                      id="storefront-cap-dialog-title"
+                      className="text-sm font-extrabold text-[var(--ps-text)]"
+                    >
+                      Storefront Limit Reached ({ownerUsedStorefronts} /{' '}
+                      {ownerMaxStorefronts ?? '∞'} used)
+                    </h3>
+                    <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
+                      Your active{' '}
+                      <strong className="text-[var(--ps-text)]">
+                        {ownerActivePlanName}
+                      </strong>{' '}
+                      covers {ownerMaxStorefronts} active business storefront
+                      {ownerMaxStorefronts === 1 ? '' : 's'}. Add an extra slot,
+                      upgrade your plan, or stage your next business as a Draft.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsStorefrontCapModalOpen(false)}
+                  aria-label="Close quota dialog"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <Link
+                  href="/pricing?focus=addons#addons"
+                  onClick={() => setIsStorefrontCapModalOpen(false)}
+                  data-testid="storefront-cap-stack-addon-link"
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-extrabold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95"
+                >
+                  <span>Stack +1 Extra Storefront (₹149/mo)</span>
+                  <ArrowUpRight className="h-4 w-4 shrink-0" />
+                </Link>
+                <Link
+                  href="/pricing"
+                  onClick={() => setIsStorefrontCapModalOpen(false)}
+                  data-testid="storefront-cap-upgrade-plan-link"
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+                >
+                  <span>Upgrade Base Plan → /pricing</span>
+                  <Crown className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                </Link>
+                <button
+                  type="button"
+                  data-testid="storefront-cap-save-draft-btn"
+                  onClick={() => {
+                    setIsStorefrontCapModalOpen(false);
+                    setEditingListing(null);
+                    setCreateModalDefaultVertical('general');
+                    setIsCreatingModalOpen(true);
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 text-xs font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                >
+                  <span>Save as Draft Only</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* DEDICATED 3-STEP REAL ESTATE PROPERTY WIZARD MODAL */}
       <PropertyEditorModal

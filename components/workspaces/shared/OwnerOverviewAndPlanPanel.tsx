@@ -28,11 +28,16 @@ import {
 } from '@/lib/monetization/pay-per';
 import { isUuid } from '@/lib/payments/types';
 import {
+  LISTING_VERTICAL_LABELS,
+  useEntitlements,
+} from '@/lib/subscriptions/entitlements';
+import {
   SUBSCRIPTION_FEATURE_CATALOG,
   type SubscriptionFeatureKey,
 } from '@/lib/subscriptions/feature-catalog';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import type { ListingVertical } from '@/lib/verticals/types';
 
 export interface WorkspacePlanCandidate {
   id: string;
@@ -222,6 +227,10 @@ export function OwnerOverviewAndPlanPanel({
     hasAnySuperAdminOverride,
     loading: entitlementsLoading,
   } = useEffectiveEntitlements(targetOwnerId, activeListingId || null);
+  const { entitlements: v15bEntitlements } = useEntitlements(
+    targetOwnerId,
+    activeListingId || null
+  );
 
   const fallbackListingsUsed = fallbackCounts?.listingsUsed ?? 0;
   const fallbackMarketplaceUsed = fallbackCounts?.marketplaceUsed ?? 0;
@@ -1021,9 +1030,44 @@ export function OwnerOverviewAndPlanPanel({
 
   const activeSub = summary?.active_subscription;
   const activeAddonsList = summary?.active_addons || [];
+  const hasActivePaidPlan = Boolean(activeSub && !activeSub.is_default_free);
   const isTrialEligible = Boolean(
-    !isStaffMode && summary?.owner_profile.is_trial_eligible
+    !isStaffMode &&
+      !hasActivePaidPlan &&
+      summary?.owner_profile.is_trial_eligible
   );
+  const formattedPlanExpiryDate = useMemo(() => {
+    if (!activeSub || activeSub.is_default_free || !activeSub.ends_at) {
+      return null;
+    }
+    const ts = Date.parse(activeSub.ends_at);
+    if (!Number.isFinite(ts)) return null;
+    return new Date(ts).toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  }, [activeSub]);
+  const showRenewEarlyCta = Boolean(
+    !isStaffMode &&
+      hasActivePaidPlan &&
+      typeof activeSub?.days_remaining === 'number' &&
+      activeSub.days_remaining <= 7
+  );
+  const unlockedVerticalBadges = useMemo(() => {
+    const roots = v15bEntitlements.allowed_root_keys || [];
+    const types = v15bEntitlements.allowed_listing_types || [];
+    if (v15bEntitlements.is_super_admin_bypass || roots.includes('*')) {
+      return (Object.keys(LISTING_VERTICAL_LABELS) as ListingVertical[])
+        .filter((k) => k !== 'public_civic')
+        .map((k) => LISTING_VERTICAL_LABELS[k]);
+    }
+    const combined = Array.from(new Set([...roots, ...types])).filter(
+      (k): k is ListingVertical =>
+        k !== 'public_civic' && k in LISTING_VERTICAL_LABELS
+    );
+    return combined.map((k) => LISTING_VERTICAL_LABELS[k]);
+  }, [v15bEntitlements]);
   const bestTrialPlan = summary?.trial_eligible_plans[0] || null;
   const targetedVipPlans = summary?.targeted_vip_plans || [];
   const expiringItems = summary?.expiring_pay_per_items || [];
@@ -1334,6 +1378,9 @@ export function OwnerOverviewAndPlanPanel({
                         <span>
                           {activeSub.days_remaining} day
                           {activeSub.days_remaining === 1 ? '' : 's'} left
+                          {formattedPlanExpiryDate
+                            ? ` · Ends ${formattedPlanExpiryDate}`
+                            : ''}
                         </span>
                       </span>
                     )}
@@ -1384,18 +1431,63 @@ export function OwnerOverviewAndPlanPanel({
                     </button>
                   )}
 
+                  {showRenewEarlyCta && (
+                    <Link
+                      href={
+                        activeSub?.plan_slug
+                          ? `/pricing?plan=${encodeURIComponent(activeSub.plan_slug)}`
+                          : '/pricing'
+                      }
+                      data-testid="owner-renew-early-link"
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 px-3 text-xs font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 transition-colors"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                      <span>Renew Early</span>
+                    </Link>
+                  )}
+
+                  <Link
+                    href="/pricing?focus=addons#addons"
+                    data-testid="owner-header-stack-addon-link"
+                    className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors"
+                  >
+                    <span>+ Stack Add-On</span>
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                  </Link>
+
                   <Link
                     href="/pricing"
                     data-testid="owner-explore-plans-link"
                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white shadow-2xs hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 transition-colors"
                   >
                     <Crown className="h-3.5 w-3.5 shrink-0" />
-                    <span>Manage / Upgrade Plan</span>
+                    <span>Upgrade / Switch Plan</span>
                     <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                   </Link>
                 </div>
               )}
             </div>
+
+            {/* Unlocked Business Types + Key Perks Strip */}
+            {unlockedVerticalBadges.length > 0 && (
+              <div
+                data-testid="owner-unlocked-verticals-strip"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] mr-1">
+                  Unlocked Business Types ({unlockedVerticalBadges.length}):
+                </span>
+                {unlockedVerticalBadges.map((vLabel) => (
+                  <span
+                    key={vLabel}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--ps-text)]"
+                  >
+                    <Building2 className="h-2.5 w-2.5 text-[var(--ps-accent)] shrink-0" />
+                    <span>{vLabel}</span>
+                  </span>
+                ))}
+              </div>
+            )}
 
             {/* Nested List of Active Stackable Add-Ons & VIP Custom Overrides */}
             <div
@@ -1691,7 +1783,9 @@ export function OwnerOverviewAndPlanPanel({
                       onClick={() => onNavigateToSection('plans_subscription')}
                       className="font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
                     >
-                      View Plans &amp; Trials →
+                      {hasActivePaidPlan
+                        ? 'View Plans →'
+                        : 'View Plans & Trials →'}
                     </button>
                   )}
                 </div>

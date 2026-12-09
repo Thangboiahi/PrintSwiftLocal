@@ -915,7 +915,7 @@ export function OwnerListingsPortfolioPanel({
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>+ Add Business / Place</span>
+                  <span>Add Business / Place</span>
                 </button>
                 <button
                   type="button"
@@ -930,7 +930,7 @@ export function OwnerListingsPortfolioPanel({
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
                 >
                   <Home className="h-3.5 w-3.5" />
-                  <span>+ Post Property</span>
+                  <span>Post Property</span>
                 </button>
               </>
             )}
@@ -1095,7 +1095,7 @@ export function OwnerListingsPortfolioPanel({
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                 >
                   <Home className="h-4 w-4" />
-                  <span>+ Post Property</span>
+                  <span>Post Property</span>
                 </button>
               ) : (
                 <button
@@ -1104,7 +1104,7 @@ export function OwnerListingsPortfolioPanel({
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>+ Add Business / Place</span>
+                  <span>Add Business / Place</span>
                 </button>
               )}
             </div>

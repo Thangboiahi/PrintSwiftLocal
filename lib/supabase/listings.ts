@@ -400,9 +400,12 @@ function mapListingToRow(
   };
 }
 
+const OWNER_OR_FULL_LISTING_SELECT_FIELDS =
+  'id, owner_id, owner_name, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, is_unclaimed, claim_status, lifecycle_status, payment_mode, payment_refund_policy, paid_until, is_verified, verification_status, logo_url, whatsapp, opening_hours, daywise_hours, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, booking_mode, booking_enabled, panoramas_360, boundary_geojson, feature_config, is_primary_free_listing, official_asset_type, attached_hub_ids, title, category, subcategory, price, thumbnail_url, status, short_description, description, locality, address, contact_phone, contact_email, coordinates, lat, lng, cover_image, gallery_images, youtube_urls, real_estate_details, business_details, service_details, public_place_details, sports_details, rating, review_count, created_at, updated_at';
+
 /**
- * Phase 50-B: Fetches brief listings from the Supabase `listings` table using partial field selection
- * and `.range(offset, offset + limit - 1)` pagination.
+ * Phase 50-B / v40-L1: Fetches full listings from the Supabase `listings` table
+ * with resilient schema fallback and retains owner-paused rows when queried by ownerId.
  */
 export async function fetchListings(
   ownerId?: string,
@@ -421,7 +424,7 @@ export async function fetchListings(
 
   let query = supabase
     .from('listings')
-    .select('id, title, category, price, lat, lng, cover_image, logo_url, status, created_at')
+    .select(OWNER_OR_FULL_LISTING_SELECT_FIELDS)
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
 
@@ -439,7 +442,7 @@ export async function fetchListings(
     let fallbackQuery = supabase
       .from('listings')
       .select(
-        'id, title, category, subcategory, locality, lat, lng, coordinates, cover_image, status, created_at, owner_id, owner_name, rating, real_estate_details'
+        'id, owner_id, owner_name, hub_id, category_id, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, is_verified, verification_status, logo_url, whatsapp, opening_hours, booking_mode, booking_enabled, feature_config, is_primary_free_listing, title, category, subcategory, price, status, short_description, description, locality, address, contact_phone, contact_email, coordinates, lat, lng, cover_image, gallery_images, real_estate_details, business_details, service_details, rating, review_count, created_at, updated_at'
       )
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
@@ -459,7 +462,11 @@ export async function fetchListings(
   const baseItems = Array.isArray(rawRows)
     ? (rawRows as SupabaseListingRow[])
         .map(mapRowToListing)
-        .filter((item) => !item.lifecycle_status || item.lifecycle_status === 'active')
+        .filter((item) =>
+          ownerId
+            ? true
+            : !item.lifecycle_status || item.lifecycle_status === 'active'
+        )
     : [];
 
   const combinedItems = hideSamples

@@ -148,6 +148,10 @@ export interface ListingEditorModalProps {
   defaultHubId?: string | null;
   defaultVertical?: ListingVertical;
   isStaffMode?: boolean;
+  activePlanName?: string;
+  activeAddOns?: string[];
+  usedStorefrontsCount?: number;
+  maxStorefrontsCount?: number | null;
   onClose: () => void;
   onSaved?: (
     savedListingId: string,
@@ -429,6 +433,10 @@ export function ListingEditorModal({
   defaultHubId,
   defaultVertical = 'general',
   isStaffMode = false,
+  activePlanName,
+  activeAddOns,
+  usedStorefrontsCount,
+  maxStorefrontsCount,
   onClose,
   onSaved,
 }: ListingEditorModalProps) {
@@ -561,27 +569,94 @@ export function ListingEditorModal({
     )
   );
 
+  const [lockedVerticalNotice, setLockedVerticalNotice] = useState<string | null>(
+    null
+  );
+  const [workspaceQuotaSummary, setWorkspaceQuotaSummary] = useState<{
+    usedStorefronts: number;
+    maxStorefronts: number | null;
+    basePlanName: string;
+    activeAddOns: string[];
+  } | null>(null);
+
+  const isVerticalEntitled = useCallback(
+    (v: ListingVertical): boolean => {
+      if (
+        isSuperAdmin ||
+        isPrivilegedOfficialRole ||
+        v15bEntitlements.is_super_admin_bypass
+      ) {
+        return v !== 'public_civic' || isPrivilegedOfficialRole;
+      }
+      if (v === 'public_civic') return false;
+      if (v === 'general') return true;
+      const rootKeys = v15bEntitlements.allowed_root_keys || [];
+      if (rootKeys.includes('*')) return true;
+      return (
+        rootKeys.includes(v) ||
+        (v15bEntitlements.allowed_listing_types || []).includes(v)
+      );
+    },
+    [
+      isSuperAdmin,
+      isPrivilegedOfficialRole,
+      v15bEntitlements.is_super_admin_bypass,
+      v15bEntitlements.allowed_root_keys,
+      v15bEntitlements.allowed_listing_types,
+    ]
+  );
+
   const ownerPlanTierLabel = useMemo(() => {
     if (isPrivilegedOfficialRole || v15bEntitlements.is_super_admin_bypass) {
       return 'Admin Override';
     }
+    const rpcName = workspaceQuotaSummary?.basePlanName?.trim();
+    if (rpcName) return rpcName;
+    const propName = activePlanName?.trim();
+    if (propName) return propName;
     if (
       v15bEntitlements.has_active_subscription &&
       !v15bEntitlements.is_free_baseline
     ) {
-      if (
-        (v15bEntitlements.max_gallery_photos !== null &&
-          v15bEntitlements.max_gallery_photos >= 12) ||
-        (v15bEntitlements.max_listings !== null &&
-          v15bEntitlements.max_listings > 5) ||
-        vertical === 'real_estate'
-      ) {
-        return 'Pro Plan';
-      }
-      return 'Starter Plan';
+      return 'Active Paid Plan';
     }
-    return 'Free Tier';
-  }, [isPrivilegedOfficialRole, v15bEntitlements, vertical]);
+    return 'Default Free Tier';
+  }, [
+    isPrivilegedOfficialRole,
+    v15bEntitlements.is_super_admin_bypass,
+    v15bEntitlements.has_active_subscription,
+    v15bEntitlements.is_free_baseline,
+    workspaceQuotaSummary?.basePlanName,
+    activePlanName,
+  ]);
+
+  const resolvedUsedStorefronts =
+    workspaceQuotaSummary?.usedStorefronts ??
+    (typeof usedStorefrontsCount === 'number' ? usedStorefrontsCount : 0);
+
+  const resolvedMaxStorefronts: number | null =
+    isPrivilegedOfficialRole || v15bEntitlements.is_super_admin_bypass
+      ? null
+      : workspaceQuotaSummary
+        ? workspaceQuotaSummary.maxStorefronts
+        : maxStorefrontsCount !== undefined
+          ? maxStorefrontsCount
+          : v15bEntitlements.max_listings;
+
+  const resolvedActiveAddOns = useMemo(() => {
+    if (workspaceQuotaSummary && workspaceQuotaSummary.activeAddOns.length > 0) {
+      return workspaceQuotaSummary.activeAddOns;
+    }
+    return Array.isArray(activeAddOns) ? activeAddOns.filter(Boolean) : [];
+  }, [workspaceQuotaSummary, activeAddOns]);
+
+  const isAtStorefrontCreateCap = Boolean(
+    mode === 'create' &&
+      !isPrivilegedOfficialRole &&
+      !isStaffMode &&
+      resolvedMaxStorefronts !== null &&
+      resolvedUsedStorefronts >= resolvedMaxStorefronts
+  );
 
   const maxMediaQuota = useMemo(() => {
     if (isPrivilegedOfficialRole || v15bEntitlements.is_super_admin_bypass) {
@@ -731,12 +806,6 @@ export function ListingEditorModal({
       Boolean(initialListing?.booking_enabled)
     )
   );
-  const [workspaceQuotaSummary, setWorkspaceQuotaSummary] = useState<{
-    usedStorefronts: number;
-    maxStorefronts: number | null;
-    basePlanName: string;
-    activeAddOns: string[];
-  } | null>(null);
   const [mediaDraft, setMediaDraft] = useState<ListingMediaDraft>({
     logo: null,
     cover: null,
@@ -841,29 +910,51 @@ export function ListingEditorModal({
     let active = true;
     queueMicrotask(() => {
       void supabase
-        .rpc('get_owner_workspace_summary', { p_user_id: entitlementOwnerId })
+        .rpc('get_owner_workspace_summary', {
+          p_target_owner_id: entitlementOwnerId,
+        })
         .then(({ data }) => {
           if (!active || !data || typeof data !== 'object') return;
           const rec = data as Record<string, unknown>;
-          const quotas = (rec.quotas || {}) as Record<string, unknown>;
-          const permQ = (quotas.permanent_listings ||
-            quotas.listings ||
+          const quotaUsage = (rec.quota_usage || rec.quotas || {}) as Record<
+            string,
+            unknown
+          >;
+          const listingsQuota = (quotaUsage.listings ||
+            quotaUsage.permanent_listings ||
             {}) as Record<string, unknown>;
-          const planObj = (rec.plan || {}) as Record<string, unknown>;
+          const activeSub = (rec.active_subscription ||
+            rec.plan ||
+            {}) as Record<string, unknown>;
           const addOnsRaw = Array.isArray(rec.active_addons)
             ? (rec.active_addons as Array<Record<string, unknown>>)
             : [];
+          const rawLimit =
+            listingsQuota.limit !== undefined
+              ? listingsQuota.limit
+              : listingsQuota.max;
+          const parsedLimit =
+            rawLimit === null || rawLimit === undefined
+              ? isPrivilegedOfficialRole
+                ? null
+                : maxStorefrontsCount !== undefined
+                  ? maxStorefrontsCount
+                  : v15bEntitlements.max_listings
+              : Number(rawLimit);
+          const resolvedName = String(
+            activeSub.plan_name ||
+              activeSub.name ||
+              activePlanName ||
+              'Default Free Tier'
+          ).trim();
           setWorkspaceQuotaSummary({
-            usedStorefronts: Number(permQ.used ?? 0),
-            maxStorefronts:
-              permQ.max === null || permQ.max === undefined
-                ? isPrivilegedOfficialRole
-                  ? null
-                  : 1
-                : Number(permQ.max),
-            basePlanName: String(planObj.name || ownerPlanTierLabel),
+            usedStorefronts: Number(
+              listingsQuota.used ?? usedStorefrontsCount ?? 0
+            ),
+            maxStorefronts: parsedLimit,
+            basePlanName: resolvedName || 'Default Free Tier',
             activeAddOns: addOnsRaw
-              .map((a) => String(a.name || a.slug || ''))
+              .map((a) => String(a.plan_name || a.name || a.slug || '').trim())
               .filter(Boolean),
           });
         });
@@ -871,7 +962,15 @@ export function ListingEditorModal({
     return () => {
       active = false;
     };
-  }, [isOpen, entitlementOwnerId, isPrivilegedOfficialRole, ownerPlanTierLabel]);
+  }, [
+    isOpen,
+    entitlementOwnerId,
+    isPrivilegedOfficialRole,
+    activePlanName,
+    usedStorefrontsCount,
+    maxStorefrontsCount,
+    v15bEntitlements.max_listings,
+  ]);
 
   // Load current user's own pending_review listing categories so they remain selectable
   useEffect(() => {
@@ -1369,8 +1468,29 @@ export function ListingEditorModal({
     onClose();
   }, [clearSessionDraft, mediaDraft, onClose]);
 
+  const isEditVerticalLocked = Boolean(
+    mode === 'edit' &&
+      !isPrivilegedOfficialRole &&
+      !isStaffMode &&
+      !isVerticalEntitled(vertical)
+  );
+
   const handleSwitchVertical = (nextVal: string) => {
     const nextVertical = nextVal as ListingVertical;
+    if (isEditVerticalLocked && nextVertical !== vertical) {
+      setLockedVerticalNotice(
+        'This storefront keeps its saved business type while paid tools are paused until renewed.'
+      );
+      return;
+    }
+    if (!isVerticalEntitled(nextVertical)) {
+      const targetMeta = VERTICAL_OPTIONS.find((v) => v.value === nextVertical);
+      setLockedVerticalNotice(
+        `${targetMeta?.label || 'This business type'} is not included in your current ${ownerPlanTierLabel}. Upgrade or choose a matching plan to unlock it.`
+      );
+      return;
+    }
+    setLockedVerticalNotice(null);
     setVertical(nextVertical);
     setCategoryId(null);
     setFeatureConfig((prev) => ({
@@ -1837,7 +1957,7 @@ export function ListingEditorModal({
     else setActiveStep('core');
   };
 
-  const validateBeforeConfirm = (): string | null => {
+  const validateBeforeConfirm = (targetStatus?: ListingStatus): string | null => {
     if (!title.trim() || title.trim().length < 3) {
       return 'Please enter a valid listing title (minimum 3 characters).';
     }
@@ -1853,11 +1973,33 @@ export function ListingEditorModal({
     if (vertical === 'public_civic' && !isPrivilegedOfficialRole) {
       return 'Only Hub Managers or Super-Admins can create or edit Public Civic records.';
     }
+    if (
+      mode === 'create' &&
+      targetStatus !== 'draft' &&
+      !isVerticalEntitled(vertical)
+    ) {
+      return 'Your current plan does not cover this business type. Switch to an included business type or upgrade your plan.';
+    }
+    if (targetStatus !== 'draft' && isAtStorefrontCreateCap) {
+      return `Storefront limit reached (${resolvedUsedStorefronts} / ${resolvedMaxStorefronts} used). Stack +1 Extra Storefront, upgrade your plan, or save this listing as a Draft.`;
+    }
+    if (mediaDraft.gallery.length > maxMediaQuota) {
+      return `Gallery photo limit exceeded (${mediaDraft.gallery.length} / ${maxMediaQuota} allowed on ${ownerPlanTierLabel}). Remove extra photos or upgrade.`;
+    }
+    if ((mediaDraft.panoramas360 || []).length > max360Quota) {
+      return `360° view limit exceeded (${(mediaDraft.panoramas360 || []).length} / ${max360Quota} allowed on ${ownerPlanTierLabel}). Remove extra views or upgrade.`;
+    }
+    if (
+      maxYoutubeVideosQuota !== null &&
+      youtubeUrls.length > maxYoutubeVideosQuota
+    ) {
+      return `YouTube video limit exceeded (${youtubeUrls.length} / ${maxYoutubeVideosQuota} allowed on ${ownerPlanTierLabel}). Remove extra videos or upgrade.`;
+    }
     const unnamedPano = (mediaDraft.panoramas360 || []).find(
       (v) => !v.label || !v.label.trim()
     );
     if (unnamedPano) {
-      return 'Please enter a Custom View Name for every 360° panorama view in Step 3.';
+      return 'Please enter a Custom View Name for every 360° panorama view in Step 4.';
     }
     return null;
   };
@@ -1990,10 +2132,14 @@ export function ListingEditorModal({
   }, [title, initialListing?.title]);
 
   const requestConfirmSubmit = (targetStatus: ListingStatus) => {
-    const err = validateBeforeConfirm();
+    const err = validateBeforeConfirm(targetStatus);
     if (err) {
       setErrorBanner(err);
-      if (err.includes('360°')) {
+      if (
+        err.includes('360°') ||
+        err.includes('Gallery photo') ||
+        err.includes('YouTube video')
+      ) {
         setActiveStep('media_hours');
       } else {
         setActiveStep('core');
@@ -2025,7 +2171,14 @@ export function ListingEditorModal({
             .join(', ')}`
         : '';
 
-    if (mode === 'create') {
+    if (targetStatus === 'draft') {
+      setConfirmAction({
+        targetStatus: 'draft',
+        title: 'Save Listing as Draft?',
+        description: `"${cleanPreviewTitle}" will be saved in Draft status in ${hubSummary} without going live. You can submit it once you expand your storefront quota.`,
+        confirmLabel: 'Save as Draft',
+      });
+    } else if (mode === 'create') {
       setConfirmAction({
         targetStatus,
         title:
@@ -2768,49 +2921,67 @@ export function ListingEditorModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
                     <Sparkles className="w-3 h-3" />
-                    Storefronts:{' '}
-                    {workspaceQuotaSummary
-                      ? `${workspaceQuotaSummary.usedStorefronts} / ${
-                          workspaceQuotaSummary.maxStorefronts === null
-                            ? '∞'
-                            : workspaceQuotaSummary.maxStorefronts
-                        } used`
-                      : isPrivilegedOfficialRole ||
-                          v15bEntitlements.is_super_admin_bypass ||
-                          v15bEntitlements.max_listings === null
-                        ? 'Unlimited'
-                        : `0 / ${v15bEntitlements.max_listings} max`}
+                    {resolvedMaxStorefronts === null
+                      ? `Storefronts: ${resolvedUsedStorefronts} / Unlimited`
+                      : `Storefronts: ${resolvedUsedStorefronts} / ${resolvedMaxStorefronts} used`}
                   </span>
                   <span className="text-[11px] text-[var(--ps-text-muted)]">
                     <strong className="text-[var(--ps-text)]">
-                      {workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel}
+                      {ownerPlanTierLabel}
                     </strong>
-                    {workspaceQuotaSummary &&
-                    workspaceQuotaSummary.activeAddOns.length > 0
-                      ? ` + ${workspaceQuotaSummary.activeAddOns.join(' + ')}`
+                    {resolvedActiveAddOns.length > 0
+                      ? ` + ${resolvedActiveAddOns.join(' + ')}`
                       : ''}
                   </span>
                 </div>
-                {mode === 'create' &&
-                  workspaceQuotaSummary &&
-                  workspaceQuotaSummary.maxStorefronts !== null &&
-                  workspaceQuotaSummary.usedStorefronts >=
-                    workspaceQuotaSummary.maxStorefronts &&
-                  !isPrivilegedOfficialRole && (
-                    <Link
-                      href="/pricing"
-                      className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200 hover:underline"
-                    >
-                      <span>
-                        Quota reached · Add +Storefront &amp; Staff Pack (₹149/mo) →
-                      </span>
-                    </Link>
-                  )}
+                {mode === 'create' && isAtStorefrontCreateCap && (
+                  <Link
+                    href="/pricing?focus=addons#addons"
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200 hover:underline"
+                  >
+                    <span>Stack +1 Extra Storefront →</span>
+                  </Link>
+                )}
               </div>
 
+              {isAtStorefrontCreateCap && (
+                <div
+                  data-testid="step1-storefront-cap-banner"
+                  className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-300" />
+                    <div className="min-w-0">
+                      <p className="font-extrabold text-amber-900 dark:text-amber-100">
+                        Storefront Limit Reached ({resolvedUsedStorefronts} /{' '}
+                        {resolvedMaxStorefronts} used)
+                      </p>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-200">
+                        Live submission is paused at your current cap. You can
+                        save this listing as a Draft or add another slot anytime.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Link
+                      href="/pricing?focus=addons#addons"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-[11px] font-extrabold text-[var(--ps-accent-fg)]"
+                    >
+                      <span>Stack +1 Extra Storefront</span>
+                    </Link>
+                    <Link
+                      href="/pricing"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-500/40 bg-[var(--ps-surface)] px-3 text-[11px] font-bold text-[var(--ps-text)]"
+                    >
+                      <span>Upgrade Plan →</span>
+                    </Link>
+                  </div>
+                </div>
+              )}
+
               <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 space-y-3.5">
-                {/* Quick 1-Tap Vertical Switcher Pills + CustomSelectModal (Owner / Admin only; locked in Staff mode) */}
-                {!isStaffMode && (
+                {/* Quick 1-Tap Vertical Switcher Pills (Owner / Admin only; locked in Staff mode or downgraded edit) */}
+                {!isStaffMode ? (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-[var(--ps-text)]">
@@ -2820,6 +2991,26 @@ export function ListingEditorModal({
                         You can mix hybrid modules in Step 2 (Feature Switchboard)
                       </span>
                     </div>
+                    {isEditVerticalLocked && (
+                      <div
+                        data-testid="edit-vertical-paused-notice"
+                        className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-200"
+                      >
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            🔒 Paid tools paused until renewed — saved business
+                            type is kept intact.
+                          </span>
+                        </span>
+                        <Link
+                          href="/pricing"
+                          className="font-extrabold text-[var(--ps-accent)] hover:underline"
+                        >
+                          Renew / Upgrade →
+                        </Link>
+                      </div>
+                    )}
                     <div
                       role="radiogroup"
                       aria-label="Listing Vertical Quick Switcher"
@@ -2827,49 +3018,68 @@ export function ListingEditorModal({
                     >
                       {selectableVerticals.map((v) => {
                         const active = vertical === v.value;
+                        const entitled = isVerticalEntitled(v.value);
+                        const lockedForSelection =
+                          !entitled ||
+                          (isEditVerticalLocked && v.value !== vertical);
                         return (
                           <button
                             key={v.value}
                             type="button"
                             role="radio"
                             aria-checked={active}
+                            aria-disabled={lockedForSelection}
                             data-testid={`vertical-pill-${v.value}`}
                             onClick={() => handleSwitchVertical(v.value)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                               active
                                 ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] border-transparent shadow-xs'
-                                : 'bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]'
+                                : lockedForSelection
+                                  ? 'bg-[var(--ps-bg)]/60 text-[var(--ps-text-muted)] border-dashed border-[var(--ps-border)] opacity-75 hover:border-amber-500/60'
+                                  : 'bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]'
                             }`}
                           >
-                            {v.label}
+                            <span>{v.label}</span>
+                            {!entitled && !active && (
+                              <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
+                                <Lock className="w-2.5 h-2.5" />
+                                <span>Upgrade</span>
+                              </span>
+                            )}
                           </button>
                         );
                       })}
                     </div>
+                    {lockedVerticalNotice && (
+                      <div
+                        data-testid="locked-vertical-callout"
+                        className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-200"
+                      >
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lockedVerticalNotice}</span>
+                        </span>
+                        <Link
+                          href="/pricing"
+                          className="font-extrabold text-[var(--ps-accent)] hover:underline"
+                        >
+                          View Plans →
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[var(--ps-text-muted)]">
+                      Business Type (Owner Locked)
+                    </span>
+                    <span className="font-extrabold text-[var(--ps-text)]">
+                      {activeVerticalMeta.label}
+                    </span>
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <CustomSelectModal
-                    label={
-                      isStaffMode
-                        ? 'Listing Vertical (Owner Locked)'
-                        : 'Listing Vertical Dropdown'
-                    }
-                    value={vertical}
-                    onChange={handleSwitchVertical}
-                    testId="listing-editor-vertical-select"
-                    disabled={
-                      isStaffMode ||
-                      (mode === 'edit' &&
-                        vertical === 'public_civic' &&
-                        !isPrivilegedOfficialRole)
-                    }
-                    options={selectableVerticals.map((v) => ({
-                      value: v.value,
-                      label: `${v.label} — ${v.description}`,
-                    }))}
-                  />
+                <div className="grid grid-cols-1 gap-3 pt-1">
                   <div className="space-y-1.5">
                     {scopedRootTaxonomy.permittedOptions.length > 0 ? (
                       <>
@@ -3029,18 +3239,6 @@ export function ListingEditorModal({
                         )}
                       </div>
                     )}
-
-                    <input
-                      type="text"
-                      value={subcategory}
-                      onChange={(e) => {
-                        setSubcategory(e.target.value);
-                        markDirty();
-                      }}
-                      placeholder="Display label / custom subcategory tag..."
-                      data-testid="listing-editor-custom-subcategory-input"
-                      className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--ps-bg)] border border-[var(--ps-border)] text-xs text-[var(--ps-text)] focus:outline-none focus:ring-1 focus:ring-[var(--ps-accent)]"
-                    />
                   </div>
                 </div>
 
@@ -3829,7 +4027,7 @@ export function ListingEditorModal({
                 </div>
                 {ownerPlanTierLabel !== 'Admin Override' && (
                   <Link
-                    href="/onboarding?track=business"
+                    href="/pricing"
                     className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
                   >
                     Upgrade Plan →
@@ -4025,32 +4223,58 @@ export function ListingEditorModal({
                 Save &amp; Next <ArrowRight className="w-3.5 h-3.5 shrink-0" />
               </button>
             ) : mode === 'create' ? (
-              <>
-                {isPrivilegedOfficialRole && (
+              isAtStorefrontCreateCap ? (
+                <>
+                  <Link
+                    href="/pricing"
+                    data-testid="listing-editor-cap-upgrade-link"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-200 text-xs font-bold whitespace-nowrap shrink-0"
+                  >
+                    <span>Upgrade Plan →</span>
+                  </Link>
                   <button
                     type="button"
                     disabled={isSubmitting}
-                    onClick={() => requestConfirmSubmit('published')}
-                    data-testid="listing-editor-publish-live-btn"
-                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    onClick={() => requestConfirmSubmit('draft')}
+                    data-testid="listing-editor-save-draft-submit-btn"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 shadow-xs"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Publish Live (Admin)</span>
-                    <span className="sm:hidden">Publish Live</span>
+                    <Save className="w-3.5 h-3.5 shrink-0" />
+                    <span>Save as Draft</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => requestConfirmSubmit('pending_verification')}
-                  data-testid="listing-editor-submit-verification-btn"
-                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 shadow-xs"
-                >
-                  <Send className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Submit for Verification</span>
-                  <span className="sm:hidden">Submit</span>
-                </button>
-              </>
+                </>
+              ) : (
+                <>
+                  {isPrivilegedOfficialRole && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => requestConfirmSubmit('published')}
+                      data-testid="listing-editor-publish-live-btn"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">
+                        Publish Live (Admin)
+                      </span>
+                      <span className="sm:hidden">Publish Live</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => requestConfirmSubmit('pending_verification')}
+                    data-testid="listing-editor-submit-verification-btn"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 shadow-xs"
+                  >
+                    <Send className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">
+                      Submit for Verification
+                    </span>
+                    <span className="sm:hidden">Submit</span>
+                  </button>
+                </>
+              )
             ) : (
               <button
                 type="button"

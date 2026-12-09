@@ -43,7 +43,9 @@ import {
 } from '@/components/ui/LocalityCombobox';
 import { SuggestLocalityModal } from '@/components/shared/SuggestLocalityModal';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { useModalLock } from '@/hooks/useModalLock';
+import { normalizeSubscribablePlanRoles } from '@/lib/auth/role-registry';
 import { useAuth } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { compressImageWithPreset } from '@/lib/media/image-compressor';
@@ -117,6 +119,7 @@ const TRACK_CONFIG: Record<
       | 'driver_onboarding'
       | 'advertiser_onboarding';
     workspaceHat: string;
+    workspaceLabel: string;
     kycDocs: KycDocRequirement[];
   }
 > = {
@@ -129,6 +132,7 @@ const TRACK_CONFIG: Record<
     icon: Store,
     referralType: 'partner_onboarding',
     workspaceHat: 'owner',
+    workspaceLabel: 'My Business',
     kycDocs: [
       {
         docType: 'gov_id',
@@ -159,6 +163,7 @@ const TRACK_CONFIG: Record<
     icon: Truck,
     referralType: 'driver_onboarding',
     workspaceHat: 'driver',
+    workspaceLabel: 'Driver Console',
     kycDocs: [
       {
         docType: 'gov_id',
@@ -196,6 +201,7 @@ const TRACK_CONFIG: Record<
     referralType: 'advertiser_onboarding',
     // v21a (P0-23): advertisers land on their own Advertiser Desk hat
     workspaceHat: 'advertiser',
+    workspaceLabel: 'Advertiser Desk',
     kycDocs: [
       {
         docType: 'gov_id',
@@ -301,11 +307,41 @@ function matchEligiblePndVehicleTier(
   return null;
 }
 
-function resolveTrackFromQuery(raw: string | null): OnboardingTrackId {
+const ALL_TRACK_IDS: OnboardingTrackId[] = [
+  'business_owner',
+  'driver',
+  'advertiser',
+];
+
+function parseOptionalTrackParam(raw: string | null): OnboardingTrackId | null {
   const norm = (raw || '').trim().toLowerCase();
+  if (!norm) return null;
   if (norm === 'driver' || norm === 'rider') return 'driver';
-  if (norm === 'advertiser' || norm === 'bulletin') return 'advertiser';
-  return 'business_owner';
+  if (
+    norm === 'advertiser' ||
+    norm === 'bulletin' ||
+    norm === 'bulletin_advertiser'
+  ) {
+    return 'advertiser';
+  }
+  if (norm === 'business' || norm === 'owner' || norm === 'business_owner') {
+    return 'business_owner';
+  }
+  return null;
+}
+
+function resolveTrackFromQuery(raw: string | null): OnboardingTrackId {
+  return parseOptionalTrackParam(raw) ?? 'business_owner';
+}
+
+function normalizeAppType(raw: string | null | undefined): OnboardingTrackId | null {
+  const norm = (raw || '').trim().toLowerCase();
+  if (norm === 'driver') return 'driver';
+  if (norm === 'advertiser' || norm === 'bulletin_advertiser') return 'advertiser';
+  if (norm === 'business_owner' || norm === 'business' || norm === 'owner') {
+    return 'business_owner';
+  }
+  return null;
 }
 
 function getStatusPillClasses(status: PartnerApplicationRow['status']): string {
@@ -357,7 +393,7 @@ export function PartnerOnboardingClient({
   const { onboardingAndReferrals } = useAppConfig();
   const { setStatus } = useAppStatus();
   const { confirm: confirmSubmitDialog, dialog: confirmSubmitDialogNode } =
-    useConfirmDialog();
+    useConfirmDialogState();
   const isFeaturedIntent = searchParams.get('intent') === 'featured';
 
   // Pass V9-A: Client-memory staged files (zero Storage uploads until confirmed submission!)
@@ -379,18 +415,23 @@ export function PartnerOnboardingClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const initialTrack = resolveTrackFromQuery(searchParams.get('track'));
+  const rawRequestedTrackParam =
+    searchParams.get('track') || searchParams.get('role');
+  const requestedTrackFromUrl = useMemo(
+    () => parseOptionalTrackParam(rawRequestedTrackParam),
+    [rawRequestedTrackParam]
+  );
+  const initialTrack = resolveTrackFromQuery(rawRequestedTrackParam);
   const [selectedTrack, setSelectedTrack] = useState<OnboardingTrackId>(initialTrack);
 
   // Sync track if URL query changes
   useEffect(() => {
-    const paramTrack = searchParams.get('track');
-    if (paramTrack) {
+    if (requestedTrackFromUrl) {
       queueMicrotask(() => {
-        setSelectedTrack(resolveTrackFromQuery(paramTrack));
+        setSelectedTrack(requestedTrackFromUrl);
       });
     }
-  }, [searchParams]);
+  }, [requestedTrackFromUrl]);
 
   // Existing user applications & per-track active hats
   const [applications, setApplications] = useState<PartnerApplicationRow[]>([]);
@@ -441,6 +482,42 @@ export function PartnerOnboardingClient({
   } | null>(null);
   const [loadingPreviewKey, setLoadingPreviewKey] = useState<string | null>(null);
 
+  const handleClosePreviewDoc = useCallback(() => {
+    setPreviewDoc(null);
+  }, []);
+
+  useModalLock(Boolean(previewDoc), handleClosePreviewDoc);
+
+  useEffect(() => {
+    if (!previewDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPreviewDoc(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewDoc]);
+
+  const handleClosePreviewDoc = useCallback(() => {
+    setPreviewDoc(null);
+  }, []);
+
+  useModalLock(Boolean(previewDoc), handleClosePreviewDoc);
+
+  useEffect(() => {
+    if (!previewDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPreviewDoc(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewDoc]);
+
   const activeHubs = useMemo(
     () => hubs.filter((h) => h.status === 'active'),
     [hubs]
@@ -481,28 +558,44 @@ export function PartnerOnboardingClient({
 
     setLoadingApps(true);
     try {
-      const [profileRes, appsRes, hatsRes, ownedVehiclesRes, vehicleTypesRes] =
-        await Promise.all([
-          supabase
-            .from('profiles')
-            .select('full_name, phone, default_hub_id, role')
-            .eq('id', userId)
-            .maybeSingle(),
-          supabase
-            .from('partner_applications')
-            .select('*')
-            .eq('applicant_id', userId)
-            .order('created_at', { ascending: false }),
-          supabase.rpc('get_user_operational_hats', { p_user_id: userId }),
-          supabase
-            .from('vehicle_listings')
-            .select(
-              'id, title, origin_hub_id, stand_locality, vehicle_type_id, vehicle_reg_no, is_active'
-            )
-            .eq('owner_id', userId)
-            .order('updated_at', { ascending: false }),
-          supabase.from('vehicle_types').select('id, slug, name'),
-        ]);
+      const [
+        profileRes,
+        appsRes,
+        hatsRes,
+        ownedVehiclesRes,
+        vehicleTypesRes,
+        bulletinsCountRes,
+        subsRes,
+      ] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('full_name, phone, default_hub_id, role')
+          .eq('id', userId)
+          .maybeSingle(),
+        supabase
+          .from('partner_applications')
+          .select('*')
+          .eq('applicant_id', userId)
+          .order('created_at', { ascending: false }),
+        supabase.rpc('get_user_operational_hats', { p_user_id: userId }),
+        supabase
+          .from('vehicle_listings')
+          .select(
+            'id, title, origin_hub_id, stand_locality, vehicle_type_id, vehicle_reg_no, is_active'
+          )
+          .eq('owner_id', userId)
+          .order('updated_at', { ascending: false }),
+        supabase.from('vehicle_types').select('id, slug, name'),
+        supabase
+          .from('bulletins')
+          .select('id', { count: 'exact', head: true })
+          .eq('author_id', userId),
+        supabase
+          .from('user_subscriptions')
+          .select('status, plan:subscription_plans(applicable_roles)')
+          .eq('user_id', userId)
+          .in('status', ['active', 'trialing']),
+      ]);
 
       if (profileRes.data) {
         if (profileRes.data.full_name && !fullName) {
@@ -531,11 +624,14 @@ export function PartnerOnboardingClient({
         : [];
       setApplications(hydratedApps);
 
-      const approvedTracks = new Set<OnboardingTrackId>(
-        hydratedApps
-          .filter((row) => row.status === 'approved')
-          .map((row) => row.application_type)
-      );
+      const approvedTracks = new Set<OnboardingTrackId>();
+      for (const row of hydratedApps) {
+        if (row.status === 'approved') {
+          const normalized = normalizeAppType(row.application_type);
+          if (normalized) approvedTracks.add(normalized);
+        }
+      }
+
       const hatsPayload =
         hatsRes.data && typeof hatsRes.data === 'object'
           ? (hatsRes.data as Record<string, unknown>)
@@ -559,6 +655,21 @@ export function PartnerOnboardingClient({
         ? driverProfileObj.is_active !== false
         : Boolean(hatsPayload?.driver_profile);
 
+      const authoredBulletinsCount = Number(bulletinsCountRes.count ?? 0);
+      const hasAdvertiserSub = Array.isArray(subsRes.data)
+        ? subsRes.data.some((sub) => {
+            const planRaw = (sub as { plan?: unknown }).plan;
+            const plan = Array.isArray(planRaw)
+              ? (planRaw[0] as { applicable_roles?: string[] | null } | undefined)
+              : (planRaw as { applicable_roles?: string[] | null } | null | undefined);
+            if (!plan) return false;
+            return normalizeSubscribablePlanRoles(
+              plan.applicable_roles,
+              false
+            ).includes('advertiser');
+          })
+        : false;
+
       const hasOwnerHat = Boolean(
         hatsPayload?.is_owner ||
           ownedListingsCount > 0 ||
@@ -579,7 +690,9 @@ export function PartnerOnboardingClient({
         advertiser: Boolean(
           hatsPayload?.is_advertiser ||
             platformRole === 'advertiser' ||
-            approvedTracks.has('advertiser')
+            approvedTracks.has('advertiser') ||
+            authoredBulletinsCount > 0 ||
+            hasAdvertiserSub
         ),
       });
 
@@ -664,6 +777,65 @@ export function PartnerOnboardingClient({
     return map;
   }, [applications]);
 
+  const isSignedIn = Boolean(userId);
+
+  const eligibleTracks = useMemo<OnboardingTrackId[]>(() => {
+    if (!isSignedIn || loadingApps) {
+      return ALL_TRACK_IDS;
+    }
+    return ALL_TRACK_IDS.filter((trackId) => !activeHats[trackId]);
+  }, [isSignedIn, loadingApps, activeHats]);
+
+  // Auto-clamp selected track away from already-active tracks
+  useEffect(() => {
+    if (!isSignedIn || loadingApps || editingApplicationId) return;
+    if (eligibleTracks.length > 0 && !eligibleTracks.includes(selectedTrack)) {
+      const fallback = eligibleTracks[0];
+      queueMicrotask(() => {
+        setSelectedTrack(fallback);
+      });
+    }
+  }, [
+    isSignedIn,
+    loadingApps,
+    editingApplicationId,
+    eligibleTracks,
+    selectedTrack,
+  ]);
+
+  const requestedActiveTrackNotice = useMemo(() => {
+    if (
+      !isSignedIn ||
+      loadingApps ||
+      editingApplicationId ||
+      !requestedTrackFromUrl ||
+      eligibleTracks.length === 0
+    ) {
+      return null;
+    }
+    if (!activeHats[requestedTrackFromUrl]) return null;
+    const cfg = TRACK_CONFIG[requestedTrackFromUrl];
+    const roleName =
+      requestedTrackFromUrl === 'business_owner'
+        ? 'Business Owner'
+        : requestedTrackFromUrl === 'driver'
+          ? 'Pick N Drop Driver'
+          : 'Bulletin Advertiser';
+    return {
+      track: requestedTrackFromUrl,
+      roleName,
+      workspaceHref: `/workspace/${cfg.workspaceHat}`,
+      workspaceLabel: cfg.workspaceLabel,
+    };
+  }, [
+    isSignedIn,
+    loadingApps,
+    editingApplicationId,
+    requestedTrackFromUrl,
+    eligibleTracks.length,
+    activeHats,
+  ]);
+
   const selectedTrackActiveHat = activeHats[selectedTrack];
   const selectedTrackPendingApp = useMemo(
     () =>
@@ -686,19 +858,22 @@ export function PartnerOnboardingClient({
         [
           {
             track: 'business_owner' as OnboardingTrackId,
-            label: 'Business Owner · Active ✓',
+            roleTitle: 'Listing Owner',
+            ctaLabel: 'Open My Business',
             href: '/workspace/owner',
             active: activeHats.business_owner,
           },
           {
             track: 'driver' as OnboardingTrackId,
-            label: 'Pick N Drop Driver · Active ✓',
+            roleTitle: 'Pick N Drop Driver',
+            ctaLabel: 'Open Driver Console',
             href: '/workspace/driver',
             active: activeHats.driver,
           },
           {
             track: 'advertiser' as OnboardingTrackId,
-            label: 'Bulletin Publisher · Active ✓',
+            roleTitle: 'Bulletin Advertiser',
+            ctaLabel: 'Open Advertiser Desk',
             href: '/workspace/advertiser',
             active: activeHats.advertiser,
           },
@@ -959,7 +1134,7 @@ export function PartnerOnboardingClient({
     if (!editingApplicationId) {
       if (selectedTrackActiveHat) {
         setFormError(
-          `Your ${trackMeta.shortTitle} workspace hat is already active. Open your workspace or choose a different track above.`
+          `Your ${trackMeta.shortTitle} workspace role is already active. Open ${trackMeta.workspaceLabel} or choose another partner track.`
         );
         return;
       }
@@ -968,6 +1143,55 @@ export function PartnerOnboardingClient({
           `You already have an active ${trackMeta.shortTitle} application (${selectedTrackPendingApp.application_code}). Use "Update Application" to modify it instead of creating a duplicate.`
         );
         return;
+      }
+      // Re-verify live approved applications / operational hats before uploading KYC files
+      if (isSupabaseConfigured()) {
+        try {
+          const [liveHatsRes, liveApprovedRes] = await Promise.all([
+            supabase.rpc('get_user_operational_hats', { p_user_id: user.id }),
+            supabase
+              .from('partner_applications')
+              .select('id, application_type, status')
+              .eq('applicant_id', user.id)
+              .eq('status', 'approved'),
+          ]);
+          const livePayload =
+            liveHatsRes.data && typeof liveHatsRes.data === 'object'
+              ? (liveHatsRes.data as Record<string, unknown>)
+              : null;
+          const liveRole = String(livePayload?.platform_role || '').toLowerCase();
+          const liveApprovedMatches =
+            Array.isArray(liveApprovedRes.data) &&
+            liveApprovedRes.data.some(
+              (r) => normalizeAppType((r as { application_type?: string }).application_type) === selectedTrack
+            );
+          const liveHatActive =
+            liveApprovedMatches ||
+            (selectedTrack === 'business_owner' &&
+              Boolean(
+                livePayload?.is_owner ||
+                  liveRole === 'owner' ||
+                  liveRole === 'admin' ||
+                  liveRole === 'super_admin'
+              )) ||
+            (selectedTrack === 'driver' &&
+              Boolean(
+                (livePayload?.driver_profile &&
+                  (livePayload.driver_profile as { is_active?: boolean }).is_active !== false) ||
+                  liveRole === 'driver'
+              )) ||
+            (selectedTrack === 'advertiser' &&
+              Boolean(livePayload?.is_advertiser || liveRole === 'advertiser'));
+          if (liveHatActive) {
+            setFormError(
+              `Your ${trackMeta.shortTitle} role is already active. Open ${trackMeta.workspaceLabel} instead of submitting a duplicate application.`
+            );
+            void loadApplicantData();
+            return;
+          }
+        } catch {
+          // Proceed with local guard if live preflight is temporarily unreachable
+        }
       }
     }
 
@@ -1045,7 +1269,7 @@ export function PartnerOnboardingClient({
         ? 'Confirm & Resubmit'
         : 'Confirm & Submit Application',
       cancelLabel: 'Review Form',
-      variant: 'default',
+      variant: 'info',
     });
     if (!confirmed) return;
 
@@ -1289,32 +1513,6 @@ export function PartnerOnboardingClient({
             Submit your KYC documents securely below. Every application is manually reviewed by our local Hub Manager or Admin team before workspace activation.
           </p>
         </div>
-
-        {/* Active Hat Pills (per-track stacking awareness) */}
-        {user && activeHatBadges.length > 0 && (
-          <div
-            data-testid="onboarding-active-hats-bar"
-            className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 space-y-2"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              {activeHatBadges.map((badge) => (
-                <Link
-                  key={badge.track}
-                  href={badge.href}
-                  data-testid={`active-hat-pill-${badge.track}`}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/25 transition-colors"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>{badge.label}</span>
-                  <ArrowRight className="h-3 w-3 shrink-0" />
-                </Link>
-              ))}
-            </div>
-            <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
-              Multi-track stacking enabled: applying for another track below adds that workspace hat alongside your existing access without replacing it.
-            </p>
-          </div>
-        )}
       </header>
 
       {/* Pass V9-A: Optional ?intent=featured banner */}
@@ -1545,244 +1743,347 @@ export function PartnerOnboardingClient({
         </section>
       )}
 
-      {/* Track Selector Cards */}
-      <section className="space-y-2.5" aria-label="Select onboarding track">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-            1. Choose Your Partner Track
-          </h2>
-          {editingApplicationId && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingApplicationId(null);
-                setUploadedDocs({});
-              }}
-              className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
-            >
-              Cancel Editing Application
-            </button>
-          )}
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {(
-            ['business_owner', 'driver', 'advertiser'] as OnboardingTrackId[]
-          ).map((trackId) => {
-            const cfg = TRACK_CONFIG[trackId];
-            const Icon = cfg.icon;
-            const active = selectedTrack === trackId;
-            const fee =
-              trackId === 'driver'
-                ? Number(onboardingAndReferrals?.driver_registration_fee_inr ?? 199)
-                : trackId === 'advertiser'
-                  ? Number(
-                      onboardingAndReferrals?.advertiser_registration_fee_inr ?? 499
-                    )
-                  : Number(
-                      onboardingAndReferrals?.business_registration_fee_inr ?? 0
-                    );
-            const trackIsActive = Boolean(user && activeHats[trackId]);
-            const trackPending = user
-              ? appsByTrack[trackId].find(
-                  (a) => a.status === 'submitted' || a.status === 'under_review'
-                )
-              : null;
-            const trackChanges = user
-              ? appsByTrack[trackId].find(
-                  (a) => a.status === 'changes_requested'
-                )
-              : null;
-
-            return (
-              <button
-                key={trackId}
-                type="button"
-                data-testid={`onboarding-track-card-${cfg.querySlug}`}
-                aria-pressed={active}
-                onClick={() => handleTrackSwitch(trackId)}
-                className={`text-left rounded-2xl border p-4 transition-all cursor-pointer flex flex-col justify-between gap-3 min-h-[44px] ${
-                  active
-                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/8 ring-2 ring-[var(--ps-accent)]/25 shadow-xs'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)]/40'
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex h-9 w-9 items-center justify-center rounded-xl ${
-                        active
-                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4" />
-                    </span>
-                    {trackIsActive ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3" />
-                        <span>Active ✓</span>
-                      </span>
-                    ) : trackPending ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:text-sky-300">
-                        <Clock className="h-3 w-3" />
-                        <span>Pending</span>
-                      </span>
-                    ) : trackChanges ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300">
-                        <AlertCircle className="h-3 w-3" />
-                        <span>Changes</span>
-                      </span>
-                    ) : (
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
-                          fee > 0
-                            ? 'bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text)]'
-                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        }`}
-                      >
-                        {fee > 0 ? `₹${fee} Reg. Fee` : 'Free Waiver'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
-                    {cfg.title}
-                  </div>
-                  <p className="text-[11.5px] leading-relaxed text-[var(--ps-text-muted)]">
-                    {cfg.subtitle}
-                  </p>
-                </div>
-                <div className="text-[11px] font-bold text-[var(--ps-accent)] flex items-center gap-1">
-                  <span>
-                    {trackIsActive
-                      ? 'Already Active'
-                      : active
-                        ? 'Selected Track'
-                        : 'Select Track'}
-                  </span>
-                  <ArrowRight className="h-3 w-3" />
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Transparent Registration Charge & Manual Verification Banner */}
-      <section
-        data-testid="onboarding-fee-disclosure-banner"
-        className="rounded-2xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 p-4 sm:p-5 space-y-2"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-            <h3 className="text-xs sm:text-sm font-bold text-[var(--ps-text)]">
-              Transparent Registration Fee &amp; Manual Verification
-            </h3>
+      {/* Active Partner Roles Summary Strip (Above Step 1) */}
+      {user && !loadingApps && activeHatBadges.length > 0 && (
+        <section
+          data-testid="onboarding-active-hats-bar"
+          aria-label="Your Active Partner Roles"
+          className="rounded-2xl border border-emerald-500/30 bg-emerald-500/8 p-4 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+              Your Active Partner Roles
+            </h2>
+            <span className="text-[11px] text-[var(--ps-text-muted)]">
+              Open any unlocked console or add a remaining partner role below
+            </span>
           </div>
-          <span className="rounded-full bg-[var(--ps-accent)] px-3 py-0.5 text-[11px] font-extrabold text-[var(--ps-accent-fg)]">
-            {registrationFeeInr > 0
-              ? `₹${registrationFeeInr} One-Time Fee`
-              : 'Free / Introductory Waiver'}
+          <div className="flex flex-wrap items-center gap-2">
+            {activeHatBadges.map((badge) => (
+              <div
+                key={badge.track}
+                data-testid={`active-hat-pill-${badge.track}`}
+                className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/35 bg-[var(--ps-surface)] px-3 py-1.5"
+              >
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{badge.roleTitle} · Active ✓</span>
+                </span>
+                <Link
+                  href={badge.href}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 text-[11px] font-bold text-white transition-colors"
+                >
+                  <span>{badge.ctaLabel}</span>
+                  <ArrowRight className="h-3 w-3 shrink-0" />
+                </Link>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Calm 1-line notice when deep-linked directly to an already-active track */}
+      {requestedActiveTrackNotice && (
+        <div
+          data-testid="onboarding-active-track-redirect-notice"
+          role="status"
+          className="rounded-xl border border-sky-500/30 bg-sky-500/8 px-3.5 py-2.5 text-xs text-[var(--ps-text)] flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>
+            You are already an active{' '}
+            <strong>{requestedActiveTrackNotice.roleName}</strong> — open{' '}
+            <Link
+              href={requestedActiveTrackNotice.workspaceHref}
+              className="font-bold text-[var(--ps-accent)] hover:underline"
+            >
+              {requestedActiveTrackNotice.workspaceLabel}
+            </Link>{' '}
+            anytime, or apply for another partner role below.
           </span>
         </div>
-        <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
-          <strong className="text-[var(--ps-text)]">Manual Verification:</strong>{' '}
-          Our local{' '}
-          <strong className="text-[var(--ps-text)]">
-            {selectedHubRecord?.name || 'Service'}
-          </strong>{' '}
-          Hub Manager or Admin team will verify your documents and contact you
-          back via your preferred channel before activating your workspace.
-        </p>
-        <p className="text-[11px] text-[var(--ps-text-muted)]">
-          {registrationFeeNote}
-        </p>
-      </section>
+      )}
 
-      {/* Main Application Form (Per-Track Guarded) */}
-      {user && !editingApplicationId && selectedTrackActiveHat ? (
+      {/* Loading Shimmer while hydrating active hats & applications */}
+      {user && loadingApps ? (
         <section
-          data-testid="selected-track-already-active"
-          className="rounded-2xl border border-emerald-500/35 bg-emerald-500/8 p-5 sm:p-6 space-y-4"
+          aria-label="Loading eligible partner tracks"
+          className="space-y-3"
         >
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="h-5 w-5" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
-                {trackMeta.shortTitle} · Active ✓
-              </h2>
-              <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
-                Your account already has active access to the{' '}
-                <strong className="text-[var(--ps-text)]">
-                  {trackMeta.shortTitle}
-                </strong>{' '}
-                workspace. To add another role on the same account, pick another track above.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Link
-              href={`/workspace/${trackMeta.workspaceHat}`}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white shadow-xs"
-            >
-              <span>Open {trackMeta.shortTitle} Workspace</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-            {selectedTrack !== 'driver' && !activeHats.driver && (
-              <button
-                type="button"
-                onClick={() => handleTrackSwitch('driver')}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+          <div className="dd-shimmer h-4 w-48 rounded-md" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
               >
-                <Truck className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                <span>Apply as Pick N Drop Driver →</span>
-              </button>
-            )}
-            {selectedTrack !== 'business_owner' && !activeHats.business_owner && (
-              <button
-                type="button"
-                onClick={() => handleTrackSwitch('business_owner')}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-              >
-                <Store className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                <span>Apply as Business Partner →</span>
-              </button>
-            )}
+                <div className="flex items-center justify-between">
+                  <div className="dd-shimmer h-9 w-9 rounded-xl" />
+                  <div className="dd-shimmer h-5 w-20 rounded-full" />
+                </div>
+                <div className="dd-shimmer h-4 w-3/4 rounded-md" />
+                <div className="dd-shimmer h-10 w-full rounded-md" />
+              </div>
+            ))}
           </div>
+          <div className="dd-shimmer h-52 w-full rounded-2xl border border-[var(--ps-border)]" />
         </section>
-      ) : user && !editingApplicationId && selectedTrackPendingApp ? (
+      ) : user && !editingApplicationId && eligibleTracks.length === 0 ? (
         <section
-          data-testid="selected-track-pending-guard"
-          className="rounded-2xl border border-sky-500/35 bg-sky-500/8 p-5 sm:p-6 space-y-4"
+          data-testid="all-partner-roles-active-card"
+          className="rounded-2xl border border-emerald-500/35 bg-[var(--ps-surface)] p-5 sm:p-6 shadow-xs space-y-4"
         >
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-700 dark:text-sky-300">
-              <Clock className="h-5 w-5" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="h-6 w-6" />
             </div>
             <div className="min-w-0 space-y-1">
-              <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
-                {trackMeta.shortTitle} Application {selectedTrackPendingApp.application_code} Is{' '}
-                {formatStatusLabel(selectedTrackPendingApp.status)}
+              <h2 className="text-base font-extrabold text-[var(--ps-text)]">
+                All Partner Roles Active
               </h2>
               <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
-                Our local hub team is reviewing this track. You don&apos;t need to submit a duplicate — you can update your existing application below or select a different track above.
+                Your account already has active access across Business Partner, Pick N Drop Driver, and Bulletin Advertiser workspaces. Jump straight into any console below.
               </p>
             </div>
           </div>
-          {selectedTrackPendingApp.status === 'submitted' && (
-            <button
-              type="button"
-              onClick={() => handleLoadApplicationForEdit(selectedTrackPendingApp)}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <Link
+              href="/workspace/owner"
+              className="inline-flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-emerald-500/50 hover:bg-[var(--ps-surface-alt)] transition-colors"
             >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Update Existing Application</span>
-            </button>
-          )}
+              <span className="inline-flex items-center gap-2">
+                <Store className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <span>My Business</span>
+              </span>
+              <ArrowRight className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+            </Link>
+            <Link
+              href="/workspace/driver"
+              className="inline-flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-emerald-500/50 hover:bg-[var(--ps-surface-alt)] transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Truck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Driver Console</span>
+              </span>
+              <ArrowRight className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+            </Link>
+            <Link
+              href="/workspace/advertiser"
+              className="inline-flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 py-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-emerald-500/50 hover:bg-[var(--ps-surface-alt)] transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Megaphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Advertiser Desk</span>
+              </span>
+              <ArrowRight className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+            </Link>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--ps-border)] text-xs">
+            <Link
+              href="/profile"
+              className="font-semibold text-[var(--ps-accent)] hover:underline"
+            >
+              ← Back to Profile &amp; Workspaces
+            </Link>
+            <Link
+              href="/explore"
+              className="font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+            >
+              Explore Map →
+            </Link>
+          </div>
         </section>
       ) : (
+        <>
+          {/* Track Selector Cards (Strictly Remaining Eligible Tracks Only) */}
+          <section className="space-y-2.5" aria-label="Select onboarding track">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                1. Choose Your Partner Track
+              </h2>
+              {editingApplicationId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingApplicationId(null);
+                    setUploadedDocs({});
+                  }}
+                  className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                >
+                  Cancel Editing Application
+                </button>
+              )}
+            </div>
+            <div
+              className={`grid grid-cols-1 gap-3 ${
+                eligibleTracks.length >= 3
+                  ? 'md:grid-cols-3'
+                  : eligibleTracks.length === 2
+                    ? 'sm:grid-cols-2'
+                    : ''
+              }`}
+            >
+              {(editingApplicationId ? [selectedTrack] : eligibleTracks).map(
+                (trackId) => {
+                  const cfg = TRACK_CONFIG[trackId];
+                  const Icon = cfg.icon;
+                  const active = selectedTrack === trackId;
+                  const fee =
+                    trackId === 'driver'
+                      ? Number(
+                          onboardingAndReferrals?.driver_registration_fee_inr ??
+                            199
+                        )
+                      : trackId === 'advertiser'
+                        ? Number(
+                            onboardingAndReferrals?.advertiser_registration_fee_inr ??
+                              499
+                          )
+                        : Number(
+                            onboardingAndReferrals?.business_registration_fee_inr ??
+                              0
+                          );
+                  const trackPending = user
+                    ? appsByTrack[trackId].find(
+                        (a) =>
+                          a.status === 'submitted' || a.status === 'under_review'
+                      )
+                    : null;
+                  const trackChanges = user
+                    ? appsByTrack[trackId].find(
+                        (a) => a.status === 'changes_requested'
+                      )
+                    : null;
+
+                  return (
+                    <button
+                      key={trackId}
+                      type="button"
+                      data-testid={`onboarding-track-card-${cfg.querySlug}`}
+                      aria-pressed={active}
+                      onClick={() => handleTrackSwitch(trackId)}
+                      className={`text-left rounded-2xl border p-4 transition-all cursor-pointer flex flex-col justify-between gap-3 min-h-[44px] ${
+                        active
+                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/8 ring-2 ring-[var(--ps-accent)]/25 shadow-xs'
+                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)]/40'
+                      }`}
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex h-9 w-9 items-center justify-center rounded-xl ${
+                              active
+                                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          {trackPending ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:text-sky-300">
+                              <Clock className="h-3 w-3" />
+                              <span>Pending</span>
+                            </span>
+                          ) : trackChanges ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300">
+                              <AlertCircle className="h-3 w-3" />
+                              <span>Changes</span>
+                            </span>
+                          ) : (
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                                fee > 0
+                                  ? 'bg-[var(--ps-bg)] border border-[var(--ps-border)] text-[var(--ps-text)]'
+                                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {fee > 0 ? `₹${fee} Reg. Fee` : 'Free Waiver'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
+                          {cfg.title}
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-[var(--ps-text-muted)]">
+                          {cfg.subtitle}
+                        </p>
+                      </div>
+                      <div className="text-[11px] font-bold text-[var(--ps-accent)] flex items-center gap-1">
+                        <span>{active ? 'Selected Track' : 'Select Track'}</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </div>
+                    </button>
+                  );
+                }
+              )}
+            </div>
+          </section>
+
+          {/* Transparent Registration Charge & Manual Verification Banner */}
+          <section
+            data-testid="onboarding-fee-disclosure-banner"
+            className="rounded-2xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 p-4 sm:p-5 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
+                <h3 className="text-xs sm:text-sm font-bold text-[var(--ps-text)]">
+                  Transparent Registration Fee &amp; Manual Verification
+                </h3>
+              </div>
+              <span className="rounded-full bg-[var(--ps-accent)] px-3 py-0.5 text-[11px] font-extrabold text-[var(--ps-accent-fg)]">
+                {registrationFeeInr > 0
+                  ? `₹${registrationFeeInr} One-Time Fee`
+                  : 'Free / Introductory Waiver'}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
+              <strong className="text-[var(--ps-text)]">Manual Verification:</strong>{' '}
+              Our local{' '}
+              <strong className="text-[var(--ps-text)]">
+                {selectedHubRecord?.name || 'Service'}
+              </strong>{' '}
+              Hub Manager or Admin team will verify your documents and contact you
+              back via your preferred channel before activating your workspace.
+            </p>
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
+              {registrationFeeNote}
+            </p>
+          </section>
+
+          {/* Main Application Form (Per-Track Guarded) */}
+          {user && !editingApplicationId && selectedTrackPendingApp ? (
+            <section
+              data-testid="selected-track-pending-guard"
+              className="rounded-2xl border border-sky-500/35 bg-sky-500/8 p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-700 dark:text-sky-300">
+                  <Clock className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h2 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
+                    {trackMeta.shortTitle} Application {selectedTrackPendingApp.application_code} Is{' '}
+                    {formatStatusLabel(selectedTrackPendingApp.status)}
+                  </h2>
+                  <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
+                    Our local hub team is reviewing this track. You don&apos;t need to submit a duplicate — you can update your existing application below or select another available track above.
+                  </p>
+                </div>
+              </div>
+              {selectedTrackPendingApp.status === 'submitted' && (
+                <button
+                  type="button"
+                  onClick={() => handleLoadApplicationForEdit(selectedTrackPendingApp)}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Update Existing Application</span>
+                </button>
+              )}
+            </section>
+          ) : (
       <form
         id="partner-onboarding-form"
         onSubmit={handleSubmit}
@@ -2383,6 +2684,10 @@ export function PartnerOnboardingClient({
         </div>
       </form>
       )}
+        </>
+      )}
+        </>
+      )}
 
       {/* Temporary Signed KYC Preview Modal (z-[90]) */}
       {previewDoc && (
@@ -2391,8 +2696,12 @@ export function PartnerOnboardingClient({
           role="dialog"
           aria-modal="true"
           aria-label={previewDoc.label}
+          onClick={() => setPreviewDoc(null)}
         >
-          <div className="relative w-full max-w-2xl max-h-[85dvh] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overflow-hidden flex flex-col">
+          <div
+            className="relative w-full max-w-2xl max-h-[85dvh] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3">
               <div className="min-w-0">
                 <div className="text-sm font-bold text-[var(--ps-text)] truncate">
@@ -2422,7 +2731,7 @@ export function PartnerOnboardingClient({
                 </button>
               </div>
             </div>
-            <div className="flex-1 overflow-auto p-4 bg-[var(--ps-bg)] flex items-center justify-center min-h-[280px]">
+            <div className="flex-1 overflow-auto overscroll-contain p-4 bg-[var(--ps-bg)] flex items-center justify-center min-h-[280px]">
               {previewDoc.isPdf ? (
                 <iframe
                   src={previewDoc.signedUrl}

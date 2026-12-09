@@ -583,6 +583,18 @@ export function PricingComparisonClient({
   >(initialBillingCycle || 'monthly');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
   const [isTrialEligible, setIsTrialEligible] = useState<boolean>(false);
+  const [activeBasePlanMeta, setActiveBasePlanMeta] = useState<{
+    planId: string;
+    planSlug: string;
+    title: string;
+    priceInr: number;
+    isTrial: boolean;
+    isAllInOne: boolean;
+    daysLeft: number;
+  } | null>(null);
+  const [ownedAddonsMap, setOwnedAddonsMap] = useState<Map<string, number>>(
+    () => new Map()
+  );
   const [startingTrialPlanId, setStartingTrialPlanId] = useState<string | null>(
     null
   );
@@ -629,25 +641,156 @@ export function PricingComparisonClient({
     };
   }, []);
 
-  useEffect(() => {
-    if (!user?.id || !isSupabaseConfigured()) {
+  const userId = user?.id ?? null;
+
+  const loadUserSubscriptionState = useCallback(async () => {
+    if (!userId || !isSupabaseConfigured()) {
       setIsTrialEligible(false);
+      setActiveBasePlanMeta(null);
+      setOwnedAddonsMap(new Map());
       return;
     }
-    let active = true;
-    supabase
-      .from('profiles')
-      .select('trial_used_at')
-      .eq('id', user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (!active) return;
-        setIsTrialEligible(!data?.trial_used_at);
-      });
-    return () => {
-      active = false;
-    };
-  }, [user?.id]);
+
+    const [profileRes, subsRes] = await Promise.allSettled([
+      supabase
+        .from('profiles')
+        .select('trial_used_at')
+        .eq('id', userId)
+        .maybeSingle(),
+      supabase
+        .from('user_subscriptions')
+        .select(
+          'id, plan_id, status, ends_at, expires_at, stack_quantity, plan:subscription_plans(id, slug, name, title, price_inr, is_addon, is_default_free, applicable_root_keys)'
+        )
+        .eq('user_id', userId)
+        .in('status', ['active', 'trialing'])
+        .limit(25),
+    ]);
+
+    const trialUsed =
+      profileRes.status === 'fulfilled'
+        ? Boolean(profileRes.value.data?.trial_used_at)
+        : false;
+
+    let subRows: Array<Record<string, unknown>> = [];
+    if (subsRes.status === 'fulfilled' && !subsRes.value.error) {
+      subRows = (subsRes.value.data || []) as unknown as Array<
+        Record<string, unknown>
+      >;
+    } else {
+      const fallbackSubs = await supabase
+        .from('user_subscriptions')
+        .select(
+          'id, plan_id, status, expires_at, plan:subscription_plans(id, slug, name, title, price_inr, is_addon, is_default_free)'
+        )
+        .eq('user_id', userId)
+        .in('status', ['active', 'trialing'])
+        .limit(25);
+      if (!fallbackSubs.error && Array.isArray(fallbackSubs.data)) {
+        subRows = fallbackSubs.data as unknown as Array<Record<string, unknown>>;
+      }
+    }
+
+    const nowMs = Date.now();
+    let bestBase: {
+      planId: string;
+      planSlug: string;
+      title: string;
+      priceInr: number;
+      isTrial: boolean;
+      isAllInOne: boolean;
+      daysLeft: number;
+      endMs: number;
+    } | null = null;
+    const nextAddons = new Map<string, number>();
+
+    for (const row of subRows) {
+      const expStr =
+        typeof row.ends_at === 'string'
+          ? row.ends_at
+          : typeof row.expires_at === 'string'
+            ? row.expires_at
+            : null;
+      const endMs = expStr ? Date.parse(expStr) : Number.NaN;
+      if (expStr && (!Number.isFinite(endMs) || endMs <= nowMs)) {
+        continue;
+      }
+
+      const rawPlan = row.plan
+        ? Array.isArray(row.plan)
+          ? ((row.plan[0] as Record<string, unknown>) ?? null)
+          : (row.plan as Record<string, unknown>)
+        : null;
+      const planId = String(rawPlan?.id || row.plan_id || '');
+      if (!planId) continue;
+
+      const isAddon = Boolean(rawPlan?.is_addon);
+      const isDefaultFree = Boolean(rawPlan?.is_default_free);
+
+      if (isAddon) {
+        const qty = Math.max(1, Math.round(Number(row.stack_quantity || 1)));
+        nextAddons.set(planId, (nextAddons.get(planId) || 0) + qty);
+        continue;
+      }
+
+      if (isDefaultFree) continue;
+
+      const resolvedEndMs = Number.isFinite(endMs)
+        ? endMs
+        : nowMs + 30 * 86400000;
+      const daysLeft = Math.max(
+        0,
+        Math.ceil((resolvedEndMs - nowMs) / 86400000)
+      );
+      const slug = String(rawPlan?.slug || '');
+      const title = String(rawPlan?.title || rawPlan?.name || 'Active Plan');
+      const rootKeys = Array.isArray(rawPlan?.applicable_root_keys)
+        ? (rawPlan?.applicable_root_keys as unknown[]).map((k) => String(k))
+        : [];
+      const isAllInOne =
+        rootKeys.includes('*') ||
+        rootKeys.length >= 5 ||
+        /all[-_ ]?in[-_ ]?one|pro/i.test(`${slug} ${title}`);
+
+      if (!bestBase || resolvedEndMs > bestBase.endMs) {
+        bestBase = {
+          planId,
+          planSlug: slug,
+          title,
+          priceInr: Math.max(0, Number(rawPlan?.price_inr || 0)),
+          isTrial: String(row.status || '').toLowerCase() === 'trialing',
+          isAllInOne,
+          daysLeft,
+          endMs: resolvedEndMs,
+        };
+      }
+    }
+
+    setActiveBasePlanMeta(
+      bestBase
+        ? {
+            planId: bestBase.planId,
+            planSlug: bestBase.planSlug,
+            title: bestBase.title,
+            priceInr: bestBase.priceInr,
+            isTrial: bestBase.isTrial,
+            isAllInOne: bestBase.isAllInOne,
+            daysLeft: bestBase.daysLeft,
+          }
+        : null
+    );
+    setOwnedAddonsMap(nextAddons);
+    setIsTrialEligible(!trialUsed && !bestBase);
+  }, [userId]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadUserSubscriptionState();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadUserSubscriptionState]);
+
+  const hasActivePaidPlan = Boolean(activeBasePlanMeta);
 
   const fetchLivePlans = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -725,6 +868,7 @@ export function PricingComparisonClient({
         throw new Error(error.message);
       }
       setIsTrialEligible(false);
+      void loadUserSubscriptionState();
       setNotice({
         type: 'success',
         text: `Activated ${plan.trial_days}-day free trial for "${plan.title}"!`,
@@ -1162,28 +1306,77 @@ export function PricingComparisonClient({
             const isHighlightedFromUrl =
               Boolean(initialPlanSlug) &&
               plan.slug.toLowerCase() === initialPlanSlug?.toLowerCase();
+            const isCurrentBasePlan = Boolean(
+              user &&
+                (activeBasePlanMeta
+                  ? activeBasePlanMeta.planId === plan.id
+                  : plan.is_default_free)
+            );
             const isPopularPaid = !plan.is_default_free && plan.is_popular;
             const isPlanExpanded = Boolean(expandedPlanIds[plan.id]);
             const perks = plan.displayPerks || [];
             const extraPerkCount = Math.max(0, perks.length - 5);
+
+            const candidateMonthlyPrice =
+              findMonthlyBaselinePrice(plan) || plan.price_inr;
+            const candidateIsAllInOne =
+              !plan.is_default_free &&
+              ((plan.applicable_root_keys || []).includes('*') ||
+                (plan.applicable_root_keys || []).length >= 5 ||
+                /all[-_ ]?in[-_ ]?one|pro/i.test(
+                  `${plan.slug} ${plan.title}`
+                ));
+            const isUpgradeOverCurrent = Boolean(
+              activeBasePlanMeta &&
+                !plan.is_default_free &&
+                (candidateMonthlyPrice > activeBasePlanMeta.priceInr ||
+                  (candidateIsAllInOne && !activeBasePlanMeta.isAllInOne))
+            );
+            const canRenewCurrentPlan = Boolean(
+              isCurrentBasePlan &&
+                !plan.is_default_free &&
+                activeBasePlanMeta &&
+                activeBasePlanMeta.daysLeft <= 7
+            );
+            const isPlanCtaDisabled = Boolean(
+              checkingOutPlanId === plan.id ||
+                (isCurrentBasePlan && !canRenewCurrentPlan) ||
+                (user && hasActivePaidPlan && plan.is_default_free)
+            );
 
             return (
               <div
                 key={plan.id}
                 data-testid={`pricing-card-${plan.slug}`}
                 className={`relative flex flex-col justify-between rounded-2xl border p-4 sm:p-6 transition-all ${
-                  isHighlightedFromUrl
-                    ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/25 shadow-md'
-                    : isPopularPaid
-                      ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] shadow-md'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xs'
+                  isCurrentBasePlan
+                    ? 'border-2 border-emerald-500/70 bg-[var(--ps-surface)] ring-2 ring-emerald-500/15 shadow-md'
+                    : isHighlightedFromUrl
+                      ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/25 shadow-md'
+                      : isPopularPaid
+                        ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-surface)] shadow-md'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xs'
                 }`}
               >
-                {isPopularPaid && (
-                  <div className="absolute -top-3 right-4 inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent-fg)] shadow-xs">
-                    <Star className="h-3 w-3 fill-current" />
-                    <span>Most Popular</span>
+                {isCurrentBasePlan ? (
+                  <div
+                    data-testid={`pricing-current-plan-badge-${plan.slug}`}
+                    className="absolute -top-3 right-4 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-xs"
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>
+                      {activeBasePlanMeta
+                        ? `Current Plan · ${activeBasePlanMeta.daysLeft}d left`
+                        : 'Active Free Tier'}
+                    </span>
                   </div>
+                ) : (
+                  isPopularPaid && (
+                    <div className="absolute -top-3 right-4 inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent)] px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent-fg)] shadow-xs">
+                      <Star className="h-3 w-3 fill-current" />
+                      <span>Most Popular</span>
+                    </div>
+                  )
                 )}
 
                 <div className="space-y-4">
@@ -1197,12 +1390,14 @@ export function PricingComparisonClient({
                           Baseline Free
                         </span>
                       )}
-                      {!plan.is_default_free && plan.trial_days > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
-                          <Gift className="h-3 w-3" />
-                          <span>{plan.trial_days}d Free Trial</span>
-                        </span>
-                      )}
+                      {!plan.is_default_free &&
+                        plan.trial_days > 0 &&
+                        (!user || (isTrialEligible && !hasActivePaidPlan)) && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
+                            <Gift className="h-3 w-3" />
+                            <span>{plan.trial_days}d Free Trial</span>
+                          </span>
+                        )}
                     </div>
                     <h2 className="text-lg font-extrabold text-[var(--ps-text)]">
                       {plan.title}
@@ -1329,7 +1524,7 @@ export function PricingComparisonClient({
                 <div className="pt-4 sm:pt-5 mt-4 sm:mt-5 border-t border-[var(--ps-border)]/70 space-y-2">
                   {!plan.is_default_free &&
                     plan.trial_days > 0 &&
-                    (!user || isTrialEligible) && (
+                    (!user || (isTrialEligible && !hasActivePaidPlan)) && (
                       <button
                         type="button"
                         disabled={startingTrialPlanId === plan.id}
@@ -1348,30 +1543,41 @@ export function PricingComparisonClient({
 
                   <button
                     type="button"
-                    disabled={checkingOutPlanId === plan.id}
+                    disabled={isPlanCtaDisabled}
                     onClick={() =>
                       void handleSubscribeCheckout(plan, cycleMeta.matchedSlabId)
                     }
                     data-testid={`pricing-card-cta-${plan.slug}`}
-                    className={`h-9 w-full rounded-xl px-4 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-60 ${
-                      isPopularPaid || isHighlightedFromUrl
-                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95'
-                        : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]'
+                    className={`h-9 w-full rounded-xl px-4 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity ${
+                      isPlanCtaDisabled
+                        ? 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-not-allowed opacity-75'
+                        : isPopularPaid || isHighlightedFromUrl || canRenewCurrentPlan
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 cursor-pointer'
+                          : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer'
                     }`}
                   >
                     {checkingOutPlanId === plan.id && (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     )}
+                    {isCurrentBasePlan && !canRenewCurrentPlan && (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    )}
                     <span>
-                      {plan.is_default_free
-                        ? user
-                          ? canOpenOwnerPlansDesk
-                            ? 'Open Owner Plan Desk'
-                            : 'Included in Your Account'
-                          : 'Get Started Free'
-                        : `Subscribe ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`}
+                      {isCurrentBasePlan
+                        ? canRenewCurrentPlan
+                          ? `Renew Plan · ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`
+                          : 'Active Plan'
+                        : plan.is_default_free
+                          ? user
+                            ? 'Included Free Baseline'
+                            : 'Get Started Free'
+                          : user && hasActivePaidPlan
+                            ? isUpgradeOverCurrent
+                              ? `Upgrade Plan · ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`
+                              : `Switch Plan · ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`
+                            : `Subscribe ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`}
                     </span>
-                    <ArrowRight className="h-3.5 w-3.5" />
+                    {!isPlanCtaDisabled && <ArrowRight className="h-3.5 w-3.5" />}
                   </button>
 
                   {user && canOpenOwnerPlansDesk && !plan.is_default_free && (
@@ -2132,20 +2338,45 @@ export function PricingComparisonClient({
                   ? `Co-term or Fixed ${addon.duration_days}d`
                   : 'Co-termed with Base Plan';
 
+            const ownedQty = ownedAddonsMap.get(addon.id) || 0;
+            const isMaxStacked =
+              ownedQty > 0 && ownedQty >= addon.max_stack_qty;
+            const canBuyAnother =
+              ownedQty > 0 &&
+              addon.max_stack_qty > 1 &&
+              ownedQty < addon.max_stack_qty;
+
             return (
               <div
                 key={addon.slug}
                 data-testid={`pricing-addon-card-${addon.slug}`}
-                className="flex flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-4"
+                className={`flex flex-col justify-between rounded-2xl border p-4 space-y-4 ${
+                  ownedQty > 0
+                    ? 'border-emerald-500/45 bg-[var(--ps-bg)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+                }`}
               >
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-accent)]">
                       <Icon className="h-4 w-4" />
                     </span>
-                    <span className="rounded-full border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)]">
-                      {addon.badge}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {ownedQty > 0 && (
+                        <span
+                          data-testid={`pricing-addon-active-badge-${addon.slug}`}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white"
+                        >
+                          <CheckCircle2 className="h-2.5 w-2.5" />
+                          <span>
+                            {ownedQty > 1 ? `Active · ${ownedQty}×` : 'Active'}
+                          </span>
+                        </span>
+                      )}
+                      <span className="rounded-full border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)]">
+                        {addon.badge}
+                      </span>
+                    </div>
                   </div>
 
                   <div>
@@ -2184,9 +2415,10 @@ export function PricingComparisonClient({
 
                   <button
                     type="button"
-                    disabled={Boolean(isBusy)}
+                    disabled={Boolean(isBusy || isMaxStacked)}
                     data-testid={`pricing-addon-cta-${addon.slug}`}
                     onClick={() => {
+                      if (isMaxStacked) return;
                       if (addon.livePlan && isUuid(addon.livePlan.id)) {
                         void handleSubscribeCheckout(addon.livePlan);
                       } else if (!user) {
@@ -2199,14 +2431,26 @@ export function PricingComparisonClient({
                         );
                       }
                     }}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 px-3 py-2 text-xs font-extrabold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] transition-colors cursor-pointer disabled:opacity-60"
+                    className={`inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition-colors ${
+                      isMaxStacked
+                        ? 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] cursor-not-allowed opacity-75'
+                        : 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] cursor-pointer disabled:opacity-60'
+                    }`}
                   >
                     {isBusy ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : isMaxStacked ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     ) : (
                       <Plus className="h-3.5 w-3.5" />
                     )}
-                    <span>Stack Add-On</span>
+                    <span>
+                      {isMaxStacked
+                        ? 'Active · Max Stacked'
+                        : canBuyAnother
+                          ? '+ Buy Another Pack'
+                          : 'Stack Add-On'}
+                    </span>
                   </button>
                 </div>
               </div>
