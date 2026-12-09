@@ -30,6 +30,34 @@
     "stylers": [{ "visibility": "off" }]
   },
   {
+    "featureType": "poi.business",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
+    "featureType": "poi.medical",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
+    "featureType": "poi.government",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
+    "featureType": "poi.school",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
+    "featureType": "poi.place_of_worship",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
+    "featureType": "poi.sports_complex",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
+    "featureType": "poi.attraction",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
     "featureType": "poi.park",
     "elementType": "geometry",
     "stylers": [{ "visibility": "on" }, { "color": "#132a23" }]
@@ -41,6 +69,10 @@
   },
   {
     "featureType": "transit",
+    "stylers": [{ "visibility": "off" }]
+  },
+  {
+    "featureType": "transit.station",
     "stylers": [{ "visibility": "off" }]
   },
   {
@@ -57,5 +89,25 @@
     "featureType": "road.highway",
     "elementType": "geometry",
     "stylers": [{ "color": "#334155" }]
+  },
+  {
+    "featureType": "administrative.locality",
+    "elementType": "labels.text.fill",
+    "stylers": [{ "visibility": "on" }, { "color": "#e2e8f0" }]
+  },
+  {
+    "featureType": "administrative.locality",
+    "elementType": "labels.text.stroke",
+    "stylers": [{ "visibility": "on" }, { "color": "#0f172a" }, { "weight": 2.5 }]
+  },
+  {
+    "featureType": "administrative.neighborhood",
+    "elementType": "labels.text.fill",
+    "stylers": [{ "visibility": "on" }, { "color": "#94a3b8" }]
+  },
+  {
+    "featureType": "administrative.neighborhood",
+    "elementType": "labels.text.stroke",
+    "stylers": [{ "visibility": "on" }, { "color": "#0f172a" }, { "weight": 2 }]
   }
 ]

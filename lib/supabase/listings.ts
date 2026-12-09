@@ -265,7 +265,7 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
     locality: row.locality || 'New Lamka',
     address: row.address || 'Churachandpur',
     coordinates: { lat: resolvedLat, lng: resolvedLng },
-    contactPhone: row.contact_phone || '+91 98620 00000',
+    contactPhone: row.contact_phone || '',
     contactEmail: row.contact_email || '',
     coverImage: resolveRemoteMediaUrl(rawImage),
     galleryImages: Array.isArray(row.gallery_images)

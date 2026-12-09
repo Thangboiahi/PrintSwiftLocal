@@ -113,14 +113,41 @@ function sanitizeDialHref(phone: string): string {
   return cleaned ? `tel:${cleaned}` : '#';
 }
 
-function isRealDialablePhone(phone: string | null | undefined): boolean {
+const DUMMY_PHONE_PATTERNS = [
+  /^\+?91\s*98620\s*00000$/i,
+  /^\+?91\s*90000\s*00000$/i,
+  /^\+?91\s*90000\s*99999$/i,
+  /^\+?91\s*9000[1-5]\s*\d{5}$/i, // synthetic seed numbers
+  /^[0+\s-]+$/,
+  /^(\+?91)?\s*0{5,}/,
+];
+
+export function isRealDialablePhone(phone: string | null | undefined): boolean {
   if (!phone || typeof phone !== 'string') return false;
   const trimmed = phone.trim();
-  if (!trimmed || /^(n\/a|na|none|null|nil|-+|—+)$/i.test(trimmed)) {
+  if (!trimmed || /^(n\/a|na|none|null|nil|-+|—+|0+)$/i.test(trimmed)) {
     return false;
   }
+  for (const pat of DUMMY_PHONE_PATTERNS) {
+    if (pat.test(trimmed)) return false;
+  }
   const digitsOnly = trimmed.replace(/\D/g, '');
-  return digitsOnly.length >= 3;
+  if (digitsOnly.length < 5) return false;
+  if (/^(\d)\1+$/.test(digitsOnly)) return false;
+  return true;
+}
+
+export function extractPrimaryCallablePhone(item: Listing): string | null {
+  const summary = item.vertical_summary || {};
+  const summaryPhone =
+    typeof summary.primary_phone === 'string' ? summary.primary_phone.trim() : '';
+  if (isRealDialablePhone(summaryPhone)) return summaryPhone;
+
+  const contactPhone =
+    typeof item.contactPhone === 'string' ? item.contactPhone.trim() : '';
+  if (isRealDialablePhone(contactPhone)) return contactPhone;
+
+  return null;
 }
 
 export function CivicMapCard({
@@ -192,14 +219,7 @@ export function CivicMapCard({
   const hasActiveAlert = Boolean(summary.has_active_alert);
   const helplineCount = Number(summary.helpline_count || 0);
   const checklistCount = Number(summary.checklist_count || 0);
-  const summaryPhone =
-    typeof summary.primary_phone === 'string' ? summary.primary_phone.trim() : '';
-  const contactPhone = item.contactPhone?.trim() || '';
-  const primaryPhone = isRealDialablePhone(summaryPhone)
-    ? summaryPhone
-    : isRealDialablePhone(contactPhone)
-      ? contactPhone
-      : '';
+  const primaryPhone = extractPrimaryCallablePhone(item);
 
   const { isSaved: isUnifiedSaved, toggleSave: toggleUnifiedSave } =
     useSavedInterests();
