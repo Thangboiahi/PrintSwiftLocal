@@ -21,6 +21,7 @@ export type HubManagerSectionId =
   | 'listings'
   | 'partners'
   | 'bulletins'
+  | 'civic'
   | 'pnd_fleet'
   | 'verticals'
   | 'localities'

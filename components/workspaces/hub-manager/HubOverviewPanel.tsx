@@ -10,6 +10,7 @@ import {
   Clock,
   Flag,
   Info,
+  Landmark,
   Loader2,
   Lock,
   Mail,
@@ -45,6 +46,7 @@ export interface HubOverviewMetrics {
   pendingPartnerKycCount: number;
   pendingBusinessClaimsCount: number;
   openReportsCount: number;
+  pendingCivicCorrectionsCount: number;
   pendingLocalitiesCount: number;
   activePndOrdersCount: number;
   publishedBusinessesCount: number;
@@ -245,6 +247,18 @@ export function HubOverviewPanel({
             ? 'border-emerald-500/35 bg-emerald-500/8 text-emerald-800 dark:text-emerald-200'
             : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]',
       },
+      {
+        id: 'pending-civic-corrections',
+        label: 'Pending Civic Corrections',
+        count: metrics.pendingCivicCorrectionsCount,
+        icon: Landmark,
+        section: 'civic' as HubManagerSectionId,
+        subTab: 'corrections',
+        tone:
+          metrics.pendingCivicCorrectionsCount > 0
+            ? 'border-indigo-500/35 bg-indigo-500/8 text-indigo-800 dark:text-indigo-200'
+            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]',
+      },
     ],
     [metrics]
   );
@@ -273,7 +287,7 @@ export function HubOverviewPanel({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
           {attentionCards.map((card) => {
             const CardIcon = card.icon;
             return (

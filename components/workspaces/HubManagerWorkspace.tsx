@@ -2,11 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {
   Building2,
   CreditCard,
   ExternalLink,
   Eye,
+  Landmark,
   Layers,
   MapPin,
   Megaphone,
@@ -54,6 +56,14 @@ import type {
 import { isRealHubUuid } from '@/lib/config/types';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+
+const CivicDirectoryManager = dynamic(
+  () =>
+    import('@/components/workspaces/civic/CivicDirectoryManager').then(
+      (m) => m.CivicDirectoryManager
+    ),
+  { ssr: false }
+);
 
 export interface HubManagerWorkspaceProps {
   onOpenListingOnMap?: (listingId?: string) => void;
@@ -413,6 +423,8 @@ export default function HubManagerWorkspace({
   const [activeBookingsCount, setActiveBookingsCount] = useState<number>(0);
   const [pendingPaymentProofsCount, setPendingPaymentProofsCount] =
     useState<number>(0);
+  const [pendingCivicCorrectionsCount, setPendingCivicCorrectionsCount] =
+    useState<number>(0);
 
   // Load Hub-Scoped Summary Counts whenever selectedHub.id changes
   const loadHubWorkspaceData = useCallback(async () => {
@@ -435,6 +447,7 @@ export default function HubManagerWorkspace({
         issueReportsCountRes,
         intentsRes,
         activePrintCountRes,
+        civicCorrectionsCountRes,
       ] = await Promise.all([
         Promise.resolve(
           supabase
@@ -514,6 +527,13 @@ export default function HubManagerWorkspace({
               'printing',
               'ready_for_pickup',
             ])
+        ).catch(() => ({ count: 0 })),
+        Promise.resolve(
+          supabase
+            .from('civic_correction_reports')
+            .select('id', { count: 'exact', head: true })
+            .eq('hub_id', hubId)
+            .eq('status', 'pending')
         ).catch(() => ({ count: 0 })),
       ]);
 
@@ -615,6 +635,11 @@ export default function HubManagerWorkspace({
 
       setHubActivePrintOrdersCount(
         Number((activePrintCountRes as { count?: number | null })?.count || 0)
+      );
+      setPendingCivicCorrectionsCount(
+        Number(
+          (civicCorrectionsCountRes as { count?: number | null })?.count || 0
+        )
       );
     } finally {
       setIsLoadingData(false);
@@ -758,6 +783,7 @@ export default function HubManagerWorkspace({
       pendingPartnerKycCount: hubPendingApplicationsCount,
       pendingBusinessClaimsCount,
       openReportsCount,
+      pendingCivicCorrectionsCount,
       pendingLocalitiesCount,
       activePndOrdersCount,
       publishedBusinessesCount,
@@ -771,6 +797,7 @@ export default function HubManagerWorkspace({
       hubPendingApplicationsCount,
       pendingBusinessClaimsCount,
       openReportsCount,
+      pendingCivicCorrectionsCount,
       pendingLocalitiesCount,
       activePndOrdersCount,
       publishedBusinessesCount,
@@ -833,6 +860,16 @@ export default function HubManagerWorkspace({
             icon: Megaphone,
             badge: openReportsCount > 0 ? openReportsCount : undefined,
           },
+          {
+            id: 'civic',
+            label: 'Public, Govt & Schools',
+            shortLabel: 'Public & Govt',
+            icon: Landmark,
+            badge:
+              pendingCivicCorrectionsCount > 0
+                ? pendingCivicCorrectionsCount
+                : undefined,
+          },
         ],
       },
       {
@@ -889,6 +926,7 @@ export default function HubManagerWorkspace({
     pendingBusinessClaimsCount,
     hubPendingApplicationsCount,
     openReportsCount,
+    pendingCivicCorrectionsCount,
     activePndOrdersCount,
     hubActivePrintOrdersCount,
     activeBookingsCount,
@@ -1030,6 +1068,17 @@ export default function HubManagerWorkspace({
               setOpenReportsCount(openReports);
             }}
             onDataChanged={() => void loadHubWorkspaceData()}
+          />
+        )}
+
+        {/* SECTION 4B: PUBLIC, GOVT & SCHOOLS DIRECTORY */}
+        {activeSection === 'civic' && selectedHub && (
+          <CivicDirectoryManager
+            hubId={selectedHub.id}
+            hubs={[selectedHub]}
+            isSuperAdmin={false}
+            onPendingReportsCountChange={setPendingCivicCorrectionsCount}
+            onNotice={setBannerNotice}
           />
         )}
 

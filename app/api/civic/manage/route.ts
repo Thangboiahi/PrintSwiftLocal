@@ -1,43 +1,40 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getServerSessionContext } from '@/lib/auth-server';
+import { isVerifiedSuperAdmin } from '@/lib/auth/super-admin';
 import {
   createServerSupabaseAdminClient,
   extractSupabaseAccessToken,
 } from '@/lib/pick-n-drop/fare';
 import {
-  type CivicDepartmentType,
+  CANONICAL_CIVIC_DEPARTMENT_META,
+  type CanonicalCivicDepartmentKey,
   type CivicDocumentChecklist,
   type CivicHelpline,
-  isValidCivicDepartmentType,
+  normalizeCivicDepartmentKey,
+  toDbCivicDepartmentType,
 } from '@/lib/verticals/types';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const DEPARTMENT_TO_CATEGORY_SLUG: Record<CivicDepartmentType, string> = {
-  emergency_medical: 'emergency_hospitals',
-  police_fire: 'police_fire_rescue',
-  government_office: 'govt_civic_offices',
-  utility_power_water: 'utilities_power_water',
-  public_transport_hub: 'community_public_places',
-  community_religious: 'community_public_places',
-  education_public: 'govt_civic_offices',
-};
-
-const DEPARTMENT_SUBCATEGORY_LABEL: Record<CivicDepartmentType, string> = {
-  emergency_medical: 'Emergency & Hospitals',
-  police_fire: 'Police, Fire & Rescue',
-  government_office: 'Government Offices',
-  utility_power_water: 'Electricity & Water',
-  public_transport_hub: 'Public Transport Hub',
-  community_religious: 'Community & Public Halls',
-  education_public: 'Public Education',
+const DEPARTMENT_TO_CATEGORY_SLUGS: Record<CanonicalCivicDepartmentKey, string[]> = {
+  emergency_medical: ['hospitals_emergency', 'emergency_hospitals'],
+  government_office: ['government_offices', 'govt_civic_offices'],
+  police_fire: ['police_fire', 'police_fire_rescue'],
+  education_public: ['schools_colleges', 'govt_civic_offices'],
+  utility_power_water: ['power_water_utilities', 'utilities_power_water'],
+  public_transport_hub: ['public_transport_stands', 'community_public_places'],
+  bank_post: ['banks_post_offices', 'government_offices', 'govt_civic_offices'],
+  community_religious: ['community_institutions', 'community_public_places'],
 };
 
 interface CivicActor {
   userId: string;
+  email: string | null;
   actualRole: string;
+  isSuperAdmin: boolean;
+  isVerifiedSuper: boolean;
   fullName: string | null;
 }
 
@@ -46,6 +43,7 @@ async function authenticateCivicManager(
   supabaseAdmin: SupabaseClient
 ): Promise<CivicActor | null> {
   let userId: string | null = null;
+  let authEmail: string | null = null;
   const token = extractSupabaseAccessToken(req);
 
   if (token) {
@@ -55,6 +53,7 @@ async function authenticateCivicManager(
     } = await supabaseAdmin.auth.getUser(token);
     if (!error && user?.id) {
       userId = user.id;
+      authEmail = user.email ?? null;
     }
   }
 
@@ -62,6 +61,8 @@ async function authenticateCivicManager(
     const ctx = await getServerSessionContext().catch(() => null);
     if (ctx?.profile?.id) {
       userId = String(ctx.profile.id);
+      authEmail =
+        typeof ctx.profile.email === 'string' ? ctx.profile.email : null;
     }
   }
 
@@ -69,7 +70,7 @@ async function authenticateCivicManager(
 
   const { data: profile, error: profErr } = await supabaseAdmin
     .from('profiles')
-    .select('id, role, full_name, name')
+    .select('id, role, is_super_admin, email, full_name, name')
     .eq('id', userId)
     .maybeSingle();
 
@@ -78,10 +79,20 @@ async function authenticateCivicManager(
   const actualRole = String(profile.role || 'visitor')
     .trim()
     .toLowerCase();
+  const resolvedEmail =
+    (typeof profile.email === 'string' && profile.email) || authEmail;
+  const isSuperAdminFlag = Boolean(profile.is_super_admin);
 
   return {
     userId: String(profile.id),
+    email: resolvedEmail,
     actualRole,
+    isSuperAdmin: isSuperAdminFlag,
+    isVerifiedSuper: isVerifiedSuperAdmin(
+      resolvedEmail,
+      actualRole,
+      isSuperAdminFlag
+    ),
     fullName:
       (typeof profile.full_name === 'string' && profile.full_name) ||
       (typeof profile.name === 'string' && profile.name) ||
@@ -90,9 +101,8 @@ async function authenticateCivicManager(
 }
 
 /**
- * Mirrors DB `public.can_manage_civic_hub(p_hub_id)` strictly:
- * Returns true ONLY for super_admin, admin, active hub_manager for hubId,
- * or active civic staff with explicit `manage_civic` delegation for hubId.
+ * Strictly authorizes `super_admin` OR an active `hub_managers` row
+ * (`profile_id = actor.userId` + matching `hub_id`, `is_active = true`).
  */
 async function canActorManageCivicHub(
   supabaseAdmin: SupabaseClient,
@@ -100,7 +110,7 @@ async function canActorManageCivicHub(
   hubId: string
 ): Promise<boolean> {
   if (!hubId || !UUID_REGEX.test(hubId)) return false;
-  if (actor.actualRole === 'super_admin' || actor.actualRole === 'admin') {
+  if (actor.isVerifiedSuper) {
     return true;
   }
 
@@ -113,45 +123,7 @@ async function canActorManageCivicHub(
     .limit(1)
     .maybeSingle();
 
-  if (hmRow?.id) {
-    return true;
-  }
-
-  // Check active civic staff delegation
-  const { data: delegations } = await supabaseAdmin
-    .from('staff_delegations')
-    .select('listing_id, permissions, status')
-    .eq('staff_id', actor.userId);
-
-  if (!Array.isArray(delegations) || delegations.length === 0) {
-    return false;
-  }
-
-  const civicListingIds = delegations
-    .filter((d) => {
-      if (d.status && d.status !== 'active') return false;
-      const perms = d.permissions;
-      if (Array.isArray(perms)) return perms.includes('manage_civic');
-      if (perms && typeof perms === 'object') {
-        return Boolean((perms as Record<string, unknown>).manage_civic);
-      }
-      return false;
-    })
-    .map((d) => String(d.listing_id || ''))
-    .filter((id) => UUID_REGEX.test(id));
-
-  if (civicListingIds.length === 0) return false;
-
-  const { data: matchingListing } = await supabaseAdmin
-    .from('listings')
-    .select('id')
-    .in('id', civicListingIds)
-    .eq('hub_id', hubId)
-    .eq('is_civic_record', true)
-    .limit(1)
-    .maybeSingle();
-
-  return Boolean(matchingListing?.id);
+  return Boolean(hmRow?.id);
 }
 
 function sanitizeHelplines(raw: unknown): CivicHelpline[] {
@@ -215,8 +187,7 @@ export async function GET(req: NextRequest) {
     }
 
     let hubId = (req.nextUrl.searchParams.get('hubId') || '').trim();
-    const isAdminGlobal =
-      actor.actualRole === 'super_admin' || actor.actualRole === 'admin';
+    const isAdminGlobal = actor.isVerifiedSuper;
     const isAllHubsRequest =
       hubId.toLowerCase() === 'all' || (!hubId && isAdminGlobal);
 
@@ -225,7 +196,7 @@ export async function GET(req: NextRequest) {
         return NextResponse.json(
           {
             error:
-              'Forbidden: Only administrators may query civic records across all hubs.',
+              'Forbidden: Only Super-Admins may query civic records across all hubs.',
           },
           { status: 403 }
         );
@@ -244,7 +215,7 @@ export async function GET(req: NextRequest) {
         return NextResponse.json(
           {
             error:
-              'Forbidden: Only authorized hub managers, civic staff, or administrators may manage civic records.',
+              'Forbidden: Only authorized Hub Managers or Super-Admins may manage civic records.',
           },
           { status: 403 }
         );
@@ -254,11 +225,11 @@ export async function GET(req: NextRequest) {
     let listingsQuery = supabaseAdmin
       .from('listings')
       .select(
-        'id, hub_id, title, category, subcategory, category_id, status, locality, address, short_description, description, contact_phone, phone, lat, lng, coordinates, cover_image, listing_vertical, is_civic_record, vertical_summary, created_at, updated_at'
+        'id, hub_id, title, category, subcategory, category_id, status, lifecycle_status, locality, locality_id, address, short_description, description, contact_phone, phone, lat, lng, coordinates, cover_image, listing_vertical, is_civic_record, is_unclaimed, claim_status, vertical_summary, created_at, updated_at'
       )
       .or('is_civic_record.eq.true,listing_vertical.eq.public_civic')
       .order('title', { ascending: true })
-      .limit(300);
+      .limit(500);
 
     let profilesQuery = supabaseAdmin
       .from('listing_civic_profiles')
@@ -437,13 +408,13 @@ export async function POST(req: NextRequest) {
       const rawDept = String(
         body.departmentType || body.department_type || 'government_office'
       ).trim();
-      const departmentType: CivicDepartmentType = isValidCivicDepartmentType(
-        rawDept
-      )
-        ? rawDept
-        : 'government_office';
+      const canonicalDept = normalizeCivicDepartmentKey(rawDept);
+      const departmentType = toDbCivicDepartmentType(canonicalDept);
+      const deptMeta = CANONICAL_CIVIC_DEPARTMENT_META[canonicalDept];
 
       const locality = String(body.locality || '').trim().slice(0, 120) || null;
+      const rawLocalityId = String(body.localityId || body.locality_id || '').trim();
+      const localityId = UUID_REGEX.test(rawLocalityId) ? rawLocalityId : null;
       const address = String(body.address || '').trim().slice(0, 320) || null;
       const shortDescription =
         String(body.shortDescription || body.short_description || '')
@@ -489,21 +460,70 @@ export async function POST(req: NextRequest) {
         resolvedLng = Number(hubCoords?.center_lng || 93.6833);
       }
 
-      // Resolve category_id for the civic department
-      const targetSlug = DEPARTMENT_TO_CATEGORY_SLUG[departmentType];
-      const { data: catRow } = await supabaseAdmin
-        .from('categories')
-        .select('id')
-        .eq('entity_type', 'listing')
-        .in('slug', [targetSlug, 'public_govt_services'])
-        .order('depth', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      // Resolve category_id for the civic department (explicit Platform Builder categoryId preferred)
+      const explicitCategoryId = String(
+        body.categoryId || body.category_id || ''
+      ).trim();
+      let resolvedCategoryId: string | null = null;
+      let resolvedCategoryDisplayName: string | null = null;
+
+      if (UUID_REGEX.test(explicitCategoryId)) {
+        const { data: explicitCat } = await supabaseAdmin
+          .from('categories')
+          .select('id, display_name')
+          .eq('id', explicitCategoryId)
+          .eq('entity_type', 'listing')
+          .maybeSingle();
+        if (explicitCat?.id) {
+          resolvedCategoryId = String(explicitCat.id);
+          resolvedCategoryDisplayName =
+            typeof explicitCat.display_name === 'string' &&
+            explicitCat.display_name.trim()
+              ? explicitCat.display_name.trim()
+              : null;
+        }
+      }
+
+      if (!resolvedCategoryId) {
+        const slugCandidates = [
+          ...DEPARTMENT_TO_CATEGORY_SLUGS[canonicalDept],
+          'public_govt_services',
+          'public_civic',
+        ];
+        const { data: catRows } = await supabaseAdmin
+          .from('categories')
+          .select('id, slug, display_name, depth')
+          .eq('entity_type', 'listing')
+          .in('slug', slugCandidates)
+          .order('depth', { ascending: false });
+
+        if (Array.isArray(catRows) && catRows.length > 0) {
+          const orderedMatch =
+            slugCandidates
+              .map((slug) => catRows.find((r) => r.slug === slug))
+              .find(Boolean) || catRows[0];
+          if (orderedMatch?.id) {
+            resolvedCategoryId = String(orderedMatch.id);
+            resolvedCategoryDisplayName =
+              typeof orderedMatch.display_name === 'string' &&
+              orderedMatch.display_name.trim()
+                ? orderedMatch.display_name.trim()
+                : null;
+          }
+        }
+      }
+
+      const explicitSubcategory = String(body.subcategory || '').trim().slice(0, 120);
+      const subcategoryLabel =
+        explicitSubcategory ||
+        resolvedCategoryDisplayName ||
+        deptMeta.subcategoryLabel;
 
       const statusRaw = String(body.status || 'published').trim().toLowerCase();
       const status = ['published', 'draft', 'archived'].includes(statusRaw)
         ? statusRaw
         : 'published';
+      const lifecycleStatus = status === 'archived' ? 'paused' : 'active';
 
       const coverImage =
         typeof body.coverImage === 'string' && body.coverImage.trim()
@@ -513,12 +533,13 @@ export async function POST(req: NextRequest) {
             : null;
 
       let savedListing: Record<string, unknown> | null = null;
+      let previousVerticalSummary: Record<string, unknown> = {};
 
       if (listingId) {
         // Ensure existing listing belongs to the same hub before updating
         const { data: existing } = await supabaseAdmin
           .from('listings')
-          .select('id, hub_id')
+          .select('id, hub_id, vertical_summary')
           .eq('id', listingId)
           .maybeSingle();
 
@@ -541,14 +562,25 @@ export async function POST(req: NextRequest) {
             );
           }
         }
+        if (
+          existing.vertical_summary &&
+          typeof existing.vertical_summary === 'object'
+        ) {
+          previousVerticalSummary = existing.vertical_summary as Record<
+            string,
+            unknown
+          >;
+        }
 
         const updatePayload: Record<string, unknown> = {
           hub_id: hubId,
           title,
           category: 'public_interest',
-          subcategory: DEPARTMENT_SUBCATEGORY_LABEL[departmentType],
+          subcategory: subcategoryLabel,
           status,
+          lifecycle_status: lifecycleStatus,
           locality,
+          locality_id: localityId,
           address,
           short_description: shortDescription,
           description,
@@ -559,9 +591,11 @@ export async function POST(req: NextRequest) {
           coordinates: { lat: resolvedLat, lng: resolvedLng },
           listing_vertical: 'public_civic',
           is_civic_record: true,
+          is_unclaimed: false,
+          claim_status: 'claimed',
           updated_at: nowIso,
         };
-        if (catRow?.id) updatePayload.category_id = catRow.id;
+        if (resolvedCategoryId) updatePayload.category_id = resolvedCategoryId;
         if (coverImage !== null) updatePayload.cover_image = coverImage;
 
         const { data: updated, error: updErr } = await supabaseAdmin
@@ -585,10 +619,12 @@ export async function POST(req: NextRequest) {
           hub_id: hubId,
           title,
           category: 'public_interest',
-          subcategory: DEPARTMENT_SUBCATEGORY_LABEL[departmentType],
-          category_id: catRow?.id || null,
+          subcategory: subcategoryLabel,
+          category_id: resolvedCategoryId,
           status,
+          lifecycle_status: lifecycleStatus,
           locality,
+          locality_id: localityId,
           address,
           short_description: shortDescription,
           description,
@@ -604,6 +640,8 @@ export async function POST(req: NextRequest) {
           review_count: 0,
           listing_vertical: 'public_civic',
           is_civic_record: true,
+          is_unclaimed: false,
+          claim_status: 'claimed',
         };
 
         const { data: inserted, error: insErr } = await supabaseAdmin
@@ -694,16 +732,35 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Re-read refreshed listing (including trigger-updated vertical_summary)
-      const { data: refreshedListing } = await supabaseAdmin
+      // Re-read refreshed listing & stamp canonical civic_department_key into vertical_summary
+      const { data: triggerListing } = await supabaseAdmin
         .from('listings')
         .select('*')
         .eq('id', targetListingId)
         .maybeSingle();
 
+      const mergedSummary = {
+        ...previousVerticalSummary,
+        ...((triggerListing?.vertical_summary as Record<string, unknown> | null) || {}),
+        department_type: departmentType,
+        civic_department_key: canonicalDept,
+        is_24x7: Boolean(body.is24x7 ?? body.is_24x7),
+        primary_phone: contactPhone,
+        helpline_count: helplines.length,
+        checklist_count: documentChecklists.length,
+        has_active_alert: Boolean(liveCivicAlert),
+      };
+
+      const { data: refreshedListing } = await supabaseAdmin
+        .from('listings')
+        .update({ vertical_summary: mergedSummary })
+        .eq('id', targetListingId)
+        .select('*')
+        .maybeSingle();
+
       return NextResponse.json({
         ok: true,
-        listing: refreshedListing || savedListing,
+        listing: refreshedListing || triggerListing || savedListing,
         civic_profile: savedProfile,
       });
     }
@@ -887,10 +944,87 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // -------------------------------------------------------------------------
+    // ACTION 4: archive_civic_listing (soft-archive or restore)
+    // -------------------------------------------------------------------------
+    if (action === 'archive_civic_listing') {
+      const listingId = String(body.listingId || body.listing_id || '').trim();
+      if (!UUID_REGEX.test(listingId)) {
+        return NextResponse.json(
+          { error: 'Valid listingId is required.' },
+          { status: 400 }
+        );
+      }
+
+      const { data: existing, error: fetchErr } = await supabaseAdmin
+        .from('listings')
+        .select('id, hub_id, title, is_civic_record, listing_vertical')
+        .eq('id', listingId)
+        .maybeSingle();
+
+      if (fetchErr) {
+        return NextResponse.json(
+          { error: `Failed to look up civic record: ${fetchErr.message}` },
+          { status: 500 }
+        );
+      }
+      if (!existing) {
+        return NextResponse.json(
+          { error: 'Civic listing not found.' },
+          { status: 404 }
+        );
+      }
+      if (!existing.is_civic_record && existing.listing_vertical !== 'public_civic') {
+        return NextResponse.json(
+          { error: 'Only public civic records can be archived from this desk.' },
+          { status: 400 }
+        );
+      }
+
+      const hubId = String(existing.hub_id || '');
+      const allowed = await canActorManageCivicHub(supabaseAdmin, actor, hubId);
+      if (!allowed) {
+        return NextResponse.json(
+          {
+            error:
+              'Forbidden: You do not have civic management privileges for this hub.',
+          },
+          { status: 403 }
+        );
+      }
+
+      const restore = Boolean(body.restore);
+      const nextStatus = restore ? 'published' : 'archived';
+      const nextLifecycle = restore ? 'active' : 'paused';
+
+      const { data: updatedListing, error: archErr } = await supabaseAdmin
+        .from('listings')
+        .update({
+          status: nextStatus,
+          lifecycle_status: nextLifecycle,
+          updated_at: nowIso,
+        })
+        .eq('id', listingId)
+        .select('id, status, lifecycle_status, title')
+        .single();
+
+      if (archErr) {
+        return NextResponse.json(
+          { error: `Failed to archive civic record: ${archErr.message}` },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        listing: updatedListing,
+      });
+    }
+
     return NextResponse.json(
       {
         error:
-          'Unsupported action. Expected "upsert_civic_listing", "update_live_alert", or "review_correction".',
+          'Unsupported action. Expected "upsert_civic_listing", "update_live_alert", "review_correction", or "archive_civic_listing".',
       },
       { status: 400 }
     );

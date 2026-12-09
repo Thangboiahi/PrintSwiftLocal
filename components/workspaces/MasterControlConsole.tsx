@@ -223,7 +223,7 @@ const SUB_TABS: Array<{
   { id: 'print_settlements', label: 'Escrow Settlements', icon: Printer },
   { id: 'loose_ends_media', label: 'Loose-Ends & Media', icon: Archive },
   { id: 'users_drivers_managers', label: 'Users, Drivers & Managers', icon: Users },
-  { id: 'public_civic', label: 'Public & Civic', icon: Landmark },
+  { id: 'public_civic', label: 'Public, Govt & Schools', icon: Landmark },
   { id: 'helpbot', label: 'Helpbot Q&A', icon: Bot },
   { id: 'operations', label: 'Operations & Switches', icon: Power },
   { id: 'banners_offers', label: 'Banners & Offers', icon: Megaphone },

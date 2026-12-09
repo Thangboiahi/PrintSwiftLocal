@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useHydrated } from '@/hooks/useHydrated';
-import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
+  Banknote,
   Bell,
   Building2,
   Bus,
@@ -33,28 +34,38 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
+import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
+import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
+import { PhoneInput } from '@/components/ui/PhoneInput';
 import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
+import { toast } from '@/components/ui/ToastProvider';
 import { CivicSummaryModal } from '@/components/verticals/civic/CivicSummaryModal';
 import { MapCoordinatePicker } from '@/components/maps/MapCoordinatePicker';
+import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
-import type {
-  CivicCorrectionIssueType,
-  CivicCorrectionReport,
-  CivicDepartmentType,
-  CivicDocumentChecklist,
-  CivicHelpline,
-  ListingCivicProfile,
-  VerticalSummary,
+import {
+  CANONICAL_CIVIC_DEPARTMENT_KEYS,
+  CANONICAL_CIVIC_DEPARTMENT_META,
+  type CanonicalCivicDepartmentKey,
+  type CivicCorrectionIssueType,
+  type CivicCorrectionReport,
+  type CivicDocumentChecklist,
+  type CivicHelpline,
+  type ListingCivicProfile,
+  type VerticalSummary,
+  resolveCanonicalCivicDepartmentKey,
+  toDbCivicDepartmentType,
 } from '@/lib/verticals/types';
 
 export interface CivicHubOption {
@@ -82,8 +93,11 @@ interface ManagedCivicListing {
   title: string;
   category: string | null;
   subcategory: string | null;
+  category_id?: string | null;
   status: string | null;
+  lifecycle_status?: string | null;
   locality: string | null;
+  locality_id?: string | null;
   address: string | null;
   short_description: string | null;
   description: string | null;
@@ -119,8 +133,11 @@ interface CivicFormState {
   listingId: string | null;
   hubId: string;
   title: string;
-  departmentType: CivicDepartmentType;
+  departmentType: CanonicalCivicDepartmentKey;
+  categoryId: string;
+  subcategory: string;
   locality: string;
+  localityId: string | null;
   address: string;
   lat: string;
   lng: string;
@@ -133,56 +150,57 @@ interface CivicFormState {
   checklists: ChecklistDraft[];
 }
 
-const DEPARTMENT_LABELS: Record<CivicDepartmentType, string> = {
-  emergency_medical: 'Emergency & Medical',
-  police_fire: 'Police & Fire',
-  government_office: 'Government Office',
-  utility_power_water: 'Utilities',
-  public_transport_hub: 'Public Transport',
-  community_religious: 'Community / Religious',
-  education_public: 'Public Education',
+const DEPARTMENT_LABELS: Record<CanonicalCivicDepartmentKey, string> = {
+  emergency_medical: CANONICAL_CIVIC_DEPARTMENT_META.emergency_medical.shortLabel,
+  government_office: CANONICAL_CIVIC_DEPARTMENT_META.government_office.shortLabel,
+  police_fire: CANONICAL_CIVIC_DEPARTMENT_META.police_fire.shortLabel,
+  education_public: CANONICAL_CIVIC_DEPARTMENT_META.education_public.shortLabel,
+  utility_power_water: CANONICAL_CIVIC_DEPARTMENT_META.utility_power_water.shortLabel,
+  public_transport_hub: CANONICAL_CIVIC_DEPARTMENT_META.public_transport_hub.shortLabel,
+  bank_post: CANONICAL_CIVIC_DEPARTMENT_META.bank_post.shortLabel,
+  community_religious: CANONICAL_CIVIC_DEPARTMENT_META.community_religious.shortLabel,
 };
 
-const DEPARTMENT_BADGE_STYLES: Record<CivicDepartmentType, string> = {
+const DEPARTMENT_BADGE_STYLES: Record<CanonicalCivicDepartmentKey, string> = {
   emergency_medical:
-    'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+    'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300',
   police_fire:
-    'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300',
+    'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300',
   government_office:
-    'border-slate-400/40 bg-slate-500/10 text-slate-700 dark:text-slate-300',
+    'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)]',
   utility_power_water:
-    'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+    'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300',
   public_transport_hub:
-    'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+    'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  bank_post:
+    'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   community_religious:
-    'border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300',
+    'border-teal-500/35 bg-teal-500/10 text-teal-700 dark:text-teal-300',
   education_public:
-    'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+    'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
 };
 
-const DEPARTMENT_ICONS: Record<CivicDepartmentType, typeof Landmark> = {
+const DEPARTMENT_ICONS: Record<CanonicalCivicDepartmentKey, typeof Landmark> = {
   emergency_medical: HeartPulse,
   police_fire: ShieldAlert,
   government_office: Landmark,
   utility_power_water: Zap,
   public_transport_hub: Bus,
+  bank_post: Banknote,
   community_religious: Building2,
   education_public: GraduationCap,
 };
 
+const DEPARTMENT_EDIT_OPTIONS: CustomSelectOption[] =
+  CANONICAL_CIVIC_DEPARTMENT_KEYS.map((key) => ({
+    value: key,
+    label: CANONICAL_CIVIC_DEPARTMENT_META[key].label,
+  }));
+
 const DEPARTMENT_FILTER_OPTIONS: CustomSelectOption[] = [
   { value: 'all', label: 'All Departments' },
-  { value: 'emergency_medical', label: 'Emergency & Medical' },
-  { value: 'police_fire', label: 'Police & Fire' },
-  { value: 'government_office', label: 'Government Office' },
-  { value: 'utility_power_water', label: 'Utilities' },
-  { value: 'public_transport_hub', label: 'Public Transport' },
-  { value: 'community_religious', label: 'Community / Religious' },
-  { value: 'education_public', label: 'Public Education' },
+  ...DEPARTMENT_EDIT_OPTIONS,
 ];
-
-const DEPARTMENT_EDIT_OPTIONS: CustomSelectOption[] =
-  DEPARTMENT_FILTER_OPTIONS.filter((o) => o.value !== 'all');
 
 const ISSUE_TYPE_LABELS: Record<CivicCorrectionIssueType, string> = {
   wrong_phone: 'Wrong Phone',
@@ -243,13 +261,19 @@ function buildPreviewListing(row: ManagedCivicListing): Listing {
     row.contact_phone ||
     row.phone ||
     '';
+  const canonicalDept = resolveCanonicalCivicDepartmentKey(
+    row.civic_profile?.department_type || row.vertical_summary?.department_type,
+    row.vertical_summary || null,
+    row.subcategory
+  );
 
   return {
     id: row.id,
     hub_id: row.hub_id || null,
     title: row.title,
     category: 'public_place',
-    subcategory: row.subcategory || 'Public & Govt Services',
+    subcategory:
+      row.subcategory || CANONICAL_CIVIC_DEPARTMENT_META[canonicalDept].subcategoryLabel,
     shortDescription: row.short_description || row.address || row.title,
     description: row.description || row.short_description || row.title,
     locality: row.locality || 'Central Hub',
@@ -281,7 +305,8 @@ function buildPreviewListing(row: ManagedCivicListing): Listing {
     listing_vertical: 'public_civic',
     is_civic_record: true,
     vertical_summary: row.vertical_summary || {
-      department_type: row.civic_profile?.department_type || 'government_office',
+      department_type: toDbCivicDepartmentType(canonicalDept),
+      civic_department_key: canonicalDept,
       is_24x7: Boolean(row.civic_profile?.is_24x7),
       primary_phone: primaryPhone || null,
       helpline_count: row.civic_profile?.helplines?.length || 0,
@@ -298,6 +323,7 @@ export function CivicDirectoryManager({
   onNotice,
 }: CivicDirectoryManagerProps) {
   const isHydrated = useHydrated();
+  const { categoriesFlat, hubLocalities } = useAppConfig();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const canSwitchHubs = Boolean(isSuperAdmin && hubs.length > 0);
   const [selectedHubFilter, setSelectedHubFilter] = useState<string>(() =>
@@ -338,6 +364,9 @@ export function CivicDirectoryManager({
   const [dirSearch, setDirSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('all');
   const [only24x7, setOnly24x7] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'active' | 'archived' | 'all'>(
+    'active'
+  );
 
   // Sub-Tab 2 filters
   const [reportSearch, setReportSearch] = useState('');
@@ -367,6 +396,113 @@ export function CivicDirectoryManager({
 
   const [previewTarget, setPreviewTarget] =
     useState<ManagedCivicListing | null>(null);
+  const [archivingId, setArchivingId] = useState<string | null>(null);
+
+  useModalLock(isEditModalOpen, () => {
+    if (!isSavingRecord) {
+      setIsEditModalOpen(false);
+      setFormState(null);
+    }
+  });
+  useModalLock(Boolean(alertTarget), () => {
+    if (!isSavingAlert) setAlertTarget(null);
+  });
+  useModalLock(Boolean(reviewTarget), () => {
+    if (!isSubmittingReview) setReviewTarget(null);
+  });
+
+  useEffect(() => {
+    if (!isEditModalOpen && !alertTarget && !reviewTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (reviewTarget && !isSubmittingReview) {
+        setReviewTarget(null);
+        return;
+      }
+      if (alertTarget && !isSavingAlert) {
+        setAlertTarget(null);
+        return;
+      }
+      if (isEditModalOpen && !isSavingRecord) {
+        setIsEditModalOpen(false);
+        setFormState(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isEditModalOpen,
+    isSavingRecord,
+    alertTarget,
+    isSavingAlert,
+    reviewTarget,
+    isSubmittingReview,
+  ]);
+
+  // Live Platform Builder Categories under `public_civic` / `public_govt_services`
+  const civicCategoryNodes = useMemo(() => {
+    const deduped = new Map<
+      string,
+      {
+        id: string;
+        slug: string;
+        display_name: string;
+        depth: number;
+        sort_order: number;
+      }
+    >();
+    for (const c of categoriesFlat || []) {
+      if (c.entity_type !== 'listing' || c.is_active === false) continue;
+      if (c.is_system_root) continue;
+      const belongsToCivic =
+        c.root_key === 'public_civic' || c.slug === 'public_govt_services';
+      if (!belongsToCivic) continue;
+      if (!deduped.has(c.id)) {
+        deduped.set(c.id, {
+          id: c.id,
+          slug: c.slug,
+          display_name: c.display_name,
+          depth: Number(c.depth || 2),
+          sort_order: Number(c.sort_order || 100),
+        });
+      }
+    }
+    return Array.from(deduped.values()).sort(
+      (a, b) => b.depth - a.depth || a.sort_order - b.sort_order
+    );
+  }, [categoriesFlat]);
+
+  const categorySelectOptions = useMemo<CustomSelectOption[]>(() => {
+    const opts: CustomSelectOption[] = civicCategoryNodes.map((c) => ({
+      value: c.id,
+      label: c.display_name,
+      description: `Taxonomy category (${c.slug})`,
+    }));
+    if (opts.length === 0) {
+      return CANONICAL_CIVIC_DEPARTMENT_KEYS.map((key) => ({
+        value: CANONICAL_CIVIC_DEPARTMENT_META[key].categorySlug,
+        label: CANONICAL_CIVIC_DEPARTMENT_META[key].subcategoryLabel,
+        description: 'Default civic subcategory',
+      }));
+    }
+    return opts;
+  }, [civicCategoryNodes]);
+
+  const findCategoryForDepartment = useCallback(
+    (deptKey: CanonicalCivicDepartmentKey) => {
+      const meta = CANONICAL_CIVIC_DEPARTMENT_META[deptKey];
+      const exact = civicCategoryNodes.find(
+        (c) => c.slug === meta.categorySlug
+      );
+      if (exact) return exact;
+      const fallbackByName = civicCategoryNodes.find(
+        (c) =>
+          c.display_name.toLowerCase() === meta.subcategoryLabel.toLowerCase()
+      );
+      return fallbackByName || null;
+    },
+    [civicCategoryNodes]
+  );
 
   const getAuthHeaders = useCallback(async (): Promise<
     Record<string, string>
@@ -473,15 +609,28 @@ export function CivicDirectoryManager({
     }));
   }, [hubs]);
 
+  const activeCivicListingsCount = useMemo(
+    () =>
+      civicListings.filter(
+        (item) => String(item.status || 'published').toLowerCase() !== 'archived'
+      ).length,
+    [civicListings]
+  );
+
   // Filtered Directory Rows
   const filteredListings = useMemo(() => {
     const q = dirSearch.trim().toLowerCase();
     return civicListings.filter((item) => {
+      const rowStatus = String(item.status || 'published').toLowerCase();
+      if (statusFilter === 'active' && rowStatus === 'archived') return false;
+      if (statusFilter === 'archived' && rowStatus !== 'archived') return false;
+
       const profile = item.civic_profile;
-      const dept =
-        profile?.department_type ||
-        (item.vertical_summary?.department_type as CivicDepartmentType) ||
-        'government_office';
+      const dept = resolveCanonicalCivicDepartmentKey(
+        profile?.department_type || item.vertical_summary?.department_type,
+        item.vertical_summary || null,
+        item.subcategory
+      );
 
       if (deptFilter !== 'all' && dept !== deptFilter) return false;
       if (only24x7 && !profile?.is_24x7) return false;
@@ -492,17 +641,20 @@ export function CivicDirectoryManager({
           .join(' ')
           .toLowerCase();
         const hay = `${item.title} ${item.locality || ''} ${item.address || ''} ${
-          item.contact_phone || ''
-        } ${helplinesStr}`.toLowerCase();
+          item.subcategory || ''
+        } ${item.contact_phone || ''} ${helplinesStr}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
       return true;
     });
-  }, [civicListings, dirSearch, deptFilter, only24x7]);
+  }, [civicListings, dirSearch, deptFilter, only24x7, statusFilter]);
 
   const hasActiveDirFilters =
-    dirSearch.trim().length > 0 || deptFilter !== 'all' || only24x7;
+    dirSearch.trim().length > 0 ||
+    deptFilter !== 'all' ||
+    only24x7 ||
+    statusFilter !== 'active';
 
   // Filtered Correction Reports
   const filteredReports = useMemo(() => {
@@ -531,14 +683,21 @@ export function CivicDirectoryManager({
         ? effectiveHubQuery
         : hubs[0]?.id || '';
     const targetHub = hubMap.get(defaultHubId) || hubs[0];
+    const defaultDept: CanonicalCivicDepartmentKey = 'government_office';
+    const matchedCat = findCategoryForDepartment(defaultDept);
 
     setFormError(null);
     setFormState({
       listingId: null,
       hubId: defaultHubId,
       title: '',
-      departmentType: 'government_office',
+      departmentType: defaultDept,
+      categoryId: matchedCat?.id || '',
+      subcategory:
+        matchedCat?.display_name ||
+        CANONICAL_CIVIC_DEPARTMENT_META[defaultDept].subcategoryLabel,
       locality: '',
+      localityId: null,
       address: '',
       lat:
         targetHub?.center_lat !== undefined
@@ -567,6 +726,15 @@ export function CivicDirectoryManager({
       const profile = row.civic_profile;
       const resolvedHubId = row.hub_id || hubId || hubs[0]?.id || '';
       const hubObj = hubMap.get(resolvedHubId);
+      const canonicalDept = resolveCanonicalCivicDepartmentKey(
+        profile?.department_type || row.vertical_summary?.department_type,
+        row.vertical_summary || null,
+        row.subcategory
+      );
+      const matchedCat =
+        (row.category_id &&
+          civicCategoryNodes.find((c) => c.id === row.category_id)) ||
+        findCategoryForDepartment(canonicalDept);
 
       const latVal =
         row.lat ?? row.coordinates?.lat ?? hubObj?.center_lat ?? 24.3333;
@@ -610,8 +778,14 @@ export function CivicDirectoryManager({
         listingId: row.id,
         hubId: resolvedHubId,
         title: row.title || '',
-        departmentType: profile?.department_type || 'government_office',
+        departmentType: canonicalDept,
+        categoryId: matchedCat?.id || row.category_id || '',
+        subcategory:
+          row.subcategory ||
+          matchedCat?.display_name ||
+          CANONICAL_CIVIC_DEPARTMENT_META[canonicalDept].subcategoryLabel,
         locality: row.locality || '',
+        localityId: row.locality_id || null,
         address: row.address || '',
         lat: String(latVal),
         lng: String(lngVal),
@@ -628,7 +802,7 @@ export function CivicDirectoryManager({
       });
       setIsEditModalOpen(true);
     },
-    [hubId, hubs, hubMap]
+    [hubId, hubs, hubMap, civicCategoryNodes, findCategoryForDepartment]
   );
 
   // Submit Add / Edit Civic Record
@@ -638,11 +812,11 @@ export function CivicDirectoryManager({
     setFormError(null);
 
     if (!formState.hubId) {
-      setFormError('Please select a target hub for this civic office.');
+      setFormError('Please select a target hub for this civic entry.');
       return;
     }
     if (formState.title.trim().length < 3) {
-      setFormError('Office title must be at least 3 characters.');
+      setFormError('Title must be at least 3 characters.');
       return;
     }
 
@@ -669,20 +843,21 @@ export function CivicDirectoryManager({
 
     const ok = await confirm({
       title: formState.listingId
-        ? 'Save Official Civic Record Changes?'
-        : 'Publish Official Civic Office?',
+        ? 'Save Official Directory Changes?'
+        : 'Publish Official Directory Entry?',
       description: `Save "${formState.title.trim()}" (${formState.locality.trim() || 'Central Hub'}) with ${helplinesPayload.length} helpline(s) and ${checklistsPayload.length} checklist(s)?`,
       impactSummary: [
-        `Office: ${formState.title.trim()}`,
+        `Entry: ${formState.title.trim()}`,
+        `Department: ${DEPARTMENT_LABELS[formState.departmentType]}`,
         `Helplines: ${helplinesPayload.length} · Checklists: ${checklistsPayload.length}`,
       ],
-      confirmLabel: formState.listingId ? 'Save Changes' : 'Create Civic Record',
+      confirmLabel: formState.listingId ? 'Save Changes' : 'Create Entry',
       variant: 'info',
     });
     if (!ok) return;
 
     setIsSavingRecord(true);
-    setAppStatus('saving', 'Saving official civic record…');
+    setAppStatus('saving', 'Saving directory entry…');
     try {
       const headers = await getAuthHeaders();
       const res = await fetch('/api/civic/manage', {
@@ -694,7 +869,10 @@ export function CivicDirectoryManager({
           hubId: formState.hubId,
           title: formState.title.trim(),
           departmentType: formState.departmentType,
+          categoryId: formState.categoryId || null,
+          subcategory: formState.subcategory.trim() || null,
           locality: formState.locality.trim(),
+          localityId: formState.localityId || null,
           address: formState.address.trim(),
           lat: Number(formState.lat),
           lng: Number(formState.lng),
@@ -709,25 +887,90 @@ export function CivicDirectoryManager({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to save civic office.');
+        throw new Error(data?.error || 'Failed to save directory entry.');
       }
 
       const msg = formState.listingId
-        ? `Updated civic office "${formState.title.trim()}".`
-        : `Created civic office "${formState.title.trim()}".`;
+        ? `Updated "${formState.title.trim()}".`
+        : `Added "${formState.title.trim()}" to the directory.`;
       setAppStatus('success', msg);
+      toast.success(msg);
       onNotice?.({ type: 'success', text: msg });
       setIsEditModalOpen(false);
       setFormState(null);
       await loadCivicData();
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'Unable to save civic office.';
+        err instanceof Error ? err.message : 'Unable to save directory entry.';
       setFormError(msg);
       setAppStatus('error', msg);
+      toast.error(msg);
       onNotice?.({ type: 'error', text: msg });
     } finally {
       setIsSavingRecord(false);
+    }
+  };
+
+  // Archive / Restore Civic Record via ConfirmDialog
+  const handleArchiveToggle = async (
+    row: ManagedCivicListing,
+    restore = false
+  ) => {
+    const ok = await confirm({
+      title: restore ? 'Restore Directory Entry?' : 'Archive Directory Entry?',
+      description: restore
+        ? `Publish "${row.title}" back onto the public map and directory?`
+        : `Hide "${row.title}" from citizens and public directory search? You can restore archived entries anytime.`,
+      impactSummary: [
+        `Entry: ${row.title}`,
+        `Locality: ${row.locality || 'Central Hub'}`,
+      ],
+      confirmLabel: restore ? 'Restore Entry' : 'Archive Entry',
+      variant: restore ? 'info' : 'danger',
+    });
+    if (!ok) return;
+
+    setArchivingId(row.id);
+    setAppStatus(
+      'saving',
+      restore ? 'Restoring directory entry…' : 'Archiving directory entry…'
+    );
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/civic/manage', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: 'archive_civic_listing',
+          listingId: row.id,
+          restore,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(
+          data?.error ||
+            (restore
+              ? 'Failed to restore directory entry.'
+              : 'Failed to archive directory entry.')
+        );
+      }
+
+      const msg = restore
+        ? `Restored "${row.title}" to the directory.`
+        : `Archived "${row.title}".`;
+      setAppStatus('success', msg);
+      toast.success(msg);
+      onNotice?.({ type: 'success', text: msg });
+      await loadCivicData();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to update directory status.';
+      setAppStatus('error', msg);
+      toast.error(msg);
+      onNotice?.({ type: 'error', text: msg });
+    } finally {
+      setArchivingId(null);
     }
   };
 
@@ -911,26 +1154,24 @@ export function CivicDirectoryManager({
       className="space-y-3.5 min-w-0 max-w-full overflow-x-clip"
     >
       {/* Header & Sub-Tab Controls */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] p-3.5 shadow-xs space-y-3">
+      <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 shadow-xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-white dark:bg-slate-700">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]">
               <Landmark className="h-4.5 w-4.5" />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <h2 className="text-sm font-extrabold tracking-tight text-[var(--ps-text)]">
-                  Public &amp; Civic Services Desk
+                  Public, Govt &amp; Schools Directory
                 </h2>
-                <span className="inline-flex items-center gap-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+                <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--ps-text)]">
                   <ShieldCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                  Official Info Only
+                  Verified Directory
                 </span>
               </div>
               <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5">
-                Manage official government offices, emergency helplines,
-                required document checklists, live notices &amp; citizen
-                corrections.
+                Manage hospitals, govt offices, police &amp; fire stations, schools &amp; colleges, utilities, banks, transport stands, and citizen corrections.
               </p>
             </div>
           </div>
@@ -953,7 +1194,7 @@ export function CivicDirectoryManager({
               type="button"
               onClick={() => void loadCivicData()}
               disabled={isLoading}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -964,27 +1205,27 @@ export function CivicDirectoryManager({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 dark:border-slate-800/80 pt-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--ps-border)] pt-2.5">
           <button
             type="button"
             data-testid="civic-subtab-directory"
             onClick={() => setActiveSubTab('directory')}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
               activeSubTab === 'directory'
-                ? 'bg-theme-primary text-theme-primary-foreground shadow-xs'
-                : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-slate-200 dark:border-slate-800 hover:text-[var(--ps-text)]'
+                ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
+                : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
             }`}
           >
             <Landmark className="h-3.5 w-3.5" />
-            <span>Civic Directory</span>
+            <span>Directory Entries</span>
             <span
               className={`inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-extrabold tabular-nums ${
                 activeSubTab === 'directory'
-                  ? 'bg-white/20 text-theme-primary-foreground'
-                  : 'bg-slate-200 dark:bg-slate-800 text-[var(--ps-text)]'
+                  ? 'bg-white/20 text-[var(--btn-primary-fg)]'
+                  : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
               }`}
             >
-              {civicListings.length}
+              {activeCivicListingsCount}
             </span>
           </button>
 
@@ -994,8 +1235,8 @@ export function CivicDirectoryManager({
             onClick={() => setActiveSubTab('corrections')}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
               activeSubTab === 'corrections'
-                ? 'bg-theme-primary text-theme-primary-foreground shadow-xs'
-                : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-slate-200 dark:border-slate-800 hover:text-[var(--ps-text)]'
+                ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
+                : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
             }`}
           >
             <Flag className="h-3.5 w-3.5" />
@@ -1007,8 +1248,8 @@ export function CivicDirectoryManager({
                     ? 'bg-amber-400 text-slate-950'
                     : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
                   : activeSubTab === 'corrections'
-                    ? 'bg-white/20 text-theme-primary-foreground'
-                    : 'bg-slate-200 dark:bg-slate-800 text-[var(--ps-text)]'
+                    ? 'bg-white/20 text-[var(--btn-primary-fg)]'
+                    : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
               }`}
             >
               {pendingReportsCount} pending
@@ -1041,29 +1282,34 @@ export function CivicDirectoryManager({
           <WorkspaceTableToolbar
             searchQuery={dirSearch}
             onSearchChange={setDirSearch}
-            searchPlaceholder="Search office, locality, or helpline…"
+            searchPlaceholder="Search hospital, office, school, locality, or helpline…"
             filteredCount={filteredListings.length}
-            totalCount={civicListings.length}
-            countLabel="offices"
+            totalCount={
+              statusFilter === 'active'
+                ? activeCivicListingsCount
+                : civicListings.length
+            }
+            countLabel="entries"
             hasActiveFilters={hasActiveDirFilters}
             onResetFilters={() => {
               setDirSearch('');
               setDeptFilter('all');
               setOnly24x7(false);
+              setStatusFilter('active');
             }}
             actions={
               <button
                 type="button"
                 data-testid="civic-add-office-btn"
                 onClick={handleOpenAddModal}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-bold text-theme-primary-foreground shadow-xs hover:opacity-95 transition-opacity cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg)] px-3 text-xs font-bold text-[var(--btn-primary-fg)] shadow-xs hover:opacity-95 transition-opacity cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Add Civic Office</span>
+                <span>Add Civic Entry</span>
               </button>
             }
           >
-            <div className="w-44">
+            <div className="w-52">
               <CustomSelectModal
                 options={DEPARTMENT_FILTER_OPTIONS}
                 value={deptFilter}
@@ -1080,19 +1326,45 @@ export function CivicDirectoryManager({
               className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
                 only24x7
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
-                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
               }`}
             >
               <Clock className="h-3.5 w-3.5" />
               <span>24×7 Only</span>
             </button>
+
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'active', label: 'Active' },
+                  { id: 'archived', label: 'Archived' },
+                  { id: 'all', label: 'All' },
+                ] as const
+              ).map((pill) => {
+                const isActive = statusFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setStatusFilter(pill.id)}
+                    className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      isActive
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
           </WorkspaceTableToolbar>
 
-          <ResponsiveTableScroll minWidthClass="min-w-[860px]">
+          <ResponsiveTableScroll minWidthClass="min-w-[920px]">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/60 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  <th className="px-3 py-2.5">Office Name &amp; Locality</th>
+                <tr className="border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[11px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]">
+                  <th className="px-3 py-2.5">Name &amp; Locality</th>
                   <th className="px-3 py-2.5">Department</th>
                   <th className="px-3 py-2.5">Primary Helpline</th>
                   <th className="px-3 py-2.5">Checklists</th>
@@ -1101,7 +1373,7 @@ export function CivicDirectoryManager({
                   <th className="px-3 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-[var(--ps-border)]">
                 {isLoading ? (
                   Array.from({ length: 4 }).map((_, idx) => (
                     <tr key={`civic-skel-${idx}`}>
@@ -1117,15 +1389,19 @@ export function CivicDirectoryManager({
                       className="px-4 py-10 text-center text-xs text-[var(--ps-text-muted)]"
                     >
                       {hasActiveDirFilters
-                        ? 'No civic offices match your current search or filters.'
-                        : 'No official civic records found in this hub yet. Click "+ Add Civic Office" to create one.'}
+                        ? 'No directory entries match your current search or filters.'
+                        : 'No official directory entries found in this hub yet. Click "+ Add Civic Entry" to create one.'}
                     </td>
                   </tr>
                 ) : (
                   filteredListings.map((row) => {
                     const profile = row.civic_profile;
-                    const dept: CivicDepartmentType =
-                      profile?.department_type || 'government_office';
+                    const dept = resolveCanonicalCivicDepartmentKey(
+                      profile?.department_type ||
+                        row.vertical_summary?.department_type,
+                      row.vertical_summary || null,
+                      row.subcategory
+                    );
                     const DeptIcon = DEPARTMENT_ICONS[dept] || Landmark;
                     const helplines = Array.isArray(profile?.helplines)
                       ? profile.helplines
@@ -1146,11 +1422,13 @@ export function CivicDirectoryManager({
                     const hubLabel = row.hub_id
                       ? hubMap.get(row.hub_id)?.name
                       : null;
+                    const isArchived =
+                      String(row.status || '').toLowerCase() === 'archived';
 
                     return (
                       <tr
                         key={row.id}
-                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                        className="hover:bg-[var(--ps-surface-alt)]/60 transition-colors"
                       >
                         <td className="px-3 py-2.5 align-top">
                           <div className="font-bold text-[var(--ps-text)] leading-snug">
@@ -1162,13 +1440,18 @@ export function CivicDirectoryManager({
                               {row.locality || 'Central Area'}
                             </span>
                             {hubLabel && effectiveHubQuery === 'all' && (
-                              <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                              <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]">
                                 {hubLabel}
                               </span>
                             )}
                             {profile?.is_24x7 && (
                               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                                 24×7
+                              </span>
+                            )}
+                            {isArchived && (
+                              <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                Archived
                               </span>
                             )}
                           </div>
@@ -1183,16 +1466,21 @@ export function CivicDirectoryManager({
                             <DeptIcon className="h-3 w-3 shrink-0" />
                             <span>{DEPARTMENT_LABELS[dept]}</span>
                           </span>
+                          {row.subcategory && (
+                            <div className="mt-1 text-[10px] text-[var(--ps-text-muted)] truncate max-w-[170px]">
+                              {row.subcategory}
+                            </div>
+                          )}
                         </td>
 
                         <td className="px-3 py-2.5 align-top">
                           {primaryHelpline ? (
                             <div className="space-y-0.5">
                               <div className="inline-flex items-center gap-1 font-semibold text-[var(--ps-text)] tabular-nums">
-                                <Phone className="h-3 w-3 text-slate-400" />
+                                <Phone className="h-3 w-3 text-[var(--ps-text-muted)]" />
                                 <span>{primaryHelpline.phone}</span>
                                 {extraHelplines > 0 && (
-                                  <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                                  <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
                                     +{extraHelplines} more
                                   </span>
                                 )}
@@ -1206,15 +1494,15 @@ export function CivicDirectoryManager({
                               {row.contact_phone}
                             </span>
                           ) : (
-                            <span className="text-[11px] text-slate-400">
+                            <span className="text-[11px] text-[var(--ps-text-muted)]">
                               None added
                             </span>
                           )}
                         </td>
 
                         <td className="px-3 py-2.5 align-top">
-                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-slate-700 dark:text-slate-300 tabular-nums">
-                            <FileCheck2 className="h-3 w-3 text-slate-500" />
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[11px] font-bold text-[var(--ps-text)] tabular-nums">
+                            <FileCheck2 className="h-3 w-3 text-[var(--ps-text-muted)]" />
                             {checklistCount}
                           </span>
                         </td>
@@ -1231,7 +1519,7 @@ export function CivicDirectoryManager({
                               </p>
                             </div>
                           ) : (
-                            <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800/70 px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                            <span className="inline-flex items-center rounded-md bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
                               None
                             </span>
                           )}
@@ -1248,7 +1536,7 @@ export function CivicDirectoryManager({
                             <button
                               type="button"
                               onClick={() => handleOpenEditModal(row)}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-2 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
                             >
                               <Edit3 className="h-3 w-3" />
                               <span>Edit</span>
@@ -1257,24 +1545,52 @@ export function CivicDirectoryManager({
                             <button
                               type="button"
                               onClick={() => handleOpenAlertModal(row)}
-                              className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                                 alertActive
                                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20'
-                                  : 'border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                               }`}
                             >
                               <Bell className="h-3 w-3" />
-                              <span>Live Alert</span>
+                              <span>Alert</span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => setPreviewTarget(row)}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-2 text-[11px] font-semibold text-theme-primary hover:bg-theme-primary/10 transition-colors cursor-pointer"
-                              title="Preview citizen Civic Summary Modal"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
+                              title="Preview citizen card"
                             >
                               <Eye className="h-3 w-3" />
                               <span>Preview</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={archivingId === row.id}
+                              onClick={() =>
+                                void handleArchiveToggle(row, isArchived)
+                              }
+                              data-testid={`civic-archive-btn-${row.id}`}
+                              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                                isArchived
+                                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                                  : 'border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15'
+                              }`}
+                              title={
+                                isArchived
+                                  ? 'Restore to directory'
+                                  : 'Archive from directory'
+                              }
+                            >
+                              {archivingId === row.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : isArchived ? (
+                                <ArchiveRestore className="h-3 w-3" />
+                              ) : (
+                                <Archive className="h-3 w-3" />
+                              )}
+                              <span>{isArchived ? 'Restore' : 'Archive'}</span>
                             </button>
                           </div>
                         </td>
@@ -1500,40 +1816,46 @@ export function CivicDirectoryManager({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 onClick={() => {
-                  if (!isSavingRecord) setIsEditModalOpen(false);
+                  if (!isSavingRecord) {
+                    setIsEditModalOpen(false);
+                    setFormState(null);
+                  }
                 }}
-                className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4"
+                className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 overscroll-contain"
               >
                 <motion.div
                   role="dialog"
                   aria-modal="true"
                   aria-label={
                     formState.listingId
-                      ? 'Edit Civic Office'
-                      : 'Add Civic Office'
+                      ? 'Edit Directory Entry'
+                      : 'Add Directory Entry'
                   }
                   initial={{ opacity: 0, scale: 0.96, y: 12 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.96, y: 12 }}
                   transition={{ duration: 0.18 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+                  className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overscroll-contain"
                 >
                   {/* Modal Header */}
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <Landmark className="h-4 w-4 text-theme-primary" />
+                      <Landmark className="h-4 w-4 text-[var(--ps-accent)]" />
                       <h3 className="text-sm font-extrabold">
                         {formState.listingId
-                          ? 'Edit Official Civic Office'
-                          : 'Add Official Civic Office'}
+                          ? 'Edit Directory Entry'
+                          : 'Add Directory Entry'}
                       </h3>
                     </div>
                     <button
                       type="button"
                       disabled={isSavingRecord}
-                      onClick={() => setIsEditModalOpen(false)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      onClick={() => {
+                        setIsEditModalOpen(false);
+                        setFormState(null);
+                      }}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1544,7 +1866,7 @@ export function CivicDirectoryManager({
                     onSubmit={handleSaveCivicRecord}
                     className="flex flex-1 flex-col overflow-hidden"
                   >
-                    <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-4">
+                    <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 space-y-4">
                       {formError && (
                         <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
                           {formError}
@@ -1555,7 +1877,7 @@ export function CivicDirectoryManager({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="sm:col-span-2">
                           <label className="block text-[11px] font-bold text-[var(--ps-text)] mb-1">
-                            Official Office / Facility Name *
+                            Official Name / Institution *
                           </label>
                           <input
                             type="text"
@@ -1567,7 +1889,7 @@ export function CivicDirectoryManager({
                               )
                             }
                             placeholder="e.g. District Hospital Churachandpur"
-                            className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                            className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                           />
                         </div>
 
@@ -1587,6 +1909,10 @@ export function CivicDirectoryManager({
                                   return {
                                     ...prev,
                                     hubId: val,
+                                    locality:
+                                      prev.hubId !== val ? '' : prev.locality,
+                                    localityId:
+                                      prev.hubId !== val ? null : prev.localityId,
                                     lat:
                                       isNew && chosen?.center_lat !== undefined
                                         ? String(chosen.center_lat)
@@ -1607,22 +1933,28 @@ export function CivicDirectoryManager({
 
                         <div className={canSwitchHubs ? '' : 'sm:col-span-2'}>
                           <label className="block text-[11px] font-bold text-[var(--ps-text)] mb-1">
-                            Department Type *
+                            Department *
                           </label>
                           <CustomSelectModal
                             options={DEPARTMENT_EDIT_OPTIONS}
                             value={formState.departmentType}
-                            onChange={(val) =>
+                            onChange={(val) => {
+                              const nextDept = val as CanonicalCivicDepartmentKey;
+                              const matched = findCategoryForDepartment(nextDept);
                               setFormState((prev) =>
                                 prev
                                   ? {
                                       ...prev,
-                                      departmentType:
-                                        val as CivicDepartmentType,
+                                      departmentType: nextDept,
+                                      categoryId: matched?.id || prev.categoryId,
+                                      subcategory:
+                                        matched?.display_name ||
+                                        CANONICAL_CIVIC_DEPARTMENT_META[nextDept]
+                                          .subcategoryLabel,
                                     }
                                   : prev
-                              )
-                            }
+                              );
+                            }}
                             placeholder="Select Department"
                             testId="civic-form-dept-select"
                             className="[&_button]:min-h-[36px] [&_button]:h-9 [&_button]:py-1.5 [&_button]:px-3 [&_button]:rounded-lg"
@@ -1631,24 +1963,61 @@ export function CivicDirectoryManager({
 
                         <div>
                           <label className="block text-[11px] font-bold text-[var(--ps-text)] mb-1">
-                            Locality / Veng
+                            Directory Category
                           </label>
-                          <input
-                            type="text"
-                            value={formState.locality}
-                            onChange={(e) =>
+                          <CustomSelectModal
+                            options={categorySelectOptions}
+                            value={formState.categoryId}
+                            onChange={(val) => {
+                              const matchedCat = civicCategoryNodes.find(
+                                (c) => c.id === val
+                              );
                               setFormState((prev) =>
                                 prev
-                                  ? { ...prev, locality: e.target.value }
+                                  ? {
+                                      ...prev,
+                                      categoryId: matchedCat?.id || '',
+                                      subcategory:
+                                        matchedCat?.display_name ||
+                                        prev.subcategory,
+                                    }
                                   : prev
-                              )
-                            }
-                            placeholder="e.g. Tuibong, Dawrpui"
-                            className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                              );
+                            }}
+                            placeholder="Select Category"
+                            testId="civic-form-category-select"
+                            className="[&_button]:min-h-[36px] [&_button]:h-9 [&_button]:py-1.5 [&_button]:px-3 [&_button]:rounded-lg"
                           />
                         </div>
 
                         <div>
+                          <label className="block text-[11px] font-bold text-[var(--ps-text)] mb-1">
+                            Locality / Veng
+                          </label>
+                          <LocalityTreeSelect
+                            value={formState.localityId || formState.locality}
+                            valueMode="display_name"
+                            hubId={formState.hubId}
+                            localities={hubLocalities}
+                            showSuggestCta={true}
+                            onChange={(val, node) =>
+                              setFormState((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      locality: node?.display_name || val,
+                                      localityId: node?.id || null,
+                                    }
+                                  : prev
+                              )
+                            }
+                            placeholder="Select locality or veng…"
+                            testId="civic-form-locality-select"
+                            className="[&_button]:min-h-[36px] [&_button]:h-9 [&_button]:rounded-lg"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
                           <label className="block text-[11px] font-bold text-[var(--ps-text)] mb-1">
                             Official Website (Optional)
                           </label>
@@ -1663,7 +2032,7 @@ export function CivicDirectoryManager({
                               )
                             }
                             placeholder="https://..."
-                            className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                            className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                           />
                         </div>
 
@@ -1682,7 +2051,7 @@ export function CivicDirectoryManager({
                               )
                             }
                             placeholder="Building, road name, nearby landmark"
-                            className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-theme-primary focus:outline-none"
+                            className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                           />
                         </div>
 
@@ -1856,7 +2225,7 @@ export function CivicDirectoryManager({
                                     placeholder="Label (e.g. Casualty / Ambulance)"
                                     className="h-8 rounded-md border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-2.5 text-xs"
                                   />
-                                  <PhoneInputWithCountry
+                                  <PhoneInput
                                     value={h.phone}
                                     onChange={(nextPhone) =>
                                       setFormState((prev) => {
@@ -2144,7 +2513,7 @@ export function CivicDirectoryManager({
                 onClick={() => {
                   if (!isSavingAlert) setAlertTarget(null);
                 }}
-                className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+                className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overscroll-contain"
               >
                 <motion.div
                   role="dialog"
@@ -2155,9 +2524,9 @@ export function CivicDirectoryManager({
                   exit={{ opacity: 0, scale: 0.96, y: 10 }}
                   transition={{ duration: 0.16 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overflow-hidden"
+                  className="w-full max-w-md rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overflow-hidden overscroll-contain"
                 >
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3">
                     <div className="flex items-center gap-2 min-w-0">
                       <Bell className="h-4 w-4 text-amber-500 shrink-0" />
                       <div className="min-w-0">
@@ -2173,7 +2542,7 @@ export function CivicDirectoryManager({
                       type="button"
                       disabled={isSavingAlert}
                       onClick={() => setAlertTarget(null)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -2190,7 +2559,7 @@ export function CivicDirectoryManager({
                         value={alertTextDraft}
                         onChange={(e) => setAlertTextDraft(e.target.value)}
                         placeholder="e.g. Counter 2 closed today until 2:00 PM due to server maintenance."
-                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)] focus:border-amber-500 focus:outline-none"
+                        className="w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)] focus:border-amber-500 focus:outline-none"
                       />
                     </div>
 
@@ -2209,7 +2578,7 @@ export function CivicDirectoryManager({
                               className={`h-8 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
                                 active
                                   ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                                  : 'border-slate-200 dark:border-slate-700 bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                               }`}
                             >
                               {preset.label}
@@ -2220,7 +2589,7 @@ export function CivicDirectoryManager({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)] px-4 py-3">
                     <button
                       type="button"
                       disabled={isSavingAlert}
@@ -2236,7 +2605,7 @@ export function CivicDirectoryManager({
                         type="button"
                         disabled={isSavingAlert}
                         onClick={() => setAlertTarget(null)}
-                        className="inline-flex h-8 items-center rounded-lg border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                        className="inline-flex h-8 items-center rounded-lg border border-[var(--ps-border)] px-3 text-xs font-semibold hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -2276,7 +2645,7 @@ export function CivicDirectoryManager({
                 onClick={() => {
                   if (!isSubmittingReview) setReviewTarget(null);
                 }}
-                className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+                className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overscroll-contain"
               >
                 <motion.div
                   role="dialog"
@@ -2287,7 +2656,7 @@ export function CivicDirectoryManager({
                   exit={{ opacity: 0, scale: 0.96, y: 10 }}
                   transition={{ duration: 0.16 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overflow-hidden"
+                  className="w-full max-w-md rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl overflow-hidden overscroll-contain"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
                     <h3 className="text-sm font-extrabold">

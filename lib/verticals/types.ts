@@ -27,6 +27,145 @@ export const CIVIC_DEPARTMENT_TYPES = [
 
 export type CivicDepartmentType = (typeof CIVIC_DEPARTMENT_TYPES)[number];
 
+export const CANONICAL_CIVIC_DEPARTMENT_KEYS = [
+  'emergency_medical',
+  'government_office',
+  'police_fire',
+  'education_public',
+  'utility_power_water',
+  'public_transport_hub',
+  'bank_post',
+  'community_religious',
+] as const;
+
+export type CanonicalCivicDepartmentKey =
+  (typeof CANONICAL_CIVIC_DEPARTMENT_KEYS)[number];
+
+export interface CanonicalCivicDepartmentMeta {
+  key: CanonicalCivicDepartmentKey;
+  dbDepartmentType: CivicDepartmentType;
+  label: string;
+  shortLabel: string;
+  categorySlug: string;
+  subcategoryLabel: string;
+}
+
+export const CANONICAL_CIVIC_DEPARTMENT_META: Record<
+  CanonicalCivicDepartmentKey,
+  CanonicalCivicDepartmentMeta
+> = {
+  emergency_medical: {
+    key: 'emergency_medical',
+    dbDepartmentType: 'emergency_medical',
+    label: 'Hospitals, Clinics & Emergency',
+    shortLabel: 'Hospitals & Emergency',
+    categorySlug: 'hospitals_emergency',
+    subcategoryLabel: 'Hospitals & Emergency',
+  },
+  government_office: {
+    key: 'government_office',
+    dbDepartmentType: 'government_office',
+    label: 'Government Offices & Secretariat',
+    shortLabel: 'Government Offices',
+    categorySlug: 'government_offices',
+    subcategoryLabel: 'Government Offices',
+  },
+  police_fire: {
+    key: 'police_fire',
+    dbDepartmentType: 'police_fire',
+    label: 'Police, Fire & Rescue',
+    shortLabel: 'Police & Fire',
+    categorySlug: 'police_fire',
+    subcategoryLabel: 'Police & Fire',
+  },
+  education_public: {
+    key: 'education_public',
+    dbDepartmentType: 'education_public',
+    label: 'Schools, Colleges & Institutions',
+    shortLabel: 'Schools & Colleges',
+    categorySlug: 'schools_colleges',
+    subcategoryLabel: 'Schools & Colleges',
+  },
+  utility_power_water: {
+    key: 'utility_power_water',
+    dbDepartmentType: 'utility_power_water',
+    label: 'Power, Water & Civic Utilities',
+    shortLabel: 'Power, Water & Utilities',
+    categorySlug: 'power_water_utilities',
+    subcategoryLabel: 'Power, Water & Utilities',
+  },
+  public_transport_hub: {
+    key: 'public_transport_hub',
+    dbDepartmentType: 'public_transport_hub',
+    label: 'Bus Stands & Public Transport',
+    shortLabel: 'Public Transport & Stands',
+    categorySlug: 'public_transport_stands',
+    subcategoryLabel: 'Public Transport & Stands',
+  },
+  bank_post: {
+    key: 'bank_post',
+    dbDepartmentType: 'government_office',
+    label: 'Banks, ATMs & Post Offices',
+    shortLabel: 'Banks & Post Offices',
+    categorySlug: 'banks_post_offices',
+    subcategoryLabel: 'Banks & Post Offices',
+  },
+  community_religious: {
+    key: 'community_religious',
+    dbDepartmentType: 'community_religious',
+    label: 'Community Halls & Institutions',
+    shortLabel: 'Community Institutions',
+    categorySlug: 'community_institutions',
+    subcategoryLabel: 'Community Institutions',
+  },
+};
+
+export function normalizeCivicDepartmentKey(
+  raw: unknown
+): CanonicalCivicDepartmentKey {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'public_education' || val === 'education_public') {
+    return 'education_public';
+  }
+  if (val === 'public_transport' || val === 'public_transport_hub') {
+    return 'public_transport_hub';
+  }
+  if (val === 'bank_post' || val === 'banks_post_offices') {
+    return 'bank_post';
+  }
+  if (
+    (CANONICAL_CIVIC_DEPARTMENT_KEYS as readonly string[]).includes(val)
+  ) {
+    return val as CanonicalCivicDepartmentKey;
+  }
+  return 'government_office';
+}
+
+export function toDbCivicDepartmentType(raw: unknown): CivicDepartmentType {
+  const canonical = normalizeCivicDepartmentKey(raw);
+  return CANONICAL_CIVIC_DEPARTMENT_META[canonical].dbDepartmentType;
+}
+
+export function resolveCanonicalCivicDepartmentKey(
+  dbDepartmentType: unknown,
+  verticalSummary?: Record<string, unknown> | null,
+  subcategory?: string | null
+): CanonicalCivicDepartmentKey {
+  const summaryKey = verticalSummary?.civic_department_key;
+  if (typeof summaryKey === 'string' && summaryKey.trim()) {
+    return normalizeCivicDepartmentKey(summaryKey);
+  }
+  const subLower = String(subcategory || '').trim().toLowerCase();
+  if (
+    subLower.includes('bank') ||
+    subLower.includes('post office') ||
+    subLower.includes('atm')
+  ) {
+    return 'bank_post';
+  }
+  return normalizeCivicDepartmentKey(dbDepartmentType);
+}
+
 export const CIVIC_CORRECTION_ISSUE_TYPES = [
   'wrong_phone',
   'wrong_hours',
@@ -50,11 +189,13 @@ export interface PrintVerticalSummary {
 
 export interface CivicVerticalSummary {
   department_type?: CivicDepartmentType;
+  civic_department_key?: CanonicalCivicDepartmentKey;
   is_24x7?: boolean;
   primary_phone?: string | null;
   helpline_count?: number;
   checklist_count?: number;
   has_active_alert?: boolean;
+  source_attribution?: string | null;
 }
 
 export interface BookingVerticalSummary {

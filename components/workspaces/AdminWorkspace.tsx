@@ -232,6 +232,7 @@ type AdminTab =
   | 'partner_applications'
   | 'bulletins'
   | 'moderation_civic'
+  | 'public_civic'
   | 'escrow_disputes'
   | 'homepage_builder'
   | 'hubs_logistics'
@@ -2348,6 +2349,13 @@ export default function AdminWorkspace({
                   badge: liveAdminBadges.adminBreakdown.bulletinReports,
                 },
                 {
+                  id: 'public_civic',
+                  label: 'Public, Govt & Schools',
+                  shortLabel: 'Public & Govt',
+                  icon: Landmark,
+                  badge: liveAdminBadges.adminBreakdown.civicReports,
+                },
+                {
                   id: 'escrow_disputes',
                   label: 'Treasury & Disputes',
                   shortLabel: 'Treasury',
@@ -2712,8 +2720,8 @@ export default function AdminWorkspace({
                   : []),
                 {
                   id: 'civic',
-                  label: 'Public & Civic Desk',
-                  count: 0,
+                  label: 'Public, Govt & Schools',
+                  count: liveAdminBadges.adminBreakdown.civicReports,
                 },
               ] as Array<{
                 id:
@@ -2936,8 +2944,9 @@ export default function AdminWorkspace({
           />
         )}
 
-      {/* OPERATIONS: PUBLIC & CIVIC SUB-VIEW */}
-      {activeTab === 'moderation_civic' && moderationSubView === 'civic' && (
+      {/* OPERATIONS: PUBLIC, GOVT & SCHOOLS DIRECTORY */}
+      {((activeTab === 'moderation_civic' && moderationSubView === 'civic') ||
+        activeTab === 'public_civic') && (
         <CivicDirectoryManager
           hubs={hubs}
           hubId={activeHub?.id}
