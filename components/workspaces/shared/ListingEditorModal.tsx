@@ -185,22 +185,22 @@ const HOURS_PRESETS: Array<{ label: string; value: string }> = [
 const STEP_ITEMS: Array<{ id: EditorStepId; label: string; testId: string }> = [
   {
     id: 'core',
-    label: '1. Identity, Primary Type & Pin',
+    label: '1. Identity',
     testId: 'editor-step-tab-core',
   },
   {
     id: 'features',
-    label: '2. Feature Switchboard',
+    label: '2. Features',
     testId: 'editor-step-tab-features',
   },
   {
     id: 'vertical',
-    label: '3. Module Setup',
+    label: '3. Setup',
     testId: 'editor-step-tab-vertical',
   },
   {
     id: 'media_hours',
-    label: '4. Media, Hours & Preview',
+    label: '4. Media & Hours',
     testId: 'editor-step-tab-media_hours',
   },
 ];
@@ -2899,58 +2899,95 @@ export function ListingEditorModal({
       >
         {/* SHRINK-0 COMPACT MOBILE-FIRST TOP HEADER + COMPLETENESS POPOVER + 4-STEP SCROLLABLE TAB RAIL */}
         <header className="shrink-0 bg-[var(--ps-surface)] border-b border-[var(--ps-border)]">
-          <div className="px-3.5 sm:px-5 pt-2.5 pb-1.5 flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
-                  {mode === 'create'
-                    ? 'Add Business / Place (Hybrid Storefront)'
-                    : `Edit: ${cleanPreviewTitle}`}
-                </h2>
-                <span
-                  data-testid="editor-header-vertical-badge"
-                  className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/30"
+          {/* Row 1: concise title + compact Preview pill + close (single row, zero wrap) */}
+          <div className="px-3.5 sm:px-5 pt-2.5 flex items-center gap-2">
+            <h2
+              className="min-w-0 flex-1 truncate text-base font-extrabold tracking-tight"
+              title={mode === 'create' ? 'Add Business' : `Edit: ${cleanPreviewTitle}`}
+            >
+              {mode === 'create'
+                ? 'Add Business'
+                : cleanPreviewTitle
+                  ? <>
+                      <span className="sm:hidden">Edit Business</span>
+                      <span className="hidden sm:inline">Edit: {cleanPreviewTitle}</span>
+                    </>
+                  : 'Edit Business'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setIsLivePreviewOpen(true)}
+              data-testid="listing-editor-live-preview-btn"
+              title="Preview live unsaved changes without leaving the editor"
+              className="min-h-[44px] shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
+              <span>Preview</span>
+            </button>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleAttemptClose}
+              aria-label="Close listing editor"
+              data-testid="listing-editor-close-btn"
+              className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer disabled:opacity-50"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Row 2: single-line vertical badge + slim progress + missing-fields pill */}
+          <div className="px-3.5 sm:px-5 pt-1.5 pb-2 flex items-center gap-2 min-w-0">
+            <span
+              data-testid="editor-header-vertical-badge"
+              title={activeVerticalMeta.label}
+              className="min-w-0 max-w-[55%] truncate whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/30"
+            >
+              {activeVerticalMeta.label}
+            </span>
+            <div
+              className="min-w-[2.5rem] flex-1 h-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] overflow-hidden"
+              role="progressbar"
+              aria-label="Listing completeness"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={liveCompleteness.score}
+            >
+              <div
+                className={`h-full transition-all ${
+                  liveCompleteness.score >= 90
+                    ? 'bg-emerald-500'
+                    : liveCompleteness.score >= 65
+                      ? 'bg-amber-500'
+                      : 'bg-rose-500'
+                }`}
+                style={{ width: `${liveCompleteness.score}%` }}
+              />
+            </div>
+            <div className="relative shrink-0">
+              {liveCompleteness.missingItems.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setMissingPopoverOpen((prev) => !prev)}
+                  data-testid="missing-fields-popover-trigger"
+                  aria-expanded={missingPopoverOpen}
+                  className="inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 rounded-full bg-amber-500/12 border border-amber-500/35 font-mono text-[10.5px] font-bold tabular-nums text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                 >
-                  {activeVerticalMeta.label}
+                  <span>
+                    {liveCompleteness.score}% · {liveCompleteness.missingItems.length} left
+                  </span>
+                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                </button>
+              ) : (
+                <span className="inline-flex items-center whitespace-nowrap px-2 py-1 rounded-full bg-emerald-500/12 border border-emerald-500/35 font-mono text-[10.5px] font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                  {liveCompleteness.score}% · ready
                 </span>
-              </div>
+              )}
 
-              {/* Compact Completeness Bar + Single Clickable Missing-Fields Popover */}
-              <div className="relative mt-1 flex items-center gap-2">
-                <div className="w-24 sm:w-28 h-1.5 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] overflow-hidden shrink-0">
-                  <div
-                    className={`h-full transition-all ${
-                      liveCompleteness.score >= 90
-                        ? 'bg-emerald-500'
-                        : liveCompleteness.score >= 65
-                          ? 'bg-amber-500'
-                          : 'bg-rose-500'
-                    }`}
-                    style={{ width: `${liveCompleteness.score}%` }}
-                  />
-                </div>
-                <span className="text-[11px] font-mono font-bold shrink-0">
-                  {liveCompleteness.score}%
-                </span>
-
-                {liveCompleteness.missingItems.length > 0 && (
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setMissingPopoverOpen((prev) => !prev)}
-                      data-testid="missing-fields-popover-trigger"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/12 border border-amber-500/35 text-[10px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
-                    >
-                      <span>
-                        {liveCompleteness.missingItems.length} required left
-                      </span>
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-
-                    {missingPopoverOpen && (
+                    {missingPopoverOpen && liveCompleteness.missingItems.length > 0 && (
                       <div
                         data-testid="missing-fields-popover-list"
-                        className="absolute left-0 top-full mt-1.5 z-40 w-60 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2 shadow-xl space-y-1"
+                        className="absolute right-0 top-full mt-1.5 z-40 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2 shadow-xl space-y-1"
                       >
                         <div className="flex items-center justify-between px-1.5 py-0.5">
                           <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
@@ -2980,36 +3017,10 @@ export function ListingEditorModal({
                         ))}
                       </div>
                     )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsLivePreviewOpen(true)}
-                data-testid="listing-editor-live-preview-btn"
-                title="Preview live unsaved changes without leaving the editor"
-                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
-              >
-                <Eye className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                <span>Live Preview</span>
-              </button>
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={handleAttemptClose}
-                aria-label="Close listing editor"
-                data-testid="listing-editor-close-btn"
-                className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer disabled:opacity-50"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
           </div>
 
-          {/* 4-Step Single Horizontally Scrollable Tab Rail */}
+          {/* Row 3: 4-step horizontally scrollable tab rail (fade edges built in) */}
           <div className="px-3.5 sm:px-5 pb-2">
             <ScrollableTabRail<EditorStepId>
               items={STEP_ITEMS}
@@ -4189,12 +4200,17 @@ export function ListingEditorModal({
 
                   {featureConfig.staffing && !isStaffMode && (
                     <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
-                          <Users className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                          Staff Delegation Setup (Enabled in Switchboard)
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2 min-w-0">
+                        <span className="flex items-start gap-1.5 min-w-0 text-xs font-extrabold text-[var(--ps-text)] break-words">
+                          <Users className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+                          <span className="min-w-0">
+                            Staff Delegation Setup{' '}
+                            <span className="font-semibold text-[var(--ps-text-muted)]">
+                              (Enabled in Switchboard)
+                            </span>
+                          </span>
                         </span>
-                        <span className="text-[11px] text-[var(--ps-text-muted)]">
+                        <span className="pl-5 sm:pl-0 text-[11px] text-[var(--ps-text-muted)] sm:shrink-0">
                           {stagedStaff.length > 0
                             ? `${stagedStaff.length} team member(s) staged`
                             : 'Search by @username'}

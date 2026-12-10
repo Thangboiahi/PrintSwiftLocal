@@ -226,11 +226,9 @@ function parsePlanRecord(
       ? rawPlan.can_use_pos
       : typeof ent.can_use_pos === 'boolean'
         ? ent.can_use_pos
-        : Boolean(
-            rawPlan.addon_type === 'counter_pos' ||
-              String(rawPlan.id || '').includes('counter-pos') ||
-              (rawPlan.is_default_free !== true && Number(rawPlan.price_inr ?? 0) > 0)
-          );
+        : ent.pos_counter && typeof ent.pos_counter === 'object'
+          ? (ent.pos_counter as Record<string, unknown>).enabled === true
+          : rawPlan.addon_type === 'counter_pos';
 
   return {
     id: subMeta.id,
@@ -285,6 +283,12 @@ interface ProfileLiveHubStats {
   defaultFreePlanName: string;
   defaultFreePerks: ParsedSubscriptionEntry | null;
   availablePostPasses: number;
+  /** Live `get_effective_entitlements` POS verdict; null when the RPC was unavailable. */
+  entitlementPosCounter: boolean | null;
+  /** Unbound pay-per passes (pass_status = 'available'). */
+  availablePayPerPasses: Array<{ id: string; moduleKey: string }>;
+  /** Paid, unexpired pay-per unlocks bound to a listing/item. */
+  activePayPerUnlocks: Array<{ id: string; moduleKey: string; paidUntil: string | null }>;
   activeTripsCount: number;
   activeResourceBookingsCount: number;
   activeCommerceCount: number;
@@ -381,6 +385,9 @@ function ProfileContent() {
     defaultFreePlanName: 'Default Free Tier',
     defaultFreePerks: null,
     availablePostPasses: 0,
+    entitlementPosCounter: null,
+    availablePayPerPasses: [],
+    activePayPerUnlocks: [],
     activeTripsCount: 0,
     activeResourceBookingsCount: 0,
     activeCommerceCount: 0,
@@ -645,6 +652,8 @@ function ProfileContent() {
           authoredBulletinsRes,
           ownedListingsCountRes,
           hatsRpcRes,
+          effEntRes,
+          payPerRes,
         ] = await Promise.all([
           supabase
             .from('user_subscriptions')
@@ -740,6 +749,21 @@ function ProfileContent() {
             .select('id', { count: 'exact', head: true })
             .eq('owner_id', targetId),
           supabase.rpc('get_user_operational_hats', { p_user_id: targetId }),
+          // Same live resolver OwnerWorkspace uses: status IN ('active','trialing')
+          // AND COALESCE(ends_at, expires_at) > now(), base + stacked add-ons + overrides.
+          supabase.rpc('get_effective_entitlements', {
+            p_user_id: targetId,
+            p_listing_id: null,
+          }),
+          supabase
+            .from('pay_per_orders')
+            .select('id, module_key, status, pass_status, paid_until')
+            .eq('user_id', targetId)
+            .or(
+              `pass_status.eq.available,and(status.eq.paid,paid_until.gt.${new Date(nowMs).toISOString()})`
+            )
+            .order('created_at', { ascending: false })
+            .limit(25),
         ]);
 
         let workspacePendingCount = 0;
@@ -833,7 +857,8 @@ function ProfileContent() {
           let hasActiveOwnerSub = false;
           let activeBaseSub: ParsedSubscriptionEntry | null = null;
           let activeFallbackFreeSub: ParsedSubscriptionEntry | null = null;
-          const activeAddons: ParsedSubscriptionEntry[] = [];
+          let activeAddons: ParsedSubscriptionEntry[] = [];
+          const allActiveParsed: ParsedSubscriptionEntry[] = [];
 
           for (const row of rawSubRows) {
             const statusStr = String(row.status || '').toLowerCase();
@@ -860,6 +885,7 @@ function ProfileContent() {
               stackQuantity: Number(row.stack_quantity ?? 1),
             });
             if (!parsed) continue;
+            allActiveParsed.push(parsed);
 
             if (parsed.isAddon) {
               activeAddons.push(parsed);
@@ -887,6 +913,113 @@ function ProfileContent() {
           if (!activeBaseSub && activeFallbackFreeSub) {
             activeBaseSub = activeFallbackFreeSub;
           }
+
+          // Reconcile with the live entitlement resolver so /profile shows exactly
+          // what OwnerWorkspace enforces (base plan, expiry, stacked add-ons, POS).
+          const effEnt =
+            !effEntRes.error && effEntRes.data && typeof effEntRes.data === 'object'
+              ? (effEntRes.data as Record<string, unknown>)
+              : null;
+          let entitlementPosCounter: boolean | null = null;
+          if (effEnt) {
+            const posObj =
+              effEnt.pos_counter && typeof effEnt.pos_counter === 'object'
+                ? (effEnt.pos_counter as Record<string, unknown>)
+                : null;
+            const featObj =
+              effEnt.features && typeof effEnt.features === 'object'
+                ? (effEnt.features as Record<string, unknown>)
+                : {};
+            entitlementPosCounter =
+              effEnt.is_super_admin_bypass === true ||
+              effEnt.can_use_pos === true ||
+              posObj?.enabled === true ||
+              featObj.pos_counter === true;
+
+            const rpcBasePlanId =
+              typeof effEnt.base_plan_id === 'string' && effEnt.base_plan_id
+                ? effEnt.base_plan_id
+                : null;
+            const rpcEndsAt =
+              typeof effEnt.ends_at === 'string' && effEnt.ends_at ? effEnt.ends_at : null;
+            const rpcStatus =
+              typeof effEnt.subscription_status === 'string'
+                ? effEnt.subscription_status.toLowerCase()
+                : 'active';
+            const rpcAddonIds = Array.isArray(effEnt.active_addon_ids)
+              ? effEnt.active_addon_ids.map((v) => String(v))
+              : null;
+
+            const missingPlanIds = new Set<string>();
+            if (rpcBasePlanId) {
+              const match = allActiveParsed.find(
+                (p) => !p.isAddon && p.planId === rpcBasePlanId
+              );
+              if (match) {
+                activeBaseSub = {
+                  ...match,
+                  expiresAt: rpcEndsAt ?? match.expiresAt,
+                  status: rpcStatus === 'trialing' ? 'trialing' : match.status,
+                };
+              } else {
+                missingPlanIds.add(rpcBasePlanId);
+              }
+            } else if (effEnt.is_super_admin_bypass !== true) {
+              // Resolver found no active base plan → user is on the Default Free Tier.
+              activeBaseSub = activeFallbackFreeSub;
+            }
+
+            if (rpcAddonIds) {
+              const addonIdSet = new Set(rpcAddonIds);
+              activeAddons = allActiveParsed.filter(
+                (p) => p.isAddon && addonIdSet.has(p.planId)
+              );
+              for (const id of rpcAddonIds) {
+                if (!activeAddons.some((a) => a.planId === id)) missingPlanIds.add(id);
+              }
+            }
+
+            // Plans the resolver counts but the embedded join did not return.
+            if (missingPlanIds.size > 0) {
+              const { data: planRows } = await supabase
+                .from('subscription_plans')
+                .select('*')
+                .in('id', Array.from(missingPlanIds));
+              for (const plan of (planRows || []) as Array<Record<string, unknown>>) {
+                const planId = String(plan.id || '');
+                const parsedPlan = parsePlanRecord(plan, {
+                  id: `eff-${planId}`,
+                  planId,
+                  status: rpcStatus === 'trialing' ? 'trialing' : 'active',
+                  expiresAt: planId === rpcBasePlanId ? rpcEndsAt : null,
+                  stackQuantity: 1,
+                });
+                if (!parsedPlan) continue;
+                if (planId === rpcBasePlanId) activeBaseSub = parsedPlan;
+                else if (parsedPlan.isAddon) activeAddons.push(parsedPlan);
+              }
+            }
+          }
+
+          const payPerRows = Array.isArray(payPerRes.data) && !payPerRes.error
+            ? (payPerRes.data as Array<Record<string, unknown>>)
+            : [];
+          const availablePayPerPasses = payPerRows
+            .filter((r) => r.pass_status === 'available')
+            .map((r) => ({ id: String(r.id), moduleKey: String(r.module_key || '') }));
+          const activePayPerUnlocks = payPerRows
+            .filter(
+              (r) =>
+                r.pass_status !== 'available' &&
+                r.status === 'paid' &&
+                typeof r.paid_until === 'string' &&
+                Date.parse(r.paid_until) > nowMs
+            )
+            .map((r) => ({
+              id: String(r.id),
+              moduleKey: String(r.module_key || ''),
+              paidUntil: typeof r.paid_until === 'string' ? r.paid_until : null,
+            }));
 
           const defaultFreeRaw =
             defaultFreeRes.data && typeof defaultFreeRes.data === 'object'
@@ -1003,6 +1136,9 @@ function ProfileContent() {
             defaultFreePlanName,
             defaultFreePerks,
             availablePostPasses: passesRes.count ?? 0,
+            entitlementPosCounter,
+            availablePayPerPasses,
+            activePayPerUnlocks,
             activeTripsCount:
               (activeOrdersRes.count ?? 0) + (activeVBookingsRes.count ?? 0),
             activeResourceBookingsCount: activeResourceBookingsRes.count ?? 0,
@@ -1173,14 +1309,20 @@ function ProfileContent() {
   const hasActivePaidOrTrialPlan = Boolean(
     activeBase && !activeBase.isDefaultFree
   );
-  const canUsePosFromPlan = Boolean(
-    activeBase?.canUsePos ||
-      hubStats.activeAddons.some(
-        (a) => a.canUsePos || a.addonType === 'counter_pos'
-      )
-  );
-  const hasPosAccess =
-    hasOwnerHat || hasStaffHat || isPrivilegedAdmin || canUsePosFromPlan;
+  // Strict POS gate: the live entitlement resolver is authoritative; parsed plan
+  // rows are only a fallback when the RPC was unreachable.
+  const canUsePosFromPlan =
+    hubStats.entitlementPosCounter !== null
+      ? hubStats.entitlementPosCounter
+      : Boolean(
+          activeBase?.canUsePos ||
+            hubStats.activeAddons.some(
+              (a) => a.canUsePos || a.addonType === 'counter_pos'
+            )
+        );
+  const hasPosAccess = isPrivilegedAdmin || canUsePosFromPlan;
+  // Owners without POS see a locked upsell card (mirrors OwnerWorkspace's 🔒 tab).
+  const showLockedPosCard = !hasPosAccess && hasOwnerHat;
 
   const workspaceLaunchCards = (() => {
     const cards: Array<{
@@ -1192,6 +1334,7 @@ function ProfileContent() {
       accentClass: string;
       badge?: string;
       testId?: string;
+      locked?: boolean;
     }> = [];
 
     if (isPrivilegedAdmin) {
@@ -1298,6 +1441,19 @@ function ProfileContent() {
         href: '/pos',
         icon: Receipt,
         accentClass: 'bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]',
+        testId: 'profile-workspace-card-pos',
+      });
+    } else if (showLockedPosCard) {
+      cards.push({
+        id: 'pos-locked',
+        title: 'Counter POS',
+        description: 'Not in your plan — add the Counter POS Desk Add-On or upgrade',
+        href: '/pricing',
+        icon: Receipt,
+        accentClass: 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]',
+        badge: '🔒 Locked',
+        testId: 'profile-workspace-card-pos-locked',
+        locked: true,
       });
     }
 
@@ -1338,7 +1494,9 @@ function ProfileContent() {
     hasOwnerHat ||
       hasAdvertiserHat ||
       hubStats.hasRecentOrActiveSubscription ||
-      hubStats.availablePostPasses > 0
+      hubStats.availablePostPasses > 0 ||
+      hubStats.availablePayPerPasses.length > 0 ||
+      hubStats.activePayPerUnlocks.length > 0
   );
 
   const effectivePlanDisplay = hasActivePaidOrTrialPlan
@@ -1622,7 +1780,10 @@ function ProfileContent() {
                         data-testid={
                           card.testId || `profile-workspace-card-${card.id}`
                         }
-                        className="group flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)]/50 transition-colors"
+                        aria-label={card.locked ? `${card.title} (locked — view plans)` : undefined}
+                        className={`group flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 hover:border-[var(--ps-accent)]/60 hover:bg-[var(--ps-surface-alt)]/50 transition-colors ${
+                          card.locked ? 'border-dashed opacity-80' : ''
+                        }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <div
@@ -1820,6 +1981,46 @@ function ProfileContent() {
                   </p>
                 )}
               </div>
+
+              {/* Active Pay-Per Passes (v40-N1 slot passes + paid per-item unlocks) */}
+              {(hubStats.availablePayPerPasses.length > 0 ||
+                hubStats.activePayPerUnlocks.length > 0) && (
+                <div
+                  data-testid="profile-pay-per-passes-row"
+                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 space-y-2"
+                >
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                    <Ticket className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                    <span>Active Pay-Per Passes</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {hubStats.availablePayPerPasses.length > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/8 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                        {hubStats.availablePayPerPasses.length} unused slot pass
+                        {hubStats.availablePayPerPasses.length === 1 ? '' : 'es'}
+                      </span>
+                    )}
+                    {hubStats.activePayPerUnlocks.map((u) => {
+                      const days = getDaysLeft(u.paidUntil);
+                      return (
+                        <span
+                          key={u.id}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/30 bg-[var(--ps-surface)] px-2.5 py-1 text-xs"
+                        >
+                          <span className="font-bold text-[var(--ps-text)]">
+                            {u.moduleKey.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                          </span>
+                          {days !== null && (
+                            <span className="font-mono text-[10px] font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                              · {days}d left
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* One-Time Passes Strip (Shown ONLY when N > 0) */}
               {hubStats.availablePostPasses > 0 && (

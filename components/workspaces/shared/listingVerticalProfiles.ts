@@ -132,6 +132,16 @@ export interface PrintFormState {
   colorA4DuplexInr: number;
   spiralBindingInr: number;
   laminationPerSheetInr: number;
+  /** quote-engine `rate_card.a3_bw_inr` */
+  a3BwInr: number;
+  /** quote-engine `rate_card.a3_color_inr` */
+  a3ColorInr: number;
+  /** quote-engine `rate_card.sealed_envelope_inr` */
+  sealedEnvelopeInr: number;
+  /** `rate_card.custom_digital_note` — free-text services / starting rate shown to customers */
+  customDigitalNote: string;
+  /** `payment_policy.direct_pay_max_inr` — orders above this require Protected UPI */
+  directPayMaxInr: number;
   capabilities: {
     bw_a4: boolean;
     color_a4: boolean;
@@ -399,6 +409,11 @@ export function createInitialVerticalBundle(
       colorA4DuplexInr: 22,
       spiralBindingInr: 35,
       laminationPerSheetInr: 20,
+      a3BwInr: 15,
+      a3ColorInr: 40,
+      sealedEnvelopeInr: 10,
+      customDigitalNote: '',
+      directPayMaxInr: 500,
       capabilities: {
         bw_a4: true,
         color_a4: true,
@@ -569,6 +584,11 @@ export async function hydrateVerticalProfileFromSupabase(
           colorA4DuplexInr: Number(rate.color_a4_duplex_inr ?? 22),
           spiralBindingInr: Number(rate.spiral_binding_inr ?? 35),
           laminationPerSheetInr: Number(rate.lamination_per_sheet_inr ?? 20),
+          a3BwInr: Number(rate.a3_bw_inr ?? 15),
+          a3ColorInr: Number(rate.a3_color_inr ?? 40),
+          sealedEnvelopeInr: Number(rate.sealed_envelope_inr ?? 10),
+          customDigitalNote: String(rate.custom_digital_note || ''),
+          directPayMaxInr: Number(pay.direct_pay_max_inr ?? 500),
           capabilities: {
             bw_a4: cap.bw_a4 !== false,
             color_a4: Boolean(cap.color_a4),
@@ -992,15 +1012,22 @@ export async function saveVerticalProfileToSupabase(params: {
           color_a4_duplex_inr: p.colorA4DuplexInr,
           spiral_binding_inr: p.spiralBindingInr,
           lamination_per_sheet_inr: p.laminationPerSheetInr,
+          a3_bw_inr: p.a3BwInr,
+          a3_color_inr: p.a3ColorInr,
+          sealed_envelope_inr: p.sealedEnvelopeInr,
+          custom_digital_note: p.customDigitalNote.trim() || null,
         },
         payment_policy: mergePaymentPolicyPreservingVerification(
           existingPrint?.payment_policy,
           {
             allow_direct_pay: p.allowDirectPay,
-            direct_pay_max_inr: Number(
-              (existingPrint?.payment_policy as Record<string, unknown> | null)
-                ?.direct_pay_max_inr ?? 500
-            ),
+            direct_pay_max_inr:
+              Number.isFinite(p.directPayMaxInr) && p.directPayMaxInr >= 0
+                ? p.directPayMaxInr
+                : Number(
+                    (existingPrint?.payment_policy as Record<string, unknown> | null)
+                      ?.direct_pay_max_inr ?? 500
+                  ),
             allow_escrow: p.allowEscrow,
           },
           p.shopUpiId

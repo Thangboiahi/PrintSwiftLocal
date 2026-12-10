@@ -810,8 +810,8 @@ export function StaffDelegationManager({
       className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 space-y-4 text-xs shadow-xs"
     >
       {/* Header + Live Staff Seat Meter */}
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ps-border)] pb-4">
-        <div className="space-y-1 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-3 border-b border-[var(--ps-border)] pb-4 min-w-0">
+        <div className="space-y-1 min-w-0 break-words">
           <div className="flex flex-wrap items-center gap-2">
             <Users className="h-4 w-4 text-[var(--ps-accent)]" />
             <h4 className="text-sm font-bold text-[var(--ps-text)]">
@@ -830,13 +830,13 @@ export function StaffDelegationManager({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 sm:shrink-0">
           <button
             type="button"
             disabled={isStaffQuotaReached}
             onClick={openInviteModal}
             data-testid="open-invite-staff-modal-btn"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="inline-flex w-full sm:w-auto justify-center min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             <UserPlus className="h-4 w-4" />
             <span>Invite / Delegate Staff</span>

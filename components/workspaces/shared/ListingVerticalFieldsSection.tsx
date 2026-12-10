@@ -517,6 +517,34 @@ export function ListingVerticalFieldsSection({
     const setPrint = (patch: Partial<typeof p>) =>
       onChangeBundle({ ...bundle, print: { ...p, ...patch } });
 
+    const renderRateInput = (
+      label: string,
+      value: number,
+      onValue: (next: number) => void,
+      testId: string,
+      min: number
+    ) => (
+      <div key={testId}>
+        <label htmlFor={testId} className={LABEL_CLASS}>
+          {label}
+        </label>
+        <input
+          id={testId}
+          data-testid={testId}
+          type="number"
+          inputMode="decimal"
+          min={min}
+          step="0.5"
+          value={Number.isFinite(value) ? value : 0}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            onValue(Number.isFinite(n) ? Math.max(0, n) : 0);
+          }}
+          className={INPUT_CLASS}
+        />
+      </div>
+    );
+
     const printToggleItems: IntegratedFeatureToggleItem[] = [
       {
         id: 'print_online_ordering',
@@ -604,21 +632,7 @@ export function ListingVerticalFieldsSection({
             </label>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-            <div>
-              <CustomSelectModal
-                label="Default Turnaround SLA"
-                value={p.turnaroundBadge}
-                onChange={(val) =>
-                  setPrint({ turnaroundBadge: val as PrintTurnaroundBadge })
-                }
-                options={[
-                  { value: 'express_30m', label: 'Express 30 Mins' },
-                  { value: 'same_day', label: 'Same Day Pickup' },
-                  { value: 'next_day', label: 'Next Day Batch' },
-                ]}
-              />
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div>
               <label className={LABEL_CLASS}>Express ETA (Minutes)</label>
               <input
@@ -682,69 +696,105 @@ export function ListingVerticalFieldsSection({
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className={LABEL_CLASS}>B&amp;W A4 Single (₹/pg)</label>
-              <input
-                type="number"
-                min={1}
-                value={p.bwA4SingleInr}
-                onChange={(e) =>
-                  setPrint({ bwA4SingleInr: Number(e.target.value) || 0 })
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>Color A4 Single (₹/pg)</label>
-              <input
-                type="number"
-                min={1}
-                value={p.colorA4SingleInr}
-                onChange={(e) =>
-                  setPrint({ colorA4SingleInr: Number(e.target.value) || 0 })
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>Spiral Binding (₹)</label>
-              <input
-                type="number"
-                min={0}
-                value={p.spiralBindingInr}
-                onChange={(e) =>
-                  setPrint({ spiralBindingInr: Number(e.target.value) || 0 })
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-          </div>
+          {/* Dynamic Rate Card — synced 1:1 with listing_print_profiles.rate_card keys read by lib/print-orders/quote-engine.ts */}
+          {p.isAcceptingOrders ? (
+            <div data-testid="print-rate-card-fields" className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {renderRateInput('B&W A4 Single (₹/pg)', p.bwA4SingleInr, (n) => setPrint({ bwA4SingleInr: n }), 'print-rate-bw-a4-single', 1)}
+                {renderRateInput('Color A4 Single (₹/pg)', p.colorA4SingleInr, (n) => setPrint({ colorA4SingleInr: n }), 'print-rate-color-a4-single', 1)}
+                <div>
+                  <CustomSelectModal
+                    label="Turnaround Time"
+                    value={p.turnaroundBadge}
+                    onChange={(val) =>
+                      setPrint({ turnaroundBadge: val as PrintTurnaroundBadge })
+                    }
+                    options={[
+                      { value: 'express_30m', label: 'Express 30 min' },
+                      { value: 'same_day', label: 'Same Day' },
+                      { value: 'next_day', label: '24 Hours' },
+                    ]}
+                  />
+                </div>
+                {renderRateInput('Direct Counter Pay Max (₹)', p.directPayMaxInr, (n) => setPrint({ directPayMaxInr: n }), 'print-direct-pay-max', 0)}
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className={LABEL_CLASS}>Counter Pickup Instructions</label>
-              <input
-                type="text"
-                value={p.pickupInstructions}
-                onChange={(e) =>
-                  setPrint({ pickupInstructions: e.target.value })
-                }
-                placeholder="e.g., First floor print desk near main gate"
-                className={INPUT_CLASS}
-              />
+              {(p.capabilities.duplex ||
+                p.capabilities.a3_large ||
+                p.capabilities.spiral_binding ||
+                p.capabilities.lamination ||
+                p.capabilities.sealed_envelope) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
+                  {p.capabilities.duplex && (
+                    <>
+                      {renderRateInput('B&W A4 Duplex (₹/pg)', p.bwA4DuplexInr, (n) => setPrint({ bwA4DuplexInr: n }), 'print-rate-bw-a4-duplex', 0)}
+                      {renderRateInput('Color A4 Duplex (₹/pg)', p.colorA4DuplexInr, (n) => setPrint({ colorA4DuplexInr: n }), 'print-rate-color-a4-duplex', 0)}
+                    </>
+                  )}
+                  {p.capabilities.a3_large && (
+                    <>
+                      {renderRateInput('B&W A3 Single (₹/pg)', p.a3BwInr, (n) => setPrint({ a3BwInr: n }), 'print-rate-a3-bw', 0)}
+                      {renderRateInput('Color A3 Single (₹/pg)', p.a3ColorInr, (n) => setPrint({ a3ColorInr: n }), 'print-rate-a3-color', 0)}
+                    </>
+                  )}
+                  {p.capabilities.spiral_binding &&
+                    renderRateInput('Spiral Binding (₹)', p.spiralBindingInr, (n) => setPrint({ spiralBindingInr: n }), 'print-rate-spiral', 0)}
+                  {p.capabilities.lamination &&
+                    renderRateInput('Lamination (₹/sheet)', p.laminationPerSheetInr, (n) => setPrint({ laminationPerSheetInr: n }), 'print-rate-lamination', 0)}
+                  {p.capabilities.sealed_envelope &&
+                    renderRateInput('Sealed Envelope Fee (₹)', p.sealedEnvelopeInr, (n) => setPrint({ sealedEnvelopeInr: n }), 'print-rate-sealed-envelope', 0)}
+                </div>
+              )}
+
+              {p.capabilities.custom_digital_jobs && (
+                <div>
+                  <label className={LABEL_CLASS}>
+                    Custom Digital Services Offered / Starting Rate
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={300}
+                    data-testid="print-custom-digital-note"
+                    value={p.customDigitalNote}
+                    onChange={(e) => setPrint({ customDigitalNote: e.target.value })}
+                    placeholder="e.g., Flex banners, visiting cards, ID photos — from ₹150"
+                    className={`${INPUT_CLASS} min-h-[64px] resize-y`}
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={LABEL_CLASS}>Counter Pickup Instructions</label>
+                  <input
+                    type="text"
+                    value={p.pickupInstructions}
+                    onChange={(e) =>
+                      setPrint({ pickupInstructions: e.target.value })
+                    }
+                    placeholder="e.g., First floor print desk near main gate"
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={LABEL_CLASS}>Shop UPI ID</label>
+                  <input
+                    type="text"
+                    inputMode="email"
+                    autoCapitalize="none"
+                    value={p.shopUpiId}
+                    onChange={(e) => setPrint({ shopUpiId: e.target.value })}
+                    placeholder="shopname@upi"
+                    className={INPUT_CLASS}
+                  />
+                </div>
+              </div>
             </div>
-            <div>
-              <label className={LABEL_CLASS}>Shop UPI ID (Optional)</label>
-              <input
-                type="text"
-                value={p.shopUpiId}
-                onChange={(e) => setPrint({ shopUpiId: e.target.value })}
-                placeholder="shopname@upi"
-                className={INPUT_CLASS}
-              />
-            </div>
-          </div>
+          ) : (
+            <p className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-[11px] text-[var(--ps-text-muted)]">
+              Turn on <strong className="text-[var(--ps-text)]">Online Print Ordering</strong> above to set your rate card, turnaround and payment details.
+            </p>
+          )}
         </div>
       </div>
     );

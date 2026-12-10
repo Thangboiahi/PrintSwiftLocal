@@ -1013,12 +1013,30 @@ export function OwnerOverviewAndPlanPanel({
     ];
   }, [entitlements, fallbackLimit, can, perListingUsage]);
 
+  // Product/menu YouTube embeds only mean something when the plan can actually
+  // hold shop products or menu dishes (e.g. hidden on Printer & Digital Starter).
+  const planAllowsProductsOrMenu = useMemo(() => {
+    if (v15bEntitlements.is_super_admin_bypass) return true;
+    const roots = v15bEntitlements.allowed_root_keys || [];
+    const types = v15bEntitlements.allowed_listing_types || [];
+    if (roots.includes('*')) return true;
+    const scoped = new Set<string>([...roots, ...types]);
+    return (
+      scoped.has('shop_catalogue') ||
+      scoped.has('restaurant_food') ||
+      can('shop_basket_checkout') ||
+      can('restaurant_menu_ordering')
+    );
+  }, [v15bEntitlements, can]);
+
   const activeFeatures = useMemo(
     () =>
-      SUBSCRIPTION_FEATURE_CATALOG.filter((f) =>
-        can(f.key as SubscriptionFeatureKey)
+      SUBSCRIPTION_FEATURE_CATALOG.filter(
+        (f) =>
+          can(f.key as SubscriptionFeatureKey) &&
+          (f.key !== 'product_youtube_embeds' || planAllowsProductsOrMenu)
       ),
-    [can]
+    [can, planAllowsProductsOrMenu]
   );
   const lockedFeatures = useMemo(
     () =>
@@ -1545,9 +1563,14 @@ export function OwnerOverviewAndPlanPanel({
                   const Icon = m.icon;
                   const isUnlimited =
                     m.limit === null || m.limit < 0 || m.limit >= 9999;
+                  // A 0-cap quota is "locked by plan", not "exhausted": render a
+                  // neutral empty track instead of a 100% red bar.
                   const isBlocked = m.limit === 0;
                   const isAtLimit =
-                    !isUnlimited && m.limit !== null && m.used >= m.limit;
+                    !isUnlimited &&
+                    !isBlocked &&
+                    m.limit !== null &&
+                    m.used >= m.limit;
                   const isNearLimit =
                     !isUnlimited &&
                     !isAtLimit &&
@@ -1556,8 +1579,8 @@ export function OwnerOverviewAndPlanPanel({
                     m.used / m.limit >= 0.8;
                   const pct = isUnlimited
                     ? 25
-                    : m.limit === 0
-                      ? 100
+                    : isBlocked
+                      ? 0
                       : Math.min(
                           100,
                           Math.round((m.used / Math.max(1, m.limit || 1)) * 100)
@@ -1567,7 +1590,10 @@ export function OwnerOverviewAndPlanPanel({
                     <div
                       key={m.id}
                       data-testid={`owner-quota-meter-${m.id}`}
-                      className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 flex flex-col justify-between gap-2"
+                      data-quota-locked={isBlocked ? 'true' : undefined}
+                      className={`rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 flex flex-col justify-between gap-2 ${
+                        isBlocked ? 'border-dashed' : ''
+                      }`}
                     >
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
@@ -1577,21 +1603,23 @@ export function OwnerOverviewAndPlanPanel({
                           </span>
                           <span
                             className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
-                              isAtLimit || isBlocked
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : isNearLimit
-                                  ? 'text-amber-600 dark:text-amber-400'
-                                  : 'text-[var(--ps-text)]'
+                              isBlocked
+                                ? 'rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] text-[var(--ps-text-muted)]'
+                                : isAtLimit
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : isNearLimit
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-[var(--ps-text)]'
                             }`}
                           >
-                            {m.used} / {formatLimitLabel(m.limit)}
+                            {isBlocked ? '🔒 Locked' : `${m.used} / ${formatLimitLabel(m.limit)}`}
                           </span>
                         </div>
 
                         <div className="h-1.5 w-full rounded-full bg-[var(--ps-surface-alt)] overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all ${
-                              isAtLimit || isBlocked
+                              isAtLimit
                                 ? 'bg-rose-500'
                                 : isNearLimit
                                   ? 'bg-amber-500'
@@ -1605,7 +1633,7 @@ export function OwnerOverviewAndPlanPanel({
                       <div className="flex items-center justify-between gap-2 pt-0.5">
                         <span className="text-[10.5px] text-[var(--ps-text-muted)] truncate">
                           {isBlocked
-                            ? 'Add-On / Upgrade'
+                            ? 'Not in your plan'
                             : isAtLimit
                               ? 'At cap — Upgrade/Pay-Per'
                               : isNearLimit
@@ -1613,14 +1641,28 @@ export function OwnerOverviewAndPlanPanel({
                                 : 'Within quota'}
                         </span>
 
-                        {m.targetSection && onNavigateToSection && (
-                          <button
-                            type="button"
-                            onClick={() => onNavigateToSection(m.targetSection!)}
-                            className="text-[10.5px] font-bold text-[var(--ps-accent)] hover:underline shrink-0 cursor-pointer"
+                        {isBlocked && !isStaffMode ? (
+                          <Link
+                            href="/pricing"
+                            data-testid={`owner-quota-unlock-${m.id}`}
+                            className="text-[10.5px] font-bold text-[var(--ps-accent)] hover:underline shrink-0"
                           >
-                            {m.actionLabel} →
-                          </button>
+                            {m.id === 'featured_boosts'
+                              ? 'Unlock Boosts'
+                              : `Unlock ${m.label}`}{' '}
+                            →
+                          </Link>
+                        ) : (
+                          m.targetSection &&
+                          onNavigateToSection && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigateToSection(m.targetSection!)}
+                              className="text-[10.5px] font-bold text-[var(--ps-accent)] hover:underline shrink-0 cursor-pointer"
+                            >
+                              {m.actionLabel} →
+                            </button>
+                          )
                         )}
                       </div>
                     </div>

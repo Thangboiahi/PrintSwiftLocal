@@ -22,6 +22,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import { LocalErrorBoundary } from '@/components/shared/LocalErrorBoundary';
 
 export type CropPresetKey =
   | 'logo_1_1'
@@ -1225,6 +1226,37 @@ export function ListingMediaEditor({
 
       {/* Built-in Canvas Crop & Pan/Zoom Modal */}
       {cropState && (
+        <LocalErrorBoundary
+          contextLabel="Image crop editor"
+          onReset={() => {
+            dragRef.current = null;
+            setIsApplyingCrop(false);
+            setCropState((prev) => {
+              if (prev?.sourceUrl) revokeIfBlobUrl(prev.sourceUrl);
+              return null;
+            });
+          }}
+          fallback={(reset) => (
+            <div className="fixed inset-0 z-[10050] bg-black/75 flex items-center justify-center p-4">
+              <div
+                role="alert"
+                className="w-full max-w-sm rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-[var(--ps-text)]"
+              >
+                <p className="text-sm font-bold">The image editor hit a snag</p>
+                <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
+                  Your listing is safe. Close the editor and pick the photo again.
+                </p>
+                <button
+                  type="button"
+                  onClick={reset}
+                  className="mt-4 w-full min-h-[44px] rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-bold cursor-pointer"
+                >
+                  Close editor
+                </button>
+              </div>
+            </div>
+          )}
+        >
         <div
           data-scroll-lock="true" className="fixed inset-0 z-[10050] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => {
@@ -1264,43 +1296,59 @@ export function ListingMediaEditor({
               {/* Interactive Frame */}
               <div
                 onPointerDown={(e) => {
-                  (e.currentTarget as HTMLDivElement).setPointerCapture(
-                    e.pointerId
-                  );
+                  try {
+                    (e.currentTarget as HTMLDivElement).setPointerCapture(
+                      e.pointerId
+                    );
+                  } catch {
+                    // Some mobile browsers reject capture for synthetic/touch pointers.
+                  }
                   dragRef.current = {
                     startX: e.clientX,
                     startY: e.clientY,
-                    origOffsetX: cropState.offsetX,
-                    origOffsetY: cropState.offsetY,
+                    origOffsetX: Number.isFinite(cropState.offsetX) ? cropState.offsetX : 0,
+                    origOffsetY: Number.isFinite(cropState.offsetY) ? cropState.offsetY : 0,
                   };
                 }}
                 onPointerMove={(e) => {
-                  if (!dragRef.current) return;
+                  // Snapshot the drag origin NOW: the state updater below runs
+                  // deferred, by which time pointerup may have nulled the ref.
+                  const drag = dragRef.current;
+                  if (!drag) return;
                   const rect = (
                     e.currentTarget as HTMLDivElement
                   ).getBoundingClientRect();
-                  const dx = ((e.clientX - dragRef.current.startX) / Math.max(80, rect.width)) * 2;
-                  const dy = ((e.clientY - dragRef.current.startY) / Math.max(80, rect.height)) * 2;
+                  const dx = ((e.clientX - drag.startX) / Math.max(80, rect.width || 0)) * 2;
+                  const dy = ((e.clientY - drag.startY) / Math.max(80, rect.height || 0)) * 2;
+                  const clamp = (v: number) =>
+                    Number.isFinite(v) ? Math.max(-1.5, Math.min(1.5, v)) : 0;
+                  const nextX = clamp(drag.origOffsetX + dx);
+                  const nextY = clamp(drag.origOffsetY + dy);
                   setCropState((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          offsetX: Math.max(
-                            -1.5,
-                            Math.min(1.5, dragRef.current!.origOffsetX + dx)
-                          ),
-                          offsetY: Math.max(
-                            -1.5,
-                            Math.min(1.5, dragRef.current!.origOffsetY + dy)
-                          ),
-                        }
-                      : null
+                    prev ? { ...prev, offsetX: nextX, offsetY: nextY } : null
                   );
                 }}
-                onPointerUp={() => {
+                onPointerUp={(e) => {
                   dragRef.current = null;
+                  try {
+                    (e.currentTarget as HTMLDivElement).releasePointerCapture(
+                      e.pointerId
+                    );
+                  } catch {
+                    // Capture may already be released.
+                  }
                 }}
-                onPointerCancel={() => {
+                onPointerCancel={(e) => {
+                  dragRef.current = null;
+                  try {
+                    (e.currentTarget as HTMLDivElement).releasePointerCapture(
+                      e.pointerId
+                    );
+                  } catch {
+                    // Capture may already be released.
+                  }
+                }}
+                onLostPointerCapture={() => {
                   dragRef.current = null;
                 }}
                 style={{
@@ -1395,6 +1443,7 @@ export function ListingMediaEditor({
             </div>
           </div>
         </div>
+        </LocalErrorBoundary>
       )}
     </div>
   );
