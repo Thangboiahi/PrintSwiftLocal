@@ -112,6 +112,15 @@ const AdminSubTabSkeleton = () => (
   </div>
 );
 
+// v40r: Patta/NOC, road specs, 360° preview & satellite polygon check (lazy chunk)
+const AdminRealEstateModerationChecks = dynamic(
+  () =>
+    import('@/components/workspaces/real-estate/RealEstateModerationChecks').then(
+      (m) => m.RealEstateModerationChecks
+    ),
+  { ssr: false }
+);
+
 const AdminBulletinManager = dynamic(
   () =>
     import('@/components/workspaces/AdminBulletinManager').then(
@@ -1945,6 +1954,15 @@ export default function AdminWorkspace({
               disabled={!canManageVerification && !canManageListings}
               onModerate={handleModerateListing}
             />
+            {item.listing_vertical === 'real_estate' && (
+              <div className="w-full min-w-[min(100%,20rem)] text-left">
+                <AdminRealEstateModerationChecks
+                  listingId={item.id}
+                  listingTitle={item.title}
+                  coordinates={item.coordinates}
+                />
+              </div>
+            )}
           </div>
         ),
       },

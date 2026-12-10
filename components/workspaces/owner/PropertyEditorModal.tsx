@@ -21,8 +21,24 @@ import {
   ShieldCheck,
   Sparkles,
   Ticket,
+  View,
   X,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { PropertyExtendedSpecsBlocks } from '@/components/workspaces/owner/PropertyExtendedSpecsBlocks';
+import type { VirtualTourDraft } from '@/components/workspaces/owner/VirtualTourEditorModal';
+import {
+  EMPTY_EXTENDED_SPECS,
+  extendedSpecsFromProfile,
+  extendedSpecsToColumns,
+  propertyTypeHasLand,
+  type RealEstateExtendedSpecs,
+} from '@/lib/real-estate/specs';
+import {
+  normalizePanoramaScenes,
+  toPanoramaScenesJson,
+  type PanoramaScene,
+} from '@/lib/real-estate/virtual-tour';
 import { FormModal } from '@/components/ui/FormModal';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
@@ -87,6 +103,12 @@ import {
   type PropertyPass,
 } from '@/lib/monetization/property-slots';
 import type { LatLngPoint, Listing, ListingStatus } from '@/lib/types';
+
+// v40r: the 360° tour editor (+ Photo Sphere Viewer) only downloads when opened.
+const VirtualTourEditorModal = dynamic(
+  () => import('@/components/workspaces/owner/VirtualTourEditorModal').then((m) => m.VirtualTourEditorModal),
+  { ssr: false }
+);
 
 export interface PropertyEditorModalProps {
   isOpen: boolean;
@@ -353,6 +375,11 @@ export function PropertyEditorModal({
     panorama: null,
     panoramas360: [],
   });
+  // v40r: extended Road/Terrain/Rental specs + multi-scene 360° tour (hotspots)
+  const [extSpecs, setExtSpecs] = useState<RealEstateExtendedSpecs>(EMPTY_EXTENDED_SPECS);
+  const [roadDistanceAutoFilled, setRoadDistanceAutoFilled] = useState(false);
+  const [tourScenes, setTourScenes] = useState<PanoramaScene[]>([]);
+  const [isTourEditorOpen, setIsTourEditorOpen] = useState(false);
 
   // Pay-Per quote & credit states
   const [payPerDurationDays, setPayPerDurationDays] = useState<number>(30);
@@ -541,6 +568,30 @@ export function PropertyEditorModal({
           : [],
       });
       setYoutubeUrls(extractValidYouTubeUrls(initialListing.youtube_urls));
+      setRoadDistanceAutoFilled(false);
+      setExtSpecs(EMPTY_EXTENDED_SPECS);
+      setTourScenes(normalizePanoramaScenes(initialListing, null));
+      if (isSupabaseConfigured()) {
+        void supabase
+          .from('listing_real_estate_profiles')
+          .select('*')
+          .eq('listing_id', initialListing.id)
+          .maybeSingle()
+          .then(({ data }) => {
+            if (!data) return;
+            setExtSpecs(extendedSpecsFromProfile(data as Record<string, unknown>));
+            const scenes = normalizePanoramaScenes(initialListing, data as Record<string, unknown>);
+            setTourScenes(scenes);
+            setMediaDraft((prev) => ({
+              ...prev,
+              panoramas360: scenes.map((s) => ({
+                id: s.id,
+                label: s.title,
+                item: { previewUrl: s.image_url, width: 3072, height: 1536, isStagedNew: false },
+              })),
+            }));
+          });
+      }
 
       const initialBundle = createInitialVerticalBundle(initialListing);
       void hydrateVerticalProfileFromSupabase(
@@ -627,6 +678,9 @@ export function PropertyEditorModal({
       setBoundaryPolygon([]);
       setShowExactPin(true);
       setContactRevealPolicy('direct_call');
+      setExtSpecs(EMPTY_EXTENDED_SPECS);
+      setRoadDistanceAutoFilled(false);
+      setTourScenes([]);
       setMediaDraft({
         logo: null,
         cover: null,
@@ -893,7 +947,8 @@ export function PropertyEditorModal({
           initialListing?.realEstateDetails?.availability === 'under_negotiation'
             ? 'under_offer'
             : 'available',
-        boundaryPolygon,
+        // v40r: flats / shops / rooms never carry a fabricated land polygon
+        boundaryPolygon: propertyTypeHasLand(propertyType) ? boundaryPolygon : [],
       };
 
       const closedPoly = toClosedGeoJsonPolygon(boundaryPolygon);
@@ -1041,6 +1096,28 @@ export function PropertyEditorModal({
         throw new Error(profileErr);
       }
 
+      // v40r: extended specs + canonical multi-scene 360° tour (staged blobs → uploaded URLs by scene id)
+      const uploadedPanoById = new Map(uploadedMedia.panoramas360.map((p) => [p.id, p.url]));
+      const finalTour = toPanoramaScenesJson(
+        tourScenes
+          .map((s) => ({ ...s, image_url: uploadedPanoById.get(s.id) || s.image_url }))
+          .filter((s) => /^https?:\/\//i.test(s.image_url) || s.image_url.startsWith('/'))
+      );
+      const extRes = await guardWrite(
+        supabase
+          .from('listing_real_estate_profiles')
+          .update({
+            ...extendedSpecsToColumns(extSpecs, propertyType, resolvedDealType),
+            panorama_scenes: finalTour,
+          })
+          .eq('listing_id', savedId)
+          .select('listing_id'),
+        'Property road, terrain & 360° tour'
+      );
+      if (extRes.error) {
+        throw new Error(extRes.error.message);
+      }
+
       revokeMediaDraftPreviews(mediaDraftRef.current);
 
       return savedId;
@@ -1087,6 +1164,8 @@ export function PropertyEditorModal({
       youtubeUrls,
       propertyYoutubeEntitled,
       maxPropertyYoutubeVideos,
+      extSpecs,
+      tourScenes,
     ]
   );
 
@@ -1819,6 +1898,19 @@ export function PropertyEditorModal({
                 </div>
               </div>
 
+              {/* v40r: Road & Access · Terrain/Legal/Utilities · Rental/PG (conditional) */}
+              <PropertyExtendedSpecsBlocks
+                specs={extSpecs}
+                onChange={(next) => {
+                  setExtSpecs(next);
+                  if (next.mainRoadDistanceM !== extSpecs.mainRoadDistanceM) setRoadDistanceAutoFilled(false);
+                  setIsDirty(true);
+                }}
+                propertyType={propertyType}
+                dealType={resolvedDealType}
+                roadDistanceAutoFilled={roadDistanceAutoFilled}
+              />
+
               {/* Property Title, Description & Contact Phone */}
               <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
                 <label className="block text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
@@ -2013,7 +2105,7 @@ export function PropertyEditorModal({
                       Place the pin at your property entrance and draw the plot boundary polygon to auto-calculate area.
                     </p>
                   </div>
-                  {polygonAreaSqm > 0 && (
+                  {polygonAreaSqm > 0 && propertyTypeHasLand(propertyType) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2041,12 +2133,22 @@ export function PropertyEditorModal({
 
                 <MapCoordinatePicker
                   mode={
-                    publishGate.canDrawPolygonViaPlanOrPayPer
+                    publishGate.canDrawPolygonViaPlanOrPayPer && propertyTypeHasLand(propertyType)
                       ? 'polygon'
                       : 'point'
                   }
                   listingVertical="real_estate"
-                  hasAssociatedPlot={true}
+                  hasAssociatedPlot={propertyTypeHasLand(propertyType)}
+                  snapExcludeListingId={initialListing?.id ?? null}
+                  onMeasureMainRoad={(meters) => {
+                    setExtSpecs((prev) => ({ ...prev, mainRoadDistanceM: Math.round(meters) }));
+                    setRoadDistanceAutoFilled(true);
+                    setIsDirty(true);
+                    showToast({
+                      type: 'success',
+                      message: `Main road distance set to ${Math.round(meters)} m in Step 1 → Road & Access.`,
+                    });
+                  }}
                   coordinates={coordinates}
                   onChangeCoordinates={(nextPt) => {
                     setCoordinates(nextPt);
@@ -2212,9 +2314,56 @@ export function PropertyEditorModal({
                   }}
                   maxMediaLimit={maxGalleryPhotos}
                   max360Limit={max360Panoramas}
-                  showPanoramaSection={max360Panoramas > 0}
+                  showPanoramaSection={false}
                   listingTitle={title}
                 />
+
+                {/* v40r: CloudPano-style multi-scene 360° Virtual Tour (staged; uploads on submit) */}
+                {max360Panoramas > 0 && (
+                  <div
+                    className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5"
+                    data-testid="property-tour-card"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                        <View className="h-5 w-5" aria-hidden />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[var(--ps-text)]">360° Virtual Tour</p>
+                        <p className="text-xs text-[var(--ps-text-muted)]">
+                          {tourScenes.length > 0
+                            ? `${tourScenes.length}/${max360Panoramas} scenes · ${tourScenes.reduce((n, s) => n + s.hotspots.length, 0)} clickable hotspots`
+                            : `Up to ${max360Panoramas} linked 360° scenes with walk-through portals.`}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsTourEditorOpen(true)}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-4 text-sm font-bold text-[var(--btn-primary-fg,var(--ps-accent-fg))]"
+                      data-testid="open-tour-editor"
+                    >
+                      {tourScenes.length > 0 ? 'Edit Tour & Hotspots' : 'Build 360° Tour'}
+                    </button>
+                  </div>
+                )}
+                {isTourEditorOpen && (
+                  <VirtualTourEditorModal
+                    isOpen={isTourEditorOpen}
+                    onClose={() => setIsTourEditorOpen(false)}
+                    maxScenes={max360Panoramas}
+                    listingTitle={title}
+                    value={{
+                      scenes: tourScenes,
+                      staged: (mediaDraft.panoramas360 || []).filter((v) => tourScenes.some((s) => s.id === v.id)),
+                    }}
+                    onApply={(next: VirtualTourDraft) => {
+                      setTourScenes(next.scenes);
+                      setMediaDraft((prev) => ({ ...prev, panoramas360: next.staged }));
+                      setIsDirty(true);
+                    }}
+                  />
+                )}
                 <div className="mt-4">
                   <YouTubeUrlInputSection
                     mode="multi"

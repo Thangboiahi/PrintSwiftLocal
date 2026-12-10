@@ -39,6 +39,16 @@ import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import dynamic from 'next/dynamic';
+
+// v40r: Patta/NOC, road specs, 360° preview & satellite polygon check (lazy chunk)
+const RealEstateModerationChecks = dynamic(
+  () =>
+    import('@/components/workspaces/real-estate/RealEstateModerationChecks').then(
+      (m) => m.RealEstateModerationChecks
+    ),
+  { ssr: false }
+);
 import { ResponsiveTableScroll } from '@/components/ui/ResponsiveTableWrapper';
 import { toast } from '@/components/ui/ToastProvider';
 import { PartnerApplicationsPanel } from '@/components/workspaces/governance/PartnerApplicationsPanel';
@@ -1276,6 +1286,13 @@ export function HubListingsAndClaimsPanel({
                           </span>
                         ))}
                       </div>
+                    )}
+
+                    {item.listing_vertical === 'real_estate' && (
+                      <RealEstateModerationChecks
+                        listingId={item.id}
+                        listingTitle={item.title}
+                      />
                     )}
                   </div>
 

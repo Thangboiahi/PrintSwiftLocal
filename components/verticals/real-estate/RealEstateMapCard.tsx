@@ -9,8 +9,13 @@ import {
   Home,
   MapPin,
   Pentagon,
+  Route,
   Sparkles,
+  View,
 } from 'lucide-react';
+import { formatPricePerSqft, formatRoadPill } from '@/lib/real-estate/specs';
+import { formatNearbyMicroStrip } from '@/lib/real-estate/nearby';
+import { useNearbyEssentials } from './useNearbyEssentials';
 import {
   formatSangamArea,
   getFreshnessState,
@@ -191,6 +196,37 @@ export function RealEstateMapCard({
       compact: true,
     }
   );
+  // v40r: road / tour / layout / nearby reflection from the extended summary
+  const roadPill = formatRoadPill({
+    main_road_name: typeof summary.main_road_name === 'string' ? summary.main_road_name : null,
+    main_road_distance_m:
+      summary.main_road_distance_m !== null && summary.main_road_distance_m !== undefined
+        ? Number(summary.main_road_distance_m)
+        : null,
+    approach_road_width_ft:
+      summary.approach_road_width_ft !== null && summary.approach_road_width_ft !== undefined
+        ? Number(summary.approach_road_width_ft)
+        : null,
+    approach_road_surface:
+      typeof summary.approach_road_surface === 'string' ? summary.approach_road_surface : null,
+  });
+  const pricePerSqft = formatPricePerSqft(
+    getListingNumericPriceInr(item, 'real_estate'),
+    areaSqft,
+    dealType
+  );
+  const hasTour = Boolean(summary.has_360_tour) || Number(summary.panorama_count ?? 0) > 0;
+  const plotNumber =
+    typeof summary.plot_number === 'string' && summary.plot_number.trim()
+      ? summary.plot_number.trim()
+      : null;
+  const layoutName =
+    typeof summary.layout_name === 'string' && summary.layout_name.trim()
+      ? summary.layout_name.trim()
+      : null;
+  const nearby = useNearbyEssentials(item.id, isHydrated);
+  const nearbyStrip = nearby ? formatNearbyMicroStrip(nearby, 2) : null;
+
   const logoDisplay = resolveListingLogoDisplay(item);
   const coverUrl = logoDisplay.thumbnailUrl || '';
   const cleanTitle = item.title.replace(/^\[SAMPLE\]\s*/i, '');
@@ -274,6 +310,34 @@ export function RealEstateMapCard({
             <span className="inline-flex items-center rounded-md bg-violet-600/12 px-1.5 py-0.5 font-mono font-extrabold text-violet-700 dark:text-violet-300 tabular-nums">
               {priceLabel}
             </span>
+            {pricePerSqft && (
+              <span
+                data-testid="re-card-price-per-sqft"
+                className="inline-flex items-center rounded-md px-1 py-0.5 font-mono font-semibold text-[var(--ps-text-muted)] tabular-nums"
+              >
+                {pricePerSqft}
+              </span>
+            )}
+            {hasTour && (
+              <span
+                data-testid="re-card-360-badge"
+                className="inline-flex items-center gap-0.5 rounded-md border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-bold text-sky-700 dark:text-sky-300"
+              >
+                <View className="h-2.5 w-2.5" aria-hidden="true" />
+                360° Tour
+              </span>
+            )}
+            {plotNumber && (
+              <span
+                data-testid="re-card-plot-badge"
+                className="inline-flex max-w-[11rem] items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-semibold text-[var(--ps-text)]"
+              >
+                <span className="truncate">
+                  Plot #{plotNumber}
+                  {layoutName ? ` · ${layoutName}` : ''}
+                </span>
+              </span>
+            )}
             {primarySpec && (
               <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-semibold text-[var(--ps-text)]">
                 {primarySpec}
@@ -313,6 +377,21 @@ export function RealEstateMapCard({
               </span>
             )}
           </div>
+          {(roadPill || nearbyStrip) && (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[var(--ps-text-muted)]">
+              {roadPill && (
+                <span data-testid="re-card-road-pill" className="inline-flex min-w-0 items-center gap-0.5 font-semibold text-[var(--ps-text)]">
+                  <Route className="h-2.5 w-2.5 shrink-0 text-violet-500" aria-hidden="true" />
+                  <span className="truncate">{roadPill}</span>
+                </span>
+              )}
+              {nearbyStrip && (
+                <span data-testid="re-card-nearby-strip" className="min-w-0 truncate">
+                  {nearbyStrip}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

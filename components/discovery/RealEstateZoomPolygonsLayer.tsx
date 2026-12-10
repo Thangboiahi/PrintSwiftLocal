@@ -10,10 +10,33 @@ import {
   PRICE_ON_REQUEST_LABEL,
 } from '@/lib/verticals/listing-vertical-config';
 import { formatArea } from '@/lib/rules';
+import {
+  formatEdgeLength,
+  polygonEdgeLengths,
+  polygonVisualCenter,
+} from '@/lib/maps/plot-snap';
+import { isSatelliteMapType } from '@/lib/maps/layer-mode';
 import type { AreaUnit, LatLngPoint, Listing } from '@/lib/types';
 
 export const SHOW_POLYGON_ZOOM = 16;
 export const HIDE_POLYGON_ZOOM = 15.5;
+/** v40r: Edge-dimension labels appear on the selected plot from this zoom. */
+export const EDGE_LABEL_ZOOM = 17;
+/** v40r: Privacy halo radius (m) for listings with show_exact_pin === false. */
+export const PRIVACY_HALO_RADIUS_M = 140;
+
+function buildEdgeLabelIcon(text: string): { url: string; width: number; height: number } {
+  const width = Math.max(44, Math.round(text.length * 6.6 + 14));
+  const height = 20;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect x="0.5" y="0.5" rx="9.5" ry="9.5" width="${width - 1}" height="${height - 1}" fill="rgba(2,6,23,0.82)" stroke="#ffffff" stroke-width="1"/><text x="50%" y="14" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" font-weight="700" fill="#ffffff">${text}</text></svg>`;
+  return { url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`, width, height };
+}
+
+function readApproxCenter(listing: Listing): LatLngPoint | null {
+  const c = listing.coordinates as LatLngPoint | undefined;
+  if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng)) return { lat: c.lat, lng: c.lng };
+  return null;
+}
 
 export interface RealEstateZoomPolygonsLayerProps {
   listings: Listing[];
@@ -289,6 +312,8 @@ export function RealEstateZoomPolygonsLayer({
 }: RealEstateZoomPolygonsLayerProps) {
   const map = useMap();
   const [polygonsVisible, setPolygonsVisible] = useState(false);
+  const [isSatelliteView, setIsSatelliteView] = useState(false);
+  const [edgeLabelZoomOk, setEdgeLabelZoomOk] = useState(false);
   const polygonsRef = useRef<Map<string, google.maps.Polygon>>(new Map());
   const animFrameRef = useRef<number | null>(null);
   const lastEmittedIdsKeyRef = useRef<string>('');
@@ -304,12 +329,79 @@ export function RealEstateZoomPolygonsLayer({
         return prev;
       });
     };
+    const syncDetails = () => {
+      setEdgeLabelZoomOk((map.getZoom() ?? 14) >= EDGE_LABEL_ZOOM);
+      setIsSatelliteView(isSatelliteMapType(map.getMapTypeId()));
+    };
     syncZoom();
-    const listener = map.addListener('zoom_changed', syncZoom);
+    syncDetails();
+    const listener = map.addListener('zoom_changed', () => {
+      syncZoom();
+      syncDetails();
+    });
+    const typeListener = map.addListener('maptypeid_changed', syncDetails);
     return () => {
       listener.remove();
+      typeListener.remove();
     };
   }, [map]);
+
+  // v40r: Privacy halos for approximate-location listings (never draw the exact plot)
+  const haloEntries = useMemo(() => {
+    const out: Array<{ id: string; center: LatLngPoint }> = [];
+    for (const listing of listings) {
+      const isEstate =
+        listing.listing_vertical === 'real_estate' || listing.category === 'real_estate';
+      if (!isEstate) continue;
+      const summary = (listing.vertical_summary || {}) as Record<string, unknown>;
+      if (summary.show_exact_pin !== false) continue;
+      const center = readApproxCenter(listing);
+      if (center) out.push({ id: listing.id, center });
+    }
+    return out;
+  }, [listings]);
+
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+    const visible = haloEntries.filter(
+      (h) => polygonsVisible || h.id === selectedListingId
+    );
+    if (visible.length === 0) return;
+    const created: google.maps.Polyline[] = [];
+    for (const h of visible) {
+      const isSelected = h.id === selectedListingId;
+      const path: google.maps.LatLngLiteral[] = [];
+      const dLat = PRIVACY_HALO_RADIUS_M / 111320;
+      const dLng = dLat / Math.cos((h.center.lat * Math.PI) / 180);
+      for (let i = 0; i <= 48; i += 1) {
+        const a = (i / 48) * Math.PI * 2;
+        path.push({ lat: h.center.lat + dLat * Math.sin(a), lng: h.center.lng + dLng * Math.cos(a) });
+      }
+      const line = new google.maps.Polyline({
+        path,
+        strokeOpacity: 0,
+        clickable: false,
+        zIndex: isSelected ? 530 : 410,
+        icons: [
+          {
+            icon: {
+              path: 'M 0,-1 0,1',
+              strokeOpacity: 1,
+              strokeColor: isSatelliteView ? '#ffffff' : isSelected ? '#f59e0b' : '#7c3aed',
+              scale: isSelected ? 3 : 2,
+            },
+            offset: '0',
+            repeat: '10px',
+          },
+        ],
+        map,
+      });
+      created.push(line);
+    }
+    return () => {
+      created.forEach((l) => l.setMap(null));
+    };
+  }, [map, haloEntries, polygonsVisible, selectedListingId, isSatelliteView]);
 
   const polygonEntries = useMemo(() => {
     const out: Array<{
@@ -346,7 +438,7 @@ export function RealEstateZoomPolygonsLayer({
       out.push({
         listing,
         ring,
-        centroid: computePolygonCentroid(ring),
+        centroid: polygonVisualCenter(ring) ?? computePolygonCentroid(ring),
         priceText,
         areaText,
         isBoosted: isRealEstateBoostActive(summary),
@@ -417,17 +509,34 @@ export function RealEstateZoomPolygonsLayer({
     for (const entry of visibleEntries) {
       const isSelected = entry.listing.id === selectedListingId;
       const isHovered = entry.listing.id === hoveredListingId;
-      const strokeColor =
-        isSelected || entry.isBoosted ? '#f59e0b' : '#7c3aed';
-      const fillColor = isSelected ? '#f59e0b' : '#7c3aed';
-      const targetFill = isSelected || isHovered ? 0.34 : 0.2;
+      // v40r: On satellite/hybrid imagery plots use crisp white borders with an 8% tint;
+      // selected / hovered thicken to 3px with a 22% fill.
+      const strokeColor = isSatelliteView
+        ? '#FFFFFF'
+        : isSelected || entry.isBoosted
+          ? '#f59e0b'
+          : '#7c3aed';
+      const fillColor = isSatelliteView ? '#FFFFFF' : isSelected ? '#f59e0b' : '#7c3aed';
+      const targetFill = isSatelliteView
+        ? isSelected || isHovered
+          ? 0.22
+          : 0.08
+        : isSelected || isHovered
+          ? 0.34
+          : 0.2;
       const targetStroke = 0.95;
 
       const poly = new google.maps.Polygon({
         paths: entry.ring,
         strokeColor,
         strokeOpacity: 0,
-        strokeWeight: isSelected ? 3 : 2.5,
+        strokeWeight: isSatelliteView
+          ? isSelected || isHovered
+            ? 3
+            : 1.75
+          : isSelected
+            ? 3
+            : 2.5,
         fillColor,
         fillOpacity: 0,
         clickable: true,
@@ -471,7 +580,18 @@ export function RealEstateZoomPolygonsLayer({
     hoveredListingId,
     onSelectListing,
     onHoverListing,
+    isSatelliteView,
   ]);
+
+  // v40r: Edge-dimension labels for the selected exact plot at zoom >= 17
+  const edgeLabels = useMemo(() => {
+    if (!edgeLabelZoomOk || !selectedListingId) return [];
+    const entry = visibleEntries.find((e) => e.listing.id === selectedListingId);
+    if (!entry) return [];
+    return polygonEdgeLengths(entry.ring)
+      .filter((e) => e.meters >= 2)
+      .map((e) => ({ ...e, text: formatEdgeLength(e.meters), listingId: entry.listing.id }));
+  }, [edgeLabelZoomOk, selectedListingId, visibleEntries]);
 
   if (visibleEntries.length === 0) return null;
 
@@ -529,6 +649,27 @@ export function RealEstateZoomPolygonsLayer({
             onClick={() => onSelectListing(entry.listing.id)}
             onMouseOver={() => onHoverListing(entry.listing.id)}
             onMouseOut={() => onHoverListing(null)}
+          />
+        );
+      })}
+      {edgeLabels.map((edge) => {
+        const spec = buildEdgeLabelIcon(edge.text);
+        const icon =
+          typeof google !== 'undefined' && google.maps?.Size && google.maps?.Point
+            ? {
+                url: spec.url,
+                scaledSize: new google.maps.Size(spec.width, spec.height),
+                anchor: new google.maps.Point(spec.width / 2, spec.height / 2),
+              }
+            : spec.url;
+        return (
+          <Marker
+            key={`re-edge-${edge.listingId}-${edge.index}`}
+            position={edge.midpoint}
+            zIndex={980}
+            clickable={false}
+            icon={icon}
+            title={`Edge ${edge.index + 1}: ${edge.text}`}
           />
         );
       })}

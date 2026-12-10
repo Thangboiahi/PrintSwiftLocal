@@ -1,0 +1,61 @@
+{
+  "seededAt": "2026-12-10T14:48:00.758Z",
+  "hubId": "beee2391-297b-4ba6-8927-f216c4852055",
+  "ownerId": "8a24e45e-7232-42e3-90d7-7d740f1fc0e2",
+  "layoutId": "3da77426-291a-4e82-9c8e-ed1a332ee480",
+  "listings": {
+    "standalonePlot": {
+      "id": "8da90845-1ff0-48e3-98d4-2da0adb9a5a6",
+      "title": "Rengkai Bible Hill Corner Patta Plot (10,850 sq.ft)"
+    },
+    "colonyPlot1": {
+      "id": "efc937b0-80b9-4e46-908a-af99bacb8ed1",
+      "title": "New Lamka Sunrise Enclave — Plot #1"
+    },
+    "colonyPlot2": {
+      "id": "de5ab476-a1bd-4dca-8ca9-971a4f2de23a",
+      "title": "New Lamka Sunrise Enclave — Plot #2"
+    },
+    "colonyPlot3": {
+      "id": "eae581b4-e61f-4612-ae72-797834c63306",
+      "title": "New Lamka Sunrise Enclave — Plot #3"
+    },
+    "colonyPlot4": {
+      "id": "ccea7b18-d6d2-4827-b7df-bcd98274e49d",
+      "title": "New Lamka Sunrise Enclave — Plot #4"
+    },
+    "colonyPlot5": {
+      "id": "da71391a-2ad9-405b-84aa-b804c41c4bcb",
+      "title": "New Lamka Sunrise Enclave — Plot #5"
+    },
+    "colonyPlot6": {
+      "id": "73743e50-eddc-483c-ac35-e1b895b820d4",
+      "title": "New Lamka Sunrise Enclave — Plot #6"
+    },
+    "housePlot": {
+      "id": "709b5c61-d2f2-468d-85c0-91efaedb26c3",
+      "title": "Tuibong 3BHK House with Garden Plot for Sale"
+    },
+    "dorcasRent": {
+      "id": "647072af-2309-44d1-8e97-c76599b8d4dd",
+      "title": "Dorcas Veng 2BHK Family Home for Rent"
+    },
+    "hiangtamFlat": {
+      "id": "8b8fd710-4402-415c-9856-4866895d8630",
+      "title": "Hiangtam Lamka 2BHK Flat for Rent (2nd Floor)"
+    },
+    "shopLease": {
+      "id": "50e8f33f-ebdd-4134-bc75-a22746db3bca",
+      "title": "Tedim Road Shop Space for Lease, Lamka Bazar"
+    },
+    "studentPg": {
+      "id": "e3287bf1-4734-4a37-b67e-d3c7b6d9bef8",
+      "title": "College Veng Student PG — Shared Room"
+    }
+  },
+  "counts": {
+    "listings": 12,
+    "layoutPlots": 6,
+    "panoramaScenes": 23
+  }
+}

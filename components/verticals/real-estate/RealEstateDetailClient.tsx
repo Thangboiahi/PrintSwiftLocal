@@ -50,6 +50,7 @@ import type {
 } from '@/lib/real-estate/types';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { RealEstateDetailExtras } from './RealEstateDetailExtras';
 
 export interface RealEstateDetailClientProps {
   listingId: string;
@@ -64,6 +65,10 @@ export interface RealEstateDetailClientProps {
    * Controlled Contact & Site Visit request card for the UniversalActionHost.
    */
   variant?: 'full' | 'visit';
+  /** v40r: listing pin for the satellite plot map */
+  coordinates?: { lat: number; lng: number } | null;
+  /** v40r: fallback named panoramas (listings.panoramas_360) */
+  listingPanoramas?: unknown;
 }
 
 const PATTA_LABELS: Record<string, string> = {
@@ -115,6 +120,8 @@ export function RealEstateDetailClient({
   existingVisitRequest,
   isModuleEnabled,
   variant = 'full',
+  coordinates = null,
+  listingPanoramas,
 }: RealEstateDetailClientProps) {
   const isVisitOnly = variant === 'visit';
   const { user, fullName } = useAuth();
@@ -408,6 +415,14 @@ export function RealEstateDetailClient({
           )}
         </div>
       </div>
+
+      <RealEstateDetailExtras
+        listingId={listingId}
+        listingTitle={listingTitle}
+        profile={profile}
+        coordinates={coordinates}
+        listingPanoramas={listingPanoramas}
+      />
 
       {/* Structured Specs & Regional Trust Grid */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 text-xs">

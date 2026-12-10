@@ -52,6 +52,7 @@ import {
   useSimpleMode,
 } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { MAP_LAYER_MODE_OPTIONS, type MapLayerMode } from '@/lib/maps/layer-mode';
 import {
   DEFAULT_EDGE_MARGIN,
   FLOATING_DOCK_SPRING_TRANSITION,
@@ -173,6 +174,12 @@ interface FloatingMapToolbarProps {
   onPositionChange?: (pos: MapToolbarPosition) => void;
   isPickNDropOpen?: boolean;
   onTogglePickNDrop?: () => void;
+  /** v40r: 3-mode layer selector (Automatic / Map (Data Saver) / Satellite) */
+  layerMode?: MapLayerMode;
+  onChangeLayerMode?: (mode: MapLayerMode) => void;
+  /** v40r: Real Estate "Schools & Clinics" essentials overlay */
+  showEssentialsOverlay?: boolean;
+  onToggleEssentialsOverlay?: () => void;
 }
 
 export function FloatingMapToolbar({
@@ -202,6 +209,10 @@ export function FloatingMapToolbar({
   onPositionChange,
   isPickNDropOpen = false,
   onTogglePickNDrop,
+  layerMode = 'auto',
+  onChangeLayerMode,
+  showEssentialsOverlay = false,
+  onToggleEssentialsOverlay,
   verifiedBoostedOnly = false,
   onToggleVerifiedBoostedOnly,
   selectedVertical = 'all',
@@ -1420,6 +1431,40 @@ export function FloatingMapToolbar({
             </div>
           )}
 
+          {onChangeLayerMode && (
+            <div data-testid="map-layer-mode-group" className="space-y-1 pb-1.5 mb-1 border-b border-[var(--ps-border)]">
+              <div className="px-1 pt-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] uppercase tracking-wider">
+                Map Layers
+              </div>
+              {MAP_LAYER_MODE_OPTIONS.map((opt) => {
+                const isSelected = (layerMode ?? 'auto') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    data-testid={`map-layer-mode-${opt.id}`}
+                    onClick={() => onChangeLayerMode(opt.id)}
+                    className={`w-full min-h-[44px] px-2.5 py-1 rounded-xl text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block font-semibold leading-tight">{opt.label}</span>
+                      <span className={`block text-[10px] leading-tight ${isSelected ? 'opacity-85' : 'text-[var(--ps-text-muted)]'}`}>
+                        {opt.hint}
+                      </span>
+                    </span>
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="px-1 pt-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] uppercase tracking-wider">
             Base Map Layer
           </div>
@@ -1577,6 +1622,40 @@ export function FloatingMapToolbar({
                         {activeVerticalAttributes.includes('patta_verified') && (
                           <Check className="w-3.5 h-3.5" />
                         )}
+                      </button>
+                    )}
+                    {onToggleVerticalAttribute && (
+                      <button
+                        type="button"
+                        data-testid="re-overlay-car-road"
+                        onClick={() => onToggleVerticalAttribute('car_road')}
+                        className={`w-full h-8 px-2.5 rounded-xl text-left font-semibold flex items-center justify-between cursor-pointer ${
+                          activeVerticalAttributes.includes('car_road')
+                            ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                            : 'text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)]'
+                        }`}
+                      >
+                        <span>Car Road Access</span>
+                        {activeVerticalAttributes.includes('car_road') && (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                    {onToggleEssentialsOverlay && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={showEssentialsOverlay}
+                        data-testid="re-overlay-schools-clinics"
+                        onClick={onToggleEssentialsOverlay}
+                        className={`w-full h-8 px-2.5 rounded-xl text-left font-semibold flex items-center justify-between cursor-pointer ${
+                          showEssentialsOverlay
+                            ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                            : 'text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)]'
+                        }`}
+                      >
+                        <span>Schools &amp; Clinics</span>
+                        {showEssentialsOverlay && <Check className="w-3.5 h-3.5" />}
                       </button>
                     )}
                   </>

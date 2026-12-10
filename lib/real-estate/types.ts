@@ -93,6 +93,54 @@ export interface ListingRealEstateProfile {
   boundary_geojson?: unknown;
   created_at?: string;
   updated_at?: string;
+  // ── v40r extended Road / Terrain / Title / Utility / Rental specs (all nullable) ──
+  area_unit?: string | null;
+  area_value?: number | null;
+  layout_id?: string | null;
+  plot_number?: string | null;
+  main_road_name?: string | null;
+  main_road_distance_m?: number | null;
+  approach_road_width_ft?: number | null;
+  approach_road_surface?: string | null;
+  road_frontage_ft?: number | null;
+  is_corner_plot?: boolean | null;
+  terrain_type?: string | null;
+  has_retaining_wall?: boolean | null;
+  boundary_demarcation?: string | null;
+  facing_direction?: string | null;
+  village_authority_noc?: string | null;
+  possession_status?: string | null;
+  land_use_zone?: string | null;
+  water_source?: string | null;
+  electricity_connected?: boolean | null;
+  floor_number?: number | null;
+  total_floors?: number | null;
+  preferred_tenants?: string | null;
+  has_independent_meter?: boolean | null;
+  has_attached_bath?: boolean | null;
+  has_balcony?: boolean | null;
+  pets_allowed?: boolean | null;
+  available_from_date?: string | null;
+  /** Canonical multi-scene 360° tour (see lib/real-estate/virtual-tour.ts). */
+  panorama_scenes?: unknown;
+}
+
+export interface PropertyLayout {
+  id: string;
+  hub_id: string;
+  owner_id: string;
+  locality_id: string | null;
+  locality: string | null;
+  name: string;
+  description: string | null;
+  parent_boundary_geojson: unknown;
+  total_area_sqft: number | null;
+  total_plots: number | null;
+  internal_lane_width_ft: number | null;
+  shared_road_specs: Record<string, unknown> | null;
+  shared_patta_status: string | null;
+  shared_village_noc: string | null;
+  is_active: boolean;
 }
 
 export interface PropertyVisitRequest {

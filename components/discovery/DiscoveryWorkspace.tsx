@@ -268,6 +268,13 @@ import {
   extractExactRealEstatePolygon,
   fitMapToPlotPolygon,
 } from './RealEstateZoomPolygonsLayer';
+import { MapLayerModeController } from './MapLayerModeController';
+import { RealEstateEssentialsOverlayLayer } from './RealEstateEssentialsOverlayLayer';
+import {
+  MAP_LAYER_MODE_STORAGE_KEY,
+  isMapLayerMode,
+  type MapLayerMode,
+} from '@/lib/maps/layer-mode';
 import {
   formatListingPrice as formatPlotPriceLabel,
   PRICE_ON_REQUEST_LABEL,
@@ -2180,6 +2187,31 @@ export function DiscoveryWorkspace({
   const [activeVerticalAttributes, setActiveVerticalAttributes] = useState<
     string[]
   >([]);
+  // v40r: Map Layers (Automatic / Map (Data Saver) / Satellite) + RE toolbox overlays
+  const [mapLayerMode, setMapLayerModeState] = useState<MapLayerMode>('auto');
+  const [isAutoSatelliteActive, setIsAutoSatelliteActive] = useState(false);
+  const [isAutoSatelliteChipDismissed, setIsAutoSatelliteChipDismissed] =
+    useState(false);
+  const [showEssentialsOverlay, setShowEssentialsOverlay] = useState(false);
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(MAP_LAYER_MODE_STORAGE_KEY);
+      if (isMapLayerMode(stored) && stored !== 'auto') {
+        queueMicrotask(() => setMapLayerModeState(stored));
+      }
+    } catch {
+      // storage unavailable
+    }
+  }, []);
+  const setMapLayerMode = useCallback((mode: MapLayerMode) => {
+    setMapLayerModeState(mode);
+    setIsAutoSatelliteChipDismissed(false);
+    try {
+      window.localStorage.setItem(MAP_LAYER_MODE_STORAGE_KEY, mode);
+    } catch {
+      // storage unavailable
+    }
+  }, []);
   // Task 2 (v40-M6): Independent Civic Map & List toggles + remembered last active state
   const [showCivicOnMap, setShowCivicOnMap] = useState<boolean>(true);
   const [showCivicInList, setShowCivicInList] = useState<boolean>(false);
@@ -9895,6 +9927,38 @@ export function DiscoveryWorkspace({
               </div>
             )}
 
+            {/* v40r: Auto-satellite status chip (dismissible) */}
+            {mapLayerMode === 'auto' &&
+              isAutoSatelliteActive &&
+              !isAutoSatelliteChipDismissed &&
+              apiKeyAvailable &&
+              !useVectorStylePreview && (
+                <div
+                  data-testid="auto-satellite-chip"
+                  className="pointer-events-auto absolute left-1/2 top-14 z-30 -translate-x-1/2 flex items-center gap-1 rounded-full border border-white/25 bg-slate-950/80 py-1 pl-3 pr-1 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md"
+                >
+                  <span className="whitespace-nowrap">Satellite (Auto)</span>
+                  <span aria-hidden className="text-white/50">·</span>
+                  <button
+                    type="button"
+                    data-testid="auto-satellite-switch-to-map"
+                    onClick={() => setMapLayerMode('map')}
+                    className="min-h-[32px] whitespace-nowrap rounded-full px-2 font-bold text-sky-300 hover:bg-white/10 cursor-pointer"
+                  >
+                    Switch to Map
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss satellite notice"
+                    data-testid="auto-satellite-chip-dismiss"
+                    onClick={() => setIsAutoSatelliteChipDismissed(true)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 hover:bg-white/10 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
             {/* PART C: Floating Map Toolbar (Positioned inside synced map overlay frame) */}
             <FloatingMapToolbar
               mapViewportRef={mapOverlayFrameRef}
@@ -9983,6 +10047,10 @@ export function DiscoveryWorkspace({
                 !isFullscreenMap && isSplitScreen && !isDesktopPanelOpen
               }
               onPositionChange={setMapToolbarPosition}
+              layerMode={mapLayerMode}
+              onChangeLayerMode={setMapLayerMode}
+              showEssentialsOverlay={showEssentialsOverlay}
+              onToggleEssentialsOverlay={() => setShowEssentialsOverlay((v) => !v)}
               isPickNDropOpen={isPickNDropOpen}
               onTogglePickNDrop={() => {
                 selectedListingIdBeforeActionRef.current = null;
@@ -10605,6 +10673,20 @@ export function DiscoveryWorkspace({
                   onHoverListing={setHoveredListingId}
                   onVisiblePolygonIdsChange={handleVisibleZoomPolygonIdsChange}
                   hasValidMapId={hasValidMapId}
+                />
+                <MapLayerModeController
+                  mode={mapLayerMode}
+                  baseMapType={cloudMapConfig.mapTypeId}
+                  isRealEstate={isRealEstateMode || selectedVertical === 'real_estate'}
+                  onAutoSatelliteChange={setIsAutoSatelliteActive}
+                />
+                <RealEstateEssentialsOverlayLayer
+                  listings={activeDirectoryListings}
+                  enabled={
+                    showEssentialsOverlay &&
+                    (isRealEstateMode || selectedVertical === 'real_estate')
+                  }
+                  onSelectListing={handleSelectListing}
                 />
 
                 {(((isPickNDropOpen || isJourneyStudioOpen) &&

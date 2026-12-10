@@ -358,7 +358,7 @@ export function matchesVerticalAttributeFilter(
         return Boolean(s.patta_verified || s.land_title_type === 'patta');
       }
       if (attrKey === 'water_24x7') {
-        return Boolean(s.water_24x7 || s.water_supply === '24x7_piped');
+        return Boolean(s.water_24x7 || s.water_supply === '24x7' || s.water_supply === '24x7_piped');
       }
       if (attrKey === 'car_road') {
         return Boolean(

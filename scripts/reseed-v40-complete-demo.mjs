@@ -26,6 +26,7 @@ import {
   resolveSimPassword,
   runV40CompleteDemoSeed,
 } from '../lib/dev/demo-seed-engine.ts';
+import { runRealEstateFullSeed } from './seed-real-estate-full-v40.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -83,6 +84,17 @@ async function main() {
 
   console.log('Seeding DD oodle v40-I3 Complete 21-Persona Demo Dataset...');
   const result = await runV40CompleteDemoSeed(supabaseAdmin, { simPassword });
+
+  // v40r: 7 real-estate archetypes (6-plot colony layout + multi-scene 360° tours)
+  try {
+    const reSeed = await runRealEstateFullSeed(supabaseAdmin);
+    result.realEstateV40r = reSeed;
+    for (const [key, value] of Object.entries(reSeed.listings)) {
+      result.listings[`re_${key}`] = { ...value, vertical: 'real_estate', ownerEmail: 'owner.realestate@sim.ddoodle.in' };
+    }
+  } catch (err) {
+    result.warnings.push(`Real-estate v40r seed skipped: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
   // Write docs/reports/v40_sim_manifest.json
   const reportsDir = path.join(ROOT_DIR, 'docs', 'reports');

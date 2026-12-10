@@ -30,6 +30,7 @@ import {
   Navigation,
   PenTool,
   RotateCcw,
+  Ruler,
   Trash2,
   X,
 } from 'lucide-react';
@@ -65,6 +66,15 @@ import {
   shouldShowPlotAndBoundary,
 } from '@/lib/rules';
 import { useAppStore } from '@/lib/store';
+import { getSupabaseClient } from '@/lib/supabase/client';
+import {
+  PLOT_SNAP_TOLERANCE_M,
+  clipPolygonAgainstNeighbors,
+  distanceMeters,
+  parsePlotRing,
+  snapPointToNeighbors,
+  type NeighborPlot,
+} from '@/lib/maps/plot-snap';
 import type { DrawnShape, LatLngPoint, PropertyType } from '@/lib/types';
 import type { ListingVertical } from '@/lib/verticals/types';
 
@@ -113,6 +123,14 @@ export interface MapCoordinatePickerProps {
   label?: string;
   helperText?: string;
   className?: string;
+  /**
+   * v40r: Real-estate polygon editor — the listing to exclude when loading
+   * neighbour plots for ghost outlines / 5 m snap / overlap auto-clip.
+   * Passing the prop (even `null` for a new listing) enables neighbour snapping.
+   */
+  snapExcludeListingId?: string | null;
+  /** v40r: Enables the "Measure to Main Road" 2-point ruler; receives whole meters. */
+  onMeasureMainRoad?: (meters: number) => void;
 }
 
 function arePolygonsEqual(a: LatLngPoint[], b: LatLngPoint[]): boolean {
@@ -140,7 +158,14 @@ interface MapInstanceControllerProps {
   onPolygonChangeFromDraw: (nextPolygon: LatLngPoint[], fromFinish?: boolean) => void;
   onMapIdleCenter: (center: LatLngPoint, zoom: number) => void;
   onMapReady?: (map: google.maps.Map | null) => void;
+  neighbors?: NeighborPlot[];
+  rulerActive?: boolean;
+  rulerPoints?: LatLngPoint[];
+  onRulerPoint?: (pt: LatLngPoint) => void;
 }
+
+const EMPTY_NEIGHBORS: NeighborPlot[] = [];
+const EMPTY_POINTS: LatLngPoint[] = [];
 
 function readPolygonPathPoints(polygon: google.maps.Polygon): LatLngPoint[] {
   const path = polygon.getPath();
@@ -169,7 +194,19 @@ function MapInstanceController({
   onPolygonChangeFromDraw,
   onMapIdleCenter,
   onMapReady,
+  neighbors = EMPTY_NEIGHBORS,
+  rulerActive = false,
+  rulerPoints = EMPTY_POINTS,
+  onRulerPoint,
 }: MapInstanceControllerProps) {
+  const neighborsRef = useRef<NeighborPlot[]>(neighbors);
+  const rulerActiveRef = useRef(rulerActive);
+  const onRulerPointRef = useRef(onRulerPoint);
+  useEffect(() => {
+    neighborsRef.current = neighbors;
+    rulerActiveRef.current = rulerActive;
+    onRulerPointRef.current = onRulerPoint;
+  }, [neighbors, rulerActive, onRulerPoint]);
   const map = useMap(mapInstanceId);
   const lastSeqRef = useRef<number>(0);
   const polygonRef = useRef<google.maps.Polygon | null>(null);
@@ -247,7 +284,11 @@ function MapInstanceController({
 
     const syncFromGooglePolygon = () => {
       if (internalSyncRef.current) return;
-      const next = readPolygonPathPoints(poly);
+      const raw = readPolygonPathPoints(poly);
+      const next =
+        neighborsRef.current.length > 0
+          ? raw.map((pt) => snapPointToNeighbors(pt, neighborsRef.current).point)
+          : raw;
       if (next.length >= 3 && !arePolygonsEqual(next, boundaryRef.current)) {
         boundaryRef.current = next;
         onPolygonChangeRef.current(next, false);
@@ -388,16 +429,106 @@ function MapInstanceController({
     };
   }, [map, polygonEnabled, boundaryPolygon]);
 
+  // v40r: Faint ghost outlines of neighbouring plots (non-clickable) for snap guidance
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+    if (!polygonEnabled || neighbors.length === 0) return;
+    const ghosts = neighbors
+      .filter((n) => n.polygon.length >= 3)
+      .map(
+        (n) =>
+          new google.maps.Polygon({
+            paths: n.polygon,
+            strokeColor: '#FFFFFF',
+            strokeOpacity: 0.75,
+            strokeWeight: 1.5,
+            fillColor: '#FFFFFF',
+            fillOpacity: 0.07,
+            clickable: false,
+            zIndex: 5,
+            map,
+          })
+      );
+    return () => {
+      ghosts.forEach((g) => g.setMap(null));
+    };
+  }, [map, polygonEnabled, neighbors]);
+
+  // v40r: Road ruler overlay (2 points + dashed line)
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+    if (!rulerActive || rulerPoints.length === 0) return;
+    const markers = rulerPoints.map(
+      (pt) =>
+        new google.maps.Marker({
+          position: pt,
+          map,
+          clickable: false,
+          zIndex: 40,
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 6,
+            fillColor: '#f59e0b',
+            fillOpacity: 1,
+            strokeColor: '#ffffff',
+            strokeWeight: 2,
+          },
+        })
+    );
+    const line =
+      rulerPoints.length >= 2
+        ? new google.maps.Polyline({
+            path: rulerPoints,
+            strokeOpacity: 0,
+            clickable: false,
+            zIndex: 39,
+            icons: [
+              {
+                icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, strokeColor: '#f59e0b', scale: 3 },
+                offset: '0',
+                repeat: '12px',
+              },
+            ],
+            map,
+          })
+        : null;
+    return () => {
+      markers.forEach((m) => m.setMap(null));
+      line?.setMap(null);
+    };
+  }, [map, rulerActive, rulerPoints]);
+
+  // v40r: Ruler click capture (takes precedence over draw / pin taps)
+  useEffect(() => {
+    if (!map || !rulerActive) return;
+    const listener = map.addListener('click', (ev: google.maps.MapMouseEvent) => {
+      const latLng = ev.latLng;
+      if (!latLng) return;
+      onRulerPointRef.current?.({
+        lat: roundCoord(latLng.lat(), 6),
+        lng: roundCoord(latLng.lng(), 6),
+      });
+    });
+    return () => {
+      listener.remove();
+    };
+  }, [map, rulerActive]);
+
   // Map click handler in Draw mode appends vertices smoothly without wiping existing vertices
   useEffect(() => {
     if (!map || !polygonEnabled || polygonTool !== 'draw') return;
     const listener = map.addListener('click', (ev: google.maps.MapMouseEvent) => {
+      if (rulerActiveRef.current) return;
       const latLng = ev.latLng;
       if (!latLng) return;
-      const nextPt: LatLngPoint = {
+      const rawPt: LatLngPoint = {
         lat: roundCoord(latLng.lat(), 6),
         lng: roundCoord(latLng.lng(), 6),
       };
+      const nextPt =
+        neighborsRef.current.length > 0
+          ? snapPointToNeighbors(rawPt, neighborsRef.current).point
+          : rawPt;
       const nextPoly = [...boundaryRef.current, nextPt];
       boundaryRef.current = nextPoly;
       onPolygonChangeRef.current(nextPoly, false);
@@ -434,6 +565,8 @@ export function MapCoordinatePicker({
   label,
   helperText,
   className = '',
+  snapExcludeListingId,
+  onMeasureMainRoad,
 }: MapCoordinatePickerProps) {
   const reactId = useId().replace(/:/g, '');
   const compactMapId = `dd-coord-picker-compact-${reactId}`;
@@ -514,6 +647,74 @@ export function MapCoordinatePicker({
 
   // Polygon undo history
   const [polygonHistory, setPolygonHistory] = useState<LatLngPoint[][]>([]);
+
+  // v40r: Neighbour plots (ghost outlines + 5 m snap + overlap auto-clip)
+  const neighborSnapEnabled = snapExcludeListingId !== undefined;
+  const [neighbors, setNeighbors] = useState<NeighborPlot[]>([]);
+  const [clipNotice, setClipNotice] = useState<string | null>(null);
+  const [rulerActive, setRulerActive] = useState(false);
+  const [rulerPoints, setRulerPoints] = useState<LatLngPoint[]>([]);
+  const rulerMeters =
+    rulerPoints.length >= 2 ? Math.round(distanceMeters(rulerPoints[0], rulerPoints[1])) : null;
+
+  const neighborAnchorLat = Math.round(safeCoords.lat * 200) / 200;
+  const neighborAnchorLng = Math.round(safeCoords.lng * 200) / 200;
+  useEffect(() => {
+    if (!neighborSnapEnabled || !isExpanded || activeMode !== 'polygon') return;
+    let cancelled = false;
+    const anchor = { lat: neighborAnchorLat, lng: neighborAnchorLng };
+    (async () => {
+      try {
+        const { data, error } = await getSupabaseClient()
+          .from('listing_real_estate_profiles')
+          .select('listing_id, boundary_geojson')
+          .not('boundary_geojson', 'is', null)
+          .limit(400);
+        if (cancelled || error || !Array.isArray(data)) return;
+        const next: NeighborPlot[] = [];
+        for (const row of data as Array<{ listing_id: string; boundary_geojson: unknown }>) {
+          if (snapExcludeListingId && row.listing_id === snapExcludeListingId) continue;
+          const ring = parsePlotRing(row.boundary_geojson);
+          if (ring.length < 3) continue;
+          if (distanceMeters(ring[0], anchor) > 1500) continue;
+          next.push({ listingId: row.listing_id, title: '', polygon: ring });
+        }
+        setNeighbors(next);
+      } catch {
+        // Ghost outlines are an enhancement; ignore network/RLS failures.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    neighborSnapEnabled,
+    isExpanded,
+    activeMode,
+    snapExcludeListingId,
+    neighborAnchorLat,
+    neighborAnchorLng,
+  ]);
+
+  useEffect(() => {
+    if (!clipNotice) return;
+    const t = window.setTimeout(() => setClipNotice(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [clipNotice]);
+
+  const handleRulerPoint = useCallback(
+    (pt: LatLngPoint) => {
+      setRulerPoints((prev) => {
+        const next = prev.length >= 2 ? [pt] : [...prev, pt];
+        if (next.length === 2) {
+          const meters = Math.round(distanceMeters(next[0], next[1]));
+          onMeasureMainRoad?.(meters);
+        }
+        return next;
+      });
+    },
+    [onMeasureMainRoad]
+  );
 
   // Controlled text inputs for manual editing (validated strictly on touch/blur/submit)
   const [latDraft, setLatDraft] = useState<string>(safeCoords.lat.toFixed(6));
@@ -652,8 +853,18 @@ export function MapCoordinatePicker({
   );
 
   const emitPolygonUpdate = useCallback(
-    (nextPoly: LatLngPoint[], pushUndo = true, autoSwitchSelect = false) => {
+    (rawPoly: LatLngPoint[], pushUndo = true, autoSwitchSelect = false, clip = false) => {
       if (!onChangeBoundaryPolygon) return;
+      let nextPoly = rawPoly;
+      if ((clip || autoSwitchSelect) && rawPoly.length >= 3 && neighbors.length > 0) {
+        const res = clipPolygonAgainstNeighbors(rawPoly, neighbors);
+        if (res.clipped) {
+          nextPoly = res.polygon;
+          setClipNotice(
+            `Trimmed ${Math.round(res.clippedSqm)} m² that overlapped a neighbouring plot.`
+          );
+        }
+      }
       if (pushUndo && !arePolygonsEqual(boundaryPolygon, nextPoly)) {
         setPolygonHistory((prev) => [...prev.slice(-19), boundaryPolygon]);
       }
@@ -669,7 +880,7 @@ export function MapCoordinatePicker({
         setPolygonTool('draw');
       }
     },
-    [boundaryPolygon, commitCoordinates, onChangeBoundaryPolygon, safeCoords]
+    [boundaryPolygon, commitCoordinates, onChangeBoundaryPolygon, safeCoords, neighbors]
   );
 
   const handleOpenExpandedModal = (initialTabMode?: MapCoordinatePickerMode) => {
@@ -908,7 +1119,7 @@ export function MapCoordinatePicker({
           controlSize={32}
           internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
           onClick={(ev) => {
-            if (activeMode !== 'point') return;
+            if (activeMode !== 'point' || rulerActive) return;
             const latLng = ev.detail?.latLng;
             if (latLng) {
               const tapped = {
@@ -945,6 +1156,10 @@ export function MapCoordinatePicker({
               emitPolygonUpdate(nextPoly, true, Boolean(fromFinish && nextPoly.length >= 3))
             }
             onMapIdleCenter={handleMapIdleCenter}
+            neighbors={neighborSnapEnabled ? neighbors : undefined}
+            rulerActive={rulerActive}
+            rulerPoints={rulerPoints}
+            onRulerPoint={handleRulerPoint}
           />
         </GoogleMap>
           );
@@ -1038,6 +1253,53 @@ export function MapCoordinatePicker({
         )}
       </div>
 
+      {showFloatingPolygonPill && (rulerActive || clipNotice || (neighborSnapEnabled && activeMode === 'polygon' && neighbors.length > 0)) && (
+        <div
+          data-testid="map-snap-ruler-status"
+          className="pointer-events-none absolute left-3 right-14 top-3 z-30 flex flex-col items-center gap-1.5"
+        >
+          {rulerActive ? (
+            <div className="rounded-full border border-amber-400/50 bg-[var(--ps-surface)]/95 px-3 py-1.5 text-[11px] font-bold text-[var(--ps-text)] shadow-lg backdrop-blur-md">
+              {rulerPoints.length === 0
+                ? 'Tap your gate / plot edge'
+                : rulerPoints.length === 1
+                  ? 'Now tap the nearest point on the main road'
+                  : `Main road: ${rulerMeters} m · saved to Road & Access`}
+            </div>
+          ) : clipNotice ? (
+            <div className="rounded-full border border-sky-400/50 bg-[var(--ps-surface)]/95 px-3 py-1.5 text-[11px] font-bold text-[var(--ps-text)] shadow-lg backdrop-blur-md">
+              {clipNotice}
+            </div>
+          ) : (
+            <div className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/90 px-3 py-1.5 text-[11px] font-semibold text-[var(--ps-text-muted)] shadow backdrop-blur-md">
+              {neighbors.length} neighbour plot{neighbors.length === 1 ? '' : 's'} · corners snap within {PLOT_SNAP_TOLERANCE_M} m
+            </div>
+          )}
+        </div>
+      )}
+
+      {showFloatingPolygonPill && onMeasureMainRoad && activeMode === 'point' && (
+        <div className="pointer-events-auto absolute bottom-3 left-3 z-30">
+          <button
+            type="button"
+            data-testid="measure-main-road-btn-point"
+            aria-pressed={rulerActive}
+            onClick={() => {
+              setRulerActive((v) => !v);
+              setRulerPoints([]);
+            }}
+            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-bold shadow-lg cursor-pointer ${
+              rulerActive
+                ? 'bg-amber-500 text-white'
+                : 'border border-amber-500/40 bg-[var(--ps-surface)]/95 text-amber-700 dark:text-amber-300'
+            }`}
+          >
+            <Ruler className="h-3.5 w-3.5" />
+            <span>{rulerActive ? 'Done measuring' : 'Measure to Main Road'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Floating Bottom Action Pill inside Expanded Map (right-14 clearance keeps Google + / - zoom controls unobstructed) */}
       {showFloatingPolygonPill && activeMode === 'polygon' && supportsPolygon && (
         <div
@@ -1067,6 +1329,7 @@ export function MapCoordinatePicker({
             onClick={() => {
               if (boundaryPolygon.length >= 3) {
                 setPolygonTool('select');
+                emitPolygonUpdate(boundaryPolygon, true, false, true);
               }
             }}
             disabled={boundaryPolygon.length < 3}
@@ -1088,6 +1351,26 @@ export function MapCoordinatePicker({
           >
             <span>+ Starter Box</span>
           </button>
+
+          {onMeasureMainRoad && (
+            <button
+              type="button"
+              data-testid="measure-main-road-btn"
+              aria-pressed={rulerActive}
+              onClick={() => {
+                setRulerActive((v) => !v);
+                setRulerPoints([]);
+              }}
+              className={`min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl px-3 text-xs font-bold transition-colors cursor-pointer ${
+                rulerActive
+                  ? 'bg-amber-500 text-white shadow-xs'
+                  : 'border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
+              }`}
+            >
+              <Ruler className="h-3.5 w-3.5" />
+              <span>{rulerActive ? 'Done' : 'Measure to Main Road'}</span>
+            </button>
+          )}
 
           {(boundaryPolygon.length > 0 || polygonHistory.length > 0) && (
             <button

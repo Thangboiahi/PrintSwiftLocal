@@ -11,7 +11,9 @@ import {
   Droplets,
   Lock,
   ParkingCircle,
+  Route,
   ShieldCheck,
+  View,
   Sparkles,
   UserCheck,
   Zap,
@@ -26,6 +28,15 @@ import type { ListingRealEstateProfile } from '@/lib/real-estate/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import type { Listing } from '@/lib/types';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
+import { VirtualTourImmersiveModal } from '@/components/real-estate/VirtualTourImmersiveModal';
+import { normalizePanoramaScenes } from '@/lib/real-estate/virtual-tour';
+import { formatRoadPill } from '@/lib/real-estate/specs';
+import {
+  NEARBY_GROUP_SHORT,
+  formatNearbyDistance,
+  topNearbyByGroup,
+} from '@/lib/real-estate/nearby';
+import { useNearbyEssentials } from './useNearbyEssentials';
 import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
 
 export interface RealEstateSummaryModalProps {
@@ -71,6 +82,36 @@ export function RealEstateSummaryModal({
   };
   const [profile, setProfile] = useState<ListingRealEstateProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isTourOpen, setIsTourOpen] = useState(false);
+  const [layoutInfo, setLayoutInfo] = useState<{ name: string; siblings: number } | null>(null);
+  const nearby = useNearbyEssentials(listing.id);
+
+  const layoutId = profile?.layout_id ?? null;
+  useEffect(() => {
+    if (!layoutId || !isSupabaseConfigured()) return;
+    let active = true;
+    (async () => {
+      const [{ data: layout }, { count }] = await Promise.all([
+        supabase.from('property_layouts').select('name').eq('id', layoutId).maybeSingle(),
+        supabase
+          .from('listing_real_estate_profiles')
+          .select('listing_id', { count: 'exact', head: true })
+          .eq('layout_id', layoutId)
+          .neq('listing_id', listing.id),
+      ]);
+      if (active) {
+        setLayoutInfo({
+          name: (layout as { name?: string } | null)?.name || 'this layout',
+          siblings: count ?? 0,
+        });
+      }
+    })().catch(() => {
+      // optional enhancement
+    });
+    return () => {
+      active = false;
+    };
+  }, [layoutId, listing.id]);
 
   useEffect(() => {
     let active = true;
@@ -144,6 +185,13 @@ export function RealEstateSummaryModal({
       !Number.isNaN(Date.parse(boostExp)) &&
       Date.parse(boostExp) > Date.now()
   );
+
+  const tourScenes = normalizePanoramaScenes(
+    listing as unknown as Parameters<typeof normalizePanoramaScenes>[0],
+    profile
+  );
+  const roadPill = formatRoadPill(profile);
+  const topNearby = nearby ? topNearbyByGroup(nearby, 4) : [];
 
   const freshnessState = getFreshnessState(
     profile?.freshness_expires_at ||
@@ -296,6 +344,77 @@ export function RealEstateSummaryModal({
             )}
           </div>
 
+          {tourScenes.length > 0 && (
+            <button
+              type="button"
+              data-testid="re-summary-launch-tour"
+              onClick={() => setIsTourOpen(true)}
+              className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-gradient-to-r from-sky-500/12 to-violet-500/12 px-3 text-left text-sm font-bold text-[var(--ps-text)] hover:border-sky-500/60 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <View className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                Launch 360° Tour
+              </span>
+              <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                {tourScenes.length} scene{tourScenes.length === 1 ? '' : 's'}
+              </span>
+            </button>
+          )}
+
+          {(roadPill || profile?.road_frontage_ft || profile?.is_corner_plot) && (
+            <div
+              data-testid="re-summary-road-strip"
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px] text-[var(--ps-text)]"
+            >
+              <Route className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+              {roadPill && <span className="font-semibold">{roadPill}</span>}
+              {profile?.road_frontage_ft !== null &&
+                profile?.road_frontage_ft !== undefined &&
+                Number(profile.road_frontage_ft) > 0 && (
+                  <span className="text-[var(--ps-text-muted)]">
+                    Frontage {Number(profile.road_frontage_ft)} ft
+                  </span>
+                )}
+              {profile?.is_corner_plot && (
+                <span className="rounded-md bg-amber-500/12 px-1.5 py-0.5 font-bold text-amber-700 dark:text-amber-300">
+                  Corner Plot
+                </span>
+              )}
+            </div>
+          )}
+
+          {topNearby.length > 0 && (
+            <div data-testid="re-summary-nearby" className="grid grid-cols-2 gap-1.5">
+              {topNearby.map((item) => (
+                <div
+                  key={item.id}
+                  className="min-w-0 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-1.5"
+                >
+                  <div className="text-[9.5px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                    {NEARBY_GROUP_SHORT[item.group]} · {formatNearbyDistance(item)}
+                  </div>
+                  <div className="truncate text-[11px] font-semibold text-[var(--ps-text)]">
+                    {item.title}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {layoutInfo && layoutInfo.siblings > 0 && (
+            <Link
+              href={`/listing/${listing.id}#layout-plots`}
+              data-testid="re-summary-layout-siblings"
+              onClick={() => onClose()}
+              className="flex min-h-[44px] items-center justify-between rounded-xl border border-violet-500/30 bg-violet-500/8 px-3 text-xs font-bold text-violet-700 dark:text-violet-300 hover:bg-violet-500/14"
+            >
+              <span>
+                View {layoutInfo.siblings} other plot{layoutInfo.siblings === 1 ? '' : 's'} in {layoutInfo.name}
+              </span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          )}
+
           {/* Interactive Location & Guaranteed Polygon Mini-Map */}
 
           {/* Approximate Location Privacy Notice */}
@@ -311,6 +430,12 @@ export function RealEstateSummaryModal({
           )}
         </div>
       )}
+      <VirtualTourImmersiveModal
+        open={isTourOpen}
+        scenes={tourScenes}
+        title={listing.title}
+        onClose={() => setIsTourOpen(false)}
+      />
     </ListingSummarySheetShell>
   );
 }

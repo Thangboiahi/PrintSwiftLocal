@@ -1491,6 +1491,8 @@ export default async function ListingDetailPage({
           profile={realEstateProfile}
           existingVisitRequest={existingVisitRequest}
           isModuleEnabled={isRealEstateModuleEnabled}
+          coordinates={listing.coordinates}
+          listingPanoramas={listing.panoramas_360}
         />
       </div>
     )}
