@@ -18,7 +18,10 @@ Test accounts use the `*.e2e@sim.ddoodle.in` suffix and the `v40e2e` run tag.
 | 03 | Subscriptions, add-ons, promo codes, manual UPI, `/profile` ↔ `/workspace/owner` sync, slot-first Post Property pay-per | ✅ v40q1: all steps pass (C3-01/02/03 + new C3-05 fixed) |
 | 04 | Partner CRUD across verticals, media, subscription-loophole negatives, cropper, suggestions, moderation | ✅ v40q2: 40 pass · 0 fail · 1 skip (bus / charter, no persona) |
 | 05 | Staff delegation, operational actions, staff scope/RLS negatives | ✅ v40q2: 12 pass · 0 fail (stock step now runs on the live Quick Stock UI) |
-| 06–12 | Later batches | Not started |
+| 06 | Civic offices, live alerts, quick-dial, Lane A/B bulletins, Official badge, commercial bulletins, correction reports | ✅ v40c2: 29 pass · 0 fail (3 blockers fixed) |
+| 07 | Shop / food / print / bookings / POS / real-estate order flows | ⚠️ 13 flows pass · 1 fail (PnD, no hooks) · 3 blocked (escrow UPI, table booking, bus/charter); 3 P1 + 3 P2 logged |
+| 08 | Cancel / refund, settlement release, `/activity` ↔ DB parity | ⚠️ parity passes; refund paths missing (2 P1); settlement release blocked (no eligible escrow settlement) |
+| 09–12 | Later batches | Not started |
 
 ---
 
@@ -279,3 +282,80 @@ Independent read-only check through the Supabase MCP afterwards. Every item belo
 - Storage objects created on 2026-12-10
 
 - **L-04** — There are 11 older `media_assets` rows whose uploader no longer exists, from earlier sim passes, with their blobs still present: 9 `kyc-documents` and 1 `payment-proofs` from 2026-12-02, and 1 `media` from 2026-12-09. They weren't created by this run and weren't deleted. Purge them (rows + private blobs) before launch.
+
+---
+
+## Batch C (Chapters 06–08) — 2026-12-11
+
+Run on the production build (`npm run build` + `next start -H 127.0.0.1 -p 3000`). Specs: `06-civic-bulletins.spec.ts`, `07-orders-and-pos.spec.ts`, `08-refunds-settlements.spec.ts`.
+
+### Ch6 blockers fixed (v40c2)
+
+| ID | Problem | Fix |
+|---|---|---|
+| C6-01 (P0) | `enforce_bulletin_quota()` joined `hub_managers.user_id` (column is `profile_id`), so every civic-rep bulletin insert failed. | Migration `20261223_v40c2_bulletin_quota_fix.sql`: `hm.profile_id`; civic-rep caps now read from the `civic_institution_free` plan row (12 posts/month, 8 active, 4 images; fallback 12/8/4); counts exclude the row being written. |
+| C6-02 (P0) | Pay-per bulletins are inserted as `pending_payment`, and the quota trigger rejected them before payment. | Same migration: `pending_payment` / `draft` inserts skip the quota; a new `trg_enforce_bulletin_quota_on_activate` (BEFORE UPDATE OF status) enforces it when the row moves to `published` / `pending_review`. Non-author updates (hub approval) are not re-checked. |
+| C6-03 (P1) | Composer sent category `'ad'`; the DB check allows only `'advertisement'` → HTTP 400. | `BulletinComposerModal.tsx` uses `'advertisement'` and maps legacy `'ad'` on load. |
+| C6-04 (P1) | `/workspace/advertiser` selected `bulletin_post_passes.expires_at` (doesn't exist) and read `user_follows` directly (RLS → 400). | Passes select uses `duration_days`; followers come from the new SECURITY DEFINER RPC `get_my_author_followers(p_limit)` (first name only). |
+| C6-05 (P1) | Civic-rep complimentary `civic_institution_free` grant never inserted (`expires_at` is NOT NULL and was omitted). | `app/api/civic/manage/route.ts` sets `ends_at` / `expires_at` = now + 365 d and logs insert errors. |
+
+Ch6 result: **29 pass · 0 fail · 0 blocked**. Covered: civic office add/edit, live alert, quick-dial, Lane A (hub-reviewed) and Lane B, civic-rep ₹0 desk + Official notice → HM approval → `/bulletin` Official badge → `/explore?civic=<id>` (alert, 0 Full Details), `/listing/<civicId>` redirect, subscription and pay-per commercial bulletins (publish → edit → delete), correction report.
+
+### Chapter 07 — findings
+
+| ID | Sev | Finding | Evidence |
+|---|---|---|---|
+| C7-01 | **P1** | Owner workspace resolves entitlements against `accessibleListings[0]`. When an owner has a **draft** second storefront (e.g. from the extra-storefront add-on), every desk is evaluated against the draft, which has no plan slot → "Shop & Food Orders Desk Locked" on a paid Shop plan. This is the root cause of the earlier P2 "desk locked" note. | `OwnerStaffWorkspace.tsx:1550` (`entitlementListingId`); `get_effective_entitlements(owner, draft)` → `shop_basket_checkout=false`, `(owner, published)` → `true`. |
+| C7-02 | **P1** | New booking / hotel / restaurant listings are saved with module flags off: `checkPlanEntitlement('bookings')` only reads `features.table_bookings`, never `booking_slots`, so the editor forces `feature_config.bookings=false`. The public page still offers booking; `/api/bookings/create` then returns 403 `BOOKING_FEATURE_TOGGLED_OFF` (same for food: `COMMERCE_FEATURE_TOGGLED_OFF`). | `lib/listings/resolve-capabilities.ts:568`; `ListingEditorModal.tsx:1607`. Turf/Homestay/Hill Kitchen rows had `bookings=false` / `restaurant_food=false`. |
+| C7-03 | **P1** | `feature_config` flags are frozen at save time: buying the Counter POS add-on later does not set `pos_counter` on the existing storefront, so `/workspace/pos?listing=<store>` falls back to another listing (here the empty draft). | Corner Store `feature_config.pos_counter=false` while `addon_counter_pos` is active. |
+| C7-04 | P2 | Commerce desk storefront picker ignores `?listing=` and defaults to the first listing (the draft). | `OwnerCommerceManager.tsx:1973`. |
+| C7-05 | P2 | Print Mode B: the quote request is saved (`print_orders.quote_status=awaiting_shop_quote`), but `print-custom-confirmation` never renders and the form clears. Suspect: an auth-state flip resets `customConfirmation` (`PrintOrderClient.tsx:512`). | 3 Mode B rows created; no confirmation card. |
+| C7-06 | P2 | Pick N Drop create flow on `/explore?mode=pick_n_drop` has no stable entry (`pnd-create-order-btn` not rendered). Not automated. | Ch7 FAIL. |
+
+Ch7 flow results (after harness fixes and re-running failed steps):
+- **Pass:**
+  - inventory meters + stock stepper (10 → 11);
+  - counter shop order → Start Packing → Mark Ready → pickup OTP → `completed`;
+  - restaurant takeaway → kitchen completion with OTP;
+  - instant print (4-page PDF + photo, ₹8);
+  - print file privacy: `staff.print` 200 / `hubmgr` 403;
+  - Mode B quote saved;
+  - turf slot booking and hotel room booking (`pending_payment`, booking pass code shown);
+  - POS walk-in sale decrements stock (10 → 9);
+  - real-estate public page (360° tour, Nearby Essentials, layout switcher).
+- **Fail:** Pick N Drop (C7-06).
+- **Blocked:**
+  - Protected Online Pay (store policy offers counter only);
+  - table reservation (`allow_table_booking` off, same family as C7-02);
+  - inter-city bus / charter (no operator persona or vehicle listings, same gap as Ch4).
+- **Harness gap:** the POS shift-close dbcheck did not observe `closed` (the Z-report confirm dialog is not driven); the sale itself passed.
+
+Harness-only data actions, logged for transparency: `feature_config.bookings` / `restaurant_food` / `pos_counter` were set to `true` on the e2e Turf, Homestay, Hill Kitchen and Corner Store rows so the downstream flows could run past C7-02/03. A stale open POS shift on the draft store was closed. All of these rows are removed by teardown.
+
+Harness fixes (test code only):
+- owner desks open `?listing=<published id>` and pick the storefront explicitly;
+- the "Switch cart to …?" dialog is accepted;
+- dish quantity is raised to meet `min_order_inr`;
+- the pickup OTP is read from the OTP element, not a regex that matched the order code;
+- "Counter Cash/UPI Collected" is ticked before Verify Code;
+- the POS adds via the product card's **Add** button.
+
+Observation: one seeded real-estate page matched a 10-digit phone pattern before a visit was accepted (`New Lamka Sunrise Enclave`). It may be a plot or price number. Re-check in Ch11 / M3.
+
+### Chapter 08 — findings
+
+| ID | Sev | Finding |
+|---|---|---|
+| C8-01 | **P1** | Customers cannot cancel an order or request a refund for shop, food, print or booking orders: `/activity` lists them with no Cancel / Request Refund action. Only Pick N Drop (`OrderTrackerModal`) supports it, although `lib/guides/registry.ts` tells customers to "tap Request Refund". |
+| C8-02 | **P1** | No live refund action in any admin console: `POST /api/payments/refund` (`refund_payment_intent`) has no UI caller. `UnifiedPaymentsQueue`, the only caller, has been unmounted since v21a; `PaymentVerificationQueue` only displays refunds. |
+| C8-03 | P2 | Hub `HubPaymentsPanel` selects nonexistent `merchant_settlements` columns (`order_id`, `net_payout_inr`, `settlement_status`, `payout_utr_ref`; real: `print_order_id`/…, `net_payable_inr`, `status`, `payout_reference`) → HTTP 400; the hub settlements list is always empty. |
+
+- **Pass:** `/activity` receipts ⊇ DB intents; payments ledger parity: 2/2 `payment_intents` listed.
+- **Blocked:** settlement release — no e2e escrow settlement reaches `eligible` (all Ch7 orders used counter rails; escrow UPI blocked by store policy).
+
+### Other Ch6–8 observations (open)
+
+- P2: `/workspace/advertiser` queries `bulletin_comments` / `bulletin_reactions`, which don't exist → two 404s per load.
+- P2: hub bulletin moderation selects `bulletin_reports.details` (doesn't exist) → 400 (`HubModerationPanels.tsx:1928`).
+- P2: React #418 (hydration, HTML text mismatch) seen once on `/workspace/advertiser` (payper advertiser, prod build); not reproducible on plain load. Earlier sighting on `/workspace/hub` did not recur.
+- Note: `consume_bulletin_post_pass` is AFTER INSERT only, so a pay-per bulletin activated via the new UPDATE path does not consume a pass. The existing paid-order flow is unaffected; review in M3.

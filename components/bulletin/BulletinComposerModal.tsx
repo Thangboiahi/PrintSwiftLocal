@@ -71,7 +71,7 @@ export type BulletinCategoryValue =
   | 'announcement'
   | 'job'
   | 'event'
-  | 'ad'
+  | 'advertisement'
   | 'notice';
 
 export interface EditableBulletinRecord {
@@ -191,7 +191,7 @@ export const BULLETIN_CATEGORY_OPTIONS: Array<{
     description: 'Festivals, sports meets, workshops & gatherings',
   },
   {
-    value: 'ad',
+    value: 'advertisement',
     label: 'Advertisement',
     description: 'Shop promotions, seasonal offers & launches',
   },
@@ -316,12 +316,14 @@ const VALID_CATEGORIES = new Set<BulletinCategoryValue>([
   'announcement',
   'job',
   'event',
-  'ad',
+  'advertisement',
   'notice',
 ]);
 
 function normalizeCategory(raw?: string | null): BulletinCategoryValue {
-  const clean = String(raw || 'announcement').toLowerCase() as BulletinCategoryValue;
+  const lowered = String(raw || 'announcement').toLowerCase();
+  // Legacy UI value 'ad' never matched bulletins_category_check ('advertisement').
+  const clean = (lowered === 'ad' ? 'advertisement' : lowered) as BulletinCategoryValue;
   return VALID_CATEGORIES.has(clean) ? clean : 'announcement';
 }
 

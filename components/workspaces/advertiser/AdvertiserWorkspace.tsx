@@ -239,19 +239,12 @@ export function AdvertiserWorkspace() {
           .order('created_at', { ascending: false }),
         supabase
           .from('bulletin_post_passes')
-          .select('id, status, created_at, expires_at, used_bulletin_id')
+          .select('id, status, created_at, duration_days, used_bulletin_id')
           .eq('user_id', user.id)
           .order('created_at', { ascending: false })
           .limit(30),
-        supabase
-          .from('user_follows')
-          .select(
-            'id, follower_id, created_at, profiles:follower_id(full_name)',
-            { count: 'exact' }
-          )
-          .eq('target_author_id', user.id)
-          .order('created_at', { ascending: false })
-          .limit(20),
+        // user_follows RLS is follower-only; authors read their audience via a self-scoped RPC.
+        supabase.rpc('get_my_author_followers', { p_limit: 20 }),
         supabase
           .from('bulletins')
           .select(
@@ -331,29 +324,18 @@ export function AdvertiserWorkspace() {
       );
 
       // 2. Followers & Audience Reach
-      if (followsRes.status === 'fulfilled') {
-        const count =
-          typeof followsRes.value.count === 'number'
-            ? followsRes.value.count
-            : Array.isArray(followsRes.value.data)
-              ? followsRes.value.data.length
-              : 0;
-        setFollowersCount(count);
+      if (followsRes.status === 'fulfilled' && !followsRes.value.error) {
         const rows = Array.isArray(followsRes.value.data)
           ? (followsRes.value.data as Array<Record<string, unknown>>)
           : [];
+        setFollowersCount(rows.length > 0 ? Number(rows[0].total_count ?? rows.length) : 0);
         setRecentFollowers(
-          rows.map((r) => {
-            const prof = Array.isArray(r.profiles)
-              ? (r.profiles[0] as Record<string, unknown> | undefined)
-              : (r.profiles as Record<string, unknown> | null);
-            return {
-              id: String(r.id || r.follower_id || ''),
-              follower_id: String(r.follower_id || ''),
-              follower_name: String(prof?.full_name || 'Local Reader'),
-              created_at: String(r.created_at || new Date().toISOString()),
-            };
-          })
+          rows.map((r) => ({
+            id: String(r.follow_id || ''),
+            follower_id: String(r.follow_id || ''),
+            follower_name: String(r.follower_name || 'Local Reader'),
+            created_at: String(r.created_at || new Date().toISOString()),
+          }))
         );
       }
 
@@ -455,8 +437,8 @@ export function AdvertiserWorkspace() {
               id: String(p.id || ''),
               status: String(p.status || 'available'),
               created_at: String(p.created_at || new Date().toISOString()),
-              expires_at:
-                typeof p.expires_at === 'string' ? p.expires_at : null,
+              // Passes have no expires_at column; a pass only gains an expiry once used.
+              expires_at: null,
               used_bulletin_id: usedId,
               bulletin_title: usedId
                 ? bulletinTitleMap.get(usedId) || 'Published Bulletin'

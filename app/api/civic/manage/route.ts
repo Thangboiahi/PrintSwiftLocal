@@ -1345,13 +1345,27 @@ export async function POST(req: NextRequest) {
           });
 
           if (!hasPaidOrExistingFree) {
-            await supabaseAdmin.from('user_subscriptions').insert({
-              user_id: targetUserId,
-              plan_id: freePlan.id,
-              status: 'active',
-              starts_at: nowIso,
-              ends_at: null,
-            });
+            // user_subscriptions.expires_at is NOT NULL: a complimentary institutional grant runs
+            // for 12 months and is re-granted whenever the representative is re-linked.
+            const compExpiryIso = new Date(
+              Date.now() + 365 * 24 * 60 * 60 * 1000
+            ).toISOString();
+            const { error: compErr } = await supabaseAdmin
+              .from('user_subscriptions')
+              .insert({
+                user_id: targetUserId,
+                plan_id: freePlan.id,
+                status: 'active',
+                starts_at: nowIso,
+                ends_at: compExpiryIso,
+                expires_at: compExpiryIso,
+              });
+            if (compErr) {
+              console.error(
+                '[civic/manage] civic_institution_free grant failed:',
+                compErr.message
+              );
+            }
           }
         }
       } catch {
