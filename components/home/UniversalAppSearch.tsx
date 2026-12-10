@@ -84,6 +84,7 @@ import type {
   LandingMarketPreview,
   LandingVehiclePreview,
 } from '@/components/home/LandingClient';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 type SearchGroupTab =
   | 'all'
@@ -486,7 +487,7 @@ export function UniversalAppSearch({
     let active = true;
     const loadHats = async () => {
       try {
-        const { data, error } = await supabase.rpc('get_user_operational_hats', {
+        const { data, error } = await authedRpc('get_user_operational_hats', {
           p_user_id: uid,
         });
         if (!active || error || !data || typeof data !== 'object') return;

@@ -92,3 +92,38 @@ export function capturePendingReferralCodeFromSearch(
     return null;
   }
 }
+
+const AUTO_APPLIED_PREFIX = 'dd_pending_ref_auto_applied:';
+
+/**
+ * v40q1 (F-06): once a visitor who arrived via `?ref=CODE` is signed in, apply the code to
+ * their account automatically (the `apply_referral_code` RPC already rejects self-referral
+ * and repeats). Runs at most once per user per code; the pending code itself is kept so the
+ * partner onboarding form can still prefill `referral_code_used`.
+ */
+export async function autoApplyPendingReferralCode(
+  userId: string,
+  applyFn: (code: string) => PromiseLike<{
+    data: unknown;
+    error: { message?: string } | null;
+  }>
+): Promise<'applied' | 'skipped' | 'refused'> {
+  if (typeof window === 'undefined' || !userId) return 'skipped';
+  const code = readPendingReferralCode();
+  if (!code) return 'skipped';
+  const marker = `${AUTO_APPLIED_PREFIX}${userId}`;
+  try {
+    if (window.localStorage.getItem(marker) === code) return 'skipped';
+    window.localStorage.setItem(marker, code);
+  } catch {
+    return 'skipped';
+  }
+  try {
+    const { data, error } = await applyFn(code);
+    if (error) return 'refused';
+    const result = data as { ok?: boolean } | null;
+    return result && result.ok === false ? 'refused' : 'applied';
+  } catch {
+    return 'refused';
+  }
+}

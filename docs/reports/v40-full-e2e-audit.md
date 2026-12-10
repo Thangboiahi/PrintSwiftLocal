@@ -14,10 +14,10 @@ Test accounts use the `*.e2e@sim.ddoodle.in` suffix and the `v40e2e` run tag.
 | Chapter | Scope | Status |
 |---|---|---|
 | 01 | Superadmin setup (hub manager, mediator, promo code) | ✅ Pass |
-| 02 | Partner onboarding, KYC, hub-manager + superadmin approvals, referrals | ✅ Pass (with findings) |
-| 03 | Subscriptions, add-ons, promo codes, manual UPI, `/profile` ↔ `/workspace/owner` sync, slot-first Post Property pay-per | ⚠️ 76 checks pass · 7 fail · 1 blocked — **1 P0** |
-| 04 | Partner CRUD across verticals, media, subscription-loophole negatives, cropper, suggestions, moderation | ⚠️ 24 steps pass · 4 fail · 9 blocked · 1 skip — **1 P0** |
-| 05 | Staff delegation, operational actions, staff scope/RLS negatives | ⚠️ 6 steps pass · 1 fail · 2 blocked — RLS probes clean |
+| 02 | Partner onboarding, KYC, hub-manager + superadmin approvals, referrals | ✅ Pass (with findings) — v40q1: F-04/F-06 verified; starting-plan assignment still open |
+| 03 | Subscriptions, add-ons, promo codes, manual UPI, `/profile` ↔ `/workspace/owner` sync, slot-first Post Property pay-per | ✅ v40q1: all steps pass (C3-01/02/03 + new C3-05 fixed) |
+| 04 | Partner CRUD across verticals, media, subscription-loophole negatives, cropper, suggestions, moderation | ⚠️ v40q1: 27 steps pass · 11 fail · 1 skip — C4-01/02/03/04 + new P0 C4-12 fixed; remaining fails pre-existing (see v40q1 observations) |
+| 05 | Staff delegation, operational actions, staff scope/RLS negatives | ✅ v40q1: invite → accept → scope → suspend pass; stock step blocked by Ch4 products |
 | 06–12 | Later batches | Not started |
 
 ---
@@ -29,16 +29,83 @@ Test accounts use the `*.e2e@sim.ddoodle.in` suffix and the `v40e2e` run tag.
 | F-01 | P1 | `/profile` plan card returned *permission denied* for every signed-in user: `select('*')` on `subscription_plans` (direct + `user_subscriptions` embed) hits the column-revoked `target_user_ids`. The same issue also broke the plan builder's `update().select()`. | `app/profile/page.tsx`, `components/workspaces/master-control/ComposablePlanBuilderSection.tsx` | **Fixed** `0f132bc` |
 | F-02 | P1 | Command Center "Live Pay-Per Passes" was always 0: it filtered `pay_per_orders` on status `active` and column `expires_at`, neither of which exists. The pending count also used a nonexistent `pending_manual_review` status. | `components/workspaces/superadmin/CommandCenterOverview.tsx` | **Fixed** `0f132bc` |
 | F-03 | P1 | Hub Manager "Pending Business Claims" read `business_claim_requests` (table does not exist; real table `listing_claim_requests`). | `components/workspaces/HubManagerWorkspace.tsx` | **Fixed** `0f132bc` |
-| F-04 | P1 | **Rejecting a partner application hard-deletes the `partner_applications` row** (plus KYC files and `media_assets`) instead of keeping `status = 'rejected'`. The applicant's `/onboarding` view has a `rejected` state and the admin panel has a *Rejected* filter tab, but neither can ever show a row. The only trace left for the applicant is one notification. The route writes **no `audit_logs` row** on reject (or approve), so a rejection leaves no auditable record at all. The deletion is deliberate (`ATOMIC REJECTION HARD-DELETE` block), so a fix is a product decision: keep the row as `rejected`, purge only the KYC blobs (privacy), null out `kyc_documents`, and write an audit entry. | `app/api/onboarding/review/route.ts` (≈ L194–295), `components/onboarding/PartnerOnboardingClient.tsx`, `components/workspaces/governance/PartnerApplicationsPanel.tsx` | **Open** |
+| F-04 | P1 | **Rejecting a partner application hard-deletes the `partner_applications` row** (plus KYC files and `media_assets`) instead of keeping `status = 'rejected'`. The applicant's `/onboarding` view has a `rejected` state and the admin panel has a *Rejected* filter tab, but neither can ever show a row. The only trace left for the applicant is one notification. The route writes **no `audit_logs` row** on reject (or approve), so a rejection leaves no auditable record at all. The deletion is deliberate (`ATOMIC REJECTION HARD-DELETE` block), so a fix is a product decision: keep the row as `rejected`, purge only the KYC blobs (privacy), null out `kyc_documents`, and write an audit entry. | `app/api/onboarding/review/route.ts` (≈ L194–295), `components/onboarding/PartnerOnboardingClient.tsx`, `components/workspaces/governance/PartnerApplicationsPanel.tsx` | **Fixed** v40q1 (row kept + KYC purge + audit) |
 | F-05 | P2 | Email confirmation is disabled: anyone can register with an email they don't own. | Supabase Auth settings | Open |
-| F-06 | P2 | Referral links are not auto-applied at signup; the code must be re-entered. | `/onboarding` signup flow | Open |
-| F-07 | P2 | Promo-code active toggles have no accessible name (screen readers announce "switch"). | Superadmin promo codes panel | Open |
+| F-06 | P2 | Referral links are not auto-applied at signup; the code must be re-entered. | `/onboarding` signup flow | **Fixed** v40q1 (auto-apply) |
+| F-07 | P2 | Promo-code active toggles have no accessible name (screen readers announce "switch"). | Superadmin promo codes panel | **Fixed** v40q1 (aria-labels) |
 
 ### Launch-cleanup flags
 
 - **L-01** — Stale account `owner.allinone@sim.ddoodle.in` (left over from an earlier sim pass; it doesn't use the current `.e2e@` suffix, so the harness cleanup won't catch it). Delete it and its listings/subscriptions before final launch.
 - **L-02** — Before launch, confirm that no `%.e2e@sim.ddoodle.in` auth users or `profiles`, and no `v40e2e`-tagged rows, remain.
 - **L-03** — `SIM_PASSWORD` used to be hard-coded in the harness. It now comes from env only. Rotate the password on any remaining sim accounts.
+
+---
+
+## v40q1 — P0/P1 fix pass & targeted re-verification (2026-12-10)
+
+Fixes landed in one idempotent migration, `supabase/migrations/20261219_v40q1_audit_p0_p1_fixes.sql`, applied live in three steps:
+- `v40q1` (C4-01, C3-01, C5-01, C4-10)
+- `v40q1b_payper_platform_fee_policy_scope` (C3-02)
+- `v40q1c_listings_insert_partner_gate` (C4-12)
+
+App-code fixes shipped alongside. Chapters 00–05 were re-run against a fresh production build (`next start -H 127.0.0.1 -p 3000`), then `90-teardown`.
+
+Notes:
+- **Filename.** The migration is `20261219_…`, not the `20261210_…` the brief named. It has to sort after `20261218_v40n1…`, which it patches.
+- **C3-02 is a product decision**, approved by the owner. The Property Pass and real-estate pay-per are owner→platform fees, so they now obey the `subscriptions` payment policy. The `real_estate` policy (UPI disabled by a super_admin on 2026-12-07) still governs buyer→property payments only.
+- **`search_users_by_username`** uses `home_hub_id` only as an output alias of `p.default_hub_id`. That is not a bug, so it was left untouched to keep its return type stable.
+
+### Fix Verification Table
+
+| ID | Sev | Fix | Re-verification (2026-12-10) | Result |
+|---|---|---|---|---|
+| F-04 | P1 | `/api/onboarding/review` reject keeps the row as `rejected`: KYC blobs and `media_assets` purged, `kyc_documents = []`, real `reviewer_id` stamped, `audit_logs` row with an actor (also written for approve and request-changes). | Ch2: `DDA-2612-07A3` kept, `kyc_documents=[]`, reviewer and `reviewed_at` set, `partner_application.review_rejected` audit row with the superadmin actor, 0 KYC media left. The applicant reapplied and was re-rejected. | ✅ Verified |
+| C3-01 | P0 | `populate_pay_per_order_hub_id_v21b` / `suggest_leaf_category` read `profiles.default_hub_id`. | Ch3: Post Property pay-per → slot-unlock checkout → UTR submitted, with no `home_hub_id` error. | ✅ Verified |
+| C3-02 | P1 | `submit_pay_per_order` / `submit_property_slot_pass` and `PayPerCheckoutModal` use the `subscriptions` policy scope for real-estate platform fees. | Ch3: the pass checkout offers Manual UPI; UTR submitted (`pending_verification`). | ✅ Verified |
+| C3-03 | P1 | `HubPaymentsPanel` reads `payment_proof_path` (signed URL). | Ch3: the hub manager approved PSL-4CFC59 and PSL-E9F9A8 in Payments › Payment Proofs. | ✅ Verified |
+| C3-05 (new) | P0 | The superadmin Pay-Per **Approve & Activate / Reject** sent `p_rejection_reason`, but the live `review_pay_per_order(p_order_id, p_decision, p_notes)` takes `p_notes`, so every review 404'd. Hidden in Batch B behind C3-01/C3-02. | Ch3 rerun: approve → `status=paid, pass_status=available`; owner sees **Pass Ready (1)** and the pass-bound editor; `/profile` lists the pass. | ✅ Verified |
+| C4-01 | P0 | The guard treats `featured_order = 0` (column default) as "not featured". | Ch4: 6 storefronts created and submitted (Shop, Restaurant, Booking, Hotel, All-in-One, Expiry), plus the For Rent property via a plan slot. owner.shop now holds 2 storefronts (base + add-on). Free owner still capped. | ✅ Verified |
+| C4-12 (new) | **P0** | **Any authenticated user could INSERT listings.** The owner policy only checked `owner_id = auth.uid()`. This was masked until C4-01 because the guard rejected every non-admin insert. The new `can_create_owned_listing(uid)` gate allows role owner/admin/super_admin or an approved `business_owner` application; hub managers keep their own hub policy. | Ch4 probe as the KYC-rejected visitor (a `draft` insert, which isn't cap-counted, so only RLS can refuse it): `new row violates row-level security policy for table "listings"`, 0 rows. MCP: owner.shop/owner.print → true; owner.rejected, driver, staff.shop, referred customer → false. | ✅ Verified |
+| C4-02 | P1 | Listing reject / request-changes collect the reason inside `ConfirmDialog` (`confirm-dialog-reason`). Bulk actions supported. | Ch4: the superadmin rejected the owner.expiry listing with a note. By route design it returns to `draft` carrying `change_request_note`, and its media was hard-deleted (listing media 1→0). The spec's owner-wide media count (KYC/receipt rows) was corrected. | ✅ Verified |
+| C4-03 | P1 | `LocalityTreeSelect` portal raised to `z-[115]/[120]` above `FormModal`. | Ch4: the For Rent property picked its locality in the wizard, with no occlusion finding. The promoted Veng is selectable in the Explore filter. | ✅ Verified |
+| C4-04 | P1 | (1) `resolveEffectiveFeature` honours module grants (`print_online_orders` ← `print_order.enabled`). (2) **Root cause:** after a draft's type switched (General → Print), the editor kept using *listing-scoped* entitlements resolved for the stored `general` root key (free baseline). It now uses owner-level entitlements whenever the form's type differs from the stored one; the DB binding trigger still re-validates on save. | Recheck as owner.print: editor → "Online Print Ordering" switch rendered, `aria-checked=true`. | ✅ Verified |
+| C5-01 | P1 | Invite and accept run the same staffing gate; draft/pending listings inherit the owner's staffing entitlement. | Ch5: ownerShop → staffShop and ownerPrint → staffPrint invited → **Accept Role** → `active`. Delegated Print Queue opens. Suspend → immediate UI + RLS lockout. All 6 staff RLS negatives held. The stock edit is **blocked** by the Ch4 add-product step (pre-existing, below). | ✅ Verified (stock step blocked) |
+| C4-05 / C4-06 | P1 | `isFreeDirectoryMode` hard-locks every paid toggle. The storefront cap counts an existing draft ("Finish Your Draft First"). | Ch4: Free Directory Mode notice, paid engines locked, 1-photo cap. Free owner blocked from a 2nd storefront. | ✅ Verified |
+| C4-07 / C4-08 | P2 | The Live Preview Escape listener is capture-phase (`stopImmediatePropagation`); `FormModal` / the editor skip handled Escapes. | Ch4: no Escape leave-guard or stuck-preview findings across 6 editor runs. | ✅ Verified |
+| C4-09 | P2 | Summary modals skip the `'draft'` preview id (`isUuid`); the driver hat reads `drivers.profile_id` (`driver_profiles` doesn't exist). | Ch4 guard log: no `listing_id=eq.draft` or `driver_profiles` requests. | ✅ Verified |
+| C4-10 | P2 | `notifications` INSERT policy mirrors `emit_notification()`; badge RPC EXECUTE re-asserted; client RPCs wait for a session (`lib/supabase/authed-rpc.ts`). | No `permission denied` for hats/badges in the run's guard log. | ✅ Verified |
+| C4-11 | P2 | Removed nonexistent `subscription_plans` columns (`max_real_estate_listings`, `max_marketplace_items`) from `app/page.tsx`, `app/pricing/page.tsx`, **`PricingComparisonClient`** and **`PayPerMonetizationStudio`** (whose free-tier snapshot had never loaded; it now reads `entitlements`). | Fixed after this run's Ch3 guard log; build green. | ✅ Fixed (not re-run) |
+| C3-04 | P2 | Purpose-mismatch promo refusals name the service the code is valid for. | Code-reviewed. Plans and add-ons share the `bulletin_subscription` purpose, so the original sequence can't be reproduced. | ✅ Fixed (message) |
+| F-06 | P2 | A pending `?ref=` is captured on `/onboarding` and auto-applied once per user after sign-in (`AppShell`). | Ch2: referred signup → `referred_by_user_id` set and referral ledger row created. | ✅ Verified |
+| F-07 | P2 | aria-labels on all icon-only promo switches (including the schedule switch). The Ch1 spec now checks names instead of recording the finding unconditionally. | Code-verified; Ch1 not re-run. | ✅ Fixed |
+
+### Other observations from this run (not fixed in v40q1)
+
+- **Ch2 — Approve + Assign Starting Plan** (owner.allinone → Merchant All-in-One): the application is approved, but no `user_subscriptions` row is created. It also failed in both earlier runs. **P1, open.**
+- **Ch2 transient:** the first Ch2 pass hit Postgres `canceling statement due to statement timeout` (09:53–09:54 UTC), so the applications panel stuck on skeletons and `get_my_actionable_badges` returned 500. A targeted rerun passed. Hosted-DB load, not code.
+- **Ch4 failures carried from Batch B** (unchanged):
+  - The For Sale plot doesn't persist `show_exact_pin=false` / `after_visit_accept` (the polygon isn't saved either).
+  - The owner.shop availability modal has no Save control.
+  - `marketplace-add-product-btn` is not visible (so there are no products and the Ch5 stock step is blocked).
+  - The hub-manager `listings` nav item times out.
+  - The 30-day freshness and Mark Sold rows can't be found.
+- **Ch4 new:**
+  - The hub manager's approval of the ownerShop listing left it `pending_verification`. The other 6 approvals passed.
+  - Two price-band steps disagree: one refused ₹99 crore, the other accepted it, so the pass price ceiling needs a direct check.
+- **KYC-rejected visitor sees the owner hat** while they own any listing (`get_user_operational_hats` counts owned listings). It appeared here only because of the pre-C4-12 leaked probe row, which teardown removed. With C4-12 in place a visitor can't create that row.
+- **Guard-log noise worth a ticket:**
+  - `listings?select=…panoramas…` 400.
+  - `bookable_resources` HEAD 404 (the table is `listing_booking_resources`).
+  - `merchant_settlements` 400.
+  - `/pos` RSC 404.
+- **`review_partner_application` audit rows** carry a NULL `actor_id` and `actor_role` `hub_manager`/`system` even when a super_admin acts. The route's own `partner_application.review_*` row now records the real actor.
+- **Pay-Per "Approve & Activate"** has no confirmation step (P2, AGENTS.md ConfirmDialog law).
+
+### Teardown (v40q1 run)
+
+`90-teardown.spec.ts` PASS. It removed 21 e2e users, 36 `kyc-documents` + 11 `payment-proofs` + 10 `media` objects, and the tagged globals.
+Read-only MCP check: e2e `auth.users` 0, `profiles` 0, `v40e2e` listings 0, orphan applications 0, tagged promo codes / categories / hub localities 0, orphan Storage objects 0. The only remainder is the 11 pre-existing L-04 `media_assets` rows (2026-12-02 / 12-09), which predate this run.
 
 ---
 

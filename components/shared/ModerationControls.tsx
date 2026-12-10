@@ -54,7 +54,7 @@ export function ModerationControls({
         type="button"
         disabled={disabled || isBusy}
         onClick={() => void handleAction('Approve', 'published')}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {loadingAction === 'Approve' ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -70,7 +70,7 @@ export function ModerationControls({
         onClick={() =>
           void handleAction('Request Changes', 'changes_requested')
         }
-        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-500/20 dark:text-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-500/20 dark:text-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {loadingAction === 'Request Changes' ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -84,7 +84,7 @@ export function ModerationControls({
         type="button"
         disabled={disabled || isBusy}
         onClick={() => void handleAction('Reject', 'rejected')}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {loadingAction === 'Reject' ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />

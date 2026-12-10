@@ -50,6 +50,7 @@ import { useAuth } from '@/lib/auth';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { compressImageWithPreset } from '@/lib/media/image-compressor';
 import {
+  capturePendingReferralCodeFromSearch,
   clearPendingReferralCode,
   normalizeReferralCode,
   readPendingReferralCode,
@@ -58,6 +59,7 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { PHONE_REGEX } from '@/lib/validators';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 export type OnboardingTrackId = 'business_owner' | 'driver' | 'advertiser';
 
@@ -456,6 +458,16 @@ export function PartnerOnboardingClient({
   const [selectedLocality, setSelectedLocality] = useState<LocalitySelection | null>(null);
   const [suggestLocalityOpen, setSuggestLocalityOpen] = useState(false);
   const [referralCode, setReferralCode] = useState<string>(() => readPendingReferralCode() || '');
+  // v40q1 (F-06): the initializer runs during SSR / before AppShell captures `?ref=`, so
+  // capture here too and prefill once on the client (never overwriting typed input).
+  useEffect(() => {
+    const captured =
+      capturePendingReferralCodeFromSearch(window.location.search) ||
+      readPendingReferralCode();
+    if (captured) {
+      queueMicrotask(() => setReferralCode((prev) => prev || captured));
+    }
+  }, []);
   const [applicantNotes, setApplicantNotes] = useState<string>('');
   const [feeAcknowledged, setFeeAcknowledged] = useState<boolean>(false);
 
@@ -559,7 +571,7 @@ export function PartnerOnboardingClient({
           .select('*')
           .eq('applicant_id', userId)
           .order('created_at', { ascending: false }),
-        supabase.rpc('get_user_operational_hats', { p_user_id: userId }),
+        authedRpc('get_user_operational_hats', { p_user_id: userId }),
         supabase
           .from('vehicle_listings')
           .select(
@@ -1130,7 +1142,7 @@ export function PartnerOnboardingClient({
       if (isSupabaseConfigured()) {
         try {
           const [liveHatsRes, liveApprovedRes] = await Promise.all([
-            supabase.rpc('get_user_operational_hats', { p_user_id: user.id }),
+            authedRpc('get_user_operational_hats', { p_user_id: user.id }),
             supabase
               .from('partner_applications')
               .select('id, application_type, status')

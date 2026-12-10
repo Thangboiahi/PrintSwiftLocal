@@ -56,6 +56,8 @@ export interface ListingVerticalFieldsSectionProps {
   isPrivilegedOfficialRole: boolean;
   canUseFeature?: (featureKey: string) => boolean;
   hubId?: string | null;
+  /** v40q1 (C4-05): listing runs in Free Directory Mode -> every engine toggle is locked. */
+  isFreeDirectoryMode?: boolean;
 }
 
 const INPUT_CLASS =
@@ -133,6 +135,7 @@ function renderToggleGrid(items: IntegratedFeatureToggleItem[]) {
                   type="button"
                   role="switch"
                   aria-checked={item.checked}
+                  aria-label={item.label}
                   data-testid={`feature-toggle-${item.id}`}
                   onClick={() => item.onToggle(!item.checked)}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
@@ -179,7 +182,7 @@ function renderToggleGrid(items: IntegratedFeatureToggleItem[]) {
             ) : (
               <div className="flex items-center justify-between w-full">
                 <span className="text-[var(--ps-text-muted)] font-medium">
-                  Requires {item.planHint}
+                  Requires {item.planHint === 'Included' ? 'a paid plan for this business type' : item.planHint}
                 </span>
                 <Link
                   href="/onboarding?track=business"
@@ -202,11 +205,14 @@ function VerticalFeatureIntegrationsCard({
   onChangeBundle,
   isPrivilegedOfficialRole,
   canUseFeature,
+  isFreeDirectoryMode = false,
 }: ListingVerticalFieldsSectionProps) {
   // v31a: print_digital merges its toggles directly into its single authoritative card
   if (vertical === 'public_civic' || vertical === 'print_digital') return null;
 
   const isEntitled = (featureKey?: string): boolean => {
+    // v40q1 (C4-05): Free Directory Mode = Call & Enquiry only, no paid engines at all.
+    if (isFreeDirectoryMode) return false;
     if (!featureKey) return true;
     if (isPrivilegedOfficialRole) return true;
     return canUseFeature ? canUseFeature(featureKey) : true;
@@ -485,11 +491,13 @@ export function ListingVerticalFieldsSection({
   isPrivilegedOfficialRole,
   canUseFeature,
   hubId,
+  isFreeDirectoryMode = false,
 }: ListingVerticalFieldsSectionProps) {
   const [customHighlightDraft, setCustomHighlightDraft] = useState('');
   const [customCuisineDraft, setCustomCuisineDraft] = useState('');
 
   const isEntitled = (featureKey?: string): boolean => {
+    if (isFreeDirectoryMode) return false;
     if (!featureKey) return true;
     if (isPrivilegedOfficialRole) return true;
     if (vertical === 'print_digital' && bundle.print.isOfficialPrintswift) {
@@ -506,6 +514,7 @@ export function ListingVerticalFieldsSection({
       isPrivilegedOfficialRole={isPrivilegedOfficialRole}
       canUseFeature={canUseFeature}
       hubId={hubId}
+      isFreeDirectoryMode={isFreeDirectoryMode}
     />
   );
 

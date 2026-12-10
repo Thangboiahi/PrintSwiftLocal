@@ -79,6 +79,7 @@ import {
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import { AdminRole, AreaUnit, UserRoleType } from '@/lib/types';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 
 export interface OptimisticProfilePayload {
@@ -789,7 +790,7 @@ export function Header({
       try {
         const nowIso = new Date().toISOString();
         const [hatsRes, appsRes, subsRes, bulRes, civicRepRes] = await Promise.allSettled([
-          supabase.rpc('get_user_operational_hats', {
+          authedRpc('get_user_operational_hats', {
             p_user_id: activeUserId,
           }),
           supabase

@@ -256,22 +256,14 @@ export function HubPaymentsPanel({
           supabase
             .from('payment_intents')
             .select(
-              'id, intent_code, user_id, hub_id, purpose, reference_id, amount_inr, base_amount_inr, discount_inr, convenience_fee_inr, provider, upi_utr_ref, proof_image_url, status, created_at'
+              // v40q1 (C3-03): the live proof column is payment_proof_path (a private
+              // payment-proofs bucket path, signed on demand via resolveRemoteMediaUrl).
+              'id, intent_code, user_id, hub_id, purpose, reference_id, amount_inr, base_amount_inr, discount_inr, convenience_fee_inr, provider, upi_utr_ref, payment_proof_path, status, created_at'
             )
             .eq('hub_id', hubId)
             .order('created_at', { ascending: false })
             .limit(120)
-        ).catch(async () =>
-          // Fallback if proof_image_url is not present on an older schema snapshot
-          supabase
-            .from('payment_intents')
-            .select(
-              'id, intent_code, user_id, hub_id, purpose, reference_id, amount_inr, base_amount_inr, discount_inr, convenience_fee_inr, provider, upi_utr_ref, status, created_at'
-            )
-            .eq('hub_id', hubId)
-            .order('created_at', { ascending: false })
-            .limit(120)
-        ),
+        ).catch(() => ({ data: [] as Array<Record<string, unknown>>, error: null })),
         Promise.resolve(
           supabase
             .from('merchant_settlements')
@@ -373,7 +365,9 @@ export function HubPaymentsPanel({
           upi_utr_ref:
             typeof r.upi_utr_ref === 'string' ? r.upi_utr_ref : null,
           proof_image_url:
-            typeof r.proof_image_url === 'string' ? r.proof_image_url : null,
+            typeof r.payment_proof_path === 'string' && r.payment_proof_path
+              ? r.payment_proof_path
+              : null,
           status: String(r.status || 'pending_manual'),
           created_at:
             typeof r.created_at === 'string' ? r.created_at : null,

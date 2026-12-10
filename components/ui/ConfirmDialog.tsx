@@ -22,6 +22,16 @@ import { useModalLock } from '@/hooks/useModalLock';
 
 export type ConfirmDialogVariant = 'info' | 'warning' | 'danger';
 
+/** Optional required reason note collected inside the confirmation step (v40q1). */
+export interface ConfirmDialogReasonInput {
+  label: string;
+  placeholder?: string;
+  /** Minimum trimmed length before Confirm is enabled (default 4). */
+  minLength?: number;
+  value: string;
+  onChange: (value: string) => void;
+}
+
 export interface ConfirmDialogProps {
   isOpen: boolean;
   title: string;
@@ -34,6 +44,7 @@ export interface ConfirmDialogProps {
   loading?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
+  reasonInput?: ConfirmDialogReasonInput;
 }
 
 export function ConfirmDialog({
@@ -48,9 +59,18 @@ export function ConfirmDialog({
   loading = false,
   onConfirm,
   onCancel,
+  reasonInput,
 }: ConfirmDialogProps) {
   const titleId = useId();
   const descId = useId();
+  const reasonId = useId();
+  const [reasonTouched, setReasonTouched] = useState(false);
+  const reasonMin = reasonInput?.minLength ?? 4;
+  const reasonValid = !reasonInput || reasonInput.value.trim().length >= reasonMin;
+
+  useEffect(() => {
+    if (!isOpen) setReasonTouched(false);
+  }, [isOpen]);
   const mounted = useHydrated();
 
   const handleBackCancel = useCallback(() => {
@@ -183,7 +203,7 @@ export function ConfirmDialog({
             </div>
 
             {/* Body: Caution & Impact Summary */}
-            {(caution || impactList.length > 0) && (
+            {(caution || impactList.length > 0 || reasonInput) && (
               <div className="space-y-3 overflow-y-auto overscroll-contain px-5 py-4">
                 {caution && (
                   <div
@@ -211,6 +231,37 @@ export function ConfirmDialog({
                     </ul>
                   </div>
                 )}
+
+                {reasonInput && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor={reasonId}
+                      className="block text-[11px] font-bold text-[var(--ps-text)]"
+                    >
+                      {reasonInput.label}
+                    </label>
+                    <textarea
+                      id={reasonId}
+                      data-testid="confirm-dialog-reason"
+                      rows={3}
+                      value={reasonInput.value}
+                      onChange={(e) => reasonInput.onChange(e.target.value)}
+                      onBlur={() => setReasonTouched(true)}
+                      placeholder={reasonInput.placeholder}
+                      aria-invalid={reasonTouched && !reasonValid}
+                      aria-describedby={reasonTouched && !reasonValid ? `${reasonId}-err` : undefined}
+                      className="min-h-[88px] w-full resize-y rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                    />
+                    {reasonTouched && !reasonValid && (
+                      <p
+                        id={`${reasonId}-err`}
+                        className="text-[11px] font-medium text-rose-600 dark:text-rose-400"
+                      >
+                        Please enter at least {reasonMin} characters.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -226,8 +277,14 @@ export function ConfirmDialog({
               </button>
               <button
                 type="button"
-                onClick={() => void onConfirm()}
-                disabled={loading}
+                onClick={() => {
+                  if (!reasonValid) {
+                    setReasonTouched(true);
+                    return;
+                  }
+                  void onConfirm();
+                }}
+                disabled={loading || !reasonValid}
                 className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 disabled:opacity-50 cursor-pointer ${toneConfig.confirmBtn}`}
               >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -252,9 +309,44 @@ export interface ConfirmDialogRequest {
   variant?: ConfirmDialogVariant;
 }
 
+export interface ConfirmDialogReasonRequest extends ConfirmDialogRequest {
+  reasonLabel: string;
+  reasonPlaceholder?: string;
+  reasonMinLength?: number;
+  initialReason?: string;
+}
+
 export function useConfirmDialogState() {
   const [request, setRequest] = useState<ConfirmDialogRequest | null>(null);
+  const [reasonRequest, setReasonRequest] =
+    useState<ConfirmDialogReasonRequest | null>(null);
+  const [reasonValue, setReasonValue] = useState('');
   const resolverRef = useRef<((accepted: boolean) => void) | null>(null);
+  const reasonResolverRef = useRef<((reason: string | null) => void) | null>(
+    null
+  );
+
+  /** Confirmation that also collects a required reason note; resolves the trimmed note or null. */
+  const confirmWithReason = useCallback(
+    (opts: ConfirmDialogReasonRequest): Promise<string | null> => {
+      return new Promise<string | null>((resolve) => {
+        reasonResolverRef.current = resolve;
+        setReasonValue(opts.initialReason ?? '');
+        setReasonRequest(opts);
+      });
+    },
+    []
+  );
+
+  const handleReasonClose = useCallback(
+    (accepted: boolean) => {
+      const resolve = reasonResolverRef.current;
+      reasonResolverRef.current = null;
+      setReasonRequest(null);
+      if (resolve) resolve(accepted ? reasonValue.trim() : null);
+    },
+    [reasonValue]
+  );
 
   const confirm = useCallback(
     (opts: ConfirmDialogRequest): Promise<boolean> => {
@@ -274,6 +366,30 @@ export function useConfirmDialogState() {
   }, []);
 
   const dialog = (
+    <>
+    <ConfirmDialog
+      isOpen={Boolean(reasonRequest)}
+      title={reasonRequest?.title ?? ''}
+      description={reasonRequest?.description}
+      caution={reasonRequest?.caution}
+      impactSummary={reasonRequest?.impactSummary}
+      confirmLabel={reasonRequest?.confirmLabel}
+      cancelLabel={reasonRequest?.cancelLabel}
+      variant={reasonRequest?.variant ?? 'info'}
+      onConfirm={() => handleReasonClose(true)}
+      onCancel={() => handleReasonClose(false)}
+      reasonInput={
+        reasonRequest
+          ? {
+              label: reasonRequest.reasonLabel,
+              placeholder: reasonRequest.reasonPlaceholder,
+              minLength: reasonRequest.reasonMinLength ?? 4,
+              value: reasonValue,
+              onChange: setReasonValue,
+            }
+          : undefined
+      }
+    />
     <ConfirmDialog
       isOpen={Boolean(request)}
       title={request?.title ?? ''}
@@ -286,9 +402,10 @@ export function useConfirmDialogState() {
       onConfirm={() => handleClose(true)}
       onCancel={() => handleClose(false)}
     />
+    </>
   );
 
-  return { confirm, dialog };
+  return { confirm, confirmWithReason, dialog };
 }
 
 export default ConfirmDialog;

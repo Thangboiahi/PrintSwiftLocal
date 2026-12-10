@@ -175,7 +175,7 @@ export function PayPerMonetizationStudio({
         supabase
           .from('subscription_plans')
           .select(
-            'name, max_marketplace_items, monthly_bulletin_posts, max_real_estate_listings, entitlements'
+            'name, monthly_bulletin_posts, entitlements'
           )
           .or('is_default_free.eq.true,slug.eq.default_free_tier')
           .limit(1)
@@ -204,19 +204,24 @@ export function PayPerMonetizationStudio({
 
       if (freePlanRes.data) {
         const row = freePlanRes.data as Record<string, unknown>;
+        // max_marketplace_items / max_real_estate_listings live in entitlements (no such columns).
+        const ent =
+          row.entitlements && typeof row.entitlements === 'object'
+            ? (row.entitlements as Record<string, unknown>)
+            : {};
         setFreeTierSnapshot({
           planName: String(row.name || 'Default Free Plan'),
           maxMarketplaceItems:
-            typeof row.max_marketplace_items === 'number'
-              ? row.max_marketplace_items
+            typeof ent.max_marketplace_items === 'number'
+              ? ent.max_marketplace_items
               : defaultMpLimit,
           monthlyBulletinPosts:
             typeof row.monthly_bulletin_posts === 'number'
               ? row.monthly_bulletin_posts
               : 1,
           maxRealEstateListings:
-            typeof row.max_real_estate_listings === 'number'
-              ? row.max_real_estate_listings
+            typeof ent.max_real_estate_listings === 'number'
+              ? ent.max_real_estate_listings
               : 0,
         });
       }
@@ -432,7 +437,7 @@ export function PayPerMonetizationStudio({
       const { error } = await supabase.rpc('review_pay_per_order', {
         p_order_id: order.id,
         p_decision: 'approve',
-        p_rejection_reason: null,
+        p_notes: null,
       });
 
       if (error) {
@@ -473,7 +478,7 @@ export function PayPerMonetizationStudio({
       const { error } = await supabase.rpc('review_pay_per_order', {
         p_order_id: rejectingOrder.id,
         p_decision: 'reject',
-        p_rejection_reason: trimmed,
+        p_notes: trimmed,
       });
 
       if (error) {

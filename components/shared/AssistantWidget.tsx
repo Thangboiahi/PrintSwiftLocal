@@ -73,6 +73,7 @@ import {
   type GuideRoleId,
   type GuideUserContext,
 } from '@/lib/guides/registry';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 export interface EmbeddedGuideCardPayload {
   roleId: GuideRoleId;
@@ -755,7 +756,7 @@ export function AssistantWidget() {
     void (async () => {
       try {
         const [hatsRes, bulletinsRes] = await Promise.allSettled([
-          supabase.rpc('get_user_operational_hats', { p_user_id: userId }),
+          authedRpc('get_user_operational_hats', { p_user_id: userId }),
           supabase
             .from('bulletins')
             .select('id', { count: 'exact', head: true })
@@ -1194,7 +1195,7 @@ export function AssistantWidget() {
       return;
     }
     try {
-      const { data, error } = await supabase.rpc('get_assistant_channel_badges');
+      const { data, error } = await authedRpc('get_assistant_channel_badges');
       if (!error && data && typeof data === 'object') {
         const d = data as {
           enquiries?: number;

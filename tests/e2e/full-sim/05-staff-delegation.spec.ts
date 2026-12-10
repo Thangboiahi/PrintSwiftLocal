@@ -63,7 +63,9 @@ test('05 · Staff delegation & scope isolation', async ({ browser }) => {
         const target = dlg.getByText('Target Business Listing *');
         if (await target.count()) {
           await target.locator('xpath=following::button[1]').click();
-          await a.page.getByRole('button', { name: new RegExp(l.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).last().click();
+          // CustomSelectModal options are role="radio" (multi-listing owners since C4-01).
+          const name = new RegExp(l.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+          await a.page.getByRole('radio', { name }).or(a.page.getByRole('button', { name })).last().click();
         }
         await dlg.getByRole('button', { name: 'Lookup by Email' }).click();
         await dlg.getByPlaceholder('staff@example.com').fill(emailOf(staff));

@@ -330,6 +330,22 @@ test('02 · Onboarding, referrals & KYC', async ({ browser }) => {
         await review(sa, codes.ownerRejected, 'reject', `${RUN_TAG} trade license unreadable — rejected`);
       const s = await appStatus('ownerRejected');
       if (!dbcheck(CH, 'owner.rejected status = rejected + notes', s?.status === 'rejected' && !!s.reviewer_notes, JSON.stringify(s))) throw new Error(`status ${s?.status}`);
+      // v40q1 (F-04): row kept, KYC purged, real reviewer stamped, actor audit row written.
+      const [kept] = await rows<{ id: string; kyc_documents: unknown; reviewer_id: string | null; reviewed_at: string | null }>(
+        'partner_applications', 'id,kyc_documents,reviewer_id,reviewed_at', (q) => q.eq('application_code', codes.ownerRejected)
+      );
+      dbcheck(CH, 'F-04 rejected application row kept with kyc_documents=[] + reviewer_id + reviewed_at',
+        !!kept && Array.isArray(kept.kyc_documents) && (kept.kyc_documents as unknown[]).length === 0 && !!kept.reviewer_id && !!kept.reviewed_at,
+        JSON.stringify(kept));
+      let audits: { action: string; actor_id: string | null }[] = [];
+      for (let i = 0; kept && i < 6 && !audits.length; i++) {
+        if (i) await sa.page.waitForTimeout(1000);
+        audits = await rows<{ action: string; actor_id: string | null }>('audit_logs', 'action,actor_id', (q) =>
+          q.eq('target_table', 'partner_applications').eq('target_id', kept.id).eq('action', 'partner_application.review_rejected'));
+      }
+      dbcheck(CH, 'F-04 audit_logs row for the rejection (actor recorded)', audits.length > 0 && !!audits[0].actor_id, JSON.stringify(audits));
+      const kycMedia = kept ? await rows<{ id: string }>('media_assets', 'id', (q) => q.eq('entity_id', kept.id)) : [];
+      dbcheck(CH, 'F-04 KYC media_assets rows purged', kycMedia.length === 0, `remaining=${kycMedia.length}`);
     }, { onFail: failShot(sa, 'reject'), severityOnFail: 'P0' });
 
     await step(CH, 'KYC changes requested: owner.free gets "Request Changes"', async () => {

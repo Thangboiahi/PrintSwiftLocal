@@ -1,4 +1,5 @@
 'use client';
+import { isUuid } from '@/lib/payments/types';
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -87,6 +88,12 @@ export function RestaurantSummaryModal({
   } | null>(null);
 
   useEffect(() => {
+    // v40q1 (C4-09): the editor's Live Preview passes an unsaved listing (id 'draft');
+    // never send a non-UUID listing_id to PostgREST (400).
+    if (!isUuid(listing.id)) {
+      setIsLoading(false);
+      return;
+    }
     let active = true;
     setIsLoading(true);
 

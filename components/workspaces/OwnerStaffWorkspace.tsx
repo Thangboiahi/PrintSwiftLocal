@@ -914,7 +914,7 @@ export default function OwnerStaffWorkspace({
       handlePostProperty();
       return;
     }
-    if (isAtStorefrontCap && !isStaffMode) {
+    if ((isAtStorefrontCap || isCapReservedByDraft) && !isStaffMode) {
       setIsStorefrontCapModalOpen(true);
       return;
     }
@@ -1082,7 +1082,7 @@ export default function OwnerStaffWorkspace({
   // Create New Listing draft in Supabase (gated by active storefront cap)
   const handleCreateNewListingViaSupabase = () => {
     setEditorError(null);
-    if (isAtStorefrontCap && !isStaffMode) {
+    if ((isAtStorefrontCap || isCapReservedByDraft) && !isStaffMode) {
       setIsStorefrontCapModalOpen(true);
       return;
     }
@@ -1719,6 +1719,28 @@ export default function OwnerStaffWorkspace({
       ownerMaxStorefronts !== null &&
       ownerUsedStorefronts >= ownerMaxStorefronts
   );
+  // v40q1 (C4-06): drafts don't count toward the cap server-side, but submitting a 2nd
+  // storefront while a draft already holds the last slot ends in a 403. Treat the slot as
+  // reserved by the draft and steer the owner to finish it instead.
+  const ownerStorefrontDrafts = useMemo(
+    () =>
+      accessibleListings.filter(
+        (l) =>
+          l.status === 'draft' &&
+          l.category !== 'real_estate' &&
+          l.listing_vertical !== 'real_estate' &&
+          l.root_key !== 'real_estate'
+      ),
+    [accessibleListings]
+  );
+  const firstStorefrontDraft = ownerStorefrontDrafts[0] ?? null;
+  const isCapReservedByDraft = Boolean(
+    !isPrivilegedOwnerBypass &&
+      !isAtStorefrontCap &&
+      ownerMaxStorefronts !== null &&
+      ownerStorefrontDrafts.length > 0 &&
+      ownerUsedStorefronts + ownerStorefrontDrafts.length >= ownerMaxStorefronts
+  );
 
   const [planAutoVerifyEnabled, setPlanAutoVerifyEnabled] = useState(false);
   const [launchChecklistDismissed, setLaunchChecklistDismissed] =
@@ -1737,10 +1759,12 @@ export default function OwnerStaffWorkspace({
   useEffect(() => {
     if (!authUser?.id || !isSupabaseConfigured()) return;
     let active = true;
+    // v40q1 (C4-09): the driver hat lives in public.drivers (profile_id); driver_profiles
+    // does not exist and 404'd for every owner.
     void supabase
-      .from('driver_profiles')
-      .select('id, status')
-      .eq('user_id', authUser.id)
+      .from('drivers')
+      .select('id')
+      .eq('profile_id', authUser.id)
       .maybeSingle()
       .then(({ data }) => {
         if (!active) return;
@@ -3603,9 +3627,22 @@ export default function OwnerStaffWorkspace({
                       id="storefront-cap-dialog-title"
                       className="text-sm font-extrabold text-[var(--ps-text)]"
                     >
-                      Storefront Limit Reached ({ownerUsedStorefronts} /{' '}
+                      {isCapReservedByDraft
+                        ? 'Finish Your Draft First'
+                        : 'Storefront Limit Reached'}{' '}
+                      ({ownerUsedStorefronts} /{' '}
                       {ownerMaxStorefronts ?? '∞'} used)
                     </h3>
+                    {isCapReservedByDraft && firstStorefrontDraft ? (
+                      <p
+                        className="text-xs font-semibold text-amber-700 dark:text-amber-300 leading-relaxed"
+                        data-testid="storefront-cap-draft-note"
+                      >
+                        Your draft “{firstStorefrontDraft.title || 'Untitled storefront'}” already
+                        holds your last storefront slot. Complete and submit it — a second
+                        storefront would be refused by your plan.
+                      </p>
+                    ) : null}
                     <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
                       Your active{' '}
                       <strong className="text-[var(--ps-text)]">
@@ -3621,13 +3658,27 @@ export default function OwnerStaffWorkspace({
                   type="button"
                   onClick={() => setIsStorefrontCapModalOpen(false)}
                   aria-label="Close quota dialog"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
               <div className="space-y-2">
+                {firstStorefrontDraft ? (
+                  <button
+                    type="button"
+                    data-testid="storefront-cap-complete-draft-btn"
+                    onClick={() => {
+                      setIsStorefrontCapModalOpen(false);
+                      handleOpenEditListing(firstStorefrontDraft);
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white shadow-xs hover:opacity-95 cursor-pointer"
+                  >
+                    <span>Complete Your Existing Draft →</span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0" />
+                  </button>
+                ) : null}
                 <Link
                   href="/pricing?focus=addons#addons"
                   onClick={() => setIsStorefrontCapModalOpen(false)}

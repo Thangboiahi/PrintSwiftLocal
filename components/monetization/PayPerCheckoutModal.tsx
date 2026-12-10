@@ -98,7 +98,10 @@ export interface PayPerCheckoutModalProps {
 function getPolicyScopeForModule(moduleKey: PayPerModuleKey): string {
   if (moduleKey === 'marketplace_item') return 'marketplace';
   if (moduleKey === 'bulletin_post') return 'bulletin';
-  return 'real_estate';
+  // v40q1 (C3-02): real-estate pay-per / Property Pass is an owner -> platform fee, so it
+  // follows the `subscriptions` (Plans & Add-On Packs) policy, mirroring submit_pay_per_order /
+  // submit_property_slot_pass. The `real_estate` policy governs buyer -> property payments only.
+  return 'subscriptions';
 }
 
 export function PayPerCheckoutModal({

@@ -342,6 +342,26 @@ export async function resolvePaymentIntentTargetContext(
  * Strictly validates a promo code against active schedule, usage cap, module purpose,
  * minimum order threshold, AND v30b entity-level targeting scope (`matchTargetScope`).
  */
+/** Plain-English names for promo `applies_to` purposes (C3-04 refusal messages). */
+const PROMO_PURPOSE_LABELS: Record<string, string> = {
+  pick_n_drop: 'Pick N Drop deliveries',
+  vehicle_booking: 'vehicle bookings',
+  bulletin_subscription: 'plans & add-on packs',
+  bulletin_post_pass: 'bulletin post passes',
+  print_order: 'print orders',
+  print_pro_subscription: 'Print Pro plans',
+  resource_booking: 'venue & stay bookings',
+  booking_pro_subscription: 'Booking Pro plans',
+  stay_pro_subscription: 'Stay Pro plans',
+  shop_order: 'shop orders',
+  restaurant_order: 'restaurant orders',
+  catalogue_pro_subscription: 'Catalogue Pro plans',
+  restaurant_pro_subscription: 'Restaurant Pro plans',
+  real_estate_boost_30d: 'property boosts',
+  agent_pro_subscription: 'Agent Pro plans',
+  bus_ticket: 'bus tickets',
+};
+
 export async function validatePromoCodeAgainstContext(params: {
   supabaseAdmin: SupabaseClient;
   code: string;
@@ -437,10 +457,18 @@ export async function validatePromoCodeAgainstContext(params: {
     const purposeMatches =
       appliesTo.includes(purposeNorm) || appliesTo.includes(purposeBase);
     if (!purposeMatches) {
+      // v40q1 (C3-04): say exactly which service was refused and what the code does cover,
+      // instead of a generic refusal that hides the real rule.
+      const covered = Array.from(
+        new Set(appliesTo.map((key) => PROMO_PURPOSE_LABELS[key] || key.replace(/_/g, ' ')))
+      ).slice(0, 6);
+      const here = PROMO_PURPOSE_LABELS[purposeBase] || purposeBase.replace(/_/g, ' ');
       return {
         ok: false,
         code: 'purpose_mismatch',
-        error: 'This promo code is not valid for this service.',
+        error: `"${promo.code}" cannot be used for ${here}.${
+          covered.length ? ` It is valid for: ${covered.join(', ')}.` : ''
+        }`,
       };
     }
   }

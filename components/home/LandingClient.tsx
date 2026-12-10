@@ -70,6 +70,7 @@ import {
   sortPlansCanonical,
   type PlanDisplayPerk,
 } from '@/lib/subscriptions/plan-perks';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 const GetFeaturedModal = dynamic(
   () =>
@@ -493,7 +494,7 @@ export default function LandingClient({
     const loadPartnerStatus = async () => {
       try {
         const [hatsRes, appsRes] = await Promise.all([
-          supabase.rpc('get_user_operational_hats', {
+          authedRpc('get_user_operational_hats', {
             p_user_id: authUser.id,
           }),
           supabase

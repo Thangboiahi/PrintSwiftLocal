@@ -782,14 +782,17 @@ export function ConsoleLivePreviewModal({
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
+    // v40q1 (C4-07/C4-08): capture phase + stopImmediatePropagation so Escape closes ONLY
+    // this topmost preview — the editor's own (bubble-phase) Escape guard never sees it.
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        e.stopPropagation();
+        e.preventDefault();
+        e.stopImmediatePropagation();
         onClose();
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [isOpen, onClose]);
 
   if (!target || typeof document === 'undefined') return null;

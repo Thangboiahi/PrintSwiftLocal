@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   Ticket,
+  X,
 } from 'lucide-react';
 import { FormModal } from '@/components/ui/FormModal';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
@@ -75,6 +76,7 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 import { showToast } from '@/components/ui/ToastProvider';
+import { friendlyListingSaveError } from '@/lib/listings/save-errors';
 import {
   consumePropertySlotPass,
   describePropertyPassStrip,
@@ -275,6 +277,19 @@ export function PropertyEditorModal({
   const [activeStep, setActiveStep] = useState<PropertyWizardStep>('deal_specs');
   const [isDirty, setIsDirty] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // v40q1 (C4-01 UX): inline, always-visible save error (plus toast) instead of a silent open modal.
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveErrorRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (saveError) {
+      saveErrorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [saveError]);
+  const reportSaveError = useCallback((err: unknown, fallback: string) => {
+    const message = friendlyListingSaveError(err, fallback);
+    setSaveError(message);
+    showToast({ type: 'error', message });
+  }, []);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
 
@@ -1084,6 +1099,7 @@ export function PropertyEditorModal({
       return;
     }
     setIsSavingDraft(true);
+    setSaveError(null);
     try {
       const savedId = await persistPropertyRecord('draft');
       setIsDirty(false);
@@ -1094,11 +1110,7 @@ export function PropertyEditorModal({
       await onSaved?.(savedId, 'draft');
       onClose();
     } catch (err) {
-      showToast({
-        type: 'error',
-        message:
-          err instanceof Error ? err.message : 'Failed to save property draft.',
-      });
+      reportSaveError(err, 'Failed to save property draft. Please try again.');
     } finally {
       setIsSavingDraft(false);
     }
@@ -1119,6 +1131,7 @@ export function PropertyEditorModal({
 
   const handleFinalSubmit = async () => {
     setIsSubmitting(true);
+    setSaveError(null);
     try {
       // v40-N1: pass-bound path — save the property, then atomically consume the pass server-side.
       if (boundPass && !publishGate.hasPlanSlotAvailable) {
@@ -1194,6 +1207,9 @@ export function PropertyEditorModal({
         areaValue: numericAreaValue > 0 ? numericAreaValue : null,
         areaUnit,
       });
+    } catch (err) {
+      // Handled here so the wizard stays open with a clear inline reason (FormModal drops its success toast).
+      reportSaveError(err, 'We could not submit your property. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -1270,6 +1286,25 @@ export function PropertyEditorModal({
         }
       >
         <div className="space-y-5">
+          {saveError ? (
+            <div
+              ref={saveErrorRef}
+              role="alert"
+              data-testid="property-save-error-banner"
+              className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-rose-700 dark:text-rose-300"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="flex-1">{saveError}</p>
+              <button
+                type="button"
+                onClick={() => setSaveError(null)}
+                aria-label="Dismiss save error"
+                className="-my-2 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-rose-500/10 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ) : null}
           {boundPass ? (
             <div
               className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5"

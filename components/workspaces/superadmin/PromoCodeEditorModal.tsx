@@ -1195,6 +1195,7 @@ export function PromoCodeEditorModal({
                           type="button"
                           role="switch"
                           aria-checked={draft.is_active}
+                          aria-label="Promo code active"
                           onClick={() =>
                             setDraft((p) => ({
                               ...p,
@@ -1353,6 +1354,7 @@ export function PromoCodeEditorModal({
                             type="button"
                             role="switch"
                             aria-checked={draft.has_max_discount_cap}
+                            aria-label="Cap the maximum discount"
                             onClick={() =>
                               setDraft((p) => ({
                                 ...p,
@@ -1445,6 +1447,7 @@ export function PromoCodeEditorModal({
                         type="button"
                         role="switch"
                         aria-checked={draft.has_min_order}
+                        aria-label="Require a minimum order value"
                         onClick={() =>
                           setDraft((p) => {
                             const nextOn = !p.has_min_order;
@@ -1729,6 +1732,7 @@ export function PromoCodeEditorModal({
                         type="button"
                         role="switch"
                         aria-checked={draft.has_usage_limit}
+                        aria-label="Limit total redemptions"
                         onClick={() =>
                           setDraft((p) => ({
                             ...p,
@@ -1811,6 +1815,7 @@ export function PromoCodeEditorModal({
                         type="button"
                         role="switch"
                         aria-checked={draft.has_custom_schedule}
+                        aria-label="Set start and expiry dates"
                         onClick={() =>
                           setDraft((p) => {
                             const nextOn = !p.has_custom_schedule;

@@ -68,6 +68,7 @@ import {
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { formatHumanStatus } from '@/lib/utils/human-status';
 import { resolveInitialRole } from '@/lib/validators';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 function getCanonicalRoleLabel(roleId: CanonicalRoleId): string {
   if (roleId === 'visitor') return 'Visitor';
@@ -756,7 +757,7 @@ function ProfileContent() {
             .from('listings')
             .select('id', { count: 'exact', head: true })
             .eq('owner_id', targetId),
-          supabase.rpc('get_user_operational_hats', { p_user_id: targetId }),
+          authedRpc('get_user_operational_hats', { p_user_id: targetId }),
           // Same live resolver OwnerWorkspace uses: status IN ('active','trialing')
           // AND COALESCE(ends_at, expires_at) > now(), base + stacked add-ons + overrides.
           supabase.rpc('get_effective_entitlements', {

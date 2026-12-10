@@ -65,6 +65,9 @@ export function resolveEffectiveFeature(
     }
   }
   if (entitlements.is_super_admin_bypass) return true;
+  // v40q1 (C4-04): a module grant (e.g. print_digital_starter -> print_order.enabled) also
+  // unlocks its feature flag, even when another plan's merged `features` map says false.
+  if (moduleGrantsFeature(entitlements, key)) return true;
   const direct = entitlements.features?.[key];
   if (typeof direct === 'boolean') return direct;
   const alias = FEATURE_KEY_ALIASES[key];
@@ -72,6 +75,26 @@ export function resolveEffectiveFeature(
     return Boolean(entitlements.features[alias]);
   }
   return false;
+}
+
+/** Feature keys that the RPC's top-level module objects (`{ enabled: true }`) also grant. */
+const FEATURE_MODULE_GRANTS: Partial<Record<SubscriptionFeatureKey, string>> = {
+  print_online_orders: 'print_order',
+};
+
+function moduleGrantsFeature(
+  entitlements: EffectiveEntitlementsWithOverrides,
+  key: SubscriptionFeatureKey
+): boolean {
+  const moduleKey = FEATURE_MODULE_GRANTS[key];
+  if (!moduleKey) return false;
+  const mod = (entitlements as unknown as Record<string, unknown>)[moduleKey];
+  if (mod === true) return true;
+  return (
+    typeof mod === 'object' &&
+    mod !== null &&
+    (mod as { enabled?: unknown }).enabled === true
+  );
 }
 
 export function resolveEffectiveLimit(

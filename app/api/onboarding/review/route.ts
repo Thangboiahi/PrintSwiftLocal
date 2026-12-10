@@ -191,11 +191,61 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const callerRole = isSuperAdmin ? 'super_admin' : 'hub_manager';
+    const callerWorkspace = isSuperAdmin ? 'superadmin' : 'hub_manager';
+    const targetName =
+      (appRow.business_name && String(appRow.business_name).trim()) ||
+      appRow.full_name ||
+      appRow.application_code ||
+      'Partner application';
+
+    /**
+     * v40q1 (F-04): explicit actor audit row. The RPC runs as service_role here, so its own
+     * audit/reviewer columns carry a NULL actor; this row records who actually decided.
+     */
+    const writeReviewAudit = async (
+      reviewAction: ReviewAction,
+      extra: Record<string, unknown> = {}
+    ) => {
+      const { data: actorProfile } = await supabaseAdmin
+        .from('profiles')
+        .select('full_name')
+        .eq('id', caller.userId)
+        .maybeSingle();
+      const { error: auditErr } = await supabaseAdmin.from('audit_logs').insert({
+        actor_id: caller.userId,
+        actor_name:
+          (actorProfile as { full_name?: string | null } | null)?.full_name || null,
+        actor_role: callerRole,
+        workspace: callerWorkspace,
+        action: `partner_application.review_${reviewAction}`,
+        target_table: 'partner_applications',
+        target_id: String(applicationId),
+        target_name: targetName,
+        details: `Partner application ${appRow.application_code || ''} ${reviewAction.replace('_', ' ')}`.trim(),
+        metadata: {
+          application_code: appRow.application_code || null,
+          application_type: appRow.application_type || null,
+          hub_id: appRow.hub_id || null,
+          previous_status: appRow.status || null,
+          new_status: reviewAction,
+          reviewer_notes: reviewerNotes || null,
+          ...extra,
+        },
+      });
+      if (auditErr) {
+        console.error('[POST /api/onboarding/review] audit insert failed:', auditErr.message);
+      }
+    };
+
     // -------------------------------------------------------------------------
-    // ATOMIC REJECTION HARD-DELETE:
-    // 1. Delete all KYC / uploaded files from Storage + media_assets rows
-    // 2. Notify applicant with reviewerNotes + action_url: '/onboarding'
-    // 3. Permanently DELETE rejected row from partner_applications
+    // v40q1 (F-04) REJECTION — privacy purge, record kept:
+    // 1. Delete KYC / uploaded blobs from Storage + their media_assets rows
+    // 2. review_partner_application('rejected') -> status, reviewer_notes, reviewed_at,
+    //    applicant notification (action_url '/onboarding')
+    // 3. Stamp reviewer_id and clear kyc_documents ('[]'); the row stays so the applicant
+    //    sees the reason on /onboarding and admins see it under "Rejected"
+    // 4. Actor audit row
     // -------------------------------------------------------------------------
     if (action === 'rejected') {
       const pathsByBucket = new Map<string, Set<string>>();
@@ -254,42 +304,43 @@ export async function POST(req: NextRequest) {
           .in('id', mediaIdsToDelete);
       }
 
-      // Notify applicant clearly before deleting the rejected application row
-      const trackLabel =
-        appRow.application_type === 'driver'
-          ? 'Driver'
-          : appRow.application_type === 'advertiser'
-            ? 'Advertiser'
-            : 'Business Partner';
-      const noteText = reviewerNotes
-        ? ` Reason: ${reviewerNotes}`
-        : ' Please review requirements and submit a fresh application when ready.';
-
-      await supabaseAdmin.from('notifications').insert({
-        user_id: appRow.applicant_id,
-        title: `${trackLabel} Application Not Approved`,
-        message: `Your application (${appRow.application_code || 'Partner'}) was not approved and its uploaded documents have been permanently deleted for privacy.${noteText}`,
-        type: 'partner_application_rejected',
-        action_url: '/onboarding',
-        is_read: false,
-      });
-
-      const { error: delAppErr } = await supabaseAdmin
-        .from('partner_applications')
-        .delete()
-        .eq('id', applicationId);
-
-      if (delAppErr) {
+      const { error: rejectRpcErr } = await supabaseAdmin.rpc(
+        'review_partner_application',
+        {
+          p_application_id: applicationId,
+          p_new_status: 'rejected',
+          p_reviewer_notes: reviewerNotes || null,
+        }
+      );
+      if (rejectRpcErr) {
         return NextResponse.json(
-          { error: delAppErr.message || 'Failed to delete rejected application.' },
-          { status: 500 }
+          { error: rejectRpcErr.message || 'Failed to reject partner application.' },
+          { status: 400 }
         );
       }
+
+      const { error: stampErr } = await supabaseAdmin
+        .from('partner_applications')
+        .update({
+          reviewer_id: caller.userId,
+          kyc_documents: [],
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq('id', applicationId);
+      if (stampErr) {
+        console.error('[POST /api/onboarding/review] reject stamp failed:', stampErr.message);
+      }
+
+      await writeReviewAudit('rejected', {
+        kyc_files_purged: deletedFilesCount,
+        media_assets_purged: mediaIdsToDelete.length,
+      });
 
       return NextResponse.json({
         ok: true,
         action: 'rejected',
-        hardDeleted: true,
+        hardDeleted: false,
+        kycPurged: true,
         deletedFilesCount,
       });
     }
@@ -428,6 +479,13 @@ export async function POST(req: NextRequest) {
           .neq('bucket_id', 'kyc-documents');
       }
     }
+
+    // v40q1 (F-04): record the real reviewer (RPC ran as service_role) + actor audit row.
+    await supabaseAdmin
+      .from('partner_applications')
+      .update({ reviewer_id: caller.userId })
+      .eq('id', applicationId);
+    await writeReviewAudit(action);
 
     return NextResponse.json({
       ok: true,

@@ -96,11 +96,19 @@ test('01 · Superadmin platform setup via /admin', async ({ browser }) => {
     const promoDlg = a.page.getByRole('dialog', { name: 'Create Promo Code' });
     const nums = promoDlg.locator('input[type="number"]');
     await nums.first().fill('15');
-    // Switches carry no accessible name (switch[0]=Offer Active, [1]=max cap, [2]=min order).
+    // switch[0]=Offer Active, [1]=max cap, [2]=min order.
     const switches = promoDlg.getByRole('switch');
     const swCount = await switches.count();
     if (swCount < 3) throw new Error(`expected cap + min-order switches, found ${swCount}`);
-    finding(CH, 'P2', 'Promo editor toggle switches have no accessible name', 'role="switch" buttons for Offer Active / Max discount cap / Minimum order / Usage limit / Schedule have no aria-label or aria-labelledby; screen readers announce "switch" only.', { file: 'components/workspaces/superadmin/PromoCodeEditorModal.tsx' });
+    // F-07 (v40q1): every switch needs an accessible name (aria-label / labelledby / own text).
+    const unnamed: number[] = [];
+    for (let i = 0; i < swCount; i++) {
+      const sw = switches.nth(i);
+      const named = (await sw.getAttribute('aria-label')) || (await sw.getAttribute('aria-labelledby')) || ((await sw.innerText().catch(() => '')) || '').trim();
+      if (!named) unnamed.push(i);
+    }
+    if (unnamed.length)
+      finding(CH, 'P2', 'Promo editor toggle switches have no accessible name', `role="switch" indexes ${unnamed.join(', ')} of ${swCount} have no aria-label, aria-labelledby or text; screen readers announce "switch" only.`, { file: 'components/workspaces/superadmin/PromoCodeEditorModal.tsx' });
     if ((await switches.nth(1).getAttribute('aria-checked')) !== 'true') await switches.nth(1).click();
     if ((await switches.nth(2).getAttribute('aria-checked')) !== 'true') await switches.nth(2).click();
     await settle(a.page, 400);

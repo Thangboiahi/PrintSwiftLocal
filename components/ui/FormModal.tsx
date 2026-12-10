@@ -170,6 +170,7 @@ export function FormModal({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (discardConfirmOpen || submitConfirmOpen) return;
+      if (e.defaultPrevented) return; // v40q1: a higher overlay already handled Escape
       e.preventDefault();
       requestClose();
     };

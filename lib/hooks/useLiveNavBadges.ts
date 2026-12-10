@@ -17,6 +17,7 @@ import {
   getLastSeenBulletinAt,
   onBadgesRefresh,
 } from '@/lib/badges/badge-bus';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 export interface AdminBadgeBreakdown {
   listings: number;
@@ -274,7 +275,7 @@ export function useLiveNavBadges(options: LiveNavBadgeOptions): LiveNavBadges {
     }
 
     try {
-      const { data: rpcPayload, error: rpcError } = await supabase.rpc(
+      const { data: rpcPayload, error: rpcError } = await authedRpc(
         'get_my_actionable_badges'
       );
 

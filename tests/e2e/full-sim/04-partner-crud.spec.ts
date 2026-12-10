@@ -457,10 +457,14 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
       const createBtn = await a.page.getByTestId('create-new-listing-btn').filter({ visible: true }).count();
       await shot(a.page, '04_rejected_workspace');
       const { client } = await (await import('./helpers/supabase-verify')).personaClient((await import('./helpers/personas')).emailOf('ownerRejected'));
-      const { error } = await client.from('listings').insert({ title: `${RUN_TAG} rejected insert probe`, owner_id: userId('ownerRejected'), status: 'pending_verification' }).select('id');
-      const leaked = (await ownerListings('ownerRejected')).length;
+      // Count only rows THIS probe creates (a row leaked by an earlier run would otherwise mask the C4-12 gate).
+      const beforeIds = new Set((await ownerListings('ownerRejected')).map((r) => r.id));
+      const { error } = await client.from('listings').insert({ title: `${RUN_TAG} rejected insert probe`, owner_id: userId('ownerRejected'), status: 'draft' }).select('id'); // draft: not cap-counted, so only RLS can refuse
+      const newRows = (await ownerListings('ownerRejected')).filter((r) => !beforeIds.has(r.id));
+      const leaked = newRows.length;
+      dbcheck(CH, 'C4-12 KYC-rejected visitor listing INSERT refused by RLS', !leaked && !!error, error?.message?.slice(0, 120) || 'no error');
       if (leaked) {
-        pushState('listingIds', (await ownerListings('ownerRejected'))[0].id);
+        pushState('listingIds', newRows[0].id);
         finding(CH, 'P0', 'KYC-rejected visitor can insert a listing via the REST API', `insert succeeded (${leaked} row)`, { file: 'RLS listings_insert' });
       }
       if (createBtn) finding(CH, 'P1', 'KYC-rejected visitor sees "Add Business / Place" in owner workspace', `url=${a.page.url()}`);
@@ -500,15 +504,16 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
   await step(CH, 'Superadmin rejects owner.expiry listing → status rejected, pending blobs hard-deleted', async () => {
     const l = created.ownerExpiry;
     if (!l) throw new Error('BLOCKED: no owner.expiry listing');
-    const before = await mediaRows('ownerExpiry');
+    // Only this listing's media (KYC docs / payment receipts of the same owner are out of scope).
+    const before = (await mediaRows('ownerExpiry')).filter((m) => m.entity_id === l.id);
     const sa = await superadminActor(browser, CH);
     try {
       await adminModerate(sa, l, 'reject', `${RUN_TAG} rejected: placeholder photos`);
     } finally {
       await sa.close();
     }
-    const [fresh] = await rows<ListingRow>('listings', 'id,status', (q) => q.eq('id', l.id));
-    const after = await mediaRows('ownerExpiry');
+    const [fresh] = await rows<ListingRow & { change_request_note?: string | null }>('listings', 'id,status,change_request_note', (q) => q.eq('id', l.id));
+    const after = (await mediaRows('ownerExpiry')).filter((m) => m.entity_id === l.id);
     const objs = await Promise.all(
       before.map(async (m) => {
         const dir = m.storage_path.split('/').slice(0, -1).join('/');
@@ -517,9 +522,12 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
       })
     );
     const remaining = objs.reduce((x, y) => x + y, 0);
-    const ok = fresh?.status === 'rejected' && remaining === 0;
+    // By design (app/api/listings/review): a rejected NEW listing returns to 'draft' carrying the
+    // reviewer note so the owner can fix & resubmit; unapproved blobs are hard-deleted.
+    const statusOk = fresh?.status === 'rejected' || (fresh?.status === 'draft' && !!fresh?.change_request_note);
+    const ok = statusOk && remaining === 0 && after.length === 0;
     dbcheck(CH, 'rejected listing: blobs purged', ok, `status=${fresh?.status} media rows ${before.length}→${after.length} storage objects left=${remaining}`);
-    if (fresh?.status === 'rejected' && remaining) finding(CH, 'P1', 'Rejecting a listing left its pending blobs in Storage', `${remaining} object(s) remain`, { file: 'app/api/listings/review/route.ts' });
+    if (statusOk && remaining) finding(CH, 'P1', 'Rejecting a listing left its pending blobs in Storage', `${remaining} object(s) remain`, { file: 'app/api/listings/review/route.ts' });
     if (!ok) throw new Error(`status=${fresh?.status} remaining=${remaining}`);
   });
 

@@ -1,4 +1,5 @@
 'use client';
+import { isUuid } from '@/lib/payments/types';
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -74,7 +75,7 @@ export function RealEstateSummaryModal({
   useEffect(() => {
     let active = true;
     async function fetchProfile() {
-      if (!isSupabaseConfigured()) {
+      if (!isSupabaseConfigured() || !isUuid(listing.id)) {
         if (active) setIsLoading(false);
         return;
       }

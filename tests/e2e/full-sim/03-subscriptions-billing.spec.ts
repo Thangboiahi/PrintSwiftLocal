@@ -371,6 +371,12 @@ test('03 · Subscriptions, add-ons, promo codes & pay-per slot unlock', async ({
   }, { severityOnFail: 'P0' });
 
   await step(CH, 'Superadmin approves the property pass in Pay-Per Orders (Approve & Activate)', async () => {
+    if (!passOrderId) {
+      // Targeted rerun (STEP_ONLY): reuse owner.print's pending pass order from the DB.
+      const [pending] = await rows<{ id: string }>('pay_per_orders', 'id', (q) =>
+        q.eq('user_id', userId('ownerPrint')).eq('status', 'pending_verification').order('created_at', { ascending: false }).limit(1));
+      passOrderId = pending?.id || '';
+    }
     if (!passOrderId) throw new Error('BLOCKED: no pay-per order');
     const s2 = await superadminActor(browser, CH);
     try {

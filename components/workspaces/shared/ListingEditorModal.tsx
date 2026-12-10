@@ -8,6 +8,10 @@ import React, {
   useState,
 } from 'react';
 import { showToast } from '@/components/ui/ToastProvider';
+import {
+  friendlyListingSaveError,
+  stripAdminOnlyListingFields,
+} from '@/lib/listings/save-errors';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
 import { createPortal } from 'react-dom';
@@ -481,17 +485,29 @@ export function ListingEditorModal({
       ? initialListing.id
       : null;
   const entitlementOwnerId = initialListing?.ownerId || user?.id || null;
+  const storedVertical = resolveListingRootKey(
+    initialListing?.root_key || initialListing?.listing_vertical || defaultVertical,
+    initialListing?.category,
+    initialListing?.is_civic_record
+  );
+  const [vertical, setVertical] = useState<ListingVertical>(storedVertical);
+  // v40q1 (C4-04): listing-scoped entitlements follow the listing's STORED root key.
+  // Once the owner switches business type (e.g. a General Store draft -> Print & Digital),
+  // resolve owner-level entitlements exactly like a new listing; the DB binding trigger
+  // still re-validates feature_config against the saved vertical.
+  const entitlementListingId =
+    existingListingId && vertical === storedVertical ? existingListingId : null;
   const {
     limit,
     can,
     entitlements: serverEffectiveEntitlements,
     loading: serverEntitlementsLoading,
-  } = useEffectiveEntitlements(entitlementOwnerId, existingListingId);
+  } = useEffectiveEntitlements(entitlementOwnerId, entitlementListingId);
   const {
     hasFeature: hasV15bFeature,
     entitlements: v15bEntitlements,
     canUseCategory,
-  } = useEntitlements(entitlementOwnerId, existingListingId);
+  } = useEntitlements(entitlementOwnerId, entitlementListingId);
   const ownerCaps = useOwnerCapabilities(
     entitlementOwnerId,
     existingListingId,
@@ -577,13 +593,6 @@ export function ListingEditorModal({
   );
 
   const [activeStep, setActiveStep] = useState<EditorStepId>('core');
-  const [vertical, setVertical] = useState<ListingVertical>(
-    resolveListingRootKey(
-      initialListing?.root_key || initialListing?.listing_vertical || defaultVertical,
-      initialListing?.category,
-      initialListing?.is_civic_record
-    )
-  );
 
   const [lockedVerticalNotice, setLockedVerticalNotice] = useState<string | null>(
     null
@@ -896,6 +905,13 @@ export function ListingEditorModal({
 
   const [isHydratingVertical, setIsHydratingVertical] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // v40q1 (C4-01 UX): always bring a save error into view (the body may be scrolled down).
+    if (errorBanner) {
+      errorBannerRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [errorBanner]);
   const [confirmAction, setConfirmAction] = useState<{
     targetStatus: ListingStatus;
     title: string;
@@ -1442,6 +1458,8 @@ export function ListingEditorModal({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      // v40q1 (C4-07): an overlay above the editor (Live Preview) already handled it.
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape' && !confirmAction && !showLeaveConfirm) {
         if (isDirty && !bypassDirtyGuardRef.current) {
           setShowLeaveConfirm(true);
@@ -2490,6 +2508,9 @@ export function ListingEditorModal({
           service_details: resolvedServiceDetailsJson,
         };
 
+        // v40q1 (C4-01): owners never send admin-only placement/payment columns.
+        if (!isSuperAdmin) stripAdminOnlyListingFields(insertPayload);
+
         let { data: insertedRow, error: insertErr } = await supabase
           .from('listings')
           .insert(insertPayload)
@@ -2641,6 +2662,7 @@ export function ListingEditorModal({
 
       // v21a (P0-18): owner-only placement/payment fields are never written from Staff mode
       // (the DB guard `guard_staff_listing_mutations_v18a` rejects staff changes to them).
+      if (!isSuperAdmin) stripAdminOnlyListingFields(baseUpdatePayload);
       if (isStaffMode) {
         delete baseUpdatePayload.payment_mode;
         delete baseUpdatePayload.listing_vertical;
@@ -2795,12 +2817,11 @@ export function ListingEditorModal({
         await discardStagedStoragePaths(newlyUploadedPaths, sessionAccessToken);
       }
       setStatus('error');
-      setErrorBanner(
-        err instanceof Error ? err.message : 'Unable to save listing.'
-      );
+      const friendly = friendlyListingSaveError(err, 'Unable to save listing. Please try again.');
+      setErrorBanner(friendly);
       showToast({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Unable to save listing.',
+        message: friendly,
       });
       setConfirmAction(null);
     } finally {
@@ -3066,7 +3087,12 @@ export function ListingEditorModal({
           )}
 
           {errorBanner && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 flex items-start gap-2.5 text-xs text-rose-600 dark:text-rose-300">
+            <div
+              ref={errorBannerRef}
+              role="alert"
+              data-testid="listing-save-error-banner"
+              className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 flex items-start gap-2.5 text-xs text-rose-600 dark:text-rose-300"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="flex-1">{errorBanner}</div>
               <button
@@ -4098,6 +4124,7 @@ export function ListingEditorModal({
                       can(featureKey as Parameters<typeof can>[0])
                     }
                     hubId={hubId}
+                    isFreeDirectoryMode={isFreeDirectoryMode}
                   />
 
                   {/* Dynamic Hybrid Secondary Module Setup Panels (rendered only when toggled ON in Step 2) */}
@@ -4121,6 +4148,7 @@ export function ListingEditorModal({
                             can(featureKey as Parameters<typeof can>[0])
                           }
                           hubId={hubId}
+                          isFreeDirectoryMode={isFreeDirectoryMode}
                         />
                       </div>
                     )}
@@ -4145,6 +4173,7 @@ export function ListingEditorModal({
                             can(featureKey as Parameters<typeof can>[0])
                           }
                           hubId={hubId}
+                          isFreeDirectoryMode={isFreeDirectoryMode}
                         />
                       </div>
                     )}
@@ -4169,6 +4198,7 @@ export function ListingEditorModal({
                             can(featureKey as Parameters<typeof can>[0])
                           }
                           hubId={hubId}
+                          isFreeDirectoryMode={isFreeDirectoryMode}
                         />
                       </div>
                     )}
@@ -4194,6 +4224,7 @@ export function ListingEditorModal({
                             can(featureKey as Parameters<typeof can>[0])
                           }
                           hubId={hubId}
+                          isFreeDirectoryMode={isFreeDirectoryMode}
                         />
                       </div>
                     )}

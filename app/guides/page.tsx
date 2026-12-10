@@ -45,6 +45,7 @@ import {
   type GuideRoleId,
   type GuideUserContext,
 } from '@/lib/guides/registry';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 const ROLE_ICON_MAP: Record<GuideRoleId, typeof Compass> = {
   customer: Compass,
@@ -117,7 +118,7 @@ function RoleGuidesHubInner() {
     void (async () => {
       try {
         const [hatsRes, bulletinsRes] = await Promise.allSettled([
-          supabase.rpc('get_user_operational_hats', { p_user_id: userId }),
+          authedRpc('get_user_operational_hats', { p_user_id: userId }),
           supabase
             .from('bulletins')
             .select('id', { count: 'exact', head: true })

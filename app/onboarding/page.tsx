@@ -43,6 +43,7 @@ import {
   formatUsername,
   getPasswordStrength,
 } from '@/lib/validators';
+import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 type RoleIntentId = 'explore' | 'owner' | 'driver' | 'advertiser';
 
@@ -238,7 +239,7 @@ function GuidedOnboardingInner() {
               )
               .eq('id', user.id)
               .maybeSingle(),
-            supabase.rpc('get_user_operational_hats', { p_user_id: user.id }),
+            authedRpc('get_user_operational_hats', { p_user_id: user.id }),
             supabase
               .from('partner_applications')
               .select('id, status, application_type')

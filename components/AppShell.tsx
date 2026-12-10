@@ -35,7 +35,10 @@ import { ShareProvider } from '@/components/ui/ShareSheetModal';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { ToastProvider } from '@/components/ui/ToastProvider';
 import { GlobalOverlayScrollGuard } from '@/components/shared/GlobalOverlayScrollGuard';
-import { capturePendingReferralCodeFromSearch } from '@/lib/referrals/pending-ref';
+import {
+  autoApplyPendingReferralCode,
+  capturePendingReferralCodeFromSearch,
+} from '@/lib/referrals/pending-ref';
 import { GlobalErrorBoundary } from '@/components/shared/GlobalErrorBoundary';
 import {
   EMPTY_LIVE_NAV_BADGES,
@@ -52,7 +55,11 @@ import {
   setAuthStoreState,
   type SynchronizedRole,
 } from '@/lib/auth';
-import { clearLegacySupabaseLocalStorage } from '@/lib/supabase/client';
+import {
+  clearLegacySupabaseLocalStorage,
+  isSupabaseConfigured,
+  supabase,
+} from '@/lib/supabase/client';
 
 function isChunkLoadError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -357,6 +364,18 @@ function AppShellInner({
   }, [pathname, isRouteOverlayActive]);
 
   const activeAuthUserId = authUser?.id || authSession?.user?.id || null;
+
+  // v40q1 (F-06): a ?ref= code captured before signup is applied as soon as the user is signed in.
+  useEffect(() => {
+    if (!activeAuthUserId || !isSupabaseConfigured()) return;
+    void autoApplyPendingReferralCode(activeAuthUserId, (code) =>
+      supabase.rpc('apply_referral_code', {
+        p_code: code,
+        p_referral_type: 'user_signup',
+        p_hub_id: null,
+      })
+    );
+  }, [activeAuthUserId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

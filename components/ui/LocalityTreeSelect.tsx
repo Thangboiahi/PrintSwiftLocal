@@ -71,7 +71,7 @@ export interface LocalityTreeSelectProps {
 /**
  * Sprint v30c — Canonical 2-Level Hierarchical Locality Selector (`Hub → L1 Area → L2 Sub-Locality`)
  *
- * - Portal-rendered at `z-[98]` (backdrop `z-[97]`), ZERO native `<select>`.
+ * - Portal-rendered at `z-[120]` (backdrop `z-[115]`) so it stacks above FormModal (`z-[100]`), ZERO native `<select>`.
  * - Ref-counted `useModalLock` for scroll lock + Escape/Android hardware back handling.
  * - Visual indentation for L2 sub-localities (`New Lamka` → `↳ Dorcas Veng`).
  * - Instant search matching both parent Area and child Sub-Locality names/aliases.
@@ -389,11 +389,11 @@ export function LocalityTreeSelect({
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.16 }}
                   onClick={() => setIsOpen(false)}
-                  className="fixed inset-0 z-[97] bg-black/60 backdrop-blur-xs"
+                  className="fixed inset-0 z-[115] bg-black/60 backdrop-blur-xs"
                   aria-hidden="true"
                 />
 
-                <div className="fixed inset-0 z-[98] flex items-center justify-center p-4 pointer-events-none">
+                <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 pointer-events-none">
                   <motion.div
                     role="dialog"
                     aria-modal="true"

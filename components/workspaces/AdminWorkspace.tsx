@@ -1051,8 +1051,11 @@ export default function AdminWorkspace({
   // In-Console Live Preview Modal state (preserves console state and works for pending/draft items)
   const [previewListing, setPreviewListing] = useState<Listing | null>(null);
   const [inspectPinListing, setInspectPinListing] = useState<Listing | null>(null);
-  const { confirm: confirmModeration, dialog: moderationConfirmDialog } =
-    useConfirmDialogState();
+  const {
+    confirm: confirmModeration,
+    confirmWithReason: confirmModerationWithReason,
+    dialog: moderationConfirmDialog,
+  } = useConfirmDialogState();
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>(
     {}
   );
@@ -1551,7 +1554,8 @@ export default function AdminWorkspace({
     async (
       listingId: string,
       targetStatus: ListingStatus,
-      action: ModerationActionType
+      action: ModerationActionType,
+      opts?: { presetNote?: string; skipConfirm?: boolean }
     ) => {
       if (!canManageVerification && !canManageListings) {
         setAdminNotice({
@@ -1573,21 +1577,18 @@ export default function AdminWorkspace({
         'Request Changes': 'request_changes',
       };
       const mappedReviewAction = actionMap[action] || 'approve';
-      const trimmedDecisionNote = (decisionNotes[listingId] || '').trim();
+      let trimmedDecisionNote = (
+        opts?.presetNote ??
+        decisionNotes[listingId] ??
+        ''
+      ).trim();
+      const needsNote =
+        mappedReviewAction === 'reject' ||
+        mappedReviewAction === 'request_changes';
 
-      if (
-        (mappedReviewAction === 'reject' ||
-          mappedReviewAction === 'request_changes') &&
-        trimmedDecisionNote.length < 4
-      ) {
-        setAdminNotice({
-          type: 'error',
-          text: `Please enter a reviewer reason note (at least 4 characters) before clicking "${action}" on "${targetListing?.title || 'this listing'}".`,
-        });
-        return;
-      }
-
-      const confirmed = await confirmModeration({
+      // v40q1 (C4-02): reject / request-changes collect the reviewer note inside the
+      // confirmation step itself, so moderators are never dead-ended by a missing field.
+      const confirmRequest = {
         title:
           mappedReviewAction === 'approve'
             ? `Approve & Publish "${targetListing?.title || 'Listing'}"?`
@@ -1612,14 +1613,39 @@ export default function AdminWorkspace({
           ...(trimmedDecisionNote ? [`Note: ${trimmedDecisionNote}`] : []),
         ],
         confirmLabel: action,
-        variant:
-          mappedReviewAction === 'reject'
-            ? 'danger'
-            : mappedReviewAction === 'request_changes'
-              ? 'warning'
-              : 'info',
-      });
-      if (!confirmed) return;
+        variant: (mappedReviewAction === 'reject'
+          ? 'danger'
+          : mappedReviewAction === 'request_changes'
+            ? 'warning'
+            : 'info') as 'danger' | 'warning' | 'info',
+      };
+
+      if (needsNote && !opts?.skipConfirm) {
+        const note = await confirmModerationWithReason({
+          ...confirmRequest,
+          reasonLabel:
+            mappedReviewAction === 'reject'
+              ? 'Rejection reason (sent to the owner)'
+              : 'Changes needed (sent to the owner)',
+          reasonPlaceholder:
+            mappedReviewAction === 'reject'
+              ? 'e.g. Photos do not match the business; please upload real storefront photos.'
+              : 'e.g. Please add opening hours and a clearer cover photo.',
+          reasonMinLength: 4,
+          initialReason: trimmedDecisionNote,
+        });
+        if (note === null) return;
+        trimmedDecisionNote = note;
+      } else if (!opts?.skipConfirm) {
+        const confirmed = await confirmModeration(confirmRequest);
+        if (!confirmed) return;
+      } else if (needsNote && trimmedDecisionNote.length < 4) {
+        setAdminNotice({
+          type: 'error',
+          text: `A reviewer reason note (at least 4 characters) is required to ${action.toLowerCase()} "${targetListing?.title || 'this listing'}".`,
+        });
+        return;
+      }
 
       const reviewerNotes = trimmedDecisionNote || undefined;
 
@@ -1726,6 +1752,7 @@ export default function AdminWorkspace({
       changeListingStatus,
       decisionNotes,
       confirmModeration,
+      confirmModerationWithReason,
       setAdminNotice,
     ]
   );
@@ -2892,18 +2919,48 @@ export default function AdminWorkspace({
                       {
                         label: 'Approve Selected',
                         onClick: (ids) => {
-                          ids.forEach((id) => {
-                            void handleModerateListing(id, 'published', 'Approve');
-                          });
+                          void (async () => {
+                            const ok = await confirmModeration({
+                              title: `Approve & publish ${ids.length} listing${ids.length === 1 ? '' : 's'}?`,
+                              description:
+                                'Each selected listing is verified, published to the live directory, and its media promoted to permanent storage.',
+                              confirmLabel: 'Approve Selected',
+                              variant: 'info',
+                            });
+                            if (!ok) return;
+                            for (const id of ids) {
+                              await handleModerateListing(id, 'published', 'Approve', {
+                                skipConfirm: true,
+                              });
+                            }
+                          })();
                         },
                       },
                       {
                         label: 'Reject Selected',
                         variant: 'danger',
                         onClick: (ids) => {
-                          ids.forEach((id) => {
-                            void handleModerateListing(id, 'rejected', 'Reject');
-                          });
+                          void (async () => {
+                            const note = await confirmModerationWithReason({
+                              title: `Reject ${ids.length} listing${ids.length === 1 ? '' : 's'} & purge pending media?`,
+                              description:
+                                'Rejecting removes unapproved uploaded media and sends your rejection note to each owner.',
+                              caution: 'Unapproved media files will be permanently removed.',
+                              confirmLabel: 'Reject Selected',
+                              variant: 'danger',
+                              reasonLabel: 'Rejection reason (sent to every selected owner)',
+                              reasonPlaceholder:
+                                'e.g. Listing details are incomplete; please add real photos and contact info.',
+                              reasonMinLength: 4,
+                            });
+                            if (note === null) return;
+                            for (const id of ids) {
+                              await handleModerateListing(id, 'rejected', 'Reject', {
+                                presetNote: note,
+                                skipConfirm: true,
+                              });
+                            }
+                          })();
                         },
                       },
                     ]

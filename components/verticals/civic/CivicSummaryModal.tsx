@@ -1,4 +1,5 @@
 'use client';
+import { isUuid } from '@/lib/payments/types';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -144,7 +145,7 @@ export function CivicSummaryModal({
     useConfirmDialogState();
 
   useEffect(() => {
-    if (initialProfile || !isSupabaseConfigured()) {
+    if (initialProfile || !isSupabaseConfigured() || !isUuid(listing.id)) {
       return;
     }
     let active = true;
