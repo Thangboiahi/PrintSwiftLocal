@@ -565,7 +565,7 @@ export function ComposablePlanBuilderSection() {
         : await guardWrite(supabase
             .from('subscription_plans')
             .update(fullPayload)
-            .eq('id', editingPlan.id).select(), 'Subscription plans');
+            .eq('id', editingPlan.id).select('id'), 'Subscription plans');
 
       if (error && /column|schema cache|does not exist/i.test(error.message)) {
         const retry = isNewPlan
@@ -573,7 +573,7 @@ export function ComposablePlanBuilderSection() {
           : await guardWrite(supabase
               .from('subscription_plans')
               .update(fallbackPayload)
-              .eq('id', editingPlan.id).select(), 'Subscription plans');
+              .eq('id', editingPlan.id).select('id'), 'Subscription plans');
         error = retry.error;
       }
 
@@ -610,7 +610,7 @@ export function ComposablePlanBuilderSection() {
     const { error } = await guardWrite(supabase
       .from('subscription_plans')
       .update({ is_active: nextActive })
-      .eq('id', plan.id).select(), 'Subscription plans');
+      .eq('id', plan.id).select('id'), 'Subscription plans');
     if (error) {
       setAppStatus('error', error.message);
       return;

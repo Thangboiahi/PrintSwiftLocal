@@ -491,7 +491,7 @@ export default function HubManagerWorkspace({
         ).catch(() => ({ data: [] })),
         Promise.resolve(
           supabase
-            .from('business_claim_requests')
+            .from('listing_claim_requests')
             .select('id', { count: 'exact', head: true })
             .eq('hub_id', hubId)
             .eq('status', 'pending')

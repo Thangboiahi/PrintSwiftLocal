@@ -153,6 +153,16 @@ interface ParsedSubscriptionEntry {
   canUsePos: boolean;
 }
 
+/**
+ * Explicit `subscription_plans` columns for the profile plan card. `select('*')`
+ * is rejected (permission denied) because `target_user_ids` is withheld from
+ * anon/authenticated by column-level grants (v40c/v40i).
+ */
+const PROFILE_PLAN_COLUMNS =
+  'id, slug, name, title, is_default_free, is_addon, addon_type, entitlements, applicable_root_keys, applicable_roles, monthly_bulletin_posts, can_post_bulletin, allow_listing_youtube, can_use_pos';
+const PROFILE_SUBSCRIPTION_SELECT =
+  `id, plan_id, status, starts_at, ends_at, expires_at, stack_quantity, parent_subscription_id, subscription_plans(${PROFILE_PLAN_COLUMNS})` as const;
+
 function parsePlanRecord(
   rawPlan: Record<string, unknown> | null | undefined,
   subMeta: {
@@ -657,15 +667,13 @@ function ProfileContent() {
         ] = await Promise.all([
           supabase
             .from('user_subscriptions')
-            .select(
-              'id, plan_id, status, starts_at, ends_at, expires_at, stack_quantity, parent_subscription_id, subscription_plans(*)'
-            )
+            .select(PROFILE_SUBSCRIPTION_SELECT)
             .eq('user_id', targetId)
             .order('expires_at', { ascending: false })
             .limit(25),
           supabase
             .from('subscription_plans')
-            .select('*')
+            .select(PROFILE_PLAN_COLUMNS)
             .eq('is_default_free', true)
             .limit(1)
             .maybeSingle(),
@@ -983,7 +991,7 @@ function ProfileContent() {
             if (missingPlanIds.size > 0) {
               const { data: planRows } = await supabase
                 .from('subscription_plans')
-                .select('*')
+                .select(PROFILE_PLAN_COLUMNS)
                 .in('id', Array.from(missingPlanIds));
               for (const plan of (planRows || []) as Array<Record<string, unknown>>) {
                 const planId = String(plan.id || '');

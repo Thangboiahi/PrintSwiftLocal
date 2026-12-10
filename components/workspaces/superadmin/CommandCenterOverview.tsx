@@ -319,12 +319,13 @@ async function fetchLiveOpsSnapshot(
     supabase
       .from('pay_per_orders')
       .select('id', { count: 'exact', head: true })
-      .eq('status', 'pending_manual_review'),
+      .eq('status', 'pending_verification'),
     supabase
       .from('pay_per_orders')
       .select('id', { count: 'exact', head: true })
-      .in('status', ['active', 'paid'])
-      .or(`expires_at.is.null,expires_at.gt.${nowIso}`),
+      .eq('status', 'paid')
+      .neq('pass_status', 'void')
+      .or(`paid_until.is.null,paid_until.gt.${nowIso}`),
     supabase
       .from('delivery_orders')
       .select('id', { count: 'exact', head: true })
