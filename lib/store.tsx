@@ -365,6 +365,20 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
   const [mapCloudFallbackNotice, setMapCloudFallbackNotice] = useState<string | null>(null);
   const [useVectorStylePreview, setUseVectorStylePreview] = useState<boolean>(false);
   const [areaUnit, setAreaUnit] = useState<AreaUnit>(DEFAULT_AREA_UNIT);
+  // v40-Q2 (C10-01): restore the saved area unit after mount (SSR renders the
+  // default; reading storage in the initializer would cause a hydration mismatch).
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('printswift_unified_settings_v1');
+      if (!raw) return;
+      const saved = (JSON.parse(raw) as { areaUnit?: unknown }).areaUnit;
+      if (saved === 'sqm' || saved === 'sqft' || saved === 'acre' || saved === 'hectare') {
+        setAreaUnit(saved);
+      }
+    } catch {
+      // ignore unreadable storage
+    }
+  }, []);
 
   // Step 4F-B & Phase 49-Y: Configurable Default Map Centre & Zoom
   const [customDefaultCenter, setCustomDefaultCenterState] =

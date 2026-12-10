@@ -183,6 +183,13 @@ export function PaymentVerificationQueue({
   const [rejectReason, setRejectReason] = useState('');
   const [rejectTouched, setRejectTouched] = useState(false);
 
+  // v40-Q2 (C8-02): super-admin refund of a verified payment
+  const [refundTarget, setRefundTarget] =
+    useState<HydratedPaymentIntent | null>(null);
+  const [refundUtr, setRefundUtr] = useState('');
+  const [refundNotes, setRefundNotes] = useState('');
+  const [refundTouched, setRefundTouched] = useState(false);
+
   const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
   useModalLock(Boolean(previewProofUrl), () => setPreviewProofUrl(null));
 
@@ -431,6 +438,38 @@ export function PaymentVerificationQueue({
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Failed to reject payment intent.';
+      setAppStatus('error', msg);
+      notify('error', msg);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmRefund = async () => {
+    if (!refundTarget) return;
+    const utrClean = refundUtr.trim();
+    if (utrClean.length < 4) {
+      setRefundTouched(true);
+      return;
+    }
+    setBusyId(refundTarget.id);
+    setAppStatus('saving', `Refunding ${refundTarget.intent_code}...`);
+    try {
+      const { error } = await supabase.rpc('refund_payment_intent', {
+        p_intent_id: refundTarget.id,
+        p_refund_utr: utrClean,
+        p_notes: refundNotes.trim() || null,
+      });
+      if (error) throw new Error(error.message);
+      setAppStatus('success', `Refunded ${refundTarget.intent_code}`);
+      notify('success', `Refund recorded for ${refundTarget.intent_code} (ref ${utrClean}).`);
+      setRefundTarget(null);
+      setRefundUtr('');
+      setRefundNotes('');
+      emitBadgesRefresh('admin_payment_intent_refunded');
+      await loadPayments(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to refund payment.';
       setAppStatus('error', msg);
       notify('error', msg);
     } finally {
@@ -739,6 +778,24 @@ export function PaymentVerificationQueue({
                       </button>
                     </>
                   )}
+
+                  {item.status === 'succeeded' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      data-testid={`refund-payment-intent-${item.id}`}
+                      onClick={() => {
+                        setRefundTarget(item);
+                        setRefundUtr('');
+                        setRefundNotes('');
+                        setRefundTouched(false);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      <span>Refund</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -796,6 +853,73 @@ export function PaymentVerificationQueue({
               Enter a clear rejection reason (minimum 4 characters).
             </p>
           )}
+        </div>
+      </FormModal>
+
+      {/* v40-Q2 (C8-02): Refund Modal */}
+      <FormModal
+        isOpen={Boolean(refundTarget)}
+        title={`Refund Payment ${refundTarget?.intent_code || ''}`}
+        subtitle={
+          refundTarget
+            ? `₹${Number(refundTarget.amount_inr || 0).toLocaleString('en-IN')} • ${refundTarget.customer_email || refundTarget.customer_name} • Paid UTR ${refundTarget.upi_utr_ref || '—'}`
+            : undefined
+        }
+        isDirty={refundUtr.trim().length > 0 || refundNotes.trim().length > 0}
+        isValid={refundUtr.trim().length >= 4}
+        validationSummary={
+          refundTouched && refundUtr.trim().length < 4
+            ? ['Enter the UTR / reference of the refund you sent back to the customer.']
+            : undefined
+        }
+        onSubmitAttempt={() => setRefundTouched(true)}
+        submitLabel="Record Refund"
+        confirmSubmitVariant="danger"
+        isSubmitting={Boolean(refundTarget && busyId === refundTarget.id)}
+        onSubmit={handleConfirmRefund}
+        onClose={() => {
+          setRefundTarget(null);
+          setRefundUtr('');
+          setRefundNotes('');
+        }}
+        successToastMessage={false}
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-[var(--ps-text-muted)]">
+            Send the money back first (UPI / bank), then record its reference here. This marks the payment refunded and cancels the linked order or plan where supported.
+          </p>
+          <div className="space-y-1.5">
+            <label htmlFor="refund-utr-input" className="block text-xs font-bold text-[var(--ps-text)]">
+              Refund UTR / Reference *
+            </label>
+            <input
+              id="refund-utr-input"
+              data-testid="refund-utr-input"
+              value={refundUtr}
+              onChange={(e) => setRefundUtr(e.target.value)}
+              onBlur={() => setRefundTouched(true)}
+              placeholder="e.g. 412345678901"
+              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+            />
+            {refundTouched && refundUtr.trim().length < 4 && (
+              <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                Refund reference must be at least 4 characters.
+              </p>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="refund-notes-textarea" className="block text-xs font-bold text-[var(--ps-text)]">
+              Notes (optional)
+            </label>
+            <textarea
+              id="refund-notes-textarea"
+              rows={2}
+              value={refundNotes}
+              onChange={(e) => setRefundNotes(e.target.value)}
+              placeholder="e.g. Order cancelled by store — out of stock."
+              className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+            />
+          </div>
         </div>
       </FormModal>
 

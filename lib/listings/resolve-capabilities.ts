@@ -569,8 +569,15 @@ function checkPlanEntitlement(
     case 'bookings': {
       if (typeof ent.canAcceptBookings === 'boolean')
         return ent.canAcceptBookings;
+      // v40-Q2 (C7-02): booking-capable plans expose booking_slots /
+      // hotel_multi_room / restaurant_table_booking, not only table_bookings.
       return (
-        readBoolFlag(ent.bookings) === true || feat.table_bookings === true
+        readBoolFlag(ent.bookings) === true ||
+        readBoolFlag((ent as Record<string, unknown>).booking_slots) === true ||
+        feat.table_bookings === true ||
+        feat.booking_slots === true ||
+        feat.hotel_multi_room === true ||
+        feat.restaurant_table_booking === true
       );
     }
     case 'pick_n_drop': {

@@ -1925,7 +1925,7 @@ export function HubBulletinsAndReportsPanel({
                 supabase
                   .from('bulletin_reports')
                   .select(
-                    'id, bulletin_id, reporter_id, reason, details, status, created_at'
+                    'id, bulletin_id, reporter_id, reason, status, created_at'
                   )
                   .in('bulletin_id', bulletinIds)
                   .order('created_at', { ascending: false })

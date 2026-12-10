@@ -43,6 +43,10 @@ import type {
 } from '@/lib/commerce/types';
 import type { PropertyVisitRequest } from '@/lib/real-estate/types';
 import { OrderTrackerModal } from '@/components/pickndrop/OrderTrackerModal';
+import {
+  CustomerCancelOrderButton,
+  isCustomerCancellable,
+} from '@/components/discovery/CustomerCancelOrderButton';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import {
   ActivityPrintOrdersSection,
@@ -2237,6 +2241,14 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                             </span>
                           )}
 
+                          {isCustomerCancellable('food', order.kitchen_status, order.payment_status) && (
+                            <CustomerCancelOrderButton
+                              kind="food"
+                              orderId={order.id}
+                              orderCode={order.order_code}
+                              onCancelled={() => fetchAllActivityData()}
+                            />
+                          )}
                           <Link
                             href={`/listing/${encodeURIComponent(order.listing_id)}`}
                             className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
@@ -2413,6 +2425,14 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                             </span>
                           )}
 
+                          {isCustomerCancellable('shop', order.order_status, order.payment_status) && (
+                            <CustomerCancelOrderButton
+                              kind="shop"
+                              orderId={order.id}
+                              orderCode={order.order_code}
+                              onCancelled={() => fetchAllActivityData()}
+                            />
+                          )}
                           <Link
                             href={`/listing/${encodeURIComponent(order.listing_id)}`}
                             className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"

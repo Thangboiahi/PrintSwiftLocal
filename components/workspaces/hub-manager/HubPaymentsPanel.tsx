@@ -268,7 +268,7 @@ export function HubPaymentsPanel({
           supabase
             .from('merchant_settlements')
             .select(
-              'id, hub_id, listing_id, order_id, gross_amount_inr, platform_fee_inr, net_payout_inr, settlement_status, payout_utr_ref, settled_at, created_at'
+              'id, hub_id, listing_id, print_order_id, shop_order_id, restaurant_order_id, resource_booking_id, gross_amount_inr, platform_fee_inr, net_payable_inr, status, payout_reference, settled_at, created_at'
             )
             .eq('hub_id', hubId)
             .order('created_at', { ascending: false })
@@ -384,13 +384,16 @@ export function HubPaymentsPanel({
             id: String(s.id || ''),
             hub_id: typeof s.hub_id === 'string' ? s.hub_id : null,
             listing_id: lid || null,
-            order_id: typeof s.order_id === 'string' ? s.order_id : null,
+            order_id:
+              [s.shop_order_id, s.restaurant_order_id, s.print_order_id, s.resource_booking_id].find(
+                (v): v is string => typeof v === 'string'
+              ) ?? null,
             gross_amount_inr: Number(s.gross_amount_inr || 0),
             platform_fee_inr: Number(s.platform_fee_inr || 0),
-            net_payout_inr: Number(s.net_payout_inr || 0),
-            settlement_status: String(s.settlement_status || 'locked'),
+            net_payout_inr: Number(s.net_payable_inr || 0),
+            settlement_status: String(s.status || 'locked'),
             payout_utr_ref:
-              typeof s.payout_utr_ref === 'string' ? s.payout_utr_ref : null,
+              typeof s.payout_reference === 'string' ? s.payout_reference : null,
             settled_at:
               typeof s.settled_at === 'string' ? s.settled_at : null,
             created_at:

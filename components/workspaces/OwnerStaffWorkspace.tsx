@@ -1547,9 +1547,15 @@ export default function OwnerStaffWorkspace({
       accessibleListings[0]?.ownerId ||
       null
     : authUser?.id || effectiveOwnerId || null;
+  // v40-Q2 (C7-01): never key entitlements off a draft/archived listing when a
+  // live storefront exists; a draft add-on slot would lock every desk.
+  const primaryEntitlementListing =
+    accessibleListings.find(
+      (l) => l.status !== 'draft' && l.status !== 'archived'
+    ) || accessibleListings[0];
   const entitlementListingId = isStaffMode
-    ? activeStaffAssignment?.listingId || accessibleListings[0]?.id || null
-    : initialListingId || accessibleListings[0]?.id || null;
+    ? activeStaffAssignment?.listingId || primaryEntitlementListing?.id || null
+    : initialListingId || primaryEntitlementListing?.id || null;
 
   const { entitlements, can: canUseFeature } = useEffectiveEntitlements(
     entitlementOwnerId,
@@ -3424,6 +3430,7 @@ export default function OwnerStaffWorkspace({
           )}
           <OwnerCommerceManager
             isStaffMode={isStaffMode}
+            activeListingId={entitlementListingId || undefined}
             listings={accessibleListings.map((l) => ({
               id: l.id,
               title: l.title,

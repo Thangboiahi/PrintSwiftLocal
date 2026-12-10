@@ -353,15 +353,12 @@ export function AdvertiserWorkspace() {
       const commentsByBulletin = new Map<string, number>();
 
       if (bulletinIds.length > 0) {
+        // v40-Q2: bulletin_reactions / bulletin_comments tables do not exist yet;
+        // querying them produced two 404s per load. Counts stay 0 until they ship.
+        const emptyRows = { data: [] as Array<{ bulletin_id: string }> };
         const [reactRes, commentRes] = await Promise.allSettled([
-          supabase
-            .from('bulletin_reactions')
-            .select('bulletin_id')
-            .in('bulletin_id', bulletinIds),
-          supabase
-            .from('bulletin_comments')
-            .select('bulletin_id')
-            .in('bulletin_id', bulletinIds),
+          Promise.resolve(emptyRows),
+          Promise.resolve(emptyRows),
         ]);
         if (
           reactRes.status === 'fulfilled' &&
