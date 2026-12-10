@@ -454,3 +454,4 @@
   - `supabase/seed_demo_content.sql` — Demo seed script.
   - `supabase/functions/notify-owner/index.ts` — Supabase Edge Function (Twilio/mock SMS & WhatsApp webhook on listing status transitions).
 
+- [2026-12-10] v40q3: Merged the Inventory Vault (`Published: X/L`, `Vault: Y/2L`, filters, publish switch) and +/- stock steppers into the Shop desk (`OwnerCommerceManager`) and deleted the unmounted `MarketplaceCatalogueManager`. No SQL migration.

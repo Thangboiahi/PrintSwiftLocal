@@ -159,13 +159,6 @@ const ListingFeatureSwitchboardModal = dynamic(
     ),
   { ssr: false }
 );
-const MarketplaceCatalogueManager = dynamic(
-  () =>
-    import('@/components/workspaces/MarketplaceCatalogueManager').then(
-      (m) => m.MarketplaceCatalogueManager
-    ),
-  { ssr: false, loading: OwnerSubTabSkeleton }
-);
 const OwnerBulletinsPanel = dynamic(
   () =>
     import('@/components/workspaces/OwnerBulletinsPanel').then(

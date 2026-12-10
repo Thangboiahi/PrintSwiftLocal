@@ -144,7 +144,7 @@ How to read it:
 
 ### Open (found, not fixed)
 
-- **Inventory Vault is unreachable (product decision).** `MarketplaceCatalogueManager` has not been rendered since `851c4ca`; `OwnerStaffWorkspace` keeps a dead import. The Vault (published / vault save-as) and the staff +/- stock stepper exist only there. The steps now use Quick Stock and its In Stock / Out of Stock toggle.
+- ~~Inventory Vault is unreachable~~ — resolved in v40q3: the Vault and +/- steppers are on the Shop desk and `MarketplaceCatalogueManager` is deleted.
 - P2: a Shop Catalogue Starter subscriber sees the "Shop & Food Orders Desk Locked" card.
 - P2: the partner reject dialog and toast still say "Permanently Delete" / "removed", although v40q1 keeps the row.
 - P2: Pay-Per "Approve & Activate" has no confirmation step.

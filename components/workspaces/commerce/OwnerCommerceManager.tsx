@@ -18,6 +18,7 @@ import {
   Loader2,
   PauseCircle,
   PlayCircle,
+  Minus,
   Plus,
   QrCode,
   Receipt,
@@ -50,6 +51,11 @@ import {
   discardUploadedTempPaths,
   uploadQuickImageFile,
 } from '@/components/workspaces/shared/QuickImageUploadField';
+import { ModeSwitch } from '@/components/workspaces/shared/PndModeControls';
+import {
+  computeListingInventoryUsage,
+  isProductOutOfStock,
+} from '@/lib/marketplace/inventory';
 import { ItemRefundPolicyField } from '@/components/commerce/ItemRefundPolicyField';
 import { YouTubeUrlInputSection } from '@/components/media/YouTubeUrlInputSection';
 import { normalizeYouTubeUrl } from '@/lib/media/youtube';
@@ -127,7 +133,23 @@ interface MarketplaceStockRow {
   youtube_url?: string | null;
   payment_refund_policy?: string | null;
   use_custom_refund_policy?: boolean | null;
+  /** v28b Inventory Vault columns */
+  is_published?: boolean | null;
+  stock_quantity?: number | null;
+  track_inventory?: boolean | null;
+  paid_until?: string | null;
 }
+
+type StockFilter = 'all' | 'published' | 'vault' | 'low_stock';
+
+const STOCK_FILTERS: Array<{ id: StockFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'published', label: 'Published' },
+  { id: 'vault', label: 'Vault' },
+  { id: 'low_stock', label: 'Low Stock' },
+];
+
+const LOW_STOCK_THRESHOLD = 5;
 
 interface ShopProductDraft {
   id?: string;
@@ -334,6 +356,9 @@ export function OwnerCommerceManager({
   const [tableSearch, setTableSearch] = useState('');
   const [tableStatusFilter, setTableStatusFilter] = useState('all');
   const [stockSearch, setStockSearch] = useState('');
+  const [stockFilter, setStockFilter] = useState<StockFilter>('all');
+  const [publishLimit, setPublishLimit] = useState<number | null>(null);
+  const [stockLoadedAt, setStockLoadedAt] = useState(0);
 
   // Inline OTP verification inputs keyed by orderId
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
@@ -709,7 +734,7 @@ export function OwnerCommerceManager({
             : []
         );
       } else {
-        const [profRes, ordRes, prodRes] = await Promise.all([
+        const [profRes, ordRes, prodRes, usageRes] = await Promise.all([
           supabase
             .from('listing_shop_profiles')
             .select('*')
@@ -727,7 +752,17 @@ export function OwnerCommerceManager({
             .eq('listing_id', selectedListing.id)
             .order('sort_order', { ascending: true })
             .order('title', { ascending: true }),
+          supabase.rpc('get_listing_inventory_usage', {
+            p_listing_id: selectedListing.id,
+          }),
         ]);
+
+        const serverLimit = Number(
+          (usageRes.data as { publish_limit?: number } | null)?.publish_limit
+        );
+        setPublishLimit(
+          !usageRes.error && Number.isFinite(serverLimit) ? serverLimit : null
+        );
 
         const prof = profRes.data as ListingShopProfile | null;
         setShopProfile(prof);
@@ -777,6 +812,7 @@ export function OwnerCommerceManager({
             }))
           : [];
         setStockProducts(prods);
+        setStockLoadedAt(Date.now());
         const draftMap: Record<
           string,
           { unit_label: string; shop_category_tag: string }
@@ -1356,6 +1392,84 @@ export function OwnerCommerceManager({
     setBusyId(null);
   };
 
+  // Published = 1× plan limit, Vault (live + hidden) = 2× (DB trigger enforces both)
+  const inventoryUsage = useMemo(
+    () =>
+      computeListingInventoryUsage(
+        stockProducts,
+        publishLimit ??
+          (maxCatalogueItemsLimit < 0 ? 9999 : maxCatalogueItemsLimit),
+        stockLoadedAt
+      ),
+    [stockProducts, publishLimit, maxCatalogueItemsLimit, stockLoadedAt]
+  );
+  const isUnlimitedInventory = inventoryUsage.publishLimit >= 9999;
+  const canAddProduct =
+    maxCatalogueItemsLimit !== 0 && inventoryUsage.inventoryRemaining > 0;
+
+  const handleTogglePublish = async (prod: MarketplaceStockRow) => {
+    const next = !(prod.is_published !== false && prod.is_active !== false);
+    const hasActivePass = Boolean(
+      prod.paid_until && Date.parse(prod.paid_until) > stockLoadedAt
+    );
+    if (next && !hasActivePass && inventoryUsage.publishRemaining <= 0) {
+      setStatus(
+        'error',
+        `Publish limit reached (${inventoryUsage.publishedCount}/${inventoryUsage.publishLimit}). Unpublish another product first or upgrade your plan.`
+      );
+      return;
+    }
+    setBusyId(prod.id);
+    const { error } = await guardWrite(supabase
+      .from('marketplace_products')
+      .update({ is_published: next, is_active: true })
+      .eq('id', prod.id).select(), 'Marketplace products');
+    if (error) {
+      setStatus('error', error.message || 'Could not change publish state.');
+    } else {
+      setStockProducts((prev) =>
+        prev.map((p) =>
+          p.id === prod.id ? { ...p, is_published: next, is_active: true } : p
+        )
+      );
+      setStatus(
+        'success',
+        next ? `${prod.title} published` : `${prod.title} moved to Vault`
+      );
+    }
+    setBusyId(null);
+  };
+
+  const handleAdjustStock = async (prod: MarketplaceStockRow, delta: number) => {
+    const current = Math.max(0, Number(prod.stock_quantity ?? 0));
+    const next = Math.max(0, current + delta);
+    if (next === current) return;
+    setBusyId(prod.id);
+    const { error } = await guardWrite(supabase
+      .from('marketplace_products')
+      .update({ stock_quantity: next, track_inventory: true, in_stock: next > 0 })
+      .eq('id', prod.id).select(), 'Marketplace products');
+    if (error) {
+      setStatus('error', error.message || 'Stock update failed.');
+    } else {
+      setStockProducts((prev) =>
+        prev.map((p) =>
+          p.id === prod.id
+            ? {
+                ...p,
+                stock_quantity: next,
+                stock_count: next,
+                track_inventory: true,
+                in_stock: next > 0,
+              }
+            : p
+        )
+      );
+      setStatus('success', `${prod.title} stock: ${next}`);
+    }
+    setBusyId(null);
+  };
+
   const handleSaveShopProductMeta = async (productId: string) => {
     const draft = stockDrafts[productId];
     if (!draft) return;
@@ -1386,24 +1500,26 @@ export function OwnerCommerceManager({
       setStatus('error', 'Product name is required.');
       return;
     }
-    if (
-      !productDraft.id &&
-      maxCatalogueItemsLimit >= 0 &&
-      stockProducts.length >= maxCatalogueItemsLimit
-    ) {
+    if (!productDraft.id && !canAddProduct) {
       setStatus(
         'error',
-        `Catalogue quota reached (${maxCatalogueItemsLimit} products). Upgrade your plan or contact admin.`
+        'Inventory Vault is full for your plan. Delete a product or upgrade your plan.'
       );
       return;
     }
+    // New products go live while publish slots remain, otherwise into the Vault
+    const publishNew = inventoryUsage.publishRemaining > 0;
 
     const priceNum = Math.max(1, Number(productDraft.price) || 0);
     const ok = await confirm({
       title: productDraft.id ? 'Save Product Changes?' : 'Add Store Product?',
       description: `${productDraft.title.trim()} (${formatInr(priceNum)} / ${
         productDraft.unit_label.trim() || productDraft.unit
-      }) will be saved to your shop catalogue.`,
+      }) will be saved to ${
+        !productDraft.id && !publishNew
+          ? 'your Vault (publish limit reached)'
+          : 'your shop catalogue'
+      }.`,
       confirmLabel: productDraft.id ? 'Save Product' : 'Add Product',
     });
     if (!ok) return;
@@ -1471,8 +1587,8 @@ export function OwnerCommerceManager({
       const isMissingCol = (msg?: string) =>
         /column|schema cache|42703|PGRST204/i.test(String(msg || ''));
 
-      // v28b: inventory columns — a typed stock count means "track stock"; new
-      // products go live (the DB trigger enforces the 1× publish / 2× vault limits)
+      // v28b: inventory columns — a typed stock count means "track stock"
+      // (the DB trigger enforces the 1× publish / 2× vault limits)
       const typedStock =
         productDraft.stock_count.trim() !== ''
           ? Math.max(0, Math.floor(Number(productDraft.stock_count) || 0))
@@ -1481,7 +1597,7 @@ export function OwnerCommerceManager({
         ...extendedPayload,
         track_inventory: typedStock !== null,
         stock_quantity: typedStock ?? 0,
-        ...(productDraft.id ? {} : { is_published: true }),
+        ...(productDraft.id ? {} : { is_published: publishNew }),
       };
 
       if (productDraft.id) {
@@ -1797,13 +1913,28 @@ export function OwnerCommerceManager({
 
   const filteredStock = useMemo(() => {
     const q = stockSearch.trim().toLowerCase();
-    if (!q) return stockProducts;
-    return stockProducts.filter(
-      (p) =>
+    return stockProducts.filter((p) => {
+      const active = p.is_active !== false;
+      const published = active && p.is_published !== false;
+      if (stockFilter === 'published' && !published) return false;
+      if (stockFilter === 'vault' && (!active || published)) return false;
+      if (
+        stockFilter === 'low_stock' &&
+        !(
+          isProductOutOfStock(p) ||
+          (p.track_inventory === true &&
+            Number(p.stock_quantity ?? 0) <= LOW_STOCK_THRESHOLD)
+        )
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         p.title.toLowerCase().includes(q) ||
         (p.shop_category_tag || '').toLowerCase().includes(q)
-    );
-  }, [stockProducts, stockSearch]);
+      );
+    });
+  }, [stockProducts, stockSearch, stockFilter]);
 
   const listingSelectOptions = useMemo(
     () =>
@@ -3339,29 +3470,23 @@ export function OwnerCommerceManager({
                 searchPlaceholder="Search product or category tag…"
                 totalCount={stockProducts.length}
                 filteredCount={filteredStock.length}
-                hasActiveFilters={Boolean(stockSearch)}
-                onResetFilters={() => setStockSearch('')}
+                hasActiveFilters={Boolean(stockSearch) || stockFilter !== 'all'}
+                onResetFilters={() => {
+                  setStockSearch('');
+                  setStockFilter('all');
+                }}
                 actions={
                   !isStaffMode ? (
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)]">
-                        Quota: {stockProducts.length} /{' '}
-                        {maxCatalogueItemsLimit < 0
-                          ? 'Unlimited'
-                          : maxCatalogueItemsLimit}
-                      </span>
                       <button
                         type="button"
-                        disabled={
-                          maxCatalogueItemsLimit >= 0 &&
-                          stockProducts.length >= maxCatalogueItemsLimit
-                        }
+                        disabled={!canAddProduct}
                         onClick={() => {
                           setProductStagedFile(null);
                           setProductDraft(EMPTY_SHOP_PRODUCT_DRAFT);
                           setIsProductModalOpen(true);
                         }}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>Add Product</span>
@@ -3370,15 +3495,82 @@ export function OwnerCommerceManager({
                   ) : undefined
                 }
               />
+              <div
+                data-testid="inventory-quota-meters"
+                className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+              >
+                {[
+                  {
+                    key: 'pub',
+                    label: 'Published',
+                    value: inventoryUsage.publishedCount,
+                    max: inventoryUsage.publishLimit,
+                    bar:
+                      inventoryUsage.publishRemaining <= 0
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500',
+                  },
+                  {
+                    key: 'inv',
+                    label: 'Vault',
+                    value: inventoryUsage.inventoryCount,
+                    max: inventoryUsage.inventoryLimit,
+                    bar:
+                      inventoryUsage.inventoryRemaining <= 0
+                        ? 'bg-rose-500'
+                        : 'bg-sky-500',
+                  },
+                ].map((m) => (
+                  <div
+                    key={m.key}
+                    data-testid={`inventory-meter-${m.key}`}
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5"
+                  >
+                    <div className="text-[11px] font-bold tabular-nums text-[var(--ps-text)]">
+                      {m.label}: {m.value}/{isUnlimitedInventory ? '∞' : m.max}
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ps-surface-alt)]">
+                      <div
+                        className={`h-full rounded-full ${m.bar}`}
+                        style={{
+                          width: `${isUnlimitedInventory || m.max <= 0 ? 0 : Math.min(100, (m.value / m.max) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                role="group"
+                aria-label="Filter products"
+              >
+                {STOCK_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={stockFilter === f.id}
+                    onClick={() => setStockFilter(f.id)}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-xl border px-3 text-xs font-semibold cursor-pointer ${
+                      stockFilter === f.id
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
               <ResponsiveTableScroll>
-                <table className="w-full min-w-[700px] text-left text-xs">
+                <table className="w-full min-w-[820px] text-left text-xs">
                   <thead>
                     <tr className="border-b border-[var(--ps-border)] text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                       <th className="py-2 pr-3">Product</th>
                       <th className="py-2 pr-3">Price</th>
                       <th className="py-2 pr-3">Unit Label</th>
                       <th className="py-2 pr-3">Category Tag</th>
-                      <th className="py-2 pr-3">Stock (1-Tap)</th>
+                      <th className="py-2 pr-3">Published</th>
+                      <th className="py-2 pr-3">Stock</th>
                       <th className="py-2 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -3386,10 +3578,12 @@ export function OwnerCommerceManager({
                     {filteredStock.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={7}
                           className="py-8 text-center text-xs text-[var(--ps-text-muted)]"
                         >
-                          No products listed under this storefront yet. Click &ldquo;Add Product&rdquo; above to add catalogue items.
+                          {stockProducts.length === 0
+                            ? 'No products listed under this storefront yet. Click “Add Product” above to add catalogue items.'
+                            : 'No products match this filter.'}
                         </td>
                       </tr>
                     ) : (
@@ -3463,18 +3657,84 @@ export function OwnerCommerceManager({
                               />
                             </td>
                             <td className="py-2.5 pr-3">
-                              <button
-                                type="button"
-                                disabled={busyId === prod.id}
-                                onClick={() => void handleToggleShopStock(prod)}
-                                className={`inline-flex h-7 items-center rounded-lg px-2.5 text-[11px] font-bold cursor-pointer ${
-                                  prod.in_stock
-                                    ? 'border border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                                    : 'border border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                                }`}
-                              >
-                                {prod.in_stock ? 'In Stock' : 'Out of Stock'}
-                              </button>
+                              <div className="flex items-center gap-1">
+                                <ModeSwitch
+                                  checked={
+                                    prod.is_published !== false &&
+                                    prod.is_active !== false
+                                  }
+                                  disabled={busyId === prod.id}
+                                  onChange={() => void handleTogglePublish(prod)}
+                                  label={
+                                    prod.is_published !== false &&
+                                    prod.is_active !== false
+                                      ? `Unpublish ${prod.title}`
+                                      : `Publish ${prod.title}`
+                                  }
+                                  testId={`marketplace-publish-toggle-${prod.id}`}
+                                />
+                                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                                  {prod.is_published !== false &&
+                                  prod.is_active !== false
+                                    ? 'Live'
+                                    : 'Vault'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              {prod.track_inventory === true ? (
+                                <div
+                                  className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]"
+                                  data-testid={`marketplace-stock-stepper-${prod.id}`}
+                                >
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      busyId === prod.id ||
+                                      Number(prod.stock_quantity ?? 0) <= 0
+                                    }
+                                    onClick={() => void handleAdjustStock(prod, -1)}
+                                    aria-label={`Decrease stock of ${prod.title}`}
+                                    className="inline-flex h-11 w-11 items-center justify-center text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <Minus className="h-3.5 w-3.5" />
+                                  </button>
+                                  <span
+                                    className={`min-w-[2.5rem] text-center font-mono text-xs font-bold tabular-nums ${
+                                      Number(prod.stock_quantity ?? 0) <= 0
+                                        ? 'text-rose-600 dark:text-rose-300'
+                                        : Number(prod.stock_quantity ?? 0) <=
+                                            LOW_STOCK_THRESHOLD
+                                          ? 'text-amber-700 dark:text-amber-300'
+                                          : 'text-[var(--ps-text)]'
+                                    }`}
+                                  >
+                                    {Number(prod.stock_quantity ?? 0)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={busyId === prod.id}
+                                    onClick={() => void handleAdjustStock(prod, 1)}
+                                    aria-label={`Increase stock of ${prod.title}`}
+                                    className="inline-flex h-11 w-11 items-center justify-center text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyId === prod.id}
+                                  onClick={() => void handleToggleShopStock(prod)}
+                                  className={`inline-flex min-h-[44px] items-center rounded-xl px-2.5 text-[11px] font-bold cursor-pointer ${
+                                    prod.in_stock
+                                      ? 'border border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                      : 'border border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                                  }`}
+                                >
+                                  {prod.in_stock ? 'In Stock' : 'Out of Stock'}
+                                </button>
+                              )}
                             </td>
                             <td className="py-2.5 text-right">
                               <div className="inline-flex items-center justify-end gap-1.5">

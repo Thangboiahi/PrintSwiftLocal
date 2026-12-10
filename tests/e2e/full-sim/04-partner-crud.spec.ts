@@ -1,4 +1,4 @@
-import { test, type Browser } from '@playwright/test';
+import { expect, test, type Browser } from '@playwright/test';
 import { RUN_TAG } from './helpers/env';
 import { actorFor, openAdminSection, openHubPanel, superadminActor } from './helpers/flows';
 import { finding, flow, pushState, readState, step, userId, writeState } from './helpers/ledger';
@@ -644,6 +644,21 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
       if (locked) finding(CH, 'P2', 'Shop desk shows "Orders Desk Locked" to a Shop Catalogue Starter subscriber', 'lock-card-shop-kitchen visible for owner.shop although the plan has shop_basket_checkout=true', { file: 'components/workspaces/OwnerStaffWorkspace.tsx (canShopKitchen uses accessibleListings[0] entitlements)' });
       if (!ok) throw new Error(`total=${prods.length} tracked=${tracked}`);
       writeState({ shopProductIds: prods.map((p) => p.id) });
+
+      // Inventory Vault: meters, filter tabs and the publish switch round-trip
+      const pubMeter = a.page.getByTestId('inventory-meter-pub');
+      await expect(pubMeter).toContainText(/Published: 3\//);
+      await expect(a.page.getByTestId('inventory-meter-inv')).toContainText(/Vault: 3\//);
+      const honey = prods.find((p) => p.title.includes('Hill Honey'))!;
+      const toggle = a.page.getByTestId(`marketplace-publish-toggle-${honey.id}`);
+      await toggle.click();
+      await expect(pubMeter).toContainText(/Published: 2\//);
+      await a.page.getByRole('button', { name: /^Vault$/ }).click();
+      await expect(a.page.getByRole('row').filter({ hasText: honey.title })).toBeVisible();
+      await expect(a.page.getByRole('row').filter({ hasText: 'Black Rice' })).toHaveCount(0);
+      await shot(a.page, '04_shop_vault');
+      await toggle.click();
+      await expect(pubMeter).toContainText(/Published: 3\//);
       return `lockCard=${locked}`;
     });
   });
