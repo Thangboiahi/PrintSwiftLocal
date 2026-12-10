@@ -105,14 +105,22 @@ export function getFreshnessState(
 }
 
 /**
+ * Manipur / Churachandpur Land Area Conversion Constants:
+ * - 1 Sangam = 0.25 Pari = 0.625 Acre = 62.5 Points = 27,225 sq.ft = 2,529.285264 m²
+ * - 1 Acre = 43,560 sq.ft = 1.6 Sangam
+ */
+export const SQFT_PER_SANGAM = 27225;
+export const SQM_PER_SANGAM = 2529.285264;
+
+/**
  * Formats Manipur / Churachandpur plot area in Sangam + sq.ft / Acre:
- * - 1 Sangam = 3,872 sq.ft (0.0889 Acre)
- * - 1 Acre = 43,560 sq.ft (11.25 Sangam)
+ * - 1 Sangam = 0.25 Pari = 0.625 Acre = 62.5 Points = 27,225 sq.ft = 2,529.285264 m²
+ * - 1 Acre = 43,560 sq.ft (1.6 Sangam)
  */
 export function formatSangamArea(areaSqft: number): string {
   const sqft = Number.isFinite(areaSqft) ? Math.max(0, Math.round(areaSqft)) : 0;
   if (sqft <= 0) return '';
-  const sangam = sqft / 3872;
+  const sangam = sqft / SQFT_PER_SANGAM;
   const acres = sqft / 43560;
   if (acres >= 1) {
     return `${sangam.toFixed(2)} Sangam (${acres.toFixed(2)} Acre · ${sqft.toLocaleString('en-IN')} sq.ft)`;

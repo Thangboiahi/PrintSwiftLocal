@@ -1,6 +1,7 @@
 'use client';
 
 import * as turf from '@turf/turf';
+import { SQFT_PER_SANGAM } from '@/lib/real-estate/helpers';
 import type { LatLngPoint } from '@/lib/types';
 
 export const CHURACHANDPUR_FALLBACK_CENTER: LatLngPoint = {
@@ -196,7 +197,7 @@ export function computePolygonGeometry(
     const areaSqm = Number(turf.area(poly).toFixed(2));
     const areaSqft = areaSqm > 0 ? Math.round(areaSqm * 10.7639104) : 0;
     const areaAcres = Number((areaSqft / 43560).toFixed(4));
-    const areaSangam = Number((areaSqft / 2722.5).toFixed(2));
+    const areaSangam = Number((areaSqft / SQFT_PER_SANGAM).toFixed(2));
     const perimeterMeters = Number(
       (turf.length(turf.lineString(ring), { units: 'kilometers' }) * 1000).toFixed(1)
     );

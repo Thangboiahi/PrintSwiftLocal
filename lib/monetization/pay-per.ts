@@ -1,6 +1,7 @@
 'use client';
 
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { SQFT_PER_SANGAM } from '@/lib/real-estate/helpers';
 import {
   fetchEffectiveEntitlements,
   type EffectiveEntitlementsSnapshot,
@@ -157,11 +158,11 @@ export interface OwnerQuotaEvaluation {
  * Manipur / Churachandpur Land Area Conversion Constants:
  * - 1 sq.m (sqm)   = 10.7639104 sq.ft
  * - 1 acre         = 43,560 sq.ft
- * - 1 sangam       = 0.625 acre = 27,225 sq.ft
+ * - 1 sangam       = 0.25 pari = 0.625 acre = 62.5 points = 27,225 sq.ft
  */
 export const SQFT_PER_SQM = 10.7639104;
 export const SQFT_PER_ACRE = 43560;
-export const SQFT_PER_SANGAM = 27225;
+export { SQFT_PER_SANGAM };
 
 export const PAY_PER_AREA_UNIT_LABELS: Record<PayPerAreaUnit, string> = {
   sqft: 'sq.ft (Square Feet)',

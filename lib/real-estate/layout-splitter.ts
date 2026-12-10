@@ -1,5 +1,6 @@
 import * as turf from '@turf/turf';
 import type { Feature, MultiPolygon, Polygon } from 'geojson';
+import { SQFT_PER_SANGAM } from '@/lib/real-estate/helpers';
 import type { LatLngPoint } from '@/lib/types';
 
 /**
@@ -22,8 +23,8 @@ export const SPLITTER_MIN_COLS = 2;
 export const SPLITTER_MAX_COLS = 10;
 export const SPLITTER_MAX_LANE_FT = 40;
 export const SQFT_PER_SQM = 10.7639104;
-/** Same Sangam factor as the precision boundary editor (`computePolygonGeometry`). */
-export const SQFT_PER_SANGAM_LAYOUT = 2722.5;
+/** Same canonical Manipur Sangam factor as `lib/real-estate/helpers.ts` (`27,225 sq.ft`). */
+export const SQFT_PER_SANGAM_LAYOUT = SQFT_PER_SANGAM;
 const FT_PER_M = 3.28084;
 const M_PER_DEG_LAT = 110540;
 const M_PER_DEG_LNG_EQ = 111320;
