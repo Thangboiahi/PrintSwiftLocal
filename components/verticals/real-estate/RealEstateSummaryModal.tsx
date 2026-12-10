@@ -37,6 +37,7 @@ import {
   topNearbyByGroup,
 } from '@/lib/real-estate/nearby';
 import { useNearbyEssentials } from './useNearbyEssentials';
+import { LayoutPlotSwitcherChip } from './LayoutPlotSwitcherChip';
 import { toUniversalActionTarget } from '@/lib/discovery/listing-actions';
 
 export interface RealEstateSummaryModalProps {
@@ -399,6 +400,10 @@ export function RealEstateSummaryModal({
                 </div>
               ))}
             </div>
+          )}
+
+          {layoutId && (
+            <LayoutPlotSwitcherChip listingId={listing.id} layoutId={layoutId} onNavigate={() => onClose()} />
           )}
 
           {layoutInfo && layoutInfo.siblings > 0 && (

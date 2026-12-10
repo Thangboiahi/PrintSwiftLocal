@@ -122,7 +122,8 @@ export function buildExploreRoute(params?: ExploreFilterParams): string {
     search.set('lng', String(params.lng));
   }
   if (typeof params.zoom === 'number' && Number.isFinite(params.zoom)) {
-    search.set('zoom', String(Math.round(params.zoom)));
+    // Preserve fractional zoom (e.g. 17.5) for parcel-level deep links.
+    search.set('zoom', String(Math.round(params.zoom * 10) / 10));
   }
   if (params.locality && params.locality.trim()) {
     search.set('locality', params.locality.trim());

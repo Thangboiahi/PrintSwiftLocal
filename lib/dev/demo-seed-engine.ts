@@ -896,6 +896,44 @@ async function ensureActiveSubscription(
   return created.id;
 }
 
+/** EWKT for the PostGIS `listings.location` geometry column (SRID 4326, lng/lat order). */
+function toEwktPoint(lat: number, lng: number): string | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return `SRID=4326;POINT(${lng} ${lat})`;
+}
+
+type CanonicalCategory = { id: string; rootKey: string; label: string };
+const canonicalCategoryCache = new Map<string, CanonicalCategory | null>();
+
+/** Resolve an official taxonomy node by slug → `{ id, root_key, display_name }` (cached per run). */
+async function resolveCanonicalCategory(
+  supabaseAdmin: SupabaseClient,
+  slug: string,
+  warnings: string[]
+): Promise<CanonicalCategory | null> {
+  if (canonicalCategoryCache.has(slug)) return canonicalCategoryCache.get(slug) ?? null;
+  const { data, error } = await supabaseAdmin
+    .from('categories')
+    .select('id, root_key, display_name, name')
+    .eq('slug', slug)
+    .eq('is_active', true)
+    .order('depth', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const row = data as
+    | { id: string; root_key: string | null; display_name: string | null; name: string | null }
+    | null;
+  const resolved: CanonicalCategory | null =
+    !error && row?.id && row.root_key
+      ? { id: row.id, rootKey: row.root_key, label: row.display_name || row.name || slug }
+      : null;
+  if (!resolved) {
+    warnings.push(`Canonical category "${slug}" not found; falling back to legacy category text.`);
+  }
+  canonicalCategoryCache.set(slug, resolved);
+  return resolved;
+}
+
 async function upsertListingByTitle(
   supabaseAdmin: SupabaseClient,
   params: {
@@ -932,9 +970,14 @@ async function upsertListingByTitle(
     realEstateDetails?: Record<string, unknown> | null;
     featureConfig?: Record<string, unknown>;
     customTags?: string[];
+    /** Canonical L1/L2/L3 taxonomy slug (e.g. `plots_land_sale`); resolved to `category_id`. */
+    categorySlug?: string;
   },
   warnings: string[]
 ): Promise<string> {
+  const resolvedCategory = params.categorySlug
+    ? await resolveCanonicalCategory(supabaseAdmin, params.categorySlug, warnings)
+    : null;
   const { data: existing } = await supabaseAdmin
     .from('listings')
     .select('id')
@@ -954,13 +997,15 @@ async function upsertListingByTitle(
     whatsapp: params.ownerPhone,
     hub_id: params.hubId,
     title: params.title,
-    category: params.category,
+    category: resolvedCategory?.label ?? params.category,
     subcategory: params.subcategory,
-    listing_vertical: params.listingVertical,
-    root_key: params.rootKey,
+    listing_vertical: resolvedCategory?.rootKey ?? params.listingVertical,
+    root_key: resolvedCategory?.rootKey ?? params.rootKey,
+    ...(resolvedCategory ? { category_id: resolvedCategory.id } : {}),
     locality: params.locality,
     address: params.address,
-    location: params.address,
+    // PostGIS geometry column: EWKT point (lng lat order), never free-text address
+    location: toEwktPoint(params.lat, params.lng),
     lat: params.lat,
     lng: params.lng,
     coordinates: { lat: params.lat, lng: params.lng },
@@ -2447,7 +2492,9 @@ export async function runV40CompleteDemoSeed(
         ownerPhone: spec.phone,
         hubId,
         title: 'Bible Hill Patta Realty',
-        category: 'Real Estate',
+        // Agency storefront stays in the `general` vertical (no category_id); label it with
+        // the canonical L1 display name instead of a hardcoded legacy string.
+        category: 'Real Estate & Land Plots',
         subcategory: 'Property Agency',
         listingVertical: 'general',
         rootKey: 'general',
@@ -2496,7 +2543,8 @@ export async function runV40CompleteDemoSeed(
         ownerPhone: spec.phone,
         hubId,
         title: 'Bible Hill Corner Patta Plot (17,462 sq.ft)',
-        category: 'Real Estate',
+        category: 'Plots & Land for Sale',
+        categorySlug: 'plots_land_sale',
         subcategory: 'Residential Land / Plot',
         listingVertical: 'real_estate',
         rootKey: 'real_estate',
@@ -2550,7 +2598,8 @@ export async function runV40CompleteDemoSeed(
         ownerPhone: spec.phone,
         hubId,
         title: 'Tuibong 3BHK Family House for Rent',
-        category: 'Real Estate',
+        category: 'Houses & Flats for Rent',
+        categorySlug: 'houses_apartments_rent',
         subcategory: 'House for Rent',
         listingVertical: 'real_estate',
         rootKey: 'real_estate',

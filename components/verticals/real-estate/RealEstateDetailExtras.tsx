@@ -34,6 +34,7 @@ import {
 import type { ListingRealEstateProfile } from '@/lib/real-estate/types';
 import type { LatLngPoint } from '@/lib/types';
 import { useNearbyEssentials } from './useNearbyEssentials';
+import { LayoutPlotSwitcherChip } from './LayoutPlotSwitcherChip';
 
 const RealEstatePlotSatelliteMap = dynamic(
   () =>
@@ -181,6 +182,9 @@ export function RealEstateDetailExtras({
 
   return (
     <div className="space-y-4" data-testid="re-detail-extras">
+      {/* v40s: Plot #N of M in [Layout] switcher */}
+      {layoutId && <LayoutPlotSwitcherChip listingId={listingId} layoutId={layoutId} />}
+
       {/* Hero: 360° Tour / Satellite Plot Map */}
       <div className="space-y-2">
         <div role="tablist" aria-label="Property views" className="flex gap-1.5">

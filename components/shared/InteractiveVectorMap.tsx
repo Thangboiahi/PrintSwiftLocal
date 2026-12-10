@@ -57,6 +57,7 @@ import {
   extractExactRealEstatePolygon,
   SHOW_POLYGON_ZOOM,
 } from '@/components/discovery/RealEstateZoomPolygonsLayer';
+import { DEEP_LINK_ZOOM_MAX, DEEP_LINK_ZOOM_MIN } from '@/lib/maps/deep-link-zoom';
 
 const CATEGORY_COLORS: Record<
   ListingCategory,
@@ -181,7 +182,11 @@ export function InteractiveVectorMap({
   const [isDragging, setIsDragging] = useState(false);
 
   const center = controlledCenter || internalCenter;
-  const zoom = controlledZoom || internalZoom;
+  // v40s: honour fractional deep-link zoom (`/explore?zoom=17.5`) within the 10–21 range.
+  const zoom = Math.max(
+    DEEP_LINK_ZOOM_MIN,
+    Math.min(DEEP_LINK_ZOOM_MAX, controlledZoom || internalZoom)
+  );
 
   const dragStartRef = useRef<{
     x: number;
@@ -1412,7 +1417,7 @@ export function InteractiveVectorMap({
             onClick={() =>
               updateCamera(
                 center,
-                Math.min(18, Number((zoom + 0.6).toFixed(1)))
+                Math.min(DEEP_LINK_ZOOM_MAX, Number((zoom + 0.6).toFixed(1)))
               )
             }
             aria-label="Zoom in map"
@@ -1425,7 +1430,7 @@ export function InteractiveVectorMap({
             onClick={() =>
               updateCamera(
                 center,
-                Math.max(11, Number((zoom - 0.6).toFixed(1)))
+                Math.max(DEEP_LINK_ZOOM_MIN, Number((zoom - 0.6).toFixed(1)))
               )
             }
             aria-label="Zoom out map"

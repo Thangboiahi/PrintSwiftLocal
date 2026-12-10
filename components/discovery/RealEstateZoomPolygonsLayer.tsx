@@ -25,6 +25,17 @@ export const EDGE_LABEL_ZOOM = 17;
 /** v40r: Privacy halo radius (m) for listings with show_exact_pin === false. */
 export const PRIVACY_HALO_RADIUS_M = 140;
 
+/** v40s: sibling-plot styling (by availability) when a layout plot is selected. */
+const SIBLING_STYLE: Record<
+  string,
+  { stroke: string; satStroke: string; fill: string; fillOpacity: number; strokeOpacity: number }
+> = {
+  available: { stroke: '#10b981', satStroke: '#FFFFFF', fill: '#10b981', fillOpacity: 0.2, strokeOpacity: 0.98 },
+  under_offer: { stroke: '#f59e0b', satStroke: '#fbbf24', fill: '#f59e0b', fillOpacity: 0.24, strokeOpacity: 0.95 },
+  sold_rented: { stroke: '#94a3b8', satStroke: '#cbd5e1', fill: '#475569', fillOpacity: 0.32, strokeOpacity: 0.6 },
+  paused: { stroke: '#94a3b8', satStroke: '#cbd5e1', fill: '#475569', fillOpacity: 0.32, strokeOpacity: 0.6 },
+};
+
 function buildEdgeLabelIcon(text: string): { url: string; width: number; height: number } {
   const width = Math.max(44, Math.round(text.length * 6.6 + 14));
   const height = 20;
@@ -412,6 +423,8 @@ export function RealEstateZoomPolygonsLayer({
       areaText: string;
       isBoosted: boolean;
       isPattaVerified: boolean;
+      layoutId: string | null;
+      availability: string;
     }> = [];
 
     for (const listing of listings) {
@@ -445,19 +458,47 @@ export function RealEstateZoomPolygonsLayer({
         isPattaVerified: Boolean(
           summary.patta_verified || summary.site_verified
         ),
+        layoutId:
+          typeof summary.layout_id === 'string' && summary.layout_id ? summary.layout_id : null,
+        availability:
+          typeof summary.availability_status === 'string' ? summary.availability_status : 'available',
       });
     }
     return out;
   }, [listings, areaUnit]);
 
-  // Below the zoom threshold only the CURRENTLY SELECTED plot is drawn, so its
-  // boundary appears immediately on selection; other plots keep the threshold.
+  // v40s: selecting a plot inside a Master Layout highlights its sibling plots.
+  const selectedLayoutId = useMemo(
+    () => polygonEntries.find((e) => e.listing.id === selectedListingId)?.layoutId ?? null,
+    [polygonEntries, selectedListingId]
+  );
+
+  // Expose the highlighted-sibling count on the map element (QA / e2e hook; no UI).
+  const selectedLayoutSiblingCount = useMemo(
+    () =>
+      selectedLayoutId === null
+        ? 0
+        : polygonEntries.filter((e) => e.layoutId === selectedLayoutId && e.listing.id !== selectedListingId).length,
+    [polygonEntries, selectedLayoutId, selectedListingId]
+  );
+  useEffect(() => {
+    const el = map?.getDiv?.();
+    if (!el) return;
+    el.setAttribute('data-layout-sibling-count', String(selectedLayoutSiblingCount));
+  }, [map, selectedLayoutSiblingCount]);
+
+  // Below the zoom threshold only the CURRENTLY SELECTED plot (plus its layout
+  // siblings) is drawn, so boundaries appear immediately on selection.
   const visibleEntries = useMemo(
     () =>
       polygonsVisible
         ? polygonEntries
-        : polygonEntries.filter((entry) => entry.listing.id === selectedListingId),
-    [polygonsVisible, polygonEntries, selectedListingId]
+        : polygonEntries.filter(
+            (entry) =>
+              entry.listing.id === selectedListingId ||
+              (selectedLayoutId !== null && entry.layoutId === selectedLayoutId)
+          ),
+    [polygonsVisible, polygonEntries, selectedListingId, selectedLayoutId]
   );
 
   // Sync actively drawn polygon IDs to parent so duplicate standard point markers are suppressed
@@ -509,22 +550,40 @@ export function RealEstateZoomPolygonsLayer({
     for (const entry of visibleEntries) {
       const isSelected = entry.listing.id === selectedListingId;
       const isHovered = entry.listing.id === hoveredListingId;
+      const sibling =
+        !isSelected && selectedLayoutId !== null && entry.layoutId === selectedLayoutId
+          ? SIBLING_STYLE[entry.availability] || SIBLING_STYLE.available
+          : null;
       // v40r: On satellite/hybrid imagery plots use crisp white borders with an 8% tint;
       // selected / hovered thicken to 3px with a 22% fill.
-      const strokeColor = isSatelliteView
-        ? '#FFFFFF'
-        : isSelected || entry.isBoosted
-          ? '#f59e0b'
-          : '#7c3aed';
-      const fillColor = isSatelliteView ? '#FFFFFF' : isSelected ? '#f59e0b' : '#7c3aed';
-      const targetFill = isSatelliteView
-        ? isSelected || isHovered
-          ? 0.22
-          : 0.08
-        : isSelected || isHovered
-          ? 0.34
-          : 0.2;
-      const targetStroke = 0.95;
+      // v40s: layout siblings of the selected plot: Available white/emerald,
+      // Under Offer amber, Sold muted grey.
+      const strokeColor = sibling
+        ? isSatelliteView
+          ? sibling.satStroke
+          : sibling.stroke
+        : isSatelliteView
+          ? '#FFFFFF'
+          : isSelected || entry.isBoosted
+            ? '#f59e0b'
+            : '#7c3aed';
+      const fillColor = sibling
+        ? sibling.fill
+        : isSatelliteView
+          ? '#FFFFFF'
+          : isSelected
+            ? '#f59e0b'
+            : '#7c3aed';
+      const targetFill = sibling
+        ? sibling.fillOpacity
+        : isSatelliteView
+          ? isSelected || isHovered
+            ? 0.22
+            : 0.08
+          : isSelected || isHovered
+            ? 0.34
+            : 0.2;
+      const targetStroke = sibling ? sibling.strokeOpacity : 0.95;
 
       const poly = new google.maps.Polygon({
         paths: entry.ring,
@@ -581,6 +640,7 @@ export function RealEstateZoomPolygonsLayer({
     onSelectListing,
     onHoverListing,
     isSatelliteView,
+    selectedLayoutId,
   ]);
 
   // v40r: Edge-dimension labels for the selected exact plot at zoom >= 17

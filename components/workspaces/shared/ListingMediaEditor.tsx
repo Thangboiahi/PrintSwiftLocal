@@ -163,7 +163,8 @@ function readImageDimensions(
   });
 }
 
-async function compressFileDirect(
+/** WebP canvas-resize a picked image into a staged (not yet uploaded) media item. */
+export async function compressFileDirect(
   file: File,
   maxWidth: number,
   maxHeight: number,

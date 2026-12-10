@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {
   AlertTriangle,
   Archive,
@@ -50,6 +51,16 @@ import {
 } from '@/lib/taxonomy/categories';
 import { deriveListingPriceLabel } from '@/lib/utils/share';
 import type { Listing } from '@/lib/types';
+
+// v40s: Layouts / Colonies manager + splitter stay in their own owner-only chunks.
+const PropertyLayoutsManager = dynamic(
+  () => import('@/components/workspaces/owner/PropertyLayoutsManager').then((m) => m.PropertyLayoutsManager),
+  { ssr: false, loading: () => <div className="dd-shimmer h-32 w-full rounded-2xl" /> }
+);
+const PropertyLayoutSplitterModal = dynamic(
+  () => import('@/components/workspaces/owner/PropertyLayoutSplitterModal').then((m) => m.PropertyLayoutSplitterModal),
+  { ssr: false }
+);
 
 export interface OwnerListingsPortfolioPanelProps {
   listings: Listing[];
@@ -287,6 +298,33 @@ export function OwnerListingsPortfolioPanel({
   const [portfolioTab, setPortfolioTab] = useState<'businesses' | 'properties'>(
     'businesses'
   );
+  const [propertyView, setPropertyView] = useState<'all' | 'layouts'>('all');
+  const [layoutCount, setLayoutCount] = useState<number | null>(null);
+  const [splitterOpen, setSplitterOpen] = useState(false);
+  const [layoutsRefreshKey, setLayoutsRefreshKey] = useState(0);
+  const showLayoutsView = portfolioTab === 'properties' && propertyView === 'layouts' && !isStaffMode;
+
+  // v40s: cheap head-count so the switcher shows "Layouts / Colonies (N)" before the manager loads.
+  useEffect(() => {
+    if (portfolioTab !== 'properties' || isStaffMode || !isSupabaseConfigured()) return;
+    let active = true;
+    (async () => {
+      const { data: auth } = await supabase.auth.getUser();
+      const uid = auth.user?.id;
+      if (!uid) return;
+      const { count } = await supabase
+        .from('property_layouts')
+        .select('id', { count: 'exact', head: true })
+        .eq('owner_id', uid)
+        .eq('is_active', true);
+      if (active && typeof count === 'number') setLayoutCount(count);
+    })().catch(() => {
+      // optional badge
+    });
+    return () => {
+      active = false;
+    };
+  }, [portfolioTab, isStaffMode, layoutsRefreshKey]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [rootFilter, setRootFilter] = useState<string>('all');
@@ -990,6 +1028,46 @@ export function OwnerListingsPortfolioPanel({
           </button>
         </div>
 
+        {/* v40s: All Properties | Layouts / Colonies switcher + Split Plot Layout CTA */}
+        {portfolioTab === 'properties' && !isStaffMode && (
+          <div className="flex flex-wrap items-center gap-2" data-testid="property-view-switcher">
+            <div role="tablist" aria-label="Property view" className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={propertyView === 'all'}
+                onClick={() => setPropertyView('all')}
+                data-testid="property-view-all"
+                className={`min-h-[44px] rounded-lg px-3 text-xs font-bold transition-colors ${
+                  propertyView === 'all' ? 'bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs' : 'text-[var(--ps-text-muted)]'
+                }`}
+              >
+                All Properties
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={propertyView === 'layouts'}
+                onClick={() => setPropertyView('layouts')}
+                data-testid="property-view-layouts"
+                className={`min-h-[44px] rounded-lg px-3 text-xs font-bold transition-colors ${
+                  propertyView === 'layouts' ? 'bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs' : 'text-[var(--ps-text-muted)]'
+                }`}
+              >
+                Layouts / Colonies{layoutCount !== null ? ` (${layoutCount})` : ''}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSplitterOpen(true)}
+              data-testid="open-layout-splitter"
+              className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-500/10 px-3.5 text-xs font-bold text-emerald-700 dark:text-emerald-300"
+            >
+              <Plus className="h-4 w-4" /> Split Plot Layout
+            </button>
+          </div>
+        )}
+
         {/* Search Input */}
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]" />
@@ -1063,7 +1141,14 @@ export function OwnerListingsPortfolioPanel({
       </div>
 
       {/* Loading Skeletons (.dd-shimmer) */}
-      {isLoading ? (
+      {showLayoutsView ? (
+        <PropertyLayoutsManager
+          refreshKey={layoutsRefreshKey}
+          onCountChange={setLayoutCount}
+          onCreateLayout={() => setSplitterOpen(true)}
+          onChanged={() => void onRefresh?.()}
+        />
+      ) : isLoading ? (
         <div className="space-y-3" aria-busy="true" aria-label="Loading listings">
           {[1, 2, 3].map((idx) => (
             <div
@@ -1935,6 +2020,18 @@ export function OwnerListingsPortfolioPanel({
             })}
           </div>
         </>
+      )}
+
+      {!isStaffMode && splitterOpen && (
+        <PropertyLayoutSplitterModal
+          isOpen={splitterOpen}
+          onClose={() => setSplitterOpen(false)}
+          onCreated={() => {
+            setPropertyView('layouts');
+            setLayoutsRefreshKey((k) => k + 1);
+            void onRefresh?.();
+          }}
+        />
       )}
 
       {/* 1-Tap Pay-Per Renewal Modal (Owners Only) */}

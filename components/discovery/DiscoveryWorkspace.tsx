@@ -294,6 +294,11 @@ import {
   resolvePixelOffsetLatLng,
   roundCoord,
 } from '@/lib/maps/coordinates';
+import {
+  clampDeepLinkZoom,
+  DEEP_LINK_ZOOM_MAX,
+  DEEP_LINK_ZOOM_MIN,
+} from '@/lib/maps/deep-link-zoom';
 import type {
   DeliveryServiceMode,
   DeliveryTripType,
@@ -2473,6 +2478,8 @@ export function DiscoveryWorkspace({
   const suppressNextCameraMoveRef = useRef<boolean>(false);
   const suppressNextIdleRef = useRef<boolean>(false);
   const hasUrlDeepLinkCameraRef = useRef<boolean>(false);
+  // v40s: last URL deep-link camera (?lat=&lng=&zoom=) so a late hub hydration does not override it.
+  const urlDeepLinkCameraRef = useRef<{ center: LatLngPoint; zoom: number } | null>(null);
   const onSettledVectorCenterRef = useRef<((pt: LatLngPoint) => void) | null>(
     null
   );
@@ -3537,19 +3544,33 @@ export function DiscoveryWorkspace({
 
       // 2. Read hub map state cache or fallback to active hub center & zoom
       const cachedMapState = activeHubSlug ? readHubMapState(activeHubSlug) : null;
-      const nextCenter: LatLngPoint = cachedMapState
-        ? cachedMapState.center
-        : {
-            lat: activeHubCenterLat,
-            lng: activeHubCenterLng,
-          };
-      const nextZoom = cachedMapState?.zoom || activeHubDefaultZoom || 14;
+      // v40s: an explicit URL deep link inside this hub wins over the hub default
+      // (the hub id hydrates after mount, which used to reset ?lat=&lng=&zoom=).
+      const deepLinkCam = urlDeepLinkCameraRef.current;
+      const keepDeepLink =
+        deepLinkCam !== null &&
+        Math.abs(deepLinkCam.center.lat - activeHubCenterLat) <= 0.35 &&
+        Math.abs(deepLinkCam.center.lng - activeHubCenterLng) <= 0.35;
+      const nextCenter: LatLngPoint =
+        keepDeepLink && deepLinkCam
+          ? deepLinkCam.center
+          : cachedMapState
+          ? cachedMapState.center
+          : {
+              lat: activeHubCenterLat,
+              lng: activeHubCenterLng,
+            };
+      const nextZoom =
+        keepDeepLink && deepLinkCam
+          ? deepLinkCam.zoom
+          : cachedMapState?.zoom || activeHubDefaultZoom || 14;
       const nextBounds = computeDefaultViewportBounds(nextCenter, nextZoom);
 
       suppressNextCameraMoveRef.current = true;
       suppressNextIdleRef.current = true;
       hasUserPannedOrZoomedRef.current = false;
-      hasUrlDeepLinkCameraRef.current = false;
+      hasUrlDeepLinkCameraRef.current = keepDeepLink;
+      if (!keepDeepLink) urlDeepLinkCameraRef.current = null;
 
       queueMicrotask(() => {
         // Hydrate cached listings for the new hub or clear immediately to avoid cross-hub leak
@@ -3680,11 +3701,9 @@ export function DiscoveryWorkspace({
     const focusLatRaw = params.get('focusLat') || params.get('lat');
     const focusLngRaw = params.get('focusLng') || params.get('lng');
     const zoomRaw = params.get('zoom');
-    const parsedUrlZoom = zoomRaw ? Number.parseInt(zoomRaw, 10) : NaN;
-    const requestedZoom =
-      Number.isFinite(parsedUrlZoom) && parsedUrlZoom >= 11 && parsedUrlZoom <= 19
-        ? parsedUrlZoom
-        : 15;
+    // v40s: fractional deep-link zoom (e.g. `zoom=17.5` from "Open Layout on Map"),
+    // clamped to the 10–21 parcel / auto-satellite range.
+    const requestedZoom = clampDeepLinkZoom(zoomRaw, 15);
     const pickupLatRaw = params.get('pickupLat');
     const pickupLngRaw = params.get('pickupLng');
     const pickupLabelParam = params.get('pickupLabel')?.trim();
@@ -3953,10 +3972,11 @@ export function DiscoveryWorkspace({
       const panMapTo = (pt: { lat: number; lng: number }, zoomOverride?: number) => {
         const targetZoom =
           typeof zoomOverride === 'number' && Number.isFinite(zoomOverride)
-            ? Math.max(11, Math.min(19, Math.round(zoomOverride)))
+            ? Math.max(DEEP_LINK_ZOOM_MIN, Math.min(DEEP_LINK_ZOOM_MAX, zoomOverride))
             : 15;
         const nextBounds = computeDefaultViewportBounds(pt, targetZoom);
         hasUrlDeepLinkCameraRef.current = true;
+        urlDeepLinkCameraRef.current = { center: pt, zoom: targetZoom };
         suppressNextCameraMoveRef.current = true;
         suppressNextIdleRef.current = true;
         setMapCenter(pt);
@@ -9267,6 +9287,7 @@ export function DiscoveryWorkspace({
             data-map-preset={exploreMapPreset}
             data-map-center={`${mapCenter.lat.toFixed(5)},${mapCenter.lng.toFixed(5)}`}
             data-selected-listing-id={selectedListingId || ''}
+            data-plot-polygon-count={activeZoomPolygonIds.size}
             onContextMenu={(e) => {
               const targetEl = e.target as HTMLElement | null;
               if (
